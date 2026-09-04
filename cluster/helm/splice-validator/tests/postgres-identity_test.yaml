@@ -47,3 +47,84 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: "--username=cnadmin|--dbname=cantonnet\\b"
+
+  - it: "provisions a least-privilege app role when persistence.adminUser is set"
+    set:
+      persistence:
+        user: validator_app
+        secretName: validator-app-pg-secret
+        adminUser: cnadmin
+        adminSecretName: postgres-secrets
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: ADMIN_PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                key: postgresPassword
+                name: postgres-secrets
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                key: postgresPassword
+                name: validator-app-pg-secret
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "ADMIN_USER='cnadmin'"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "APP_USER='validator_app'"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "APP_DB='cantonnet_validator'"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'ALTER ROLE :"app_user" WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD'
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "REVOKE CONNECT ON DATABASE"
+
+  - it: "does not mount an admin password when persistence.adminUser is unset"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers[0].env
+          count: 1
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "ALTER ROLE"
+
+  - it: "fails when only one of adminUser/adminSecretName is set"
+    set:
+      persistence:
+        adminUser: cnadmin
+    asserts:
+      - failedTemplate:
+          errorPattern: "persistence.adminSecretName must be set"
+
+  - it: "fails when only adminSecretName is set"
+    set:
+      persistence:
+        adminSecretName: postgres-secrets
+    asserts:
+      - failedTemplate:
+          errorPattern: "persistence.adminUser must be set"
+
+  - it: "fails when adminUser equals user"
+    set:
+      persistence:
+        user: cnadmin
+        adminUser: cnadmin
+        adminSecretName: postgres-secrets
+    asserts:
+      - failedTemplate:
+          errorPattern: "persistence.adminUser must differ from persistence.user"

@@ -19,6 +19,9 @@ const PulumiProjectConfigSchema = z.object({
   }),
   allowDowngrade: z.boolean(),
   replacePostgresStatefulSetOnChanges: z.boolean().default(false),
+  // Give sv-app, scan-app and the SV's validator-app their own least-privilege Postgres roles,
+  // provisioned by the charts' pg-init containers using the instance's admin (cnadmin) credentials.
+  perAppDbUsers: z.boolean().default(false),
 });
 export type PulumiProjectConfig = z.infer<typeof PulumiProjectConfigSchema>;
 export const ConfigSchema = z.object({

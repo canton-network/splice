@@ -171,15 +171,13 @@
             "host": {
               "type": "string"
             },
-            "port": {
-              "type": "integer",
-              "user": {
-                "type": "string"
-              },
-              "secretName": {
-                "type": "string"
-              }
-            },
+            "port": { "type": "integer" },
+            "user": { "type": "string" },
+            "secretName": { "type": "string" },
+            "bootstrapDatabaseName": { "type": "string" },
+            "enablePgInitContainer": { "type": "boolean" },
+            "adminUser": { "type": "string" },
+            "adminSecretName": { "type": "string" },
             "acsStoreDescriptorUserVersion": {
               "type": "integer"
             },

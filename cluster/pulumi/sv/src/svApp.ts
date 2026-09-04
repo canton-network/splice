@@ -33,7 +33,7 @@ import {
   delegatelessAutomationExpiredRewardCouponNumBatches,
 } from '@canton-network/splice-pulumi-common/src/automation';
 import { initialAmuletPrice } from '@canton-network/splice-pulumi-common/src/initialAmuletPrice';
-import { Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
+import { Postgres, PostgresUser } from '@canton-network/splice-pulumi-common/src/postgres';
 import { Resource } from '@pulumi/pulumi';
 
 import { persistenceConfig } from './persistence';
@@ -45,7 +45,8 @@ export function installSvApp(
   xns: ExactNamespace,
   dependsOn: CnInput<Resource>[],
   postgres: Postgres,
-  synchronizerNodes: SynchronizerNodes
+  synchronizerNodes: SynchronizerNodes,
+  appDbUser?: PostgresUser
 ): InstalledHelmChart {
   const { participant } = synchronizerNodes;
   const decentralizedSynchronizer = synchronizerNodes.active;
@@ -102,7 +103,7 @@ export function installSvApp(
     })),
     isDevNet: config.isDevNet,
     approvedSvIdentities: approvedSvIdentities(),
-    persistence: persistenceConfig(postgres, svDbName),
+    persistence: persistenceConfig(postgres, svDbName, appDbUser),
     identitiesExport: config.identitiesBackupLocation,
     participantIdentitiesDumpImport: config.bootstrappingDumpConfig
       ? { secretName: participantBootstrapDumpSecretName }

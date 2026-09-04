@@ -368,6 +368,9 @@
             "bootstrapDatabaseName": {
               "type": "string"
             },
+            "enablePgInitContainer": { "type": "boolean" },
+            "adminUser": { "type": "string" },
+            "adminSecretName": { "type": "string" },
             "initImageName": {
               "type": "string"
             },

@@ -45,16 +45,23 @@ export async function installAppsPostgres(
 
 export function persistenceConfig(
   postgresDb: postgres.Postgres,
-  dbName: string
+  dbName: string,
+  appUser?: postgres.PostgresUser
 ): PersistenceConfig {
   const dbNameO = pulumi.Output.create(dbName);
   return {
     host: postgresDb.address,
     databaseName: dbNameO,
-    secretName: postgresDb.secretName,
+    secretName: appUser ? appUser.secretName : postgresDb.secretName,
     schema: dbNameO,
-    user: pulumi.Output.create('cnadmin'),
+    user: pulumi.Output.create(appUser ? appUser.userName : postgresDb.userName),
     port: pulumi.Output.create(5432),
     postgresName: postgresDb.instanceName,
+    ...(appUser
+      ? {
+          adminUser: pulumi.Output.create(postgresDb.userName),
+          adminSecretName: postgresDb.secretName,
+        }
+      : {}),
   };
 }

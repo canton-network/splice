@@ -1,0 +1,94 @@
+# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# yaml-language-server: $schema=https://raw.githubusercontent.com/helm-unittest/helm-unittest/main/schema/helm-testsuite.json
+suite: "postgres identity"
+templates:
+  - scan.yaml
+release:
+  name: scan
+set:
+  # Things we need just to pass the schema
+  spliceInstanceNames:
+    networkName: MockNet
+    networkFaviconUrl: https://mock.net/favicon.ico
+    amuletName: Mocklet
+    amuletNameAcronym: MCK
+    nameServiceName: Mock Name Service
+    nameServiceNameAcronym: MNS
+  sequencerAddress: "current-sequencer-address"
+  mediatorAddress: "current-mediator-address"
+  participantAddress: "mock-address"
+tests:
+  - it: "defaults the pg-init role and bootstrap database to cnadmin/cantonnet"
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: scan-init
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "--username=cnadmin --dbname=cantonnet"
+      - lengthEqual:
+          path: spec.template.spec.initContainers[0].env
+          count: 1
+
+  - it: "uses persistence.user and persistence.bootstrapDatabaseName in pg-init when set"
+    set:
+      persistence:
+        user: appuser
+        bootstrapDatabaseName: postgres
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "--username=appuser --dbname=postgres"
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "--username=cnadmin|--dbname=cantonnet\\b"
+
+  - it: "provisions a least-privilege app role when persistence.adminUser is set"
+    set:
+      persistence:
+        user: scan_app
+        secretName: scan-app-pg-secret
+        adminUser: cnadmin
+        adminSecretName: apps-pg-secret
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: ADMIN_PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                key: postgresPassword
+                name: apps-pg-secret
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "APP_USER='scan_app'"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "APP_DB='cantonnet_scan'"
+
+  - it: "has no init containers when enablePgInitContainer=false"
+    set:
+      persistence:
+        enablePgInitContainer: false
+    documentIndex: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  - it: "fails when adminUser equals user"
+    set:
+      persistence:
+        user: cnadmin
+        adminUser: cnadmin
+        adminSecretName: postgres-secrets
+    asserts:
+      - failedTemplate:
+          errorPattern: "persistence.adminUser must differ from persistence.user"

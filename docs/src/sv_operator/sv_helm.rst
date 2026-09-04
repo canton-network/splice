@@ -499,7 +499,9 @@ Creating k8s Secrets for Postgres Passwords
 +++++++++++++++++++++++++++++++++++++++++++
 
 All apps support reading the Postgres password from a Kubernetes secret.
-Currently, all apps use the Postgres user ``cnadmin``.
+By default all apps connect as the Postgres user ``cnadmin``, which for the ``splice-postgres`` chart is the
+instance superuser. We recommend giving each of the SV app, Scan app and validator app its own
+least-privilege role instead; see :ref:`helm-sv-postgres-per-app-roles` below.
 The password can be setup with the following command, assuming you set the environment variables ``POSTGRES_PASSWORD_XXX`` to secure values:
 
 .. code-block:: bash
@@ -538,6 +540,52 @@ If you wish to use cloud-hosted Postgres instances, please configure and initial
 - Use Postgres version 14
 - Create a database called ``cantonnet`` (this is a dummy database that will not be filled with actual data; additional databases will be created as part of deployment and initialization)
 - Create a user called ``cnadmin`` with the password as configured in the kubernetes secrets above
+
+.. _helm-sv-postgres-per-app-roles:
+
+Dedicated Postgres roles per app (recommended)
++++++++++++++++++++++++++++++++++++++++++++++++
+
+The SV app, Scan app and validator app share the ``apps-pg`` instance. To make sure a compromised app cannot
+read or modify another app's database (or run commands as the Postgres superuser), give each app its own role
+that owns only its database. Note that the participant, sequencer and mediator still connect as ``cnadmin``,
+which is one reason to keep them on separate instances as recommended above. The Helm charts can provision this
+for you: create one secret per app holding the password you want that role to have,
+
+.. code-block:: bash
+
+    kubectl create secret generic sv-app-pg-secret --from-literal=postgresPassword=${POSTGRES_PASSWORD_SV_APP} -n sv
+    kubectl create secret generic scan-app-pg-secret --from-literal=postgresPassword=${POSTGRES_PASSWORD_SCAN_APP} -n sv
+    kubectl create secret generic validator-app-pg-secret --from-literal=postgresPassword=${POSTGRES_PASSWORD_VALIDATOR_APP} -n sv
+
+and set, in ``sv-values.yaml``, ``scan-values.yaml`` and ``sv-validator-values.yaml`` respectively:
+
+.. code-block:: yaml
+
+    persistence:
+      user: sv_app                      # scan_app / validator_app
+      secretName: sv-app-pg-secret      # scan-app-pg-secret / validator-app-pg-secret
+      adminUser: cnadmin
+      adminSecretName: apps-pg-secret
+
+On the next ``helm upgrade`` the ``pg-init`` init container connects as ``adminUser`` and, idempotently,
+creates or updates the role with ``LOGIN``, ``NOCREATEDB``, ``NOCREATEROLE``, and ``NOSUPERUSER`` when the
+admin is a superuser, and the password from ``secretName``, creates the database owned by the role (or
+transfers ownership of the existing database and everything in it), and revokes the default public
+``CONNECT`` privilege on it (roles with an explicit grant keep it). This works both for fresh installations
+and for migrating an existing node that so far used ``cnadmin`` for everything; no manual SQL is needed. The
+admin password is only ever mounted into the init container, not into the app container.
+
+To roll back, revert the three values and upgrade again; ``cnadmin`` can still use an app-owned database.
+
+Any other role that connects to one of these databases (for example the Datastream replication user of the
+Scan BigQuery integration, if you use it) must be granted ``CONNECT`` explicitly, since the default public
+``CONNECT`` privilege is revoked; that revoke is not undone by rolling back the values.
+
+If you disable ``persistence.enablePgInitContainer`` you must provision the role and database yourself, e.g.
+``CREATE ROLE sv_app LOGIN PASSWORD '...' NOSUPERUSER NOCREATEDB NOCREATEROLE; CREATE DATABASE cantonnet_sv OWNER sv_app;
+REVOKE CONNECT ON DATABASE cantonnet_sv FROM PUBLIC; GRANT CONNECT ON DATABASE cantonnet_sv TO sv_app, cnadmin;``,
+and transfer ownership of an existing database's schema and objects to the role.
 
 Note that the default Helm values files used below assume that the Postgres instances are deployed using the Helm charts above,
 thus are accessible at hostname sequencer-pg, mediator-pg, etc. If you are using cloud-hosted Postgres instances,

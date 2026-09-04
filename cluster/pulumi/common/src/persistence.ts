@@ -10,4 +10,8 @@ export type PersistenceConfig = {
   schema: pulumi.Output<string>;
   user: pulumi.Output<string>;
   postgresName: string;
+  // When set, the chart's pg-init container connects as this role and provisions `user` as a
+  // least-privilege owner of `databaseName` (see splice-util-lib.pg-init-admin-script).
+  adminUser?: pulumi.Output<string>;
+  adminSecretName?: pulumi.Output<string>;
 };

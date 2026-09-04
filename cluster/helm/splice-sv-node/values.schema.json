@@ -564,6 +564,11 @@
               "minimum": 1,
               "maximum": 65535
             },
+            "user": { "type": "string" },
+            "bootstrapDatabaseName": { "type": "string" },
+            "enablePgInitContainer": { "type": "boolean" },
+            "adminUser": { "type": "string" },
+            "adminSecretName": { "type": "string" },
             "initImageName": {
               "type": "string"
             },

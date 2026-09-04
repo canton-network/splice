@@ -223,6 +223,19 @@ case "$SUBCOMMAND" in
       GRANT USAGE ON SCHEMA $SCHEMA_NAME TO $REPLICATOR_USER_NAME;
       ALTER DEFAULT PRIVILEGES IN SCHEMA $SCHEMA_NAME
         GRANT SELECT ON TABLES TO $REPLICATOR_USER_NAME;
+      GRANT CONNECT ON DATABASE $SCAN_APP_DATABASE_NAME TO $REPLICATOR_USER_NAME;
+      -- Tables are created by the schema owner (the scan app's own role when per-app DB roles are
+      -- enabled), so also set default privileges for that role. Requires membership in the owner
+      -- role or superuser; pg-init grants the admin that membership.
+      DO \$\$
+      DECLARE schema_owner text;
+      BEGIN
+        SELECT pg_get_userbyid(nspowner) INTO schema_owner FROM pg_namespace WHERE nspname = '$SCHEMA_NAME';
+        IF schema_owner IS NOT NULL AND schema_owner <> current_user THEN
+          EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO %I',
+                         schema_owner, '$SCHEMA_NAME', '$REPLICATOR_USER_NAME');
+        END IF;
+      END \$\$;
       COMMIT;
 EOT
     ;;

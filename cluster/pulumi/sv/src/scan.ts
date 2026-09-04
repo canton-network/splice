@@ -22,7 +22,7 @@ import {
 } from '@canton-network/splice-pulumi-common-sv';
 import { SvConfig, svsConfig } from '@canton-network/splice-pulumi-common-sv/src/config';
 import { spliceConfig } from '@canton-network/splice-pulumi-common/src/config/config';
-import { Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
+import { Postgres, PostgresUser } from '@canton-network/splice-pulumi-common/src/postgres';
 import { installRateLimits } from '@canton-network/splice-pulumi-common/src/ratelimit/rateLimit';
 import { scanRateLimitEnvVars } from '@canton-network/splice-pulumi-common/src/ratelimit/spliceRateLimits';
 import { Resource } from '@pulumi/pulumi';
@@ -36,7 +36,8 @@ export function installScan(
   dependsOn: CnInput<Resource>[],
   synchronizerNodes: SynchronizerNodes,
   svApp: pulumi.Resource,
-  postgres: Postgres
+  postgres: Postgres,
+  appDbUser?: PostgresUser
 ): InstalledHelmChart {
   const useCantonBft = decentralizedSynchronizerMigrationConfig.active.sequencer.enableBftSequencer;
   const { active, participant } = synchronizerNodes;
@@ -88,7 +89,7 @@ export function installScan(
       enable: true,
     },
     isFirstSv: config.isFirstSv,
-    persistence: persistenceConfig(postgres, scanDbName),
+    persistence: persistenceConfig(postgres, scanDbName, appDbUser),
     additionalJvmOptions: getAdditionalJvmOptions(config.scanApp?.additionalJvmOptions),
     failOnAppVersionMismatch: failOnAppVersionMismatch,
     participantAddress: participant.internalClusterAddress,

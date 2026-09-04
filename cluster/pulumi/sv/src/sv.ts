@@ -244,6 +244,11 @@ export async function installSvApps(
 
   const appsPostgres = await installAppsPostgres(xns, config);
 
+  const perAppDbUsers = spliceConfig.pulumiProjectConfig.perAppDbUsers;
+  const svAppDbUser = perAppDbUsers ? appsPostgres.addUser('sv_app') : undefined;
+  const scanDbUser = perAppDbUsers ? appsPostgres.addUser('scan_app') : undefined;
+  const validatorDbUser = perAppDbUsers ? appsPostgres.addUser('validator_app') : undefined;
+
   const canton = new SynchronizerNodes(
     DecentralizedSynchronizerUpgradeConfig,
     {
@@ -259,7 +264,8 @@ export async function installSvApps(
     xns,
     dependsOn,
     appsPostgres,
-    canton
+    canton,
+    svAppDbUser
   );
 
   const scan = installScan(
@@ -269,7 +275,8 @@ export async function installSvApps(
     dependsOn,
     canton,
     svApp,
-    appsPostgres
+    appsPostgres,
+    scanDbUser
   );
 
   installInfo(
@@ -290,7 +297,8 @@ export async function installSvApps(
     backupConfigSecret,
     canton,
     svApp,
-    scan
+    scan,
+    validatorDbUser
   );
 
   const ingress = installSpliceHelmChart(

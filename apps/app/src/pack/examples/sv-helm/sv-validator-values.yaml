@@ -8,6 +8,12 @@ svValidator: true
 persistence:
   host: apps-pg
   secretName: apps-pg-secret
+  # Recommended: run the validator app under its own least-privilege Postgres role, provisioned by pg-init.
+  # See the "Dedicated Postgres roles per app" section of the SV operator docs.
+  # user: validator_app
+  # secretName: validator-app-pg-secret
+  # adminUser: cnadmin
+  # adminSecretName: apps-pg-secret
 
 topup:
   enabled: false

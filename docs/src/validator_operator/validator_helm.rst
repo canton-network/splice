@@ -135,10 +135,25 @@ Configuring PostgreSQL authentication
 -------------------------------------
 
 The PostgreSQL instance that the helm charts create, and all apps that depend on it, require the user's password to be set through Kubernetes secrets.
-Currently, all apps use the Postgres user ``cnadmin``.
-The password can be setup with the following command, assuming you set the environment variable ``POSTGRES_PASSWORD`` to a secure value:
+By default all apps connect as the Postgres user ``cnadmin``, which for the ``splice-postgres`` chart is the
+instance superuser. You can instead run the validator app under a dedicated least-privilege role: create a
+second secret (``validator-app-pg-secret`` below) with the password for that role and set
+``persistence.user: validator_app``, ``persistence.secretName: validator-app-pg-secret``,
+``persistence.adminUser: cnadmin`` and ``persistence.adminSecretName: postgres-secrets`` in
+``validator-values.yaml``. The ``pg-init`` init container then creates or updates the role
+(``LOGIN``, ``NOCREATEDB``, ``NOCREATEROLE``, and ``NOSUPERUSER`` when the admin is a superuser), makes it the
+owner of the validator database (transferring ownership of an existing one), and revokes the default public
+``CONNECT`` privilege on it (roles with an explicit grant keep it), on every start and idempotently.
+Reverting the values rolls this back.
 
-.. todo:: call out the option of using a managed postgres instance
+.. code-block:: bash
+
+    kubectl create secret generic validator-app-pg-secret \
+        --from-literal=postgresPassword=${POSTGRES_PASSWORD_VALIDATOR_APP} \
+        -n validator
+
+For a managed Postgres, use its administrative user as ``adminUser``.
+The password can be setup with the following command, assuming you set the environment variable ``POSTGRES_PASSWORD`` to a secure value:
 
 .. code-block:: bash
 

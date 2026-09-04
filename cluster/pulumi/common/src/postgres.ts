@@ -26,7 +26,7 @@ import {
 } from './helm';
 import { installPostgresPasswordSecret } from './secrets';
 import { standardStorageClassName } from './storage/storageClass';
-import { CLUSTER_BASENAME, ExactNamespace, GCP_ZONE } from './utils';
+import { CLUSTER_BASENAME, ExactNamespace, GCP_ZONE, sanitizedForHelm } from './utils';
 
 const project = gcp.organizations.getProjectOutput({});
 
@@ -231,7 +231,7 @@ export class CloudPostgres
   }
 
   addUser(userName: string): PostgresUser {
-    return this.addInternalUser(userName, this.databaseInstance);
+    return installAppUser(this, this.namespace, this.instanceName, userName);
   }
 
   private addInternalUser(
@@ -259,7 +259,9 @@ export class CloudPostgres
         ? [{ name: `${this.name}-passwd` }, { name: `${namespace.logicalName}-${alias}-passwd` }]
         : undefined,
     }).result;
-    const k8sSecretName = isDefaultUser ? secretName : `pg-${instanceName}-${userName}-secrets`;
+    const k8sSecretName = isDefaultUser
+      ? secretName
+      : `pg-${instanceName}-${sanitizedForHelm(userName)}-secrets`;
     const passwordSecret = installPostgresPasswordSecret(
       namespace,
       password,
@@ -456,11 +458,8 @@ export class LegacyHelmSplicePostgres extends pulumi.ComponentResource implement
     });
   }
 
-  addUser(_userName: string): PostgresUser {
-    return {
-      userName: 'cnadmin',
-      secretName: this.secretName,
-    };
+  addUser(userName: string): PostgresUser {
+    return installAppUser(this, this.namespace, this.instanceName, userName);
   }
 }
 
@@ -826,11 +825,8 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
     });
   }
 
-  addUser(_userName: string): PostgresUser {
-    return {
-      userName: 'cnadmin',
-      secretName: this.secretName,
-    };
+  addUser(userName: string): PostgresUser {
+    return installAppUser(this, this.namespace, this.instanceName, userName);
   }
 }
 
@@ -948,6 +944,23 @@ export function installPasswordWithParent(
     aliases: [{ parent: undefined, name: `${xns.logicalName}-${instanceName}-passwd` }],
   }).result;
   return installPostgresPasswordSecret(xns, password, secretName);
+}
+
+// Creates a generated password and its k8s secret for an application role on `instanceName`.
+// The Postgres role itself is created by the chart's pg-init container (persistence.adminUser path),
+// so no Cloud SQL API user is created here: API-created users are members of cloudsqlsuperuser.
+export function installAppUser(
+  parent: Resource,
+  xns: ExactNamespace,
+  instanceName: string,
+  userName: string
+): PostgresUser {
+  const secretName = `pg-${instanceName}-${sanitizedForHelm(userName)}-secrets`;
+  const password = generatePassword(`${xns.logicalName}-${instanceName}-${userName}-passwd`, {
+    parent,
+  }).result;
+  const secret = installPostgresPasswordSecret(xns, password, secretName);
+  return { userName, secretName: secret.metadata.name };
 }
 
 export function getCloudSdkZone(): string {

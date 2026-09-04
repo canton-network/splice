@@ -136,6 +136,7 @@ pulumiProjectConfig:
     interAppsDependencies: false
     isExternalCluster: true
     hasPublicInfo: true
+    perAppDbUsers: true
     cloudSql:
       enabled: true
   sv-runbook:

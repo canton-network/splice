@@ -596,38 +596,10 @@ spec:
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
+      {{- if .Values.persistence.enablePgInitContainer }}
       initContainers:
-        - name: {{ .Release.Name }}-init
-          {{- if .Values.securityContexts }}
-          {{- with .Values.securityContexts.containers.persistence }}
-          securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- end }}
-          image: {{ .Values.persistence.initImageName}}
-          env:
-            - name: PGPASSWORD
-              {{- if ((.Values.persistence).secretOverrides).postgresPassword }}
-              value: {{ .Values.persistence.secretOverrides.postgresPassword | quote }}
-              {{- else }}
-              valueFrom:
-                secretKeyRef:
-                  key: postgresPassword
-                  name: {{ .Values.persistence.secretName }}
-              {{- end }}
-          command:
-            - 'bash'
-            - '-c'
-            - |
-              until errmsg=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username=cnadmin --dbname=cantonnet -c 'create database {{ .Values.persistence.databaseName }}' 2>&1); do
-                if [[ $errmsg == *"already exists"* ]]; then
-                  echo "Database {{ .Values.persistence.databaseName }} already exists. Done."
-                  break
-                fi
-
-                echo "trying to create postgres database {{ .Values.persistence.databaseName }}, last error: $errmsg";
-                sleep 2;
-              done
+        {{- include "splice-util-lib.pg-init" (dict "persistence" .Values.persistence "name" (printf "%s-init" .Release.Name) "securityContexts" .Values.securityContexts) | nindent 8 }}
+      {{- end }}
       volumes:
         - name: logback-config
           configMap:
