@@ -136,7 +136,6 @@ pulumiProjectConfig:
     interAppsDependencies: false
     isExternalCluster: true
     hasPublicInfo: true
-    perAppDbUsers: true
     cloudSql:
       enabled: true
   sv-runbook:
@@ -219,6 +218,7 @@ svs:
     appsPg:
       cloudSql:
         tier: "apps-pg-override-tier-sv-1"
+      perAppDbUsers: true
     periodicSnapshots:
       topology:
         backupInterval: '12h'

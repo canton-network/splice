@@ -73,6 +73,8 @@ const Auth0ConfigSchema = z
 const AppsPgConfigSchema = z
   .object({
     cloudSql: CloudSqlWithOverrideConfigSchema,
+    // Give sv-app, scan-app and the SV's validator-app their own least-privilege Postgres roles
+    perAppDbUsers: z.boolean().default(false),
   })
   .strict();
 const SvAppConfigSchema = z

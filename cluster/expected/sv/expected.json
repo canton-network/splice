@@ -255,72 +255,6 @@
       },
       "kind": "Secret",
       "metadata": {
-        "name": "pg-cn-apps-pg-scan-app-secrets",
-        "namespace": "sv-da-1"
-      },
-      "type": "Opaque"
-    },
-    "name": "cn-app-sv-da-1-pg-cn-apps-pg-scan-app-secrets",
-    "provider": "",
-    "type": "kubernetes:core/v1:Secret"
-  },
-  {
-    "custom": true,
-    "id": "",
-    "inputs": {
-      "apiVersion": "v1",
-      "data": {
-        "4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
-        "value": {
-          "postgresPassword": ""
-        }
-      },
-      "kind": "Secret",
-      "metadata": {
-        "name": "pg-cn-apps-pg-sv-app-secrets",
-        "namespace": "sv-da-1"
-      },
-      "type": "Opaque"
-    },
-    "name": "cn-app-sv-da-1-pg-cn-apps-pg-sv-app-secrets",
-    "provider": "",
-    "type": "kubernetes:core/v1:Secret"
-  },
-  {
-    "custom": true,
-    "id": "",
-    "inputs": {
-      "apiVersion": "v1",
-      "data": {
-        "4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
-        "value": {
-          "postgresPassword": ""
-        }
-      },
-      "kind": "Secret",
-      "metadata": {
-        "name": "pg-cn-apps-pg-validator-app-secrets",
-        "namespace": "sv-da-1"
-      },
-      "type": "Opaque"
-    },
-    "name": "cn-app-sv-da-1-pg-cn-apps-pg-validator-app-secrets",
-    "provider": "",
-    "type": "kubernetes:core/v1:Secret"
-  },
-  {
-    "custom": true,
-    "id": "",
-    "inputs": {
-      "apiVersion": "v1",
-      "data": {
-        "4dabf18193072939515e22adb298388d": "1b47061264138c4ac30d75fd1eb44270",
-        "value": {
-          "postgresPassword": ""
-        }
-      },
-      "kind": "Secret",
-      "metadata": {
         "name": "participant-pg-secrets",
         "namespace": "sv"
       },
@@ -4648,42 +4582,6 @@
     "type": "random:index/randomPassword:RandomPassword"
   },
   {
-    "custom": true,
-    "id": "",
-    "inputs": {
-      "length": 16,
-      "overrideSpecial": "_%@",
-      "special": true
-    },
-    "name": "sv-da-1-cn-apps-pg-scan_app-passwd",
-    "provider": "",
-    "type": "random:index/randomPassword:RandomPassword"
-  },
-  {
-    "custom": true,
-    "id": "",
-    "inputs": {
-      "length": 16,
-      "overrideSpecial": "_%@",
-      "special": true
-    },
-    "name": "sv-da-1-cn-apps-pg-sv_app-passwd",
-    "provider": "",
-    "type": "random:index/randomPassword:RandomPassword"
-  },
-  {
-    "custom": true,
-    "id": "",
-    "inputs": {
-      "length": 16,
-      "overrideSpecial": "_%@",
-      "special": true
-    },
-    "name": "sv-da-1-cn-apps-pg-validator_app-passwd",
-    "provider": "",
-    "type": "random:index/randomPassword:RandomPassword"
-  },
-  {
     "custom": false,
     "id": "",
     "inputs": {
@@ -6697,14 +6595,12 @@
         },
         "participantAddress": "participant",
         "persistence": {
-          "adminSecretName": "cn-apps-pg-secrets",
-          "adminUser": "cnadmin",
           "databaseName": "scan_sv_da_1",
           "port": 5432,
           "postgresName": "cn-apps-pg",
           "schema": "scan_sv_da_1",
-          "secretName": "pg-cn-apps-pg-scan-app-secrets",
-          "user": "scan_app"
+          "secretName": "cn-apps-pg-secrets",
+          "user": "cnadmin"
         },
         "publicUrl": "https://scan.sv-1.mock.global.canton.network.digitalasset.com",
         "resources": {
@@ -6897,14 +6793,12 @@
           "participantAddress": "participant",
           "permissionedSynchronizer": false,
           "persistence": {
-            "adminSecretName": "cn-apps-pg-secrets",
-            "adminUser": "cnadmin",
             "databaseName": "sv_sv_da_1",
             "port": 5432,
             "postgresName": "cn-apps-pg",
             "schema": "sv_sv_da_1",
-            "secretName": "pg-cn-apps-pg-sv-app-secrets",
-            "user": "sv_app"
+            "secretName": "cn-apps-pg-secrets",
+            "user": "cnadmin"
           },
           "pvc": {
             "volumeName": "sv-app-global-domain-migration-hd-pvc",
@@ -7136,14 +7030,12 @@
             }
           },
           "persistence": {
-            "adminSecretName": "cn-apps-pg-secrets",
-            "adminUser": "cnadmin",
             "databaseName": "validator_sv_da_1",
             "port": 5432,
             "postgresName": "cn-apps-pg",
             "schema": "validator_sv_da_1",
-            "secretName": "pg-cn-apps-pg-validator-app-secrets",
-            "user": "validator_app"
+            "secretName": "cn-apps-pg-secrets",
+            "user": "cnadmin"
           },
           "pvc": {
             "volumeName": "domain-migration-validator-hd-pvc",

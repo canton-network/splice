@@ -244,7 +244,7 @@ export async function installSvApps(
 
   const appsPostgres = await installAppsPostgres(xns, config);
 
-  const perAppDbUsers = spliceConfig.pulumiProjectConfig.perAppDbUsers;
+  const perAppDbUsers = config.appsPg ? config.appsPg.perAppDbUsers : false;
   const svAppDbUser = perAppDbUsers ? appsPostgres.addUser('sv_app') : undefined;
   const scanDbUser = perAppDbUsers ? appsPostgres.addUser('scan_app') : undefined;
   const validatorDbUser = perAppDbUsers ? appsPostgres.addUser('validator_app') : undefined;
