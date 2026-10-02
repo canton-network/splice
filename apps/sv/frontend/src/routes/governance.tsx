@@ -293,7 +293,9 @@ export const Governance: React.FC = () => {
             showStatus
             showVoteStats
             showYourVote={hasViewer}
-            fetchNextPage={hasSearch ? undefined : voteResultsInfiniteQuery.fetchNextPage}
+            fetchNextPage={
+              hasSearch ? undefined : () => void voteResultsInfiniteQuery.fetchNextPage()
+            }
             hasNextPage={hasSearch ? false : (voteResultsInfiniteQuery.hasNextPage ?? false)}
             isFetchingNextPage={hasSearch ? false : voteResultsInfiniteQuery.isFetchingNextPage}
             pageCount={
