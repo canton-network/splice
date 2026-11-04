@@ -572,6 +572,7 @@ testSelfGrantFeaturedAppRight = script do
     activityWeight = Some 2.5
     appKind = Some FAK_AssetMoving
     opsParties = Some [bob.primaryParty]
+    underlockPermanentAt = None
 
   -- opsParties is limited to 20 entries
   opsParties <- forA [1..21] $ \i -> allocateParty ("ops" <> show i)

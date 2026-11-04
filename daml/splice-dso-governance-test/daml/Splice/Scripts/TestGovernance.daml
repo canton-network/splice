@@ -37,6 +37,17 @@ import Splice.Testing.Utils
 import Splice.TextLimits (textTooLongFailure)
 import Splice.Types (Round(..))
 
+arcGrantFeaturedAppRight : Party -> (DsoRules_GrantFeaturedAppRight -> DsoRules_GrantFeaturedAppRight) -> ActionRequiringConfirmation
+arcGrantFeaturedAppRight provider f =
+  ARC_DsoRules with
+    dsoAction = SRARC_GrantFeaturedAppRight $ f DsoRules_GrantFeaturedAppRight with
+      provider; activityWeight = None; appKind = None; opsParties = None
+
+grantFeaturedAppRight : AmuletApp -> Party -> Script (ContractId FeaturedAppRight, FeaturedAppRight)
+grantFeaturedAppRight app provider = do
+  confirmAndExecutionAction app $ arcGrantFeaturedAppRight provider identity
+  [right] <- query @FeaturedAppRight provider
+  pure right
 
 -- Vote Requests
 ----------------
@@ -55,12 +66,7 @@ testVoteRequestAcceptanceWithoutEffectivity = do
   -- sv1 initiates the granting of the featured app right for the provider with no effective time
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = Some 11.0
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider \r -> r with activityWeight = Some 11.0
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = None
     voteRequestTimeout = Some (days 7) -- give everybody 7 days to vote
@@ -99,7 +105,7 @@ testVoteRequestAcceptanceWithoutEffectivity = do
     sv = Some sv1
 
   [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = Some 11.0; appKind = None; opsParties = None
+  right === FeaturedAppRight with dso; provider; activityWeight = Some 11.0; appKind = None; opsParties = None; underlockPermanentAt = None
 
   -- the request has been archived
   [] <- query @VoteRequest dso
@@ -132,12 +138,7 @@ testVoteRequestAcceptanceWithEffectivity = do
   -- sv1 initiates the granting of the featured app right for the provider
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider identity
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = Some (effectiveTime) -- the right will be granted in 8 days
     voteRequestTimeout = Some (days 7) -- give everybody 7 days to vote with the possibility to change their vote
@@ -196,7 +197,7 @@ testVoteRequestAcceptanceWithEffectivity = do
   result.outcome === VRO_Accepted with effectiveAt = effectiveTime
 
   [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = None; appKind = None; opsParties = None
+  right === FeaturedAppRight with dso; provider; activityWeight = None; appKind = None; opsParties = None; underlockPermanentAt = None
 
   -- the request has been archived
   [] <- query @VoteRequest dso
@@ -211,7 +212,7 @@ testVoteRequestAcceptanceWithEffectivity = do
           newActivityWeight = 1.5
 
   [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = Some 1.5; appKind = None; opsParties = None
+  right === FeaturedAppRight with dso; provider; activityWeight = Some 1.5; appKind = None; opsParties = None; underlockPermanentAt = None
 
   -- let's test updating the right back to the default
   initiateAndAcceptVote app [sv1, sv2, sv3, sv4] $
@@ -223,7 +224,7 @@ testVoteRequestAcceptanceWithEffectivity = do
           newActivityWeight = 1.0
 
   [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = None; appKind = None; opsParties = None
+  right === FeaturedAppRight with dso; provider; activityWeight = None; appKind = None; opsParties = None; underlockPermanentAt = None
 
   -- we can remove the granted right using a vote request, provided enough parties answer in time
   -- This uses early closure of the vote request, which is only possible if a super-majority of svs have voted
@@ -249,12 +250,7 @@ testVoteRequestRejectionWithoutEffectivity = do
   -- sv1 initiates the granting of the featured app right for the provider
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = Some 11.0
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider \r -> r with activityWeight = Some 11.0
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = None
     voteRequestTimeout = Some (days 7) -- give everybody 7 days to vote
@@ -297,12 +293,7 @@ testVoteRequestRejectionWithEffectivityBeforeExpiration = do
   -- sv1 initiates the granting of the featured app right for the provider
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider identity
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = Some (effectiveTime)
     voteRequestTimeout = Some (days 3) -- give everybody 3 days to vote
@@ -345,12 +336,7 @@ testVoteRequestRejectionWithEffectivityAfterExpiration = do
   -- voteRequests with an effective time set before the expiration date must fail
   submitMustFail (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider identity
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = Some (addRelTime now (days 1))
     voteRequestTimeout = Some (days 2)
@@ -358,12 +344,7 @@ testVoteRequestRejectionWithEffectivityAfterExpiration = do
   -- sv1 initiates the granting of the featured app right for the provider
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider identity
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = Some (effectiveTime)
     voteRequestTimeout = Some (days 3) -- give everybody 3 days to vote
@@ -961,12 +942,7 @@ testVoteRequestExpireWithoutEffectivity = do
   [(dsoRulesCid, _)] <- query @DsoRules dso
   requestResult <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider identity
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = None
     voteRequestTimeout = None
@@ -1006,12 +982,7 @@ testVoteRequestExpireWithEffectivity = do
   [(dsoRulesCid, _)] <- query @DsoRules dso
   requestResult <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
+    action = arcGrantFeaturedAppRight provider identity
     reason = Reason with url = ""; body = "they are great!"
     targetEffectiveAt = Some (effectiveTime)
     voteRequestTimeout = None
@@ -1177,16 +1148,6 @@ testVoteCastingCooldown  = do
 
   pure ()
 
-grantFeaturedAppRightForConfigTest : AmuletApp -> [Party] -> Party -> Script (ContractId FeaturedAppRight, FeaturedAppRight)
-grantFeaturedAppRightForConfigTest app svs provider = do
-  initiateAndAcceptVote app svs $ ARC_DsoRules with
-    dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-      provider
-      activityWeight = None
-      appKind = None
-      opsParties = None
-  [right] <- query @FeaturedAppRight provider
-  pure right
 
 voteFeaturedAppConfigUpdateInstruction : AmuletApp -> [Party] -> Party -> FeaturedAppConfig -> FeaturedAppConfig -> Script (ContractId FeaturedAppConfigUpdateInstruction)
 voteFeaturedAppConfigUpdateInstruction app svs provider baseConfig newConfig = do
@@ -1207,8 +1168,8 @@ testFeaturedAppConfigUpdate = do
   otherProvider <- allocateParty "otherProvider"
   ops1 <- allocateParty "ops1"
   ops2 <- allocateParty "ops2"
-  (rightCid, right) <- grantFeaturedAppRightForConfigTest app svs provider
-  (otherRightCid, _) <- grantFeaturedAppRightForConfigTest app svs otherProvider
+  (rightCid, right) <- grantFeaturedAppRight app provider
+  (otherRightCid, _) <- grantFeaturedAppRight app otherProvider
 
   getFeaturedAppConfig right === FeaturedAppConfig with appKind = None; activityWeight = None; opsParties = None
 
@@ -1249,9 +1210,9 @@ testFeaturedAppConfigUpdateMultiple = do
   provider1 <- allocateParty "provider1"
   provider2 <- allocateParty "provider2"
   provider3 <- allocateParty "provider3"
-  (rightCid1, right1) <- grantFeaturedAppRightForConfigTest app svs provider1
-  (rightCid2, _) <- grantFeaturedAppRightForConfigTest app svs provider2
-  (rightCid3, _) <- grantFeaturedAppRightForConfigTest app svs provider3
+  (rightCid1, right1) <- grantFeaturedAppRight app provider1
+  (rightCid2, _) <- grantFeaturedAppRight app provider2
+  (rightCid3, _) <- grantFeaturedAppRight app provider3
 
   -- a single vote creates one instruction per (provider, update) pair
   let baseConfig = getFeaturedAppConfig right1
@@ -1321,7 +1282,7 @@ testFeaturedAppConfigUpdatePatch = do
   let svs = [sv1, sv2, sv3, sv4]
   provider <- allocateParty "provider"
   ops <- allocateParty "ops"
-  (rightCid, right) <- grantFeaturedAppRightForConfigTest app svs provider
+  (rightCid, right) <- grantFeaturedAppRight app provider
 
   -- two instructions drafted against the same base config, each changing a different field
   let baseConfig = getFeaturedAppConfig right
@@ -1371,12 +1332,10 @@ testGrantFeaturedAppRightWithConfig = do
   (app, dso, (sv1, sv2, sv3, sv4)) <- initMainNet
   provider <- allocateParty "provider"
   ops <- allocateParty "ops"
-  initiateAndAcceptVote app [sv1, sv2, sv3, sv4] $ ARC_DsoRules with
-    dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-      provider
-      activityWeight = Some 2.0
-      appKind = Some FAK_AssetMoving
-      opsParties = Some [ops]
+  initiateAndAcceptVote app [sv1, sv2, sv3, sv4] $ arcGrantFeaturedAppRight provider \r -> r with
+    activityWeight = Some 2.0
+    appKind = Some FAK_AssetMoving
+    opsParties = Some [ops]
   [(_, right)] <- query @FeaturedAppRight provider
   right === FeaturedAppRight with
     dso
@@ -1384,6 +1343,7 @@ testGrantFeaturedAppRightWithConfig = do
     activityWeight = Some 2.0
     appKind = Some FAK_AssetMoving
     opsParties = Some [ops]
+    underlockPermanentAt = None
   getFeaturedAppConfig right === FeaturedAppConfig with
     appKind = Some FAK_AssetMoving
     activityWeight = Some 2.0
@@ -1398,9 +1358,9 @@ testGrantFeaturedAppRightWithConfig = do
         , (None, Some [ops, provider])
         ]
   forA_ invalidGrants $ \(activityWeight, opsParties) -> do
-    requestCid <- initiateAndCastVote app [sv1, sv2, sv3, sv4] None $ ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider; activityWeight; appKind = None; opsParties
+    requestCid <- initiateAndCastVote app [sv1, sv2, sv3, sv4] None $ arcGrantFeaturedAppRight provider \r -> r with
+      activityWeight
+      opsParties
     submitMustFail'' (expectMessageContains "Template precondition violated") (actAs sv1 <> readAs dso) $
       exerciseCmd dsoRulesCid DsoRules_CloseVoteRequest with
         requestCid; amuletRulesCid = Some amuletRulesCid; sv = Some sv1

@@ -28,8 +28,51 @@ template FeaturedAppConfigUpdateInstruction with
       do assertDeadlineExceeded "expiresAt" expiresAt
          return FeaturedAppConfigUpdateInstruction_ExpireResult
 
+data FeaturedAppUnderlockInstruction_ExpireResult = FeaturedAppUnderlockInstruction_ExpireResult {}
+  deriving (Serializable)
+
+-- | A record of governance consensus that a FeaturedApp provider was underlocked.
+template FeaturedAppUnderlockInstruction with
+    dso : Party
+    provider : Party
+    underlocked : Bool
+      -- ^ True indicates that governance parties observed the given provider to be underlocked.
+      -- False indicates that they observed their recovery from underlock.
+    expiresAt : Time
+  where
+    signatory dso
+
+    choice FeaturedAppUnderlockInstruction_Expire : FeaturedAppUnderlockInstruction_ExpireResult
+      controller dso
+      do assertDeadlineExceeded "expiresAt" expiresAt
+         pure FeaturedAppUnderlockInstruction_ExpireResult
+
+data RevokeFeaturedAppRightInstruction_ExpireResult = RevokeFeaturedAppRightInstruction_ExpireResult {}
+  deriving (Serializable)
+
+template RevokeFeaturedAppRightInstruction with
+    dso : Party
+    provider : Party
+    expiresAt : Time
+      -- ^ When this instruction expires. Used to avoid a storage leak in case
+      -- this instruction races with other choices that lead to the featured app
+      -- right being revoked (e.g., enforcing a permanent underlock).
+  where
+    signatory dso
+
+    choice RevokeFeaturedAppRightInstruction_Expire : RevokeFeaturedAppRightInstruction_ExpireResult
+      controller dso
+      do assertDeadlineExceeded "expiresAt" expiresAt
+         pure RevokeFeaturedAppRightInstruction_ExpireResult
+
 instance HasCheckedFetch FeaturedAppConfigUpdateInstruction ForDso where
   contractGroupId FeaturedAppConfigUpdateInstruction {..} = ForDso with dso
+
+instance HasCheckedFetch FeaturedAppUnderlockInstruction ForDso where
+  contractGroupId FeaturedAppUnderlockInstruction {..} = ForDso with dso
+
+instance HasCheckedFetch RevokeFeaturedAppRightInstruction ForDso where
+  contractGroupId RevokeFeaturedAppRightInstruction {..} = ForDso with dso
 
 data UnclaimedRewardsBurnInstruction_ExpireResult = UnclaimedRewardsBurnInstruction_ExpireResult {}
   deriving (Serializable)

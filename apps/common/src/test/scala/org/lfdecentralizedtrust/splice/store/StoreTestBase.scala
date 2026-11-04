@@ -789,6 +789,7 @@ abstract class StoreTestBase
       activityWeight.map(_.bigDecimal).toJava,
       appKind.toJava,
       opsParties.map(_.map(_.toProtoPrimitive).asJava).toJava,
+      Optional.empty(),
     )
     contract(
       FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID,
