@@ -71,6 +71,8 @@ class SqlIndexInitializationTriggerStoreTest
     "scan_acs_store_sid_mid_glt_gls",
     "user_wallet_acs_store_sid_mid_glt_gls",
     "external_party_wallet_acs_store_sid_mid_glt_gls",
+    "scan_acs_store_sid_mid_pn_tid_rsi",
+    "dso_acs_store_sid_mid_pn_tid_mtd",
   )
 
   "SqlIndexInitializationTrigger" should {
