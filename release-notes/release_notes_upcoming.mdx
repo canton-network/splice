@@ -17,6 +17,12 @@
 
     - Support changing the `governanceLockManagementConfig` fields in `DsoRules` config vote requests.
 
+    - SV app automation now detects featured app providers whose full featured app locks are below the
+      lock threshold of their app kind, and votes to suspend their featured app right, or to lift the
+      suspension once they lock enough. It only acts while `featuredAppUnderlockEnforcementEnabled` is set in
+      the `governanceLockManagementConfig` of the `DsoRules` config, and checks every minute by default
+      (`featured-app-underlock-status-update-interval`).
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
