@@ -413,11 +413,11 @@ partyFromMetadataParser : Text -> Parser Metadata Party
 partyFromMetadataParser key = requiredMetadataParser key >>= partyFromTextParser key
 
 governanceLockTagParser : Parser Metadata GovernanceLockTag
-governanceLockTagParser = requiredMetadataParser lockKindMetaKey >>= \tag ->
-  validationParser $ (governanceLockTagFromText tag) <?> invalidMemoValueMessage "value" lockKindMetaKey tag
+governanceLockTagParser = requiredMetadataParser lockKindMemoKey >>= \tag ->
+  validationParser $ (governanceLockTagFromText tag) <?> invalidMemoValueMessage "value" lockKindMemoKey tag
 
 governanceLockSubjectParser : Parser Metadata Text
-governanceLockSubjectParser = requiredMetadataParser lockSubjectMetaKey
+governanceLockSubjectParser = requiredMetadataParser lockSubjectMemoKey
 
 governanceLockKindParser : Parser Metadata GovernanceLockKind
 governanceLockKindParser = governanceLockTagParser >>= \tag ->
@@ -466,16 +466,16 @@ glr_withdrawVestingLock_parser =
     vestedUntilTimeParser
 
 lockStateParser : Parser Metadata LockState
-lockStateParser = optionalMetadataParser lockStatusMetaKey >>= \case
+lockStateParser = optionalMetadataParser lockStatusMemoKey >>= \case
   None -> pure LS_Locked
   Some t | Some state <- lockStateFromText t -> pure state
-  Some t -> assertFail $ invalidMemoValueMessage "value" lockStatusMetaKey t
+  Some t -> assertFail $ invalidMemoValueMessage "value" lockStatusMemoKey t
 
 glr_transferLock_parser : Parser Metadata GovernanceLockRequest
 glr_transferLock_parser = do
   targetState <- lockStateParser
   specification <- governanceLockSpecificationParser targetState
-  newOwner <- partyFromMetadataParser newLockOwnerMetaKey
+  newOwner <- partyFromMetadataParser newLockOwnerMemoKey
   transferAmount <- transferAmountParser
   pure GLR_TransferLock with
     specification
@@ -485,7 +485,7 @@ glr_transferLock_parser = do
 glr_substituteLock_parser : Party -> Parser Metadata GovernanceLockRequest
 glr_substituteLock_parser dso = do
   targetState <- lockStateParser
-  targetOwner <- partyFromMetadataParser targetLockOwnerMetaKey
+  targetOwner <- partyFromMetadataParser targetLockOwnerMemoKey
   specification <- governanceLockSpecificationParser targetState
   pure $ GLR_SubstituteLock GovernanceLockKey with
     dso
@@ -494,7 +494,7 @@ glr_substituteLock_parser dso = do
 
 governanceLockRequestTagParser : Parser Metadata GovernanceLockRequestTag
 governanceLockRequestTagParser = do
-  request <- requiredMetadataParser requestMetaKey
+  request <- requiredMetadataParser requestMemoKey
   case governanceLockRequestTagFromText request of
     Some tag -> pure tag
     None -> assertFail $ "Invalid request: '" <> request <> "'"
@@ -539,22 +539,22 @@ amountParser key = requiredMetadataParser key >>= \t ->
   validationParser $ (Text.parseDecimal t) <?> invalidMemoValueMessage "decimal" key t
 
 unlockAmountParser : Parser Metadata Decimal
-unlockAmountParser = amountParser unlockAmountMetaKey
+unlockAmountParser = amountParser unlockAmountMemoKey
 
 transferAmountParser : Parser Metadata Decimal
-transferAmountParser = amountParser transferAmountMetaKey
+transferAmountParser = amountParser transferAmountMemoKey
 
 vestingStartTimeParser : GovernanceLockKind -> Optional GovernanceLockConfig -> Parser Metadata (Optional Time)
 vestingStartTimeParser kind config =
   if vestingDurationFor kind config == days 0
     then pure None
-    else Some <$> iso8601TimeMetadataParser vestingStartTimeMetaKey
+    else Some <$> iso8601TimeMetadataParser vestingStartTimeMemoKey
 
 vestedUntilTimeParser : Parser Metadata Time
-vestedUntilTimeParser = iso8601TimeMetadataParser vestedUntilTimeMetaKey
+vestedUntilTimeParser = iso8601TimeMetadataParser vestedUntilTimeMemoKey
 
 vestingDurationParser : Parser Metadata RelTime
-vestingDurationParser = relTimeMetadataParser lockVestingDurationMetaKey
+vestingDurationParser = relTimeMetadataParser lockVestingDurationMemoKey
 
 vestingEndTimeParser : Parser Metadata Time
-vestingEndTimeParser = timeMetadataParser lockVestingEndTimeMetaKey
+vestingEndTimeParser = timeMetadataParser lockVestingEndTimeMemoKey

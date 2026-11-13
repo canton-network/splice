@@ -3671,7 +3671,7 @@ object DarResources {
   )
   lazy val amulet_0_1_27 = DarResource(
     "splice-amulet-0.1.27.dar",
-    "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
+    "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
     PackageMetadata(
       PackageName.assertFromString("splice-amulet"),
       PackageVersion.assertFromString("0.1.27"),
@@ -3734,7 +3734,7 @@ object DarResources {
   )
   lazy val amulet_current = DarResource(
     "splice-amulet-current.dar",
-    "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
+    "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
     PackageMetadata(
       PackageName.assertFromString("splice-amulet"),
       PackageVersion.assertFromString("0.1.27"),
@@ -5498,15 +5498,19 @@ object DarResources {
   )
   lazy val dsoGovernance_0_1_33 = DarResource(
     "splice-dso-governance-0.1.33.dar",
-    "8cbbada9b8d744664c185fdd970ee64b63f7f95b52870ca300803e73a7d1c4e5",
+    "0d0fc0819dd470343dab87eaf1d20fb5f22a0959d3f073c463938b3e08327f04",
     PackageMetadata(
       PackageName.assertFromString("splice-dso-governance"),
       PackageVersion.assertFromString("0.1.33"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
+      "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
       "29317e3b7b165d2bbf16721bcca0ec4869e53eddb2738bddf790d61af28e0099",
       "4039f60273388c5701e27950ab3e8c3044433b0876535a3b48fb042cc77bf02a",
@@ -5523,13 +5527,10 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
+      "471560d683101d2345baedd9ce7f3945fb28238f091cdb372531ab6e4d463474",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
-      "da398e091df73acf7f7775d6a3d64c91aa10fe1fc6fcbfcfe2a60a8c901e3283",
-      "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "f181cd661f7af3a60bdaae4b0285a2a67beb55d6910fc8431dbae21a5825ec0f",
       "60c61c542207080e97e378ab447cc355ecc47534b3a3ebbff307c4fb8339bc4d",
       "6f7b72361bc2039369651b4195315a2a5849babafec67b3c96e66ea6e560ec35",
@@ -5540,7 +5541,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -5564,15 +5564,19 @@ object DarResources {
   )
   lazy val dsoGovernance_current = DarResource(
     "splice-dso-governance-current.dar",
-    "8cbbada9b8d744664c185fdd970ee64b63f7f95b52870ca300803e73a7d1c4e5",
+    "0d0fc0819dd470343dab87eaf1d20fb5f22a0959d3f073c463938b3e08327f04",
     PackageMetadata(
       PackageName.assertFromString("splice-dso-governance"),
       PackageVersion.assertFromString("0.1.33"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
+      "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
       "29317e3b7b165d2bbf16721bcca0ec4869e53eddb2738bddf790d61af28e0099",
       "4039f60273388c5701e27950ab3e8c3044433b0876535a3b48fb042cc77bf02a",
@@ -5589,13 +5593,10 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
+      "471560d683101d2345baedd9ce7f3945fb28238f091cdb372531ab6e4d463474",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
-      "da398e091df73acf7f7775d6a3d64c91aa10fe1fc6fcbfcfe2a60a8c901e3283",
-      "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "f181cd661f7af3a60bdaae4b0285a2a67beb55d6910fc8431dbae21a5825ec0f",
       "60c61c542207080e97e378ab447cc355ecc47534b3a3ebbff307c4fb8339bc4d",
       "6f7b72361bc2039369651b4195315a2a5849babafec67b3c96e66ea6e560ec35",
@@ -5606,7 +5607,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -7397,14 +7397,17 @@ object DarResources {
   )
   lazy val wallet_0_1_28 = DarResource(
     "splice-wallet-0.1.28.dar",
-    "4bbf00a0cc7a4c12f39a38fa32834fa2567fd4c684a250dd61b1054f7a30c995",
+    "c21db9c6e7234bc52106ef705c3b21df286f924fde9dba50b77226ca6f6c4493",
     PackageMetadata(
       PackageName.assertFromString("splice-wallet"),
       PackageVersion.assertFromString("0.1.28"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
       "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
@@ -7422,8 +7425,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -7439,7 +7440,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -7464,14 +7464,17 @@ object DarResources {
   )
   lazy val wallet_current = DarResource(
     "splice-wallet-current.dar",
-    "4bbf00a0cc7a4c12f39a38fa32834fa2567fd4c684a250dd61b1054f7a30c995",
+    "c21db9c6e7234bc52106ef705c3b21df286f924fde9dba50b77226ca6f6c4493",
     PackageMetadata(
       PackageName.assertFromString("splice-wallet"),
       PackageVersion.assertFromString("0.1.28"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
       "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
@@ -7489,8 +7492,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -7506,7 +7507,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -8976,14 +8976,17 @@ object DarResources {
   )
   lazy val amuletNameService_0_1_28 = DarResource(
     "splice-amulet-name-service-0.1.28.dar",
-    "da398e091df73acf7f7775d6a3d64c91aa10fe1fc6fcbfcfe2a60a8c901e3283",
+    "471560d683101d2345baedd9ce7f3945fb28238f091cdb372531ab6e4d463474",
     PackageMetadata(
       PackageName.assertFromString("splice-amulet-name-service"),
       PackageVersion.assertFromString("0.1.28"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
       "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
@@ -9002,8 +9005,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -9017,7 +9018,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -9041,14 +9041,17 @@ object DarResources {
   )
   lazy val amuletNameService_current = DarResource(
     "splice-amulet-name-service-current.dar",
-    "da398e091df73acf7f7775d6a3d64c91aa10fe1fc6fcbfcfe2a60a8c901e3283",
+    "471560d683101d2345baedd9ce7f3945fb28238f091cdb372531ab6e4d463474",
     PackageMetadata(
       PackageName.assertFromString("splice-amulet-name-service"),
       PackageVersion.assertFromString("0.1.28"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
       "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
@@ -9067,8 +9070,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -9082,7 +9083,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -10475,13 +10475,14 @@ object DarResources {
   )
   lazy val walletPayments_0_1_27 = DarResource(
     "splice-wallet-payments-0.1.27.dar",
-    "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
+    "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
     PackageMetadata(
       PackageName.assertFromString("splice-wallet-payments"),
       PackageVersion.assertFromString("0.1.27"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
       "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
@@ -10515,7 +10516,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -10539,13 +10539,14 @@ object DarResources {
   )
   lazy val walletPayments_current = DarResource(
     "splice-wallet-payments-current.dar",
-    "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
+    "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
     PackageMetadata(
       PackageName.assertFromString("splice-wallet-payments"),
       PackageVersion.assertFromString("0.1.27"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
       "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
@@ -10579,7 +10580,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -12047,14 +12047,17 @@ object DarResources {
   )
   lazy val splitwell_0_1_28 = DarResource(
     "splitwell-0.1.28.dar",
-    "372f6d63ac7cb7795766b03f4ba1b3591d6a3590608ec3e101e40c6f144f97dd",
+    "d8fd14c5b7d0b28ad1498e46dd7eb7850fd0854fc910b43bcc154dfd22524894",
     PackageMetadata(
       PackageName.assertFromString("splitwell"),
       PackageVersion.assertFromString("0.1.28"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
       "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
@@ -12073,8 +12076,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -12088,7 +12089,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
@@ -12112,14 +12112,17 @@ object DarResources {
   )
   lazy val splitwell_current = DarResource(
     "splitwell-current.dar",
-    "372f6d63ac7cb7795766b03f4ba1b3591d6a3590608ec3e101e40c6f144f97dd",
+    "d8fd14c5b7d0b28ad1498e46dd7eb7850fd0854fc910b43bcc154dfd22524894",
     PackageMetadata(
       PackageName.assertFromString("splitwell"),
       PackageVersion.assertFromString("0.1.28"),
       None,
     ),
     Set(
+      "a05196967bb88c4c498807aa72a87711764d51631be6e5af82cca23144623646",
       "c31d9aa561964deeb57ccc7e0eda4114299cc19cad67fd359dee0f4543a13153",
+      "2e4c6bf975d85de0272fc6e9ed635de19ebcf1752069c2e07e4a42105d52c46c",
+      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
       "7adc4c2d07fa3a51173c843cba36e610c1168b2dbbf53076e20c0092eae8763d",
       "4ded6b668cb3b64f7a88a30874cd41c75829f5e064b3fbbadf41ec7e8363354f",
       "54f85ebfc7dfae18f7d70370015dcc6c6792f60135ab369c44ae52c6fc17c274",
@@ -12138,8 +12141,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "9e70a8b3510d617f8a136213f33d6a903a10ca0eeec76bb06ba55d1ed9680f69",
-      "f89fa38a3f8b9b63e674d026b511d4f7ac56d4bf7b8e9aa4097f7b828fc770af",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -12153,7 +12154,6 @@ object DarResources {
       "a1fa18133ae48cbb616c4c148e78e661666778c3087d099067c7fe1868cbb3a1",
       "4b7ecfc366d79ccc5ed07c80f26fe489cf2dfd43ce2856c06a78e6a048db7032",
       "acabb0f9acf2de5b59e04e8eac3d545135e0d920a4e14e8ee0005e7bc5b3ea1c",
-      "fd3e1b883655ac98c355d37749f62abb43a8bedb45cb9d0d3492d6e353a2b9aa",
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",

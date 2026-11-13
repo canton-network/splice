@@ -23,9 +23,9 @@ testAdmin = fromSome $ partyFromText "registry-admin"
 test_tsv1Encoding : Script ()
 test_tsv1Encoding = do
     partyToText lockManagerParty === "cip-127_lock-manager::1220000000000000000000000000000000000000000000000000000000000000abcd"
-    encodeLockCompatMemo (encodeCommonLockMetadataEntries (GLK_SuperValidatorRightsOwner "someSv") LS_Locked)
+    encodeLockCompatMemo (encodeCommonLockMemoEntries (GLK_SuperValidatorRightsOwner "someSv") LS_Locked)
       === "cip-127/memo:lock-kind=sv-lock&lock-subject=someSv&lock-status=locked"
-    encodeLockCompatMemo (encodeCommonLockMetadataEntries (GLK_ProvisionalFeaturedApp provider) LS_Vesting)
+    encodeLockCompatMemo (encodeCommonLockMemoEntries (GLK_ProvisionalFeaturedApp provider) LS_Vesting)
       === ("cip-127/memo:lock-kind=provisional-fa-lock&lock-subject=" <> partyToText provider <> "&lock-status=vesting")
     -- The lock information is only in the memo, not in separate metadata entries
     encodeGovernanceLockMetadataWithRequest "accept-to-transfer-lock"
@@ -72,7 +72,7 @@ test_governanceLockSpecificationTSv1_roundTrip = do
     serializeThenParse : FullLockSpecification -> Script FullLockSpecification
     serializeThenParse specification = do
       let memo = encodeLockCompatMemo $
-            (requestMetaKey, "create-lock") :: encodeCommonLockMetadataEntries specification.kind LS_Locked
+            (requestMemoKey, "create-lock") :: encodeCommonLockMemoEntries specification.kind LS_Locked
       request <- parseGovernanceLockRequestTSv1 testAdmin lockManagerParty None $ Metadata $ TextMap.singleton reasonMetaKey memo
       case request of
         GLR_CreateGovernanceLock{fullSpecification} -> pure fullSpecification
