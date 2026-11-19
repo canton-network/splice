@@ -24,7 +24,12 @@ import org.lfdecentralizedtrust.splice.scan.store.db.DbScanVerdictStore.{
   VerdictResultDbValue,
   VerdictT,
 }
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbAppActivityRecordStore, DbScanVerdictStore}
+import org.lfdecentralizedtrust.splice.scan.store.ScanExtraActivityRecordStore
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbActivityRecordMetaStore,
+  DbAppActivityRecordStore,
+  DbScanVerdictStore,
+}
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.InternedStringStore
 import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, UpdateHistory}
@@ -116,14 +121,28 @@ class VerdictStoreIngestionPerformanceTest(
         // we don't actually insert into updateHistory in this test, so the mock doesn't matter
         .initialize(mockLedgerConnection(clock.now))
         .map(_ => updateHistory)
+      extraActivityRecordStore <- ScanExtraActivityRecordStore(
+        dsoParty,
+        mkParticipantId(this.getClass.getSimpleName),
+        storage,
+        loggerFactory,
+      )
     } yield {
-      val appActivityStore = new DbAppActivityRecordStore(
+      val metaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
-        DbAppActivityRecordStore.IngestionVersions(
+        extraActivityRecordStore,
+        DbActivityRecordMetaStore.IngestionVersions(
           AppActivityComputation.ActivityIngestionCodeVersion,
           0,
         ),
+        isFirstSv = false,
+        loggerFactory,
+      )
+      val appActivityStore = new DbAppActivityRecordStore(
+        storage,
+        updateHistory,
+        metaStore,
         isFirstSv = false,
         initialRound = 0L,
         loggerFactory,

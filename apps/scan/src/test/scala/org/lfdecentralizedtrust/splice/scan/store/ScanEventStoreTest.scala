@@ -14,7 +14,11 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
   UpdateHistoryTestBase,
 }
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbAppActivityRecordStore, DbScanVerdictStore}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbActivityRecordMetaStore,
+  DbAppActivityRecordStore,
+  DbScanVerdictStore,
+}
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanVerdictStore.{EnvelopeT, TrafficSummaryT}
 import org.lfdecentralizedtrust.splice.store.db.SplicePostgresTest
 import com.digitalasset.canton.resource.DbStorage
@@ -1192,20 +1196,35 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     } yield updateHistory
   }
 
-  private def newVerdictStore(updateHistory: UpdateHistory) =
+  private def newVerdictStore(updateHistory: UpdateHistory) = {
+    val extraActivityRecordStore = ScanExtraActivityRecordStore(
+      dsoParty,
+      mkParticipantId("ScanEventStoreTest"),
+      storage.underlying,
+      loggerFactory,
+    ).futureValue
+    val metaStore = new DbActivityRecordMetaStore(
+      storage.underlying,
+      updateHistory,
+      extraActivityRecordStore,
+      DbActivityRecordMetaStore.IngestionVersions(1, 0),
+      isFirstSv = false,
+      loggerFactory,
+    )
     new DbScanVerdictStore(
       storage.underlying,
       updateHistory,
       new DbAppActivityRecordStore(
         storage.underlying,
         updateHistory,
-        DbAppActivityRecordStore.IngestionVersions(1, 0),
-        false,
+        metaStore,
+        isFirstSv = false,
         initialRound = 0L,
         loggerFactory,
       ),
       loggerFactory,
     )
+  }
 
   private def insertUpdate(
       updateHistory: UpdateHistory,

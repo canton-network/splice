@@ -92,6 +92,7 @@ import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   ScanHistoryStart,
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbActivityRecordMetaStore,
   DbAppActivityRecordStore,
   DbScanAppRewardsStore,
   DbScanVerdictStore,
@@ -387,13 +388,21 @@ class ScanApp(
         storage,
         loggerFactory,
       )
-      appActivityRecordStore = new DbAppActivityRecordStore(
+      activityRecordMetaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
-        DbAppActivityRecordStore.IngestionVersions(
+        extraActivityRecordStore,
+        DbActivityRecordMetaStore.IngestionVersions(
           AppActivityComputation.ActivityIngestionCodeVersion,
           config.activityIngestionUserVersion.fold(0)(_.toInt),
         ),
+        config.isFirstSv,
+        loggerFactory,
+      )
+      appActivityRecordStore = new DbAppActivityRecordStore(
+        storage,
+        updateHistory,
+        activityRecordMetaStore,
         config.isFirstSv,
         initialRound.toLong,
         loggerFactory,
