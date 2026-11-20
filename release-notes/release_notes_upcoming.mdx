@@ -23,6 +23,9 @@
       the `governanceLockManagementConfig` of the `DsoRules` config, and checks every minute by default
       (`featured-app-underlock-status-update-interval`).
 
+    - SV app automation now archives a suspended featured app right once its underlock grace period
+      has passed, while `featuredAppUnderlockEnforcementEnabled` is true.
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
