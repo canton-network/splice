@@ -1,20 +1,23 @@
 -- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 -- SPDX-License-Identifier: Apache-2.0
 
+{-# LANGUAGE ApplicativeDo #-}
+
 -- | Types and contracts for managing synchronizer fees
 module Splice.DecentralizedSynchronizer where
 
-import DA.Action (foldlA)
 import DA.Optional (fromOptional)
 import qualified DA.Set as Set
 import DA.Text as T
-import qualified DA.TextMap as TextMap
 import DA.Time
+import DA.Validation
 
 import Splice.Amulet.DedicatedSynchronizer (PaymasterPurchaseReceipt)
 
 import Splice.Types
 import Splice.Util
+import Splice.Util.Parser
+import Splice.Util.Memo
 
 
 -- Decentralized synchronizer configuration
@@ -122,55 +125,43 @@ data TrafficPurchaseMemo = TrafficPurchaseMemo with
 trafficPurchaseMemoPrefix : Text
 trafficPurchaseMemoPrefix = "splice/memo:"
 
+trafficPurchaseMemberIdMemoKey = "member-id"
+trafficPurchaseSynchronizerIdMemoKey = "synchronizer-id"
+trafficPurchaseMigrationIdMemoKey = "migration-id"
+trafficPurchaseForfeitValidatorRewardCouponMemoKey = "forfeit-validator-reward-coupon"
+trafficPurchaseAppActivityWeightMemoKey = "app-activity-weight"
+trafficPurchaseAssetActivityWeightMemoKey = "asset-activity-weight"
+
+trafficPurchaseMemoParser : Parser Memo TrafficPurchaseMemo
+trafficPurchaseMemoParser = do
+  memberId <- fromOptional "" <$> optionalMemoFieldParser trafficPurchaseMemberIdMemoKey
+  synchronizerId <- requiredMemoFieldParser trafficPurchaseSynchronizerIdMemoKey
+  migrationId <- intMemoFieldParser trafficPurchaseMigrationIdMemoKey
+  forfeitValidatorRewardCoupon <- fromOptional False <$> optionalBoolMemoFieldParser trafficPurchaseForfeitValidatorRewardCouponMemoKey
+  appActivityWeight <- optionalDecimalMemoFieldParser trafficPurchaseAppActivityWeightMemoKey
+  assetActivityWeight <- optionalDecimalMemoFieldParser trafficPurchaseAssetActivityWeightMemoKey
+  pure TrafficPurchaseMemo with ..
+
 -- | Parse the purchase arguments from memo tag using url query param style:
 -- `splice/memo:[member-id=...&]synchronizer-id=...&migration-id=...[&forfeit-validator-reward-coupon=true|false]`
 -- `[&app-activity-weight=...][&asset-activity-weight=...]`.
 -- A memo without a `member-id` parses to an empty `memberId`. Only a paymaster's purchase for its
 -- dedicated synchronizer may leave it out, which `validateBuyMemberTrafficInputs` checks. The
 -- activity weights are those of `PaymasterTrafficPurchase`, so only such a purchase may give them.
-parseTrafficPurchaseMemo : Text -> Either Text TrafficPurchaseMemo
-parseTrafficPurchaseMemo memo = do
-  params <- case T.stripPrefix trafficPurchaseMemoPrefix memo of
-    None -> Left $ "Traffic purchase memo must start with " <> trafficPurchaseMemoPrefix
-    Some params -> Right params
-  fields <- foldlA addField TextMap.empty (T.splitOn "&" params)
-  let memberId = fromOptional "" (TextMap.lookup "member-id" fields)
-  synchronizerId <- requiredField fields "synchronizer-id"
-  migrationId <- requiredField fields "migration-id" >>= parseIntField "migration-id"
-  forfeitValidatorRewardCoupon <- case TextMap.lookup "forfeit-validator-reward-coupon" fields of
-    None -> Right False
-    Some value -> parseBoolField "forfeit-validator-reward-coupon" value
-  appActivityWeight <- optionalDecimalField fields "app-activity-weight"
-  assetActivityWeight <- optionalDecimalField fields "asset-activity-weight"
-  pure TrafficPurchaseMemo with ..
-  where
-    knownKeys =
-      [ "member-id", "synchronizer-id", "migration-id", "forfeit-validator-reward-coupon"
-      , "app-activity-weight", "asset-activity-weight"
-      ]
-    addField fields field = case T.splitOn "=" field of
-      [key, value]
-        | not (key `elem` knownKeys) ->
-            Left $ "Unknown key in traffic purchase memo: " <> key
-        | TextMap.member key fields ->
-            Left $ "Duplicate key in traffic purchase memo: " <> key
-        | otherwise -> Right (TextMap.insert key value fields)
-      _ -> Left $ "Expected key=value in traffic purchase memo, got: " <> field
-    requiredField fields key = case TextMap.lookup key fields of
-      None -> Left $ "Missing key in traffic purchase memo: " <> key
-      Some value -> Right value
-    parseIntField key value = case T.parseInt value of
-      None -> Left $ "Expected an integer for " <> key <> " in traffic purchase memo, got: " <> value
-      Some parsed -> Right parsed
-    parseBoolField key value = case value of
-      "true" -> Right True
-      "false" -> Right False
-      _ -> Left $ "Expected true or false for " <> key <> " in traffic purchase memo, got: " <> value
-    optionalDecimalField fields key = case TextMap.lookup key fields of
-      None -> Right None
-      Some value -> case T.parseDecimal value of
-        None -> Left $ "Expected a decimal for " <> key <> " in traffic purchase memo, got: " <> value
-        Some parsed -> Right (Some parsed)
+parseTrafficPurchaseMemo : Parser Text TrafficPurchaseMemo
+parseTrafficPurchaseMemo = Parser \input ->
+  let textParser = memoParserWithKnownKeys
+        [ trafficPurchaseMemberIdMemoKey
+        , trafficPurchaseSynchronizerIdMemoKey
+        , trafficPurchaseMigrationIdMemoKey
+        , trafficPurchaseForfeitValidatorRewardCouponMemoKey
+        , trafficPurchaseAppActivityWeightMemoKey
+        , trafficPurchaseAssetActivityWeightMemoKey
+        ]
+        trafficPurchaseMemoPrefix
+  in case runParser textParser input of
+    Success memo -> runParser trafficPurchaseMemoParser memo
+    Errors es -> Errors es
 
 trafficPurchaseReason : MemberTrafficPurchase -> Text
 trafficPurchaseReason purchase =
@@ -208,4 +199,3 @@ instance Patchable AmuletDecentralizedSynchronizerConfig where
     requiredSynchronizers = patch new.requiredSynchronizers base.requiredSynchronizers current.requiredSynchronizers
     activeSynchronizer = patch new.activeSynchronizer base.activeSynchronizer current.activeSynchronizer
     fees = patch new.fees base.fees current.fees
-

@@ -13,6 +13,7 @@ module Splice.Util.Parser (
   validationParser,
   boolParser,
   intParser,
+  decimalParser,
   relTimeFromMicrosecondsParser,
   timeFromMicrosecondsParser,
   partyParser,
@@ -104,6 +105,11 @@ intParser' kind map = do
 -- | Parses an Int.
 intParser : Parser Text Int
 intParser = intParser' "Int" identity
+
+decimalParser : Parser Text Decimal
+decimalParser = do
+  input <- inputParser
+  validationParser $ (Text.parseDecimal input) <?> ("Invalid Decimal: '" <> input <> "'")
 
 -- | Parses a RelTime written as microseconds.
 relTimeFromMicrosecondsParser : Parser Text RelTime

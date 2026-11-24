@@ -11,6 +11,7 @@ import Daml.Script
 import Splice.Testing.Utils (trafficPurchaseMemoPrefix)
 
 import Splice.DecentralizedSynchronizer (MemberTrafficPurchase(..), TrafficPurchaseMemo(..), parseTrafficPurchaseMemo, trafficPurchaseReason)
+import Splice.Util.Parser (assertParsed)
 
 sender : Party
 sender =
@@ -42,7 +43,7 @@ completeMemo : Text
 completeMemo = trafficPurchaseMemoPrefix <> memoParams
 
 parse : Text -> Either Text TrafficPurchaseMemo
-parse = parseTrafficPurchaseMemo
+parse = assertParsed parseTrafficPurchaseMemo
 
 isRejected : Either Text TrafficPurchaseMemo -> Bool
 isRejected result = case result of
@@ -80,21 +81,21 @@ test_parseMemo_forfeitValidatorRewardCoupon = script do
     Right (expectedMemo with forfeitValidatorRewardCoupon = True)
   parse (completeMemo <> "&forfeit-validator-reward-coupon=false") === Right expectedMemo
   parse (completeMemo <> "&forfeit-validator-reward-coupon=yes") ===
-    Left "Expected true or false for forfeit-validator-reward-coupon in traffic purchase memo, got: yes"
+    Left "Error in memo key 'forfeit-validator-reward-coupon': Expected true or false, got: yes"
   assertMsg "duplicate forfeit key is rejected" $ isRejected $
     parse $ completeMemo <> "&forfeit-validator-reward-coupon=true&forfeit-validator-reward-coupon=true"
 
 test_parseMemo_rejectsMissingPrefix : Script ()
 test_parseMemo_rejectsMissingPrefix = script do
-  parse memoParams === Left ("Traffic purchase memo must start with " <> trafficPurchaseMemoPrefix)
-  parse (" " <> completeMemo) === Left ("Traffic purchase memo must start with " <> trafficPurchaseMemoPrefix)
+  parse memoParams === Left ("Memo must start with " <> trafficPurchaseMemoPrefix)
+  parse (" " <> completeMemo) === Left ("Memo must start with " <> trafficPurchaseMemoPrefix)
 
 test_parseMemo_rejectsMissingKey : Script ()
 test_parseMemo_rejectsMissingKey = script do
   parse (trafficPurchaseMemoPrefix <> "member-id=" <> testMemberId <> "&synchronizer-id=" <> testSynchronizerId) ===
-    Left "Missing key in traffic purchase memo: migration-id"
+    Left "Missing memo key 'migration-id'"
   parse (trafficPurchaseMemoPrefix <> "member-id=" <> testMemberId <> "&migration-id=3") ===
-    Left "Missing key in traffic purchase memo: synchronizer-id"
+    Left "Missing memo key 'synchronizer-id'"
 
 -- A paymaster's purchase for its registered synchronizer leaves out the `member-id`.
 test_parseMemo_memberIdIsOptional : Script ()
@@ -141,8 +142,8 @@ test_parseMemo_activityWeights = script do
 test_parseMemo_rejectsInvalidActivityWeights : Script ()
 test_parseMemo_rejectsInvalidActivityWeights = script do
   parse (completeMemo <> "&app-activity-weight=half") ===
-    Left "Expected a decimal for app-activity-weight in traffic purchase memo, got: half"
+    Left "Error in memo key 'app-activity-weight': Invalid Decimal: 'half'"
   parse (completeMemo <> "&asset-activity-weight=") ===
-    Left "Expected a decimal for asset-activity-weight in traffic purchase memo, got: "
+    Left "Error in memo key 'asset-activity-weight': Invalid Decimal: ''"
   assertMsg "duplicate app-activity-weight key is rejected" $ isRejected $
     parse $ completeMemo <> "&app-activity-weight=0.1&app-activity-weight=0.2"

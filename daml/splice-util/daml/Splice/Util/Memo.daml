@@ -25,7 +25,9 @@ module Splice.Util.Memo (
   optionalMemoFieldParser,
   requiredMemoFieldParser,
   boolMemoFieldParser,
+  optionalBoolMemoFieldParser,
   intMemoFieldParser,
+  optionalDecimalMemoFieldParser,
   relTimeFromMicrosecondsMemoFieldParser,
   timeFromMicrosecondsMemoFieldParser,
   partyMemoFieldParser,
@@ -110,8 +112,14 @@ optionalMemoFieldParserFromTextParser parser key = optionalMemoFieldParser key >
 boolMemoFieldParser : Text -> Parser Memo Bool
 boolMemoFieldParser = requiredMemoFieldParserFromTextParser boolParser
 
+optionalBoolMemoFieldParser : Text -> Parser Memo (Optional Bool)
+optionalBoolMemoFieldParser = optionalMemoFieldParserFromTextParser boolParser
+
 intMemoFieldParser : Text -> Parser Memo Int
 intMemoFieldParser = requiredMemoFieldParserFromTextParser intParser
+
+optionalDecimalMemoFieldParser : Text -> Parser Memo (Optional Decimal)
+optionalDecimalMemoFieldParser = optionalMemoFieldParserFromTextParser decimalParser
 
 relTimeFromMicrosecondsMemoFieldParser : Text -> Parser Memo RelTime
 relTimeFromMicrosecondsMemoFieldParser = requiredMemoFieldParserFromTextParser relTimeFromMicrosecondsParser
