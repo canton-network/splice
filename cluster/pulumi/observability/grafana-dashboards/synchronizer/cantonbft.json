@@ -19698,6 +19698,7 @@
     "preload": false,
     "tags": [],
     "timeSettings": {
+      "timezone": "browser",
       "from": "now-30m",
       "to": "now",
       "autoRefresh": "1m",
