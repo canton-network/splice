@@ -26,6 +26,9 @@
     - SV app automation now archives a suspended featured app right once its underlock grace period
       has passed, while `featuredAppUnderlockEnforcementEnabled` is true.
 
+    - SV app automation now executes `RevokeFeaturedAppRightInstruction`s, archiving the provider's
+      featured app right. It also archives instructions that expire before they are executed.
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
