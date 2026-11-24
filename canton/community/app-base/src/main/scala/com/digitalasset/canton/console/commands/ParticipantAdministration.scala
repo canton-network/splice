@@ -103,6 +103,7 @@ import com.digitalasset.canton.tracing.{NoTracing, TraceContext}
 import com.digitalasset.canton.util.*
 import com.digitalasset.canton.version.ReleaseVersion
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias, config}
+import com.google.protobuf.ByteString
 import io.grpc.Context
 
 import java.time.Instant

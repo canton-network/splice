@@ -596,6 +596,7 @@ object MultiDomainAcsStore extends StoreErrors {
 
     private def toEventFormat(nonInterfaceFilters: Seq[CumulativeFilter]): EventFormat =
       EventFormat(
+        filtersByContractId = Seq.empty,
         filtersByParty = Map(
           primaryParty.toProtoPrimitive -> com.daml.ledger.api.v2.transaction_filter.Filters(
             nonInterfaceFilters ++ includeInterfaces.map { interfaceId =>

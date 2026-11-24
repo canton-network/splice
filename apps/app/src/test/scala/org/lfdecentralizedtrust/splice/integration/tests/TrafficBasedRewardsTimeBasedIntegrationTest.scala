@@ -690,6 +690,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           filtersByParty = Map(party.toLf -> transaction_filter.Filters(Nil)),
           filtersForAnyParty = None,
           verbose = false,
+          filtersByContractId = Seq.empty,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -700,6 +701,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
         includeTransactions = Some(txFormat),
         includeReassignments = None,
         includeTopologyEvents = None,
+        includeTransactionsAndReassignments = None,
       ),
       completeAfter = PositiveInt.MaxValue,
       beginOffsetExclusive = beginOffsetExclusive,
@@ -1125,6 +1127,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           filtersByParty = Map(dsoParty.toLf -> transaction_filter.Filters(Nil)),
           filtersForAnyParty = None,
           verbose = true,
+          filtersByContractId = Seq.empty,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -1135,6 +1138,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
         includeTransactions = Some(txFormat),
         includeReassignments = None,
         includeTopologyEvents = None,
+        includeTransactionsAndReassignments = None,
       ),
       completeAfter = PositiveInt.MaxValue,
       beginOffsetExclusive = beginOffsetExclusive,

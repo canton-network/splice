@@ -1020,6 +1020,19 @@ object BuildCommon {
         Compile / PB.targets := Seq(
           scalapb.gen(flatPackage = false) -> (Compile / sourceManaged).value / "protobuf"
         ),
+        damlSourceDirectory := (Compile / sourceDirectory).value,
+        // TeaCreditIngestionService loads the DAR from the classpath as `dar/<name>-<version>.dar`
+        damlDarOutput := (Compile / resourceManaged).value / "dar",
+        Compile / damlCodeGeneration := Seq(
+          (
+            (Compile / sourceDirectory).value / "daml" / "canton-api-traffic-credit-v1",
+            (Compile / damlDarOutput).value / "canton-api-traffic-credit-v1-1.0.0.dar",
+            "com.digitalasset.canton.tea.daml",
+          )
+        ),
+        Compile / damlEnableJavaCodegen := true,
+        Compile / damlCodegenUseProject := false,
+        Test / damlTest := Seq(),
         libraryDependencies ++= {
           import CantonDependencies._
           Seq(

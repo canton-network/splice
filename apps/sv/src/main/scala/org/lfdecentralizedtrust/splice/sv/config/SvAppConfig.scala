@@ -13,6 +13,7 @@ import com.digitalasset.canton.admin.api.client.data.{
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
   AcsCommitmentLimits,
+  BftOrdererLimits,
   SynchronizerLimits,
   TopologyLimits,
   TransactionProtocolLimits,
@@ -47,6 +48,7 @@ import org.lfdecentralizedtrust.splice.config.{
   SpliceBackendConfig,
   SpliceInstanceNamesConfig,
   SpliceParametersConfig,
+  SpliceNodeBatchingConfig,
   SplicePostgresConfig,
 }
 import org.lfdecentralizedtrust.splice.environment.{
@@ -461,7 +463,8 @@ case class SvAppBackendConfig(
     onLedgerStatusReportInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(2),
     lsuSequencingTestInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
-    parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
+    parameters: SpliceParametersConfig =
+      SpliceParametersConfig(batching = SpliceNodeBatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
     enableOnboardingParticipantPromotionDelay: Boolean = true,
     onboardingPollingInterval: Option[NonNegativeFiniteDuration],
@@ -719,6 +722,7 @@ object SvSynchronizerNodeConfig {
     ),
     topologyLimits = TopologyLimits.default,
     acsCommitmentLimits = AcsCommitmentLimits.default,
+    bftOrdererLimits = BftOrdererLimits.default,
   )
 }
 

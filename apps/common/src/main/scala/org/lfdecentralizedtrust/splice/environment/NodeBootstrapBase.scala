@@ -85,6 +85,8 @@ abstract class NodeBootstrapBase[
     with HasCloseContext
     with NoTracing {
 
+  override def parameters: ParameterConfig = parameterConfig
+
   protected val tracerProvider = TracerProvider.Factory(configuredOpenTelemetry, name.unwrap)
   implicit val tracer: Tracer = tracerProvider.tracer
 

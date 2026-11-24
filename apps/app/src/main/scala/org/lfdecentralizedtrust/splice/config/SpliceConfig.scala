@@ -78,6 +78,7 @@ import com.digitalasset.canton.admin.api.client.data.{
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
   AcsCommitmentLimits,
+  BftOrdererLimits,
   SynchronizerLimits,
   TopologyLimits,
   TransactionProtocolLimits,
@@ -220,7 +221,7 @@ case class SpliceConfig(
         svConfig.sequencerClient,
         dontWarnOnDeprecatedPV = false,
         dbMigrateAndStart = true,
-        batchingConfig = new BatchingConfig(),
+        batchingConfig = SpliceNodeBatchingConfig(),
       )
     }
 
@@ -258,7 +259,7 @@ case class SpliceConfig(
         scanConfig.sequencerClient,
         dontWarnOnDeprecatedPV = false,
         dbMigrateAndStart = true,
-        batchingConfig = new BatchingConfig(),
+        batchingConfig = SpliceNodeBatchingConfig(),
       )
     }
 
@@ -296,7 +297,7 @@ case class SpliceConfig(
         splitwellConfig.sequencerClient,
         dontWarnOnDeprecatedPV = false,
         dbMigrateAndStart = true,
-        batchingConfig = new BatchingConfig(),
+        batchingConfig = SpliceNodeBatchingConfig(),
       )
     }
 
@@ -457,6 +458,10 @@ object SpliceConfig {
       deriveReader[ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig]
     implicit val spliceCachingConfigs: ConfigReader[SpliceCachingConfigs] =
       deriveReader[SpliceCachingConfigs]
+    implicit val spliceNodeBatchingConfigReader: ConfigReader[SpliceNodeBatchingConfig] =
+      deriveReader[SpliceNodeBatchingConfig]
+    implicit val spliceNodeCachingConfigsReader: ConfigReader[SpliceNodeCachingConfigs] =
+      deriveReader[SpliceNodeCachingConfigs]
     implicit val spliceParametersConfig: ConfigReader[SpliceParametersConfig] =
       deriveReader[SpliceParametersConfig]
     implicit val spliceRateLimiterSimpleConfig: ConfigReader[SpliceRateLimitConfig.Simple] =
@@ -540,7 +545,7 @@ object SpliceConfig {
       }
     implicit val S3ConfigReader: ConfigReader[S3Config] =
       deriveReader[S3Config]
-    implicit val cacheConfigReader: ConfigReader[SpliceCacheConfig] =
+    implicit val scanCacheEntryConfigReader: ConfigReader[SpliceCacheConfig] =
       deriveReader[SpliceCacheConfig]
     implicit val scanSynchronizerNodes: ConfigReader[ScanSynchronizerNodesConfig] =
       deriveReader[ScanSynchronizerNodesConfig]
@@ -679,6 +684,8 @@ object SpliceConfig {
       deriveReader[TopologyLimits]
     implicit val acsCommitmentLimitsReader: ConfigReader[AcsCommitmentLimits] =
       deriveReader[AcsCommitmentLimits]
+    implicit val bftOrdererLimitsReader: ConfigReader[BftOrdererLimits] =
+      deriveReader[BftOrdererLimits]
     implicit val synchronizerLimitsReader: ConfigReader[SynchronizerLimits] =
       deriveReader[SynchronizerLimits]
     implicit val svSynchronizerNodeConfig: ConfigReader[SvSynchronizerNodeConfig] =
@@ -1035,6 +1042,10 @@ object SpliceConfig {
       deriveWriter[ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig]
     implicit val spliceCachingConfigs: ConfigWriter[SpliceCachingConfigs] =
       deriveWriter[SpliceCachingConfigs]
+    implicit val spliceNodeBatchingConfigWriter: ConfigWriter[SpliceNodeBatchingConfig] =
+      deriveWriter[SpliceNodeBatchingConfig]
+    implicit val spliceNodeCachingConfigsWriter: ConfigWriter[SpliceNodeCachingConfigs] =
+      deriveWriter[SpliceNodeCachingConfigs]
     implicit val spliceParametersConfig: ConfigWriter[SpliceParametersConfig] =
       deriveWriter[SpliceParametersConfig]
 
@@ -1131,7 +1142,7 @@ object SpliceConfig {
       deriveWriter[BulkStorageConfig]
     implicit val S3ConfigWriter: ConfigWriter[S3Config] =
       confidentialWriter[S3Config](S3Config.hideConfidential)
-    implicit val cacheConfigWriter: ConfigWriter[SpliceCacheConfig] =
+    implicit val scanCacheEntryConfigWriter: ConfigWriter[SpliceCacheConfig] =
       deriveWriter[SpliceCacheConfig]
 
     implicit val svClientConfigWriter: ConfigWriter[SvAppClientConfig] =
@@ -1225,6 +1236,8 @@ object SpliceConfig {
       deriveWriter[TopologyLimits]
     implicit val acsCommitmentLimitsWriter: ConfigWriter[AcsCommitmentLimits] =
       deriveWriter[AcsCommitmentLimits]
+    implicit val bftOrdererLimitsWriter: ConfigWriter[BftOrdererLimits] =
+      deriveWriter[BftOrdererLimits]
     implicit val synchronizerLimitsWriter: ConfigWriter[SynchronizerLimits] =
       deriveWriter[SynchronizerLimits]
     implicit val svSynchronizerNodeConfig: ConfigWriter[SvSynchronizerNodeConfig] =

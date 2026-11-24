@@ -23,7 +23,11 @@ import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionCo
 import com.digitalasset.canton.protocol.DynamicSynchronizerParameters
 import com.digitalasset.canton.protocol.OnboardingRestriction.{RestrictedOpen, UnrestrictedOpen}
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.sequencing.{SequencerConnections, TrafficControlParameters}
+import com.digitalasset.canton.sequencing.{
+  SequencerConnectionPenaltyConfig,
+  SequencerConnections,
+  TrafficControlParameters,
+}
 import com.digitalasset.canton.time.{
   Clock,
   NonNegativeFiniteDuration,
@@ -179,6 +183,7 @@ class SV1Initializer(
               config.participantClient.sequencerConnectionPoolDelays.toInternal,
             subscriptionLivenessLimits =
               config.participantClient.subscriptionLivenessLimits.toInternal,
+            sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
           ),
           psid = Some(psid),
           timeTracker = SynchronizerTimeTrackerConfig(

@@ -145,6 +145,7 @@ class LocalNetReassignIntegrationTest extends IntegrationTestWithIsolatedEnviron
           ),
           filtersForAnyParty = None,
           verbose = true,
+          filtersByContractId = Seq.empty,
         )
 
       def reassign(source: SynchronizerId, target: SynchronizerId): Unit = {
