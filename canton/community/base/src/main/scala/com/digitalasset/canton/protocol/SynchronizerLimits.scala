@@ -9,7 +9,7 @@ import com.digitalasset.canton.logging.pretty.{
   PrettyPrintingCompanion,
   PrettyPrintingFromCompanion,
 }
-import com.digitalasset.canton.protocol.{v31 as protoV31, v32 as protoV32}
+import com.digitalasset.canton.protocol.{v31 as protoV31, v32 as protoV32, v33 as protoV33}
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 
@@ -17,6 +17,7 @@ final case class SynchronizerLimits(
     transactionProtocolLimits: TransactionProtocolLimits,
     topologyLimits: TopologyLimits,
     acsCommitmentLimits: AcsCommitmentLimits,
+    bftOrdererLimits: BftOrdererLimits,
 ) extends PrettyPrintingFromCompanion {
   override def prettyCompanion: PrettyPrintingCompanion[SynchronizerLimits] = SynchronizerLimits
 
@@ -25,10 +26,18 @@ final case class SynchronizerLimits(
     transactionProtocolLimits = Some(transactionProtocolLimits.toProtoV31)
   )
 
+  // v31 and v32 have no BFT orderer limits, so they fall back to the default on the way back in
   def toProtoV32: protoV32.SynchronizerLimits = protoV32.SynchronizerLimits(
     transactionProtocolLimits = Some(transactionProtocolLimits.toProtoV32),
     topologyLimits = Some(topologyLimits.toProtoV32),
     acsCommitmentLimits = Some(acsCommitmentLimits.toProtoV32),
+  )
+
+  def toProtoV33: protoV33.SynchronizerLimits = protoV33.SynchronizerLimits(
+    transactionProtocolLimits = Some(transactionProtocolLimits.toProtoV33),
+    topologyLimits = Some(topologyLimits.toProtoV33),
+    acsCommitmentLimits = Some(acsCommitmentLimits.toProtoV33),
+    bftOrdererLimits = Some(bftOrdererLimits.toProtoV33),
   )
 }
 
@@ -38,7 +47,13 @@ object SynchronizerLimits extends PrettyPrintingCompanion[SynchronizerLimits] {
     param("transaction protocol limits", _.transactionProtocolLimits),
     param("topology limits", _.topologyLimits),
     param("acs commitment limits", _.acsCommitmentLimits),
+    param("bft orderer limits", _.bftOrdererLimits),
   )
+
+  /** Upper bound on the number of sequencers in a synchronizer. This is a constant for one protocol
+    * version 38, may be changed for later versions.
+    */
+  val MaxSequencersInSynchronizer: PositiveInt = PositiveInt.tryCreate(1000)
 
   /** The same on every protocol version: each limit check states the protocol version it applies
     * from through its ValidationParam. Applied where no synchronizer can be asked for its own
@@ -49,6 +64,7 @@ object SynchronizerLimits extends PrettyPrintingCompanion[SynchronizerLimits] {
       transactionProtocolLimits = TransactionProtocolLimits.default,
       topologyLimits = TopologyLimits.default,
       acsCommitmentLimits = AcsCommitmentLimits.default,
+      bftOrdererLimits = BftOrdererLimits.default,
     )
 
   def fromProtoV31(
@@ -64,6 +80,7 @@ object SynchronizerLimits extends PrettyPrintingCompanion[SynchronizerLimits] {
       transactionProtocolLimits,
       TopologyLimits.default,
       AcsCommitmentLimits.default,
+      BftOrdererLimits.default,
     )
   }
 
@@ -87,8 +104,44 @@ object SynchronizerLimits extends PrettyPrintingCompanion[SynchronizerLimits] {
       acsCommitmentLimits <- ProtoConverter
         .required("acs_commitment_limits", acsCommitmentLimitsP)
         .flatMap(AcsCommitmentLimits.fromProtoV32)
+    } yield SynchronizerLimits(
+      transactionProtocolLimits,
+      topologyLimits,
+      acsCommitmentLimits,
+      BftOrdererLimits.default,
+    )
+  }
 
-    } yield SynchronizerLimits(transactionProtocolLimits, topologyLimits, acsCommitmentLimits)
+  def fromProtoV33(
+      synchronizerLimitsP: protoV33.SynchronizerLimits
+  ): ParsingResult[SynchronizerLimits] = {
+    val protoV33.SynchronizerLimits(
+      transactionProtocolLimitsP,
+      topologyLimitsP,
+      acsCommitmentLimitsP,
+      bftOrdererLimitsP,
+    ) =
+      synchronizerLimitsP
+
+    for {
+      transactionProtocolLimits <- ProtoConverter
+        .required("transaction_protocol_limits", transactionProtocolLimitsP)
+        .flatMap(TransactionProtocolLimits.fromProtoV33)
+      topologyLimits <- ProtoConverter
+        .required("topology_limits", topologyLimitsP)
+        .flatMap(TopologyLimits.fromProtoV33)
+      acsCommitmentLimits <- ProtoConverter
+        .required("acs_commitment_limits", acsCommitmentLimitsP)
+        .flatMap(AcsCommitmentLimits.fromProtoV33)
+      bftOrdererLimits <- ProtoConverter
+        .required("bft_orderer_limits", bftOrdererLimitsP)
+        .flatMap(BftOrdererLimits.fromProtoV33)
+    } yield SynchronizerLimits(
+      transactionProtocolLimits,
+      topologyLimits,
+      acsCommitmentLimits,
+      bftOrdererLimits,
+    )
   }
 }
 
@@ -104,18 +157,62 @@ object SynchronizerLimits extends PrettyPrintingCompanion[SynchronizerLimits] {
   * @param maxHostingParticipantsPerParty
   *   the largest number of participants hosting a party in a
   *   [[com.digitalasset.canton.topology.transaction.PartyToParticipant]]
+  * @param maxVettedPackagesPerParticipant
+  *   the largest number of packages a participant can vet in a
+  *   [[com.digitalasset.canton.topology.transaction.VettedPackages]]
+  * @param maxSequencersPerSynchronizer
+  *   the largest number of active and observer sequencers in a
+  *   [[com.digitalasset.canton.topology.transaction.SequencerSynchronizerState]]
+  * @param maxMediatorsPerGroup
+  *   the largest number of active and observer mediators in a
+  *   [[com.digitalasset.canton.topology.transaction.MediatorSynchronizerState]]
+  * @param maxSignaturesPerTransaction
+  *   the largest number of signatures, single and multi transaction combined, on a
+  *   [[com.digitalasset.canton.topology.transaction.SignedTopologyTransaction]]
+  * @param maxTransactionHashesPerMultiSignature
+  *   the largest number of transaction hashes a
+  *   [[com.digitalasset.canton.topology.transaction.MultiTransactionSignature]] covers
+  * @param maxTransactionsPerBroadcast
+  *   the largest number of signed topology transactions in a
+  *   [[com.digitalasset.canton.topology.transaction.SignedTopologyTransactions]], such as a
+  *   topology transactions broadcast
+  * @param maxEndpointsPerSequencerConnection
+  *   the largest number of endpoints in the connection of a
+  *   [[com.digitalasset.canton.topology.transaction.LsuSequencerConnectionSuccessor]]
   */
 final case class TopologyLimits(
     maxSigningKeysPerEntity: PositiveInt,
     maxOwnersPerDecentralizedNamespace: PositiveInt,
     maxHostingParticipantsPerParty: PositiveInt,
+    maxVettedPackagesPerParticipant: PositiveInt,
+    maxSequencersPerSynchronizer: PositiveInt,
+    maxMediatorsPerGroup: PositiveInt,
+    maxSignaturesPerTransaction: PositiveInt,
+    maxTransactionHashesPerMultiSignature: PositiveInt,
+    maxTransactionsPerBroadcast: PositiveInt,
+    maxEndpointsPerSequencerConnection: PositiveInt,
 ) extends PrettyPrintingFromCompanion {
   override def prettyCompanion: PrettyPrintingCompanion[TopologyLimits] = TopologyLimits
 
+  // v32 has no max vetted packages, sequencers, mediators, signatures, transaction hashes,
+  // transactions per broadcast or endpoints, so they fall back to the default on the way back in
   def toProtoV32: protoV32.TopologyLimits = protoV32.TopologyLimits(
     maxSigningKeysPerEntity = maxSigningKeysPerEntity.value,
     maxOwnersPerDecentralizedNamespace = maxOwnersPerDecentralizedNamespace.value,
     maxHostingParticipantsPerParty = maxHostingParticipantsPerParty.value,
+  )
+
+  def toProtoV33: protoV33.TopologyLimits = protoV33.TopologyLimits(
+    maxSigningKeysPerEntity = maxSigningKeysPerEntity.value,
+    maxOwnersPerDecentralizedNamespace = maxOwnersPerDecentralizedNamespace.value,
+    maxHostingParticipantsPerParty = maxHostingParticipantsPerParty.value,
+    maxVettedPackagesPerParticipant = maxVettedPackagesPerParticipant.value,
+    maxSequencersPerSynchronizer = maxSequencersPerSynchronizer.value,
+    maxMediatorsPerGroup = maxMediatorsPerGroup.value,
+    maxSignaturesPerTransaction = maxSignaturesPerTransaction.value,
+    maxTransactionHashesPerMultiSignature = maxTransactionHashesPerMultiSignature.value,
+    maxTransactionsPerBroadcast = maxTransactionsPerBroadcast.value,
+    maxEndpointsPerSequencerConnection = maxEndpointsPerSequencerConnection.value,
   )
 }
 
@@ -125,12 +222,26 @@ object TopologyLimits extends PrettyPrintingCompanion[TopologyLimits] {
     param("max signing keys per entity", _.maxSigningKeysPerEntity),
     param("max owners per decentralized namespace", _.maxOwnersPerDecentralizedNamespace),
     param("max hosting participants per party", _.maxHostingParticipantsPerParty),
+    param("max vetted packages per participant", _.maxVettedPackagesPerParticipant),
+    param("max sequencers per synchronizer", _.maxSequencersPerSynchronizer),
+    param("max mediators per group", _.maxMediatorsPerGroup),
+    param("max signatures per transaction", _.maxSignaturesPerTransaction),
+    param("max transaction hashes per multi signature", _.maxTransactionHashesPerMultiSignature),
+    param("max transactions per broadcast", _.maxTransactionsPerBroadcast),
+    param("max endpoints per sequencer connection", _.maxEndpointsPerSequencerConnection),
   )
 
   lazy val default: TopologyLimits = TopologyLimits(
     maxSigningKeysPerEntity = PositiveInt.tryCreate(20),
     maxOwnersPerDecentralizedNamespace = PositiveInt.tryCreate(100),
     maxHostingParticipantsPerParty = PositiveInt.tryCreate(100),
+    maxVettedPackagesPerParticipant = PositiveInt.tryCreate(10_000),
+    maxSequencersPerSynchronizer = PositiveInt.tryCreate(100),
+    maxMediatorsPerGroup = PositiveInt.tryCreate(100),
+    maxSignaturesPerTransaction = PositiveInt.tryCreate(1000),
+    maxTransactionHashesPerMultiSignature = PositiveInt.tryCreate(1000),
+    maxTransactionsPerBroadcast = PositiveInt.tryCreate(1000),
+    maxEndpointsPerSequencerConnection = PositiveInt.tryCreate(10),
   )
 
   def fromProtoV32(
@@ -159,6 +270,84 @@ object TopologyLimits extends PrettyPrintingCompanion[TopologyLimits] {
       maxSigningKeysPerEntity,
       maxOwnersPerDecentralizedNamespace,
       maxHostingParticipantsPerParty,
+      default.maxVettedPackagesPerParticipant,
+      default.maxSequencersPerSynchronizer,
+      default.maxMediatorsPerGroup,
+      default.maxSignaturesPerTransaction,
+      default.maxTransactionHashesPerMultiSignature,
+      default.maxTransactionsPerBroadcast,
+      default.maxEndpointsPerSequencerConnection,
+    )
+  }
+
+  def fromProtoV33(
+      topologyLimitsP: protoV33.TopologyLimits
+  ): ParsingResult[TopologyLimits] = {
+    val protoV33.TopologyLimits(
+      maxSigningKeysPerEntityP,
+      maxOwnersPerDecentralizedNamespaceP,
+      maxHostingParticipantsPerPartyP,
+      maxVettedPackagesPerParticipantP,
+      maxSequencersPerSynchronizerP,
+      maxMediatorsPerGroupP,
+      maxSignaturesPerTransactionP,
+      maxTransactionHashesPerMultiSignatureP,
+      maxTransactionsPerBroadcastP,
+      maxEndpointsPerSequencerConnectionP,
+    ) = topologyLimitsP
+
+    for {
+      maxSigningKeysPerEntity <- ProtoConverter.parsePositiveInt(
+        "max_signing_keys_per_entity",
+        maxSigningKeysPerEntityP,
+      )
+      maxOwnersPerDecentralizedNamespace <- ProtoConverter.parsePositiveInt(
+        "max_owners_per_decentralized_namespace",
+        maxOwnersPerDecentralizedNamespaceP,
+      )
+      maxHostingParticipantsPerParty <- ProtoConverter.parsePositiveInt(
+        "max_hosting_participants_per_party",
+        maxHostingParticipantsPerPartyP,
+      )
+      maxVettedPackagesPerParticipant <- ProtoConverter.parsePositiveInt(
+        "max_vetted_packages_per_participant",
+        maxVettedPackagesPerParticipantP,
+      )
+      maxSequencersPerSynchronizer <- ProtoConverter.parsePositiveInt(
+        "max_sequencers_per_synchronizer",
+        maxSequencersPerSynchronizerP,
+      )
+      maxMediatorsPerGroup <- ProtoConverter.parsePositiveInt(
+        "max_mediators_per_group",
+        maxMediatorsPerGroupP,
+      )
+      maxSignaturesPerTransaction <- ProtoConverter.parsePositiveInt(
+        "max_signatures_per_transaction",
+        maxSignaturesPerTransactionP,
+      )
+      maxTransactionHashesPerMultiSignature <- ProtoConverter.parsePositiveInt(
+        "max_transaction_hashes_per_multi_signature",
+        maxTransactionHashesPerMultiSignatureP,
+      )
+      maxTransactionsPerBroadcast <- ProtoConverter.parsePositiveInt(
+        "max_transactions_per_broadcast",
+        maxTransactionsPerBroadcastP,
+      )
+      maxEndpointsPerSequencerConnection <- ProtoConverter.parsePositiveInt(
+        "max_endpoints_per_sequencer_connection",
+        maxEndpointsPerSequencerConnectionP,
+      )
+    } yield TopologyLimits(
+      maxSigningKeysPerEntity,
+      maxOwnersPerDecentralizedNamespace,
+      maxHostingParticipantsPerParty,
+      maxVettedPackagesPerParticipant,
+      maxSequencersPerSynchronizer,
+      maxMediatorsPerGroup,
+      maxSignaturesPerTransaction,
+      maxTransactionHashesPerMultiSignature,
+      maxTransactionsPerBroadcast,
+      maxEndpointsPerSequencerConnection,
     )
   }
 }
@@ -210,6 +399,22 @@ final case class TransactionProtocolLimits(
     maxSignaturesPerEnvelope = maxSignaturesPerEnvelope.value,
     maxQuorumSize = maxQuorumSize.value,
   )
+
+  def toProtoV33: protoV33.TransactionProtocolLimits = protoV33.TransactionProtocolLimits(
+    maxActAs = maxActAs.value,
+    maxEnvelopes = maxEnvelopes.value,
+    maxRecipientsPerBatch = maxRecipientsPerBatch.value,
+    maxRecipientsTrees = maxRecipientsTrees.value,
+    maxRecipientsPerRecipientsTreeLevel = maxRecipientsPerRecipientsTreeLevel.value,
+    maxChildrenPerRecipientsTreeLevel = maxChildrenPerRecipientsTreeLevel.value,
+    maxRecipientsPerEnvelope = maxRecipientsPerEnvelope.value,
+    maxRecipientsTreeDepth = maxRecipientsTreeDepth.value,
+    maxTransactionRootViews = maxTransactionRootViews.value,
+    maxTransactionSubViews = maxTransactionSubViews.value,
+    maxTransactionTreeDepth = maxTransactionTreeDepth.value,
+    maxSignaturesPerEnvelope = maxSignaturesPerEnvelope.value,
+    maxQuorumSize = maxQuorumSize.value,
+  )
 }
 
 final case class AcsCommitmentLimits(
@@ -221,6 +426,13 @@ final case class AcsCommitmentLimits(
   override def prettyCompanion: PrettyPrintingCompanion[AcsCommitmentLimits] = AcsCommitmentLimits
 
   def toProtoV32: protoV32.AcsCommitmentLimits = protoV32.AcsCommitmentLimits(
+    maxAcsCommitmentSizeBytes = maxCommitmentSizeBytes.value,
+    maxAcsCommitmentSummarySizeBytes = maxCommitmentSummarySizeBytes.value,
+    maxAddressedCounterparticipants = maxAddressedCounterparticipants.value,
+    maxUnsentDigests = maxUnsentDigests.value,
+  )
+
+  def toProtoV33: protoV33.AcsCommitmentLimits = protoV33.AcsCommitmentLimits(
     maxAcsCommitmentSizeBytes = maxCommitmentSizeBytes.value,
     maxAcsCommitmentSummarySizeBytes = maxCommitmentSummarySizeBytes.value,
     maxAddressedCounterparticipants = maxAddressedCounterparticipants.value,
@@ -245,6 +457,31 @@ object AcsCommitmentLimits extends PrettyPrintingCompanion[AcsCommitmentLimits] 
   )
 
   def fromProtoV32(limitsP: protoV32.AcsCommitmentLimits): ParsingResult[AcsCommitmentLimits] =
+    for {
+      maxCommitmentSizeBytes <- ProtoConverter.parsePositiveInt(
+        "max_commitment_size_bytes",
+        limitsP.maxAcsCommitmentSizeBytes,
+      )
+      maxCommitmentSummarySizeBytes <- ProtoConverter.parsePositiveInt(
+        "max_commitment_summary_size_bytes",
+        limitsP.maxAcsCommitmentSummarySizeBytes,
+      )
+      maxAddressedCounterparticipants <- ProtoConverter.parsePositiveInt(
+        "max_addressed_counterparticipants",
+        limitsP.maxAddressedCounterparticipants,
+      )
+      maxUnsentDigests <- ProtoConverter.parsePositiveInt(
+        "max_unsent_digests",
+        limitsP.maxUnsentDigests,
+      )
+    } yield AcsCommitmentLimits(
+      maxCommitmentSizeBytes,
+      maxCommitmentSummarySizeBytes,
+      maxAddressedCounterparticipants,
+      maxUnsentDigests,
+    )
+
+  def fromProtoV33(limitsP: protoV33.AcsCommitmentLimits): ParsingResult[AcsCommitmentLimits] =
     for {
       maxCommitmentSizeBytes <- ProtoConverter.parsePositiveInt(
         "max_commitment_size_bytes",
@@ -305,12 +542,15 @@ object TransactionProtocolLimits extends PrettyPrintingCompanion[TransactionProt
       maxQuorumSize = PositiveInt.tryCreate(100_000_000),
     )
 
-  /** Common parsing logic for proto versions 31 and 32, which have identical fields.
+  /** Common parsing logic for all proto versions, which only differ in whether
+    * maxSignaturesPerEnvelope and maxQuorumSize are carried on the wire.
     *
     * @param maxSignaturesPerEnvelope
-    *   carried on v32 and not in v31, enforced on >= ProtocolVersion.newBoundsOnPV37
+    *   carried on v32 and later, not in v31, enforced on >= ProtocolVersion.newBoundsOnPV37
+    * @param maxQuorumSize
+    *   carried on v32 and later, not in v31, enforced on >= ProtocolVersion.newBoundsOnPV37
     */
-  private def fromProtoV3132(
+  private def fromProtoCommon(
       maxActAsP: Int,
       maxEnvelopesP: Int,
       maxRecipientsPerBatchP: Int,
@@ -397,7 +637,7 @@ object TransactionProtocolLimits extends PrettyPrintingCompanion[TransactionProt
       maxTransactionTreeDepthP,
     ) = transactionProtocolLimitsP
 
-    fromProtoV3132(
+    fromProtoCommon(
       maxActAsP,
       maxEnvelopesP,
       maxRecipientsPerBatchP,
@@ -445,7 +685,7 @@ object TransactionProtocolLimits extends PrettyPrintingCompanion[TransactionProt
         maxQuorumSizeP,
       )
 
-      limits <- fromProtoV3132(
+      limits <- fromProtoCommon(
         maxActAsP,
         maxEnvelopesP,
         maxRecipientsPerBatchP,
@@ -461,5 +701,153 @@ object TransactionProtocolLimits extends PrettyPrintingCompanion[TransactionProt
         maxQuorumSize,
       )
     } yield limits
+  }
+
+  def fromProtoV33(
+      transactionProtocolLimitsP: protoV33.TransactionProtocolLimits
+  ): ParsingResult[TransactionProtocolLimits] = {
+    val protoV33.TransactionProtocolLimits(
+      maxActAsP,
+      maxEnvelopesP,
+      maxRecipientsPerBatchP,
+      maxRecipientsTreesP,
+      maxRecipientsPerRecipientsTreeLevelP,
+      maxChildrenPerRecipientsTreeLevelP,
+      maxRecipientsPerEnvelopeP,
+      maxRecipientsTreeDepthP,
+      maxTransactionRootViewsP,
+      maxTransactionSubViewsP,
+      maxTransactionTreeDepthP,
+      maxSignaturesPerEnvelopeP,
+      maxQuorumSizeP,
+    ) = transactionProtocolLimitsP
+
+    for {
+      maxSignaturesPerEnvelope <- ProtoConverter.parsePositiveInt(
+        "max_signatures_per_envelope",
+        maxSignaturesPerEnvelopeP,
+      )
+      maxQuorumSize <- ProtoConverter.parsePositiveInt(
+        "max_quorum_size",
+        maxQuorumSizeP,
+      )
+
+      limits <- fromProtoCommon(
+        maxActAsP,
+        maxEnvelopesP,
+        maxRecipientsPerBatchP,
+        maxRecipientsTreesP,
+        maxRecipientsPerRecipientsTreeLevelP,
+        maxChildrenPerRecipientsTreeLevelP,
+        maxRecipientsPerEnvelopeP,
+        maxRecipientsTreeDepthP,
+        maxTransactionRootViewsP,
+        maxTransactionSubViewsP,
+        maxTransactionTreeDepthP,
+        maxSignaturesPerEnvelope,
+        maxQuorumSize,
+      )
+    } yield limits
+  }
+}
+
+/** Size limits on the `repeated` fields of the BFT ordering service's internal P2P protocol.
+  *
+  * Only three values are configured. All other limits are derived from them and from
+  * [[SynchronizerLimits.MaxSequencersInSynchronizer]], as the legitimate size of every collection
+  * is bounded by the number of sequencers, the segment length, or the sequencing parameters.
+  * Synchronizer owners must not configure topology values (number of sequencers, segment length,
+  * requests per batch, batches per block proposal) above the limits applied here, otherwise honest
+  * messages are rejected as malformed.
+  *
+  * @param maxSegmentLength
+  *   upper bound on the number of blocks in an ISS segment
+  * @param maxOrderingRequests
+  *   upper bound on the number of requests in a batch (sequencing parameter maxRequestsInBatch)
+  * @param maxProofs
+  *   upper bound on the number of proofs of availability in a block proposal (sequencing parameter
+  *   maxBatchesPerBlockProposal)
+  */
+final case class BftOrdererLimits(
+    maxSegmentLength: PositiveInt,
+    maxOrderingRequests: PositiveInt,
+    maxProofs: PositiveInt,
+    // Not serialized: always SynchronizerLimits.MaxSequencersInSynchronizer outside of tests
+    maxSequencersInSynchronizer: PositiveInt = SynchronizerLimits.MaxSequencersInSynchronizer,
+) extends PrettyPrintingFromCompanion {
+  override def prettyCompanion: PrettyPrintingCompanion[BftOrdererLimits] = BftOrdererLimits
+
+  // Limits bounded by the number of sequencers
+  val maxSegments: PositiveInt = maxSequencersInSynchronizer
+  val maxViewChangeMessagesPresent: PositiveInt = maxSequencersInSynchronizer
+  val maxPreparesPresent: PositiveInt = maxSequencersInSynchronizer
+  val maxCommitsPresent: PositiveInt = maxSequencersInSynchronizer
+  val maxAcks: PositiveInt = maxSequencersInSynchronizer
+  val maxViewChanges: PositiveInt = maxSequencersInSynchronizer
+  val maxCanonicalCommits: PositiveInt = maxSequencersInSynchronizer
+  val maxPrepares: PositiveInt = maxSequencersInSynchronizer
+  val maxCommits: PositiveInt = maxSequencersInSynchronizer
+
+  private val maxBlocksInEpoch: PositiveInt = PositiveInt.tryCreate(
+    (maxSegmentLength.value.toLong * maxSequencersInSynchronizer.value).min(Int.MaxValue).toInt
+  )
+
+  // Limits bounded by the number of blocks in an epoch (segment length * number of sequencers)
+  val maxAreBlocksComplete: PositiveInt = maxBlocksInEpoch
+  val maxBlockStatuses: PositiveInt = maxBlocksInEpoch
+  val maxConsensusCerts: PositiveInt = maxBlocksInEpoch
+  val maxPrePrepares: PositiveInt = maxBlocksInEpoch
+  val maxCommitCertificates: PositiveInt = maxBlocksInEpoch
+
+  def toProtoV33: protoV33.BftOrdererLimits = protoV33.BftOrdererLimits(
+    maxSegmentLength = maxSegmentLength.value,
+    maxOrderingRequests = maxOrderingRequests.value,
+    maxProofs = maxProofs.value,
+  )
+}
+
+object BftOrdererLimits extends PrettyPrintingCompanion[BftOrdererLimits] {
+
+  override protected val pretty: Pretty[BftOrdererLimits] = prettyOfClass(
+    param("max sequencers in synchronizer", _.maxSequencersInSynchronizer),
+    param("max segment length", _.maxSegmentLength),
+    param("max ordering requests", _.maxOrderingRequests),
+    param("max proofs", _.maxProofs),
+  )
+
+  // maxRequestsInBatch and maxBatchesPerBlockProposal are Short-typed sequencing parameters
+  private val MaxShort: PositiveInt = PositiveInt.tryCreate(Short.MaxValue.toInt)
+
+  lazy val default: BftOrdererLimits =
+    BftOrdererLimits(
+      maxSegmentLength = PositiveInt.tryCreate(10_000),
+      maxOrderingRequests = MaxShort,
+      maxProofs = MaxShort,
+    )
+
+  def fromProtoV33(
+      bftOrdererLimitsP: protoV33.BftOrdererLimits
+  ): ParsingResult[BftOrdererLimits] = {
+    val protoV33.BftOrdererLimits(
+      maxSegmentLengthP,
+      maxOrderingRequestsP,
+      maxProofsP,
+    ) = bftOrdererLimitsP
+
+    for {
+      maxSegmentLength <- ProtoConverter.parsePositiveInt(
+        "max_segment_length",
+        maxSegmentLengthP,
+      )
+      maxOrderingRequests <- ProtoConverter.parsePositiveInt(
+        "max_ordering_requests",
+        maxOrderingRequestsP,
+      )
+      maxProofs <- ProtoConverter.parsePositiveInt("max_proofs", maxProofsP)
+    } yield BftOrdererLimits(
+      maxSegmentLength = maxSegmentLength,
+      maxOrderingRequests = maxOrderingRequests,
+      maxProofs = maxProofs,
+    )
   }
 }

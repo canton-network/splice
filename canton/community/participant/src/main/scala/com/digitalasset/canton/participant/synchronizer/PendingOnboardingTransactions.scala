@@ -5,7 +5,7 @@ package com.digitalasset.canton.participant.synchronizer
 
 import cats.syntax.traverse.*
 import com.digitalasset.canton.config.CantonRequireTypes.NonEmptyString
-import com.digitalasset.canton.protocol.SynchronizerLimits
+import com.digitalasset.canton.protocol.TopologyLimits
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.store.{PendingOperation, PendingOperationStore}
 import com.digitalasset.canton.topology.SynchronizerId
@@ -87,7 +87,7 @@ object PendingOnboardingTransactions extends VersioningCompanion[PendingOnboardi
       // Trusted bytes from the node's own store, so the limits in the context are never read.
       transactions <- proto.transactions.traverse(
         SignedTopologyTransaction.fromTrustedByteString(
-          TopologyTransactionDeserializationContext(SynchronizerLimits.default)
+          TopologyTransactionDeserializationContext(TopologyLimits.default)
         )
       )
       transactionsNE <- NonEmpty

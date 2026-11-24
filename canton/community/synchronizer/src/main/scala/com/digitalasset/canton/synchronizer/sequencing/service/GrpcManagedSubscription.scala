@@ -83,7 +83,7 @@ private[service] class GrpcManagedSubscription[T](
     val expireAt: Option[CantonTimestamp],
     override protected val timeouts: ProcessingTimeout,
     baseLoggerFactory: NamedLoggerFactory,
-    toSubscriptionResponse: SequencedSerializedEvent => T,
+    toSubscriptionResponse: ConnectionSerializedEvent => T,
 )(implicit ec: ExecutionContext)
     extends ManagedSubscription
     with NamedLogging {
@@ -143,7 +143,6 @@ private[service] class GrpcManagedSubscription[T](
   }
 
   def initialize(): FutureUnlessShutdown[Unit] =
-    // TODO(#5705) Redo this when revisiting the subscription pool
     withNewTraceContext("init_grpc_subscription") { implicit traceContext =>
       synchronizeWithClosing("grpc-managed-subscription-handler") {
         val createSub =

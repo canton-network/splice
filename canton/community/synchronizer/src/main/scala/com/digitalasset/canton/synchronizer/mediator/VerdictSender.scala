@@ -189,8 +189,7 @@ private[mediator] class DefaultVerdictSender(
         val reason = error.reason
         reason match {
           // The V2 error may appear with PV36
-          case SequencerErrors.AggregateSubmissionAlreadySent(_) |
-              SequencerErrors.AggregateSubmissionAlreadySentV2(_) =>
+          case SequencerErrors.AggregateSubmissionAlreadySent(_) =>
             logger.info(
               s"Result message was already sent for $requestId: $reason"
             )

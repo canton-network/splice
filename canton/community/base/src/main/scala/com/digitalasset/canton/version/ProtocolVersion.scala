@@ -271,13 +271,15 @@ object ProtocolVersion {
     s"stable protocol versions $stable should be in sync with build info $releaseStable",
   )
 
-  val alpha: List[AlphaProtocolVersion] = List(ProtocolVersion.almostDev)
+  val alpha: List[AlphaProtocolVersion] = List(ProtocolVersion.v38, ProtocolVersion.almostDev)
 
   val beta: List[BetaProtocolVersion] =
     parseFromBuildInfo(BuildInfo.betaProtocolVersions)
       .map(pv => ProtocolVersion.createBeta(pv.v))
 
   val newBoundsOnPV37: StableProtocolVersion = ProtocolVersion.v37
+
+  val nextValidationBoundPV: AlphaProtocolVersion = ProtocolVersion.dev
 
   val supported: NonEmpty[List[ProtocolVersion]] =
     (NonEmpty.mk(List, dev) ++ alpha ++ beta ++ stable).sorted
@@ -289,6 +291,9 @@ object ProtocolVersion {
     s"All the protocol versions should be distinct." +
       s"Found: ${Map("deprecated" -> deprecated, "deleted" -> deleted.forgetNE, "beta" -> beta, "alpha" -> alpha, "dev" -> List(dev), "stable" -> stable.forgetNE)}",
   )
+
+  // The earliest stable protocol version
+  val earliest: ProtocolVersion = stable.head1
 
   /** The latest stable protocol version.
     *
@@ -355,6 +360,9 @@ object ProtocolVersion {
 
   lazy val v37: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Stable] =
     ProtocolVersion.createStable(37)
+
+  lazy val v38: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Alpha] =
+    ProtocolVersion.createAlpha(38)
 
   // Minimum stable protocol version introduced
   lazy val minimum: ProtocolVersion = v36

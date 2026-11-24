@@ -44,7 +44,7 @@ import com.digitalasset.canton.sequencing.client.{
 }
 import com.digitalasset.canton.sequencing.protocol.*
 import com.digitalasset.canton.sequencing.protocol.SequencerErrors.{
-  AggregateSubmissionAlreadySentV2,
+  AggregateSubmissionAlreadySent,
   AggregateSubmissionInvalidRule,
   Overloaded,
   SubmissionRequestRefused,
@@ -62,12 +62,12 @@ import com.digitalasset.canton.sequencing.traffic.{
 }
 import com.digitalasset.canton.sequencing.{GroupAddressResolver, GrpcSequencerConnection}
 import com.digitalasset.canton.serialization.HasCryptographicEvidence
+import com.digitalasset.canton.synchronizer.block.BlockSequencerStateManagerBase
 import com.digitalasset.canton.synchronizer.block.data.SequencerBlockStore
 import com.digitalasset.canton.synchronizer.block.update.{
   BlockProcessingParameters,
   BlockUpdateGeneratorImpl,
 }
-import com.digitalasset.canton.synchronizer.block.{BlockSequencerStateManagerBase, RawLedgerBlock}
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
 import com.digitalasset.canton.synchronizer.sequencer.*
 import com.digitalasset.canton.synchronizer.sequencer.PruningError.UnsafePruningPoint
@@ -119,7 +119,6 @@ import com.digitalasset.canton.util.{
   PekkoUtil,
   SimpleExecutionQueue,
 }
-import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{RichGeneratedMessage, SequencerAlias}
 import io.grpc.ServerServiceDefinition
 import io.opentelemetry.api.trace.Tracer
@@ -165,7 +164,6 @@ class BlockSequencer(
       SequencerWriterStoreFactory.singleInstance,
       dbSequencerStore,
       blockSequencerConfig.toDatabaseSequencerConfig,
-      None,
       TotalNodeCountValues.SingleSequencerTotalNodeCount,
       new LocalEventSignaller[SequencerMemberId, Unit](
         "member",
@@ -173,17 +171,14 @@ class BlockSequencer(
         loggerFactory,
       ),
       None,
-      None,
       parameters.processingTimeouts,
       storage,
-      None,
       health,
       clock,
       sequencerId,
       cryptoApi,
       metrics,
       loggerFactory,
-      blockSequencerMode = true,
       blockProcessingParameters.lsuSequencingBounds,
       parameters.drSequencingTimeUpperBound,
       rateLimitManagerO = Some(blockRateLimitManager),
@@ -339,7 +334,7 @@ class BlockSequencer(
         }
       }
 
-    val driverSource = {
+    val blockOrdererSource = {
       val step1 = Source
         .futureSource(runtimeReady.unwrap.map {
           case UnlessShutdown.AbortedDueToShutdown =>
@@ -373,7 +368,7 @@ class BlockSequencer(
         }
     }
     PekkoUtil.runSupervised(
-      driverSource.toMat(Sink.ignore)(Keep.both),
+      blockOrdererSource.toMat(Sink.ignore)(Keep.both),
       errorLogMessagePrefix = "Fatally failed to handle state changes",
     )
   }
@@ -547,17 +542,14 @@ class BlockSequencer(
             // We can check if the aggregation has already been delivered by looking at the head
             // state. If the delivered at is not yet cached (after a crash) we just allow the submission
             // to go through for simplicity.
-            (protocolVersion == ProtocolVersion.v35 && // if pv35, only check if sender code is the set of codes
-              !parameters.enableRejectDeliveredAggregationsOnPv35
-                .contains(submission.sender.code.threeLetterId.str)) ||
-              !stateManager.getProcessingHeadState.inFlightAggregations.byId
-                .get(aggregationId)
-                .exists(_.cachedDeliveredAt.exists(_.nonEmpty)),
+            !stateManager.getProcessingHeadState.inFlightAggregations.byId
+              .get(aggregationId)
+              .exists(_.cachedDeliveredAt.exists(_.nonEmpty)),
             (), {
               val str =
                 s"Not accepting submission as aggregation ID $aggregationId is already marked as delivered"
               logger.debug(str)
-              AggregateSubmissionAlreadySentV2.apply(str)
+              AggregateSubmissionAlreadySent(str)
             },
           )
         case None => Right(())
@@ -789,6 +781,7 @@ class BlockSequencer(
           trafficParams.readVsWriteScalingFactor,
           groupToMembers,
           trafficParams.baseEventCost,
+          protocolVersion,
         )
       } yield eventCost
     }

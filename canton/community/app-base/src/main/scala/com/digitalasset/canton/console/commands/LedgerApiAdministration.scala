@@ -6,14 +6,7 @@ package com.digitalasset.canton.console.commands
 import cats.syntax.foldable.*
 import cats.syntax.functorFilter.*
 import cats.syntax.traverse.*
-import com.daml.jwt.{
-  AuthServiceJWTCodec,
-  JwksUrl,
-  Jwt,
-  JwtDecoder,
-  PartyJWTPayload,
-  StandardJWTPayload,
-}
+import com.daml.jwt.{AuthServiceJWTCodec, JwksUrl, Jwt, JwtDecoder}
 import com.daml.ledger.api.v2.admin.command_inspection_service.CommandState
 import com.daml.ledger.api.v2.admin.package_management_service.{
   PackageDetails,
@@ -118,6 +111,7 @@ import com.digitalasset.canton.platform.apiserver.execution.CommandStatus
 import com.digitalasset.canton.protocol.LfContractId
 import com.digitalasset.canton.tea.v1.{
   GetAccountResponse,
+  ListAccountsResponse,
   PruneEventsResponse,
   PruneResponse,
   UpdateAccountResponse,
@@ -160,13 +154,9 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
 
   protected val name: String
 
-  private[canton] lazy val userId: String = token
+  private[canton] lazy val userId: String = ledgerApiToken
     .flatMap(encodedToken => JwtDecoder.decode(Jwt(encodedToken)).toOption)
-    .flatMap(decodedToken => AuthServiceJWTCodec.readFromString(decodedToken.payload).toOption)
-    .map {
-      case s: StandardJWTPayload => s.userId
-      case s: PartyJWTPayload => s.userId
-    }
+    .flatMap(decodedToken => AuthServiceJWTCodec.guessUserId(decodedToken.payload))
     .getOrElse(LedgerApiCommands.defaultUserId)
 
   private def eventFormatAllParties(includeCreatedEventBlob: Boolean = false): Option[EventFormat] =
@@ -326,6 +316,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               includeTransactions = Some(transactionFormat),
               includeReassignments = None,
               includeTopologyEvents = None,
+              includeTransactionsAndReassignments = None,
             ),
             beginOffsetExclusive,
             endOffsetInclusive,
@@ -421,6 +412,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               ),
           includeTransactions = None,
           includeTopologyEvents = None,
+          includeTransactionsAndReassignments = None,
         )
 
         mkResult(
@@ -488,6 +480,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               )
             )
           ),
+          includeTransactionsAndReassignments = None,
         )
 
         mkResult(
@@ -534,6 +527,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               includeTransactions = Some(transactionFormat),
               includeReassignments = None,
               includeTopologyEvents = None,
+              includeTransactionsAndReassignments = None,
             ),
             beginOffsetExclusive,
             endOffsetInclusive,
@@ -702,6 +696,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           ),
           includeReassignments = Some(eventFormat),
           includeTopologyEvents = None,
+          includeTransactionsAndReassignments = None,
         )
 
         logger.info(s"Start measuring throughput (metric: $metricName).")
@@ -801,6 +796,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           tapsMaxPasses: Option[Int] = None,
           hashingSchemeVersion: HashingSchemeVersion =
             HashingSchemeVersion.HASHING_SCHEME_VERSION_V2,
+          accountId: String = "",
       ): PrepareResponseProto =
         consoleEnvironment.run {
           ledgerApiCommand(
@@ -820,6 +816,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               estimateTrafficCost,
               tapsMaxPasses,
               hashingSchemeVersion,
+              accountId = accountId,
             )
           )
         }
@@ -847,6 +844,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           userId: String = userId,
           deduplicationPeriod: Option[DeduplicationPeriod] = None,
           minLedgerTimeAbs: Option[Instant] = None,
+          accountId: String = "",
       ): ExecuteResponseProto =
         consoleEnvironment.run {
           ledgerApiCommand(
@@ -858,6 +856,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               deduplicationPeriod = deduplicationPeriod,
               minLedgerTimeAbs = minLedgerTimeAbs,
               hashingSchemeVersion = hashingSchemeVersion,
+              accountId = accountId,
             )
           )
         }
@@ -883,6 +882,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           deduplicationPeriod: Option[DeduplicationPeriod] = None,
           minLedgerTimeAbs: Option[Instant] = None,
           optTimeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
+          accountId: String = "",
       ): ExecuteAndWaitResponseProto =
         consoleEnvironment.run {
           ledgerApiCommand(
@@ -895,6 +895,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               minLedgerTimeAbs = minLedgerTimeAbs,
               hashingSchemeVersion = hashingSchemeVersion,
               optTimeout = optTimeout,
+              accountId = accountId,
             )
           )
         }
@@ -922,6 +923,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           includeCreatedEventBlob: Boolean = false,
           customEventFormat: Option[EventFormat] = None,
           optTimeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
+          accountId: String = "",
       ): ApiTransaction =
         consoleEnvironment.run {
           ledgerApiCommand(
@@ -937,6 +939,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               includeCreatedEventBlob = includeCreatedEventBlob,
               customEventFormat = customEventFormat,
               optTimeout = optTimeout,
+              accountId = accountId,
             )
           )
         }.getTransaction
@@ -1027,6 +1030,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           includeCreatedEventBlob: Boolean = false,
           tapsMaxPasses: Option[Int] = None,
           customEventFormat: Option[EventFormat] = None,
+          accountId: String = "",
       ): ApiTransaction = {
         val externalParties = actAs.collect { case externalParty: ExternalParty => externalParty }
 
@@ -1059,6 +1063,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               transactionShape = TRANSACTION_SHAPE_LEDGER_EFFECTS,
               tapsMaxPasses = tapsMaxPasses,
               customEventFormat = customEventFormat,
+              accountId = accountId,
             )
 
           case _ =>
@@ -1082,6 +1087,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                   tapsMaxPasses,
                   optTimeout,
                   customEventFormat = customEventFormat,
+                  accountId = accountId,
                 )
               )
             }
@@ -1107,6 +1113,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           userId: String = userId,
           userPackageSelectionPreference: Seq[LfPackageId] = Seq.empty,
           tapsMaxPasses: Option[Int] = None,
+          accountId: String = "",
       ): Unit = {
         val externalParties = actAs.collect { case externalParty: ExternalParty => externalParty }
 
@@ -1131,6 +1138,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               userId,
               userPackageSelectionPreference,
               tapsMaxPasses = tapsMaxPasses,
+              accountId = accountId,
             )
 
           case _ =>
@@ -1150,6 +1158,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                   userId,
                   userPackageSelectionPreference,
                   tapsMaxPasses,
+                  accountId = accountId,
                 )
               )
             }
@@ -1227,6 +1236,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           userId: String = userId,
           submissionId: String = UUID.randomUUID().toString,
           timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
+          accountId: String = "",
       ): AssignedWrapper =
         submit_assign_with_format(
           submitter = submitter,
@@ -1238,6 +1248,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           submissionId = submissionId,
           eventFormat = eventFormatAllParties(),
           timeout = timeout,
+          accountId = accountId,
         ).assignedWrapper
 
       @Help.Summary(
@@ -1271,6 +1282,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           submissionId: String = UUID.randomUUID().toString,
           eventFormat: Option[EventFormat],
           timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
+          accountId: String = "",
       ): EmptyOrAssignedWrapper = {
         val result = consoleEnvironment.run(
           ledgerApiCommand(
@@ -1284,6 +1296,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               commandId = UUID.randomUUID().toString,
               submissionId = submissionId,
               eventFormat = eventFormat,
+              accountId = accountId,
             )
           )
         )
@@ -1319,6 +1332,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
           overrideSourceValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
           overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
+          accountId: String = "",
       ): UnassignedWrapper =
         submit_unassign_with_format(
           submitter = submitter,
@@ -1332,6 +1346,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           timeout = timeout,
           overrideSourceValidationPackageIds = overrideSourceValidationPackageIds,
           overrideTargetValidationPackageIds = overrideTargetValidationPackageIds,
+          accountId = accountId,
         ).unassignedWrapper
 
       @Help.Summary(
@@ -1364,6 +1379,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
           overrideSourceValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
           overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
+          accountId: String = "",
       ): EmptyOrUnassignedWrapper = {
         val result = consoleEnvironment.run(
           ledgerApiCommand(
@@ -1379,6 +1395,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               commandId = UUID.randomUUID().toString,
               submissionId = submissionId,
               eventFormat = eventFormat,
+              accountId = accountId,
             )
           )
         )
@@ -1400,6 +1417,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
           overrideSourceValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
           overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
+          accountId: String = "",
       ): (UnassignedWrapper, AssignedWrapper) = {
         val unassigned = submit_unassign(
           submitter,
@@ -1412,6 +1430,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           timeout,
           overrideSourceValidationPackageIds,
           overrideTargetValidationPackageIds,
+          accountId = accountId,
         )
         val assigned = submit_assign(
           submitter,
@@ -1422,6 +1441,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           userId,
           submissionId,
           timeout,
+          accountId = accountId,
         )
         (unassigned, assigned)
       }
@@ -1439,6 +1459,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           userId: String = userId,
           commandId: String = UUID.randomUUID().toString,
           submissionId: String = UUID.randomUUID().toString,
+          accountId: String = "",
       ): Unit =
         consoleEnvironment.run {
           ledgerApiCommand(
@@ -1451,6 +1472,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               reassignmentId = reassignmentId,
               source = source,
               target = target,
+              accountId = accountId,
             )
           )
         }
@@ -1470,6 +1492,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           submissionId: String = UUID.randomUUID().toString,
           overrideSourceValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
           overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
+          accountId: String = "",
       ): Unit =
         consoleEnvironment.run {
           ledgerApiCommand(
@@ -1484,6 +1507,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               overrideTargetValidationPackageIds = overrideTargetValidationPackageIds,
               source = source,
               target = target,
+              accountId = accountId,
             )
           )
         }
@@ -1506,6 +1530,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             // External party specifics
             verboseHashing: Boolean = false,
             tapsMaxPasses: Option[Int] = None,
+            accountId: String = "",
         ): Unit = {
 
           val prepared = ledger_api.interactive_submission.prepare(
@@ -1522,6 +1547,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             prefetchContractKeys = Seq(),
             tapsMaxPasses = tapsMaxPasses,
             hashingSchemeVersion = actAs.preferredHashingSchemeVersion.toLedgerApiProto,
+            accountId = accountId,
           )
 
           submit_prepared_async(
@@ -1531,6 +1557,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             submissionId = submissionId,
             minLedgerTimeAbs = minLedgerTimeAbs,
             userId = userId,
+            accountId = accountId,
           )
         }
 
@@ -1553,6 +1580,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             verboseHashing: Boolean = false,
             tapsMaxPasses: Option[Int] = None,
             customEventFormat: Option[EventFormat] = None,
+            accountId: String = "",
         ): ApiTransaction = {
 
           val prepared = ledger_api.interactive_submission.prepare(
@@ -1569,6 +1597,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             prefetchContractKeys = Seq(),
             tapsMaxPasses = tapsMaxPasses,
             hashingSchemeVersion = actAs.preferredHashingSchemeVersion.toLedgerApiProto,
+            accountId = accountId,
           )
 
           submit_prepared(
@@ -1582,6 +1611,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             transactionShape = transactionShape,
             includeCreatedEventBlob = includeCreatedEventBlob,
             customEventFormat = customEventFormat,
+            accountId = accountId,
           )
         }
 
@@ -1592,6 +1622,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             submissionId: String = "",
             minLedgerTimeAbs: Option[Instant] = None,
             userId: String = userId,
+            accountId: String = "",
         ): Unit = {
 
           val prepared = preparedTransaction.preparedTransaction.getOrElse(
@@ -1612,6 +1643,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               userId = userId,
               deduplicationPeriod = deduplicationPeriod,
               minLedgerTimeAbs = minLedgerTimeAbs,
+              accountId = accountId,
             )
             .discard
         }
@@ -1627,6 +1659,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             transactionShape: TransactionShape = TRANSACTION_SHAPE_LEDGER_EFFECTS,
             includeCreatedEventBlob: Boolean = false,
             customEventFormat: Option[EventFormat] = None,
+            accountId: String = "",
         ): ApiTransaction = {
 
           val prepared = preparedTransaction.preparedTransaction.getOrElse(
@@ -1650,6 +1683,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               minLedgerTimeAbs = minLedgerTimeAbs,
               includeCreatedEventBlob = includeCreatedEventBlob,
               customEventFormat = customEventFormat,
+              accountId = accountId,
             )
 
           optionallyAwait(tx, tx.updateId, tx.synchronizerId, optTimeout)
@@ -2805,6 +2839,10 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           |  interactive submissions as any party.
           |- actAsAnyParty: Flag (default false) indicating if the user is allowed to act as any
           |  party.
+          |- debitTrafficFrom: The set of traffic accounts this user is allowed to debit. An account
+          |  doesn't have to be a party.
+          |- debitTrafficFromAnyAccount: Flag (default false) indicating if the user is allowed to
+          |  debit any traffic account.
           """
       )
       def create(
@@ -2822,6 +2860,8 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           executeAsAnyParty: Boolean = false,
           actAsAnyParty: Boolean = false,
           primaryPartyAuthentication: Boolean = false,
+          debitTrafficFrom: Set[String] = Set(),
+          debitTrafficFromAnyAccount: Boolean = false,
       ): User = {
         val lapiUser = consoleEnvironment.run {
           ledgerApiCommand(
@@ -2840,6 +2880,8 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               executeAsAnyParty = executeAsAnyParty,
               actAsAnyParty = actAsAnyParty,
               primaryPartyAuthentication = primaryPartyAuthentication,
+              debitTrafficFrom = debitTrafficFrom,
+              debitTrafficFromAnyAccount = debitTrafficFromAnyAccount,
             )
           )
         }
@@ -3042,6 +3084,10 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           |  interactive submissions as any party.
           |- actAsAnyParty: Flag (default false) indicating if the user is allowed to act as any
           |  party.
+          |- debitTrafficFrom: The set of traffic accounts this user is allowed to debit. An account
+          |  doesn't have to be a party.
+          |- debitTrafficFromAnyAccount: Flag (default false) indicating if the user is allowed to
+          |  debit any traffic account.
           """
         )
         def grant(
@@ -3055,6 +3101,8 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             executeAs: Set[PartyId] = Set(),
             executeAsAnyParty: Boolean = false,
             actAsAnyParty: Boolean = false,
+            debitTrafficFrom: Set[String] = Set(),
+            debitTrafficFromAnyAccount: Boolean = false,
         ): UserRights =
           consoleEnvironment.run {
             ledgerApiCommand(
@@ -3069,6 +3117,8 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                 readAsAnyParty = readAsAnyParty,
                 executeAsAnyParty = executeAsAnyParty,
                 actAsAnyParty = actAsAnyParty,
+                debitTrafficFrom = debitTrafficFrom,
+                debitTrafficFromAnyAccount = debitTrafficFromAnyAccount,
               )
             ).flatMap(_ =>
               ledgerApiCommand(
@@ -3100,6 +3150,10 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             |  interactive submissions as any party.
             |- actAsAnyParty: Flag (default false) indicating if the user is allowed to act as any
             |  party.
+            |- debitTrafficFrom: The set of traffic accounts to remove the debit right for. The user
+            |  can still debit them if it holds `debitTrafficFromAnyAccount`.
+            |- debitTrafficFromAnyAccount: If set to true, the right to debit any traffic account
+            |  will be removed.
             """
         )
         def revoke(
@@ -3113,6 +3167,8 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             executeAs: Set[PartyId] = Set(),
             executeAsAnyParty: Boolean = false,
             actAsAnyParty: Boolean = false,
+            debitTrafficFrom: Set[String] = Set(),
+            debitTrafficFromAnyAccount: Boolean = false,
         ): UserRights =
           consoleEnvironment.run {
             ledgerApiCommand(
@@ -3127,6 +3183,8 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                 readAsAnyParty = readAsAnyParty,
                 executeAsAnyParty = executeAsAnyParty,
                 actAsAnyParty = actAsAnyParty,
+                debitTrafficFrom = debitTrafficFrom,
+                debitTrafficFromAnyAccount = debitTrafficFromAnyAccount,
               )
             ).flatMap(_ =>
               ledgerApiCommand(
@@ -3241,6 +3299,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             tapsMaxPasses: Option[Int] = None,
             hashingSchemeVersion: HashingSchemeVersion =
               HashingSchemeVersion.HASHING_SCHEME_VERSION_V2,
+            accountId: String = "",
         ): PrepareResponseProto =
           consoleEnvironment.run {
             ledgerApiCommand(
@@ -3260,6 +3319,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                 estimateTrafficCost,
                 tapsMaxPasses,
                 hashingSchemeVersion,
+                accountId = accountId,
               )
             )
           }
@@ -3308,6 +3368,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             includeCreatedEventBlob: Boolean = false,
             tapsMaxPasses: Option[Int] = None,
             customEventFormat: Option[EventFormat] = None,
+            accountId: String = "",
         ): Transaction = {
           val externalParties = actAs.collect { case externalParty: ExternalParty => externalParty }
 
@@ -3335,6 +3396,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                 includeCreatedEventBlob = includeCreatedEventBlob,
                 tapsMaxPasses = tapsMaxPasses,
                 customEventFormat = customEventFormat,
+                accountId = accountId,
               )
 
             case _ =>
@@ -3358,6 +3420,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                     tapsMaxPasses,
                     optTimeout,
                     customEventFormat = customEventFormat,
+                    accountId = accountId,
                   )
                 )
               }
@@ -3384,6 +3447,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             readAs: Seq[Party] = Seq.empty,
             disclosedContracts: Seq[javab.data.DisclosedContract] = Seq.empty,
             userId: String = userId,
+            accountId: String = "",
         ): Unit =
           ledger_api.commands.submit_async(
             actAs,
@@ -3397,6 +3461,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             readAs,
             disclosedContracts.map(c => DisclosedContract.fromJavaProto(c.toProto)),
             userId,
+            accountId = accountId,
           )
 
         @Help.Summary(
@@ -3429,6 +3494,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
             overrideSourceValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
             overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId] = Map.empty,
+            accountId: String = "",
         ): Reassignment =
           ledger_api.commands
             .submit_unassign(
@@ -3442,6 +3508,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               timeout,
               overrideSourceValidationPackageIds,
               overrideTargetValidationPackageIds,
+              accountId = accountId,
             )
             .unassignedWrapper
             .reassignment
@@ -3479,6 +3546,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
             submissionId: String = UUID.randomUUID().toString,
             timeout: Option[config.NonNegativeDuration] = Some(timeouts.ledgerCommand),
             includeCreatedEventBlob: Boolean = false,
+            accountId: String = "",
         ): Reassignment =
           ledger_api.commands
             .submit_assign_with_format(
@@ -3491,6 +3559,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               submissionId,
               eventFormat = eventFormatAllParties(includeCreatedEventBlob),
               timeout,
+              accountId = accountId,
             )
             .reassignment
             .pipe(ReassignmentProto.toJavaProto)
@@ -3512,6 +3581,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               userId: String = userId,
               userPackageSelectionPreference: Seq[LfPackageId] = Seq.empty,
               tapsMaxPasses: Option[Int] = None,
+              accountId: String = "",
           ): Unit = {
             val protoCommands = commands.map(_.toProtoCommand).map(Command.fromJavaProto)
             val protoDisclosedContracts =
@@ -3530,6 +3600,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               userId = userId,
               userPackageSelectionPreference = userPackageSelectionPreference,
               tapsMaxPasses = tapsMaxPasses,
+              accountId = accountId,
             )
           }
 
@@ -3549,6 +3620,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               includeCreatedEventBlob: Boolean = false,
               tapsMaxPasses: Option[Int] = None,
               customEventFormat: Option[EventFormat] = None,
+              accountId: String = "",
           ): Transaction = {
             val protoCommands = commands.map(_.toProtoCommand).map(Command.fromJavaProto)
             val protoDisclosedContracts =
@@ -3570,6 +3642,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
               includeCreatedEventBlob = includeCreatedEventBlob,
               tapsMaxPasses = tapsMaxPasses,
               customEventFormat = customEventFormat,
+              accountId = accountId,
             )
 
             javab.data.Transaction.fromProto(ApiTransaction.toJavaProto(tx))
@@ -3883,6 +3956,29 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           ledgerApiCommand(LedgerApiCommands.Traffic.GetAccount(accountId))
         }
 
+      @Help.Summary("List accounts", FeatureFlag.Stable)
+      @Help.Description(
+        """List the accounts and their balance, ordered by account-id.
+          |Accounts that were never credited or debited are not listed.
+          |Parameters:
+          |- accountIdPrefix: Only account IDs starting with the given prefix
+          |  are returned. If not set, all accounts are returned.
+          |- pageSize: Maximum size of the returned response page.
+          |  If not set, the server default size is used.
+          |- pageToken: To fetch the next page, pass the nextPageToken
+          |  of the previous response as pageToken, until it is not set.
+          |  Leave unset to fetch from the beginning"""
+      )
+      def list_accounts(
+          accountIdPrefix: Option[String] = None,
+          pageSize: Option[Int] = None,
+          pageToken: Option[String] = None,
+      ): ListAccountsResponse = consoleEnvironment.run {
+        ledgerApiCommand(
+          LedgerApiCommands.Traffic.ListAccounts(pageSize, pageToken, accountIdPrefix)
+        )
+      }
+
       @Help.Summary("Update details for the account-id", FeatureFlag.Stable)
       @Help.Description(
         """Update the account details (by adding the balance delta) for the specified account-id.
@@ -3903,15 +3999,17 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
       }
 
       @Help.Summary(
-        "Prune events and submission correlations before or at the given timestamp",
+        "Prune events, submission correlations and uncharged completions before or at the given timestamp",
         FeatureFlag.Stable,
       )
       @Help.Description(
-        """Prune events and submission correlations before or at the given timestamp.
-          |This command will delete all events and submission correlations that have a timestamp
-          |before or at the given timestamp. This is useful for cleaning up old events and reducing
-          |the size of the event store. Submission correlations record which account each
-          |submission is charged to until its completion arrives.
+        """Prune events, submission correlations and uncharged completions before or at the given
+          |timestamp.
+          |This command will delete all events, submission correlations and uncharged completions
+          |that have a timestamp before or at the given timestamp. This is useful for cleaning up
+          |old events and reducing the size of the event store. Submission correlations record
+          |which account each submission is charged to until its completion arrives. Uncharged
+          |completions record completions with a positive cost that weren't charged to any account.
           |The timestamp must be at least the participant's max deduplication duration (7 days by
           |default) in the past.
           |
@@ -3934,7 +4032,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
       @Help.Summary("Deprecated, use prune instead", FeatureFlag.Stable)
       @Help.Description(
         """Prune events before or at the given timestamp.
-          |Deprecated since Canton 3.7, will be disabled by default in Canton 3.8
+          |Deprecated since Canton 3.7, disabled by default since Canton 3.8
           |and removed in Canton 3.9. Use prune instead."""
       )
       def prune_events(
@@ -4011,6 +4109,7 @@ trait LedgerApiAdministration extends BaseLedgerApiAdministration {
         Some(TransactionFormatProto(Some(eventFormat), TRANSACTION_SHAPE_LEDGER_EFFECTS)),
       includeReassignments = Some(eventFormat),
       includeTopologyEvents = None,
+      includeTransactionsAndReassignments = None,
     )
   }
 

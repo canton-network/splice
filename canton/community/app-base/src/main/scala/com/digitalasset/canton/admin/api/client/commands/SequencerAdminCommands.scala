@@ -7,6 +7,7 @@ import cats.syntax.apply.*
 import cats.syntax.either.*
 import cats.syntax.option.*
 import cats.syntax.traverse.*
+import com.digitalasset.canton.admin.api.client.AdminApiResponseValidation
 import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand.{
   DefaultUnboundedTimeout,
   TimeoutType,
@@ -121,7 +122,9 @@ object SequencerAdminCommands {
     override protected def handleResponse(
         response: proto.PruningStatusResponse
     ): Either[String, SequencerPruningStatus] =
-      SequencerPruningStatus.fromProtoV30(response.getPruningStatus).leftMap(_.toString)
+      SequencerPruningStatus
+        .fromProtoV30(AdminApiResponseValidation.Trusted, response.getPruningStatus)
+        .leftMap(_.toString)
   }
 
   final case class GetTrafficControlState(
@@ -320,6 +323,10 @@ object SequencerAdminCommands {
           proto.InitializeSequencerFromGenesisStateRequest.Parameters.V32(
             synchronizerParameters.toProtoV32
           )
+        case ProtoVersion(33) =>
+          proto.InitializeSequencerFromGenesisStateRequest.Parameters.V33(
+            synchronizerParameters.toProtoV33
+          )
         case other =>
           throw Status.INTERNAL
             .withDescription(
@@ -340,7 +347,7 @@ object SequencerAdminCommands {
     }
 
     override protected def createRequest(): Either[String, Unit] =
-      checkSspCompatibility(synchronizerParameters, serverVersion)
+      checkSspCompatibility(serverVersion)
 
     override protected def handleResponse(
         response: proto.InitializeSequencerFromGenesisStateResponse
@@ -351,23 +358,18 @@ object SequencerAdminCommands {
   }
 
   private def checkSspCompatibility(
-      synchronizerParameters: InternalSsp,
-      serverVersion: Option[ReleaseVersion],
+      serverVersion: Option[ReleaseVersion]
   ): Either[String, Unit] =
-    if (synchronizerParameters.protocolVersion < ProtocolVersion.v36) {
-      Either.unit
-    } else {
-      serverVersion
-        .toRight("Server version is not known")
-        .flatMap { sv =>
-          import scala.math.Ordered.orderingToOrdered
-          EitherUtil.condUnit(
-            // sv >= ReleaseVersion(3, 6, 0) does not work with pre-releases: 3.6.0-SNAPSHOT < 3.6.0 :-/
-            sv.majorMinor >= (3, 6),
-            s"Server version $sv does not support protocol version 36",
-          )
-        }
-    }
+    serverVersion
+      .toRight("Server version is not known")
+      .flatMap { sv =>
+        import scala.math.Ordered.orderingToOrdered
+        EitherUtil.condUnit(
+          // sv >= ReleaseVersion(3, 6, 0) does not work with pre-releases: 3.6.0-SNAPSHOT < 3.6.0 :-/
+          sv.majorMinor >= (3, 6),
+          s"Server version $sv does not support protocol version 36",
+        )
+      }
 
   final case class InitializeFromLsuPredecessor(
       topologySnapshotStream: InputStream,
@@ -402,6 +404,10 @@ object SequencerAdminCommands {
           proto.InitializeSequencerFromLsuPredecessorRequest.Parameters.V32(
             synchronizerParameters.toProtoV32
           )
+        case ProtoVersion(33) =>
+          proto.InitializeSequencerFromLsuPredecessorRequest.Parameters.V33(
+            synchronizerParameters.toProtoV33
+          )
         case other =>
           throw Status.INTERNAL
             .withDescription(
@@ -424,7 +430,7 @@ object SequencerAdminCommands {
     }
 
     override protected def createRequest(): Either[String, Unit] =
-      checkSspCompatibility(synchronizerParameters, serverVersion)
+      checkSspCompatibility(serverVersion)
 
     override protected def handleResponse(
         response: proto.InitializeSequencerFromLsuPredecessorResponse
@@ -464,6 +470,10 @@ object SequencerAdminCommands {
           proto.InitializeSequencerFromGenesisStateV2Request.Parameters.SynchronizerParametersV32(
             synchronizerParameters.toProtoV32
           )
+        case ProtoVersion(33) =>
+          proto.InitializeSequencerFromGenesisStateV2Request.Parameters.V33(
+            synchronizerParameters.toProtoV33
+          )
         case other =>
           throw Status.INTERNAL
             .withDescription(
@@ -484,7 +494,7 @@ object SequencerAdminCommands {
     }
 
     override protected def createRequest(): Either[String, Unit] =
-      checkSspCompatibility(synchronizerParameters, serverVersion)
+      checkSspCompatibility(serverVersion)
 
     override protected def handleResponse(
         response: proto.InitializeSequencerFromGenesisStateV2Response
@@ -517,11 +527,13 @@ object SequencerAdminCommands {
           Left(reason)
         case proto.SnapshotResponse.Value
               .Success(proto.SnapshotResponse.Success(Some(result))) =>
-          SequencerSnapshot.fromProtoV30(protocolVersion, result).leftMap(_.toString)
+          SequencerSnapshot
+            .fromProtoV30(AdminApiResponseValidation.Trusted, result)
+            .leftMap(_.toString)
         case proto.SnapshotResponse.Value
               .VersionedSuccess(proto.SnapshotResponse.VersionedSuccess(snapshot)) =>
           SequencerSnapshot
-            .fromTrustedByteString(protocolVersion)(snapshot)
+            .fromTrustedByteString(snapshot)
             .leftMap(_.toString)
         case _ => Left("response is empty")
       }

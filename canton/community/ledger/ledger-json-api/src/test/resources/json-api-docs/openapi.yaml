@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: JSON Ledger API HTTP endpoints
-  version: 3.7.2-SNAPSHOT
+  version: 3.8.0-SNAPSHOT
 paths:
   /v2/commands/submit-and-wait:
     post:
@@ -2346,7 +2346,9 @@ paths:
     get:
       description: |-
         Get account state for a given account ID.
-        Permissioned only to users having ActAs or ExecuteAs rights for the party ID associated with the account ID.
+        Permissioned to users with CanDebitTrafficFrom for the account ID, CanDebitTrafficFromAnyAccount,
+        ActAsAnyParty, ExecuteAsAnyParty, ActAs or ExecuteAs rights for the party with the same ID,
+        or Ledger API admin users.
 
         NOTE: This endpoint is exposed only when traffic enforcement feature is enabled (canton.participants.participant1.traffic-enforcement.enabled = true)
       operationId: getV2TrafficAccountsAccount-id
@@ -2379,6 +2381,63 @@ paths:
       - httpAuth: []
       - apiKeyAuth: []
   /v2/traffic/accounts:
+    get:
+      description: |-
+        List accounts and their details.
+        Accounts that were never credited or debited are not listed.
+
+        Permissioned to users holding CanActAsAnyParty, CanExecuteAsAnyParty or CanDebitTrafficFromAnyAccount rights,
+        or Ledger API admin users.
+
+        NOTE: This endpoint is exposed only when traffic enforcement feature is enabled (canton.participants.participant1.traffic-enforcement.enabled = true)
+      operationId: getV2TrafficAccounts
+      parameters:
+      - name: accountIdPrefix
+        in: query
+        description: only list accounts whose ID starts with this prefix, leave out
+          to list all accounts
+        required: false
+        schema:
+          type: string
+      - name: pageSize
+        in: query
+        description: maximum number of elements in a returned page
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: pageToken
+        in: query
+        description: token - to continue results from a given page, leave empty to
+          start from the beginning of the list, obtain token from the result of previous
+          page
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAccountsResponse'
+        '400':
+          description: 'Invalid value, Invalid value for: query parameter accountIdPrefix,
+            Invalid value for: query parameter pageSize, Invalid value for: query
+            parameter pageToken'
+          content:
+            text/plain:
+              schema:
+                type: string
+        default:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsCantonError'
+      security:
+      - httpAuth: []
+      - apiKeyAuth: []
     post:
       description: |-
         Update account state for a given account ID.
@@ -2417,8 +2476,9 @@ paths:
   /v2/traffic/prune:
     post:
       description: |-
-        Prune events from the event log and submission correlations that are older than a given timestamp.
+        Prune events from the event log, submission correlations, and uncharged completions that are older than a given timestamp.
         Submission correlations record the account each submission is charged to.
+        Uncharged completions record completions with a positive cost that weren't charged to any account.
         Permissioned only to Ledger API admin users.
         The timestamp must be at least the participant's max deduplication duration in the past
         (7 days by default), otherwise the request is rejected with TRAFFIC_UNSAFE_TO_PRUNE.
@@ -2461,7 +2521,7 @@ paths:
         Served by POST /v2/traffic/prune, and returns only the number of pruned events.
         Permissioned only to Ledger API admin users.
 
-        Deprecated since Canton 3.7, disabled by default in Canton 3.8 and removed in Canton 3.9 (disable it earlier with `canton.participants.<participant>.features.deprecated.enable-deprecated-endpoints-37 = false`). Use POST /v2/traffic/prune instead.
+        Deprecated since Canton 3.7, disabled by default since Canton 3.8 and removed in Canton 3.9 (re-enable it until then with `canton.participants.<participant>.features.deprecated.enable-deprecated-endpoints-37 = true`). Use POST /v2/traffic/prune instead.
 
         NOTE: This endpoint is exposed only when traffic enforcement feature is enabled (canton.participants.participant1.traffic-enforcement.enabled = true)
       operationId: postV2TrafficEventsPrune
@@ -2786,6 +2846,42 @@ components:
       description: |-
         The right of a user to authorize commands as any party on a participant.
         Its utility is predominantly for users that act on behalf of many parties.
+      type: object
+    CanDebitTrafficFrom:
+      title: CanDebitTrafficFrom
+      type: object
+      required:
+      - value
+      properties:
+        value:
+          $ref: '#/components/schemas/CanDebitTrafficFrom1'
+    CanDebitTrafficFrom1:
+      title: CanDebitTrafficFrom
+      type: object
+      required:
+      - accountId
+      properties:
+        accountId:
+          description: |-
+            The right to debit traffic from this local traffic account.
+
+            An account id is one or more non-empty segments joined by "/", at most 255 characters in total.
+            Segment characters are ASCII letters, digits, space, and any of @ ^ $ . ! ` - # + ' ~ _ | : ( )
+
+            Required
+          type: string
+    CanDebitTrafficFromAnyAccount:
+      title: CanDebitTrafficFromAnyAccount
+      description: The right of a user to debit traffic from any account.
+      type: object
+      required:
+      - value
+      properties:
+        value:
+          $ref: '#/components/schemas/CanDebitTrafficFromAnyAccount1'
+    CanDebitTrafficFromAnyAccount1:
+      title: CanDebitTrafficFromAnyAccount
+      description: The right of a user to debit traffic from any account.
       type: object
     CanExecuteAs:
       title: CanExecuteAs
@@ -5441,6 +5537,19 @@ components:
             Optional
           type: integer
           format: int32
+        accountId:
+          description: |-
+            The account to charge for this submission when traffic accounting is enabled.
+            Must have one or more non-empty segments separated by ``/``, with at most 255 characters total.
+            Segments allow UserIdString characters plus spaces, so every valid party id is also valid.
+            If empty, use the only acting party's account. With multiple acting parties, charge no account
+            or reject the submission, depending on the participant configuration.
+            With Ledger API authorization enabled, the user needs ``CanDebitTrafficFrom(account_id)``,
+            ``CanDebitTrafficFromAnyAccount``, or an act-as or execute-as right for a party with the same id.
+            ``CanActAsAnyParty`` and ``CanExecuteAsAnyParty`` allow any account, even if it isn't a party.
+
+            Optional
+          type: string
     JsContractEntry:
       title: JsContractEntry
       description: |-
@@ -5573,6 +5682,15 @@ components:
             events will only be returned if the submitting party is hosted on this node.
 
             Optional
+        accountId:
+          description: |-
+            The account to charge for execution. It can be different from the one checked during preparation.
+            Party signatures don't cover this field.
+            Uses the same format, fallback, and required rights as ``Commands.account_id``.
+            The fallback uses the acting parties from the prepared transaction.
+
+            Optional
+          type: string
     JsExecuteSubmissionAndWaitForTransactionResponse:
       title: JsExecuteSubmissionAndWaitForTransactionResponse
       type: object
@@ -5649,6 +5767,15 @@ components:
             should be scheduled to executed within the window allowed by synchronizer.
 
             Optional
+        accountId:
+          description: |-
+            The account to charge for execution. It can be different from the one checked during preparation.
+            Party signatures don't cover this field.
+            Uses the same format, fallback, and required rights as ``Commands.account_id``.
+            The fallback uses the acting parties from the prepared transaction.
+
+            Optional
+          type: string
     JsExecuteSubmissionRequest:
       title: JsExecuteSubmissionRequest
       type: object
@@ -5712,6 +5839,15 @@ components:
             should be scheduled to executed within the window allowed by synchronizer.
 
             Optional
+        accountId:
+          description: |-
+            The account to charge for execution. It can be different from the one checked during preparation.
+            Party signatures don't cover this field.
+            Uses the same format, fallback, and required rights as ``Commands.account_id``.
+            The fallback uses the acting parties from the prepared transaction.
+
+            Optional
+          type: string
     JsGetActiveContractsPageResponse:
       title: JsGetActiveContractsPageResponse
       type: object
@@ -6061,6 +6197,14 @@ components:
           - HASHING_SCHEME_VERSION_V2
           - HASHING_SCHEME_VERSION_V3
           - HASHING_SCHEME_VERSION_V4
+        accountId:
+          description: |-
+            The account used for the estimated cost check during preparation.
+            Not stored in the prepared transaction, so execution can use a different account.
+            Uses the same format, fallback, and required rights as ``Commands.account_id``.
+
+            Optional
+          type: string
     JsPrepareSubmissionResponse:
       title: JsPrepareSubmissionResponse
       description: '[docs-entry-end: HashingSchemeVersion]'
@@ -6495,6 +6639,18 @@ components:
             $ref: '#/components/schemas/CanActAsAnyParty'
       - type: object
         required:
+        - CanDebitTrafficFrom
+        properties:
+          CanDebitTrafficFrom:
+            $ref: '#/components/schemas/CanDebitTrafficFrom'
+      - type: object
+        required:
+        - CanDebitTrafficFromAnyAccount
+        properties:
+          CanDebitTrafficFromAnyAccount:
+            $ref: '#/components/schemas/CanDebitTrafficFromAnyAccount'
+      - type: object
+        required:
         - CanExecuteAs
         properties:
           CanExecuteAs:
@@ -6535,6 +6691,26 @@ components:
         properties:
           ParticipantAdmin:
             $ref: '#/components/schemas/ParticipantAdmin'
+    ListAccountsResponse:
+      title: ListAccountsResponse
+      type: object
+      properties:
+        accounts:
+          description: |-
+            List of accounts and their details, ordered lexicographically by account ID,
+            up to the requested page size.
+
+            Optional: may be empty
+          type: array
+          items:
+            $ref: '#/components/schemas/GetAccountResponse'
+        nextPageToken:
+          description: |-
+            Token to fetch the next page.
+            Not set, if there are no further results.
+
+            Optional
+          type: string
     ListIdentityProviderConfigsResponse:
       title: ListIdentityProviderConfigsResponse
       type: object
@@ -7257,8 +7433,8 @@ components:
       properties:
         beforeOrAt:
           description: |-
-            The timestamp before which events and submission correlations should be pruned.
-            Events and submission correlations with a timestamp less than or equal to this value will be pruned.
+            The timestamp before which events, submission correlations, and uncharged completions should be pruned.
+            Events, submission correlations, and uncharged completions with a timestamp less than or equal to this value will be pruned.
 
             Required
           type: string
@@ -7268,6 +7444,7 @@ components:
       required:
       - prunedEventCount
       - prunedCorrelationCount
+      - prunedUnchargedCompletionCount
       properties:
         prunedEventCount:
           description: |-
@@ -7279,6 +7456,13 @@ components:
         prunedCorrelationCount:
           description: |-
             The number of submission correlations that were pruned.
+
+            Required
+          type: integer
+          format: int32
+        prunedUnchargedCompletionCount:
+          description: |-
+            The number of uncharged completions that were pruned.
 
             Required
           type: integer
@@ -7359,6 +7543,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReassignmentCommand'
+        accountId:
+          description: |-
+            The account to charge for this reassignment when traffic accounting is enabled.
+            Uses the same format and required rights as ``Commands.account_id``.
+            If empty, the participant charges the submitter's account.
+
+            Optional
+          type: string
     ReassignmentCost:
       title: ReassignmentCost
       description: |-
@@ -8122,10 +8314,7 @@ components:
         accountId:
           description: |-
             The account ID whose account to update.
-
-            NOTE: Currently, the account ID is tied to and identified by a party ID.
-            This constraint is expected to be removed in a future release, allowing for user-defined
-            account IDs that are not necessarily tied to a specific party.
+            Uses the same format as `GetAccountRequest.account_id`.
 
             Required
           type: string
@@ -8185,6 +8374,16 @@ components:
           description: |-
             Include topology events in streams.
             If unset no topology events are emitted in the stream.
+
+            Optional
+        includeTransactionsAndReassignments:
+          $ref: '#/components/schemas/TransactionFormat'
+          description: |-
+            Include both Daml transactions and (un)assignments in streams.
+            Shorthand for setting include_transactions to this format and include_reassignments
+            to its event_format.
+            The (un)assignments in the result take the shape TRANSACTION_SHAPE_ACS_DELTA.
+            If set, include_transactions and include_reassignments must be unset.
 
             Optional
     UpdateIdentityProviderConfigRequest:
