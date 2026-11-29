@@ -3,12 +3,13 @@
 
 package org.lfdecentralizedtrust.splice.scan.admin.http
 
-import cats.data.{NonEmptyVector, OptionT}
+import cats.data.{NonEmptyList, NonEmptyVector, OptionT}
 import cats.implicits.catsSyntaxOptionId
 import cats.syntax.either.*
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.daml.lf.value.json.ApiCodecCompressed
 import com.digitalasset.canton.data.CantonTimestamp
+import org.lfdecentralizedtrust.splice.data.CantonTimestampExtensions.*
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.admin.data.ActiveContract
@@ -34,12 +35,10 @@ import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.admin.http.HttpErrorHandler
 import org.lfdecentralizedtrust.splice.codegen.java.splice.{amulet, ans as ansCodegen}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules_CloseVoteRequestResult
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.SynchronizerNodeConfig
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.svstate.SvNodeState
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.{
-  ExternalPartyAmuletRules,
-  TransferCommand,
-}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.{
   ClosedMiningRound,
   IssuingMiningRound,
@@ -64,9 +63,10 @@ import org.lfdecentralizedtrust.splice.http.{
   HttpVotesHandler,
   UrlValidator,
 }
+import org.lfdecentralizedtrust.splice.http.HttpRequestLimits.maxSizeOrFail
+import org.lfdecentralizedtrust.splice.scan.admin.api.client.DsoSequencerDeduplication
 import org.lfdecentralizedtrust.splice.http.v0.{definitions, scan as v0}
 import org.lfdecentralizedtrust.splice.http.v0.definitions.{
-  AcsRequest,
   AcsRequestV2,
   BatchListVotesByVoteRequestsRequest,
   CountVoteResultsRequest,
@@ -74,7 +74,6 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   ErrorResponse,
   EventHistoryRequest,
   GetBulkObjectChecksumsRequest,
-  HoldingsStateRequest,
   HoldingsStateRequestV2,
   HoldingsSummaryRequest,
   HoldingsSummaryRequestV1,
@@ -91,19 +90,32 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions.{
 import org.lfdecentralizedtrust.splice.http.v0.scan.ScanResource
 import org.lfdecentralizedtrust.splice.scan.ScanSynchronizerNode
 import org.lfdecentralizedtrust.splice.scan.admin.http.ScanHttpEncodings.updateV1ToUpdateV2
-import org.lfdecentralizedtrust.splice.scan.config.{CantonBftPeerConfig, ScanRollForwardLsuConfig}
+import org.lfdecentralizedtrust.splice.scan.config.{
+  CantonBftPeerConfig,
+  ScanRollForwardLsuConfig,
+  ScanStorageConfig,
+}
 import org.lfdecentralizedtrust.splice.scan.dso.DsoAnsResolver
+import org.lfdecentralizedtrust.splice.scan.metrics.ScanHttpApiMetrics
+import org.lfdecentralizedtrust.splice.scan.metrics.ScanHttpApiMetrics.{
+  AsOfRound,
+  Presence,
+  SnapshotQueryLabels,
+}
 import org.lfdecentralizedtrust.splice.scan.store.{
   AcsSnapshotStore,
   AppActivityStore,
   ScanEventStore,
   ScanStore,
-  TxLogEntry,
 }
 import org.lfdecentralizedtrust.splice.scan.store.AppActivityStore.RoundIngestionStatus
-import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageReader
+import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  BulkObjectKind,
+  BulkObjectsAvailability,
+  BulkStorageReader,
+}
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
-  QueryAcsSnapshotPaginationToken,
+  IncrementalAcsSnapshotTable,
   QueryAcsSnapshotResult,
 }
 import org.lfdecentralizedtrust.splice.scan.store.bulk.AcsSnapshotBulkStorage.AcsSnapshotObjects
@@ -111,20 +123,24 @@ import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryBulkStorage.
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.TxLogBackfillingState
 import org.lfdecentralizedtrust.splice.store.{
+  ActiveVotesStore,
   AppStore,
   AppStoreWithIngestion,
+  HistoricalVotesStore,
   PageLimit,
   TimestampWithMigrationId,
+  UpdateHistory,
   VoteResultsFilters,
-  VotesStore,
 }
 import org.lfdecentralizedtrust.splice.store.S3BucketConnection.ObjectKeyAndChecksum
+import org.lfdecentralizedtrust.splice.store.TreeUpdateWithMigrationId
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingState
-import org.lfdecentralizedtrust.splice.store.UpdateHistory
+import org.lfdecentralizedtrust.splice.scan.store.db.DbAppActivityRecordStore.AppAndAssetActivityRecordT
 
-import java.lang.IllegalStateException
 import scala.collection.immutable.SortedMap
-import org.lfdecentralizedtrust.splice.scan.store.db.DbScanAppRewardsStore
+import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbVotesStore}
+import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.VotesBackfillCursor
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.util.{
   Codec,
   Contract,
@@ -160,10 +176,14 @@ class HttpScanHandler(
     appActivityStore: AppActivityStore,
     snapshotStore: AcsSnapshotStore,
     eventStore: ScanEventStore,
+    historicalVotesStore: HistoricalVotesStore,
+    votesStore: DbVotesStore,
     bulkStorage: Option[BulkStorageReader],
+    scanApiMetrics: ScanHttpApiMetrics,
     dsoAnsResolver: DsoAnsResolver,
     miningRoundsCacheTimeToLiveOverride: Option[NonNegativeFiniteDuration],
     enableForcedAcsSnapshots: Boolean,
+    perAcsSnapshotTablesEnabled: Boolean,
     clock: Clock,
     protected val loggerFactory: NamedLoggerFactory,
     protected val packageVersionSupport: PackageVersionSupport,
@@ -186,7 +206,7 @@ class HttpScanHandler(
   private val store = storeWithIngestion.store
 
   override protected val workflowId: String = this.getClass.getSimpleName
-  override protected val votesStore: VotesStore = store
+  override protected val activeVotesStore: ActiveVotesStore = store
   override protected val validatorLicensesStore: AppStore = store
 
   private val initializedBftSequencersCache
@@ -213,24 +233,45 @@ class HttpScanHandler(
   )()(extracted: TraceContext): Future[v0.ScanResource.GetDsoInfoResponse] = {
     implicit val tc = extracted
     withSpan(s"$workflowId.getDsoInfo") { _ => _ =>
-      for {
-        latestOpenMiningRound <- store.getLatestActiveOpenMiningRound()
-        amuletRules <- store.getAmuletRulesWithState()
-        rulesAndStates <- store.getDsoRulesWithStateWithSvNodeStates()
-        dsoRules = rulesAndStates.dsoRules
-      } yield DsoInfo(
-        svUser = svUserName,
-        svParty = svParty,
-        dsoParty = store.key.dsoParty,
-        votingThreshold = Thresholds.requiredNumVotes(dsoRules),
-        latestMiningRound = latestOpenMiningRound.toContractWithState,
-        amuletRules = amuletRules,
-        dsoRules = dsoRules,
-        svNodeStates = rulesAndStates.svNodeStates,
-        initialRound = Some(initialRound),
-      ).toHttp
+      lookupDsoInfo().map(_.toHttp)
     }
   }
+
+  def getDsoInfoV1(
+      respond: v0.ScanResource.GetDsoInfoV1Response.type
+  )()(extracted: TraceContext): Future[v0.ScanResource.GetDsoInfoV1Response] = {
+    implicit val tc = extracted
+    withSpan(s"$workflowId.getDsoInfoV1") { _ => _ =>
+      lookupDsoInfo().map(_.toV1.toHttp)
+    }
+  }
+
+  def getSvInfo(
+      respond: v0.ScanResource.GetSvInfoResponse.type
+  )()(extracted: TraceContext): Future[v0.ScanResource.GetSvInfoResponse] = {
+    implicit val tc = extracted
+    withSpan(s"$workflowId.getSvInfo") { _ => _ =>
+      Future.successful(definitions.GetSvInfoResponse(svUserName, svParty.toProtoPrimitive))
+    }
+  }
+
+  private def lookupDsoInfo()(implicit tc: TraceContext): Future[DsoInfo] =
+    for {
+      latestOpenMiningRound <- store.getLatestActiveOpenMiningRound()
+      amuletRules <- store.getAmuletRulesWithState()
+      rulesAndStates <- store.getDsoRulesWithStateWithSvNodeStates()
+      dsoRules = rulesAndStates.dsoRules
+    } yield DsoInfo(
+      svUser = svUserName,
+      svParty = svParty,
+      dsoParty = store.key.dsoParty,
+      votingThreshold = Thresholds.requiredNumVotes(dsoRules),
+      latestMiningRound = latestOpenMiningRound.toContractWithState,
+      amuletRules = amuletRules,
+      dsoRules = dsoRules,
+      svNodeStates = rulesAndStates.svNodeStates,
+      initialRound = Some(initialRound),
+    )
 
   def getOpenAndIssuingMiningRounds(
       response: v0.ScanResource.GetOpenAndIssuingMiningRoundsResponse.type
@@ -239,6 +280,12 @@ class HttpScanHandler(
   )(extracted: TraceContext): Future[v0.ScanResource.GetOpenAndIssuingMiningRoundsResponse] = {
     implicit val tc = extracted
     withSpan(s"$workflowId.getOpenAndIssuingMiningRounds") { _ => _ =>
+      val cachedOpenMiningRoundContractIds = maxSizeOrFail(
+        "cached_open_mining_round_contract_ids",
+        body.cachedOpenMiningRoundContractIds,
+      )
+      val cachedIssuingRoundContractIds =
+        maxSizeOrFail("cached_issuing_round_contract_ids", body.cachedIssuingRoundContractIds)
       for {
         issuingRounds <- store.multiDomainAcsStore
           .listContracts(IssuingMiningRound.COMPANION)
@@ -246,8 +293,8 @@ class HttpScanHandler(
           .listContracts(OpenMiningRound.COMPANION)
         summarizingRounds <- store.multiDomainAcsStore
           .listContracts(SummarizingMiningRound.COMPANION)
-        issuingRoundsCachedByClient = body.cachedIssuingRoundContractIds.toSet
-        openRoundsCachedByClient = body.cachedOpenMiningRoundContractIds.toSet
+        issuingRoundsCachedByClient = cachedIssuingRoundContractIds.toSet
+        openRoundsCachedByClient = cachedOpenMiningRoundContractIds.toSet
         issuingRoundsResponseMap = selectRoundsToRespondWith(
           issuingRounds,
           issuingRoundsCachedByClient,
@@ -478,7 +525,8 @@ class HttpScanHandler(
     withSpan(s"$workflowId.listFeaturedAppRightsByProvider") { _ => _ =>
       for {
         rights <- store.listFeaturedAppRightsByProvider(
-          PartyId.tryFromProtoPrimitive(providerPartyId)
+          PartyId.tryFromProtoPrimitive(providerPartyId),
+          store.defaultLimit,
         )
       } yield {
         definitions.ListFeaturedAppRightsResponse(
@@ -505,34 +553,30 @@ class HttpScanHandler(
     }
   }
 
-  def getAmuletConfigForRound(
-      response: v0.ScanResource.GetAmuletConfigForRoundResponse.type
+  override def getRewardCouponsV2Disclosures(
+      respond: ScanResource.GetRewardCouponsV2DisclosuresResponse.type
   )(
-      round: Long
-  )(extracted: TraceContext): Future[v0.ScanResource.GetAmuletConfigForRoundResponse] = {
-    implicit val tc = extracted
-    withSpan(s"$workflowId.getAmuletConfigForRound") { _ => _ =>
-      store
-        .getAmuletConfigForRound(round)
-        .map { cfg =>
-          val transferFee = cfg.transferFee.getOrElse(throw new RuntimeException("No transfer fee"))
-          v0.ScanResource.GetAmuletConfigForRoundResponse.OK(
-            definitions.GetAmuletConfigForRoundResponse(
-              Codec.encode(cfg.amuletCreateFee),
-              Codec.encode(cfg.holdingFee),
-              Codec.encode(cfg.lockHolderFee),
-              definitions.SteppedRate(
-                Codec.encode(transferFee.initialRate),
-                transferFee.steps
-                  .map((step) =>
-                    definitions.RateStep(Codec.encode(step.from), Codec.encode(step.rate))
-                  )
-                  .toVector,
-              ),
+      body: definitions.GetRewardCouponsV2DisclosuresRequest
+  )(extracted: TraceContext): Future[ScanResource.GetRewardCouponsV2DisclosuresResponse] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.getRewardCouponsV2Disclosures") { _ => _ =>
+      store.multiDomainAcsStore
+        .lookupContractsById(amulet.RewardCouponV2.COMPANION)(
+          maxSizeOrFail("contract_ids", body.contractIds, 100)
+            .map(new amulet.RewardCouponV2.ContractId(_))
+        )
+        .map { contracts =>
+          ScanResource.GetRewardCouponsV2DisclosuresResponseOK(
+            definitions.GetRewardCouponsV2DisclosuresResponse(
+              createdEventBlobs = contracts.view
+                .map(c =>
+                  c.contract.contractId.contractId -> Base64.getEncoder
+                    .encodeToString(c.contract.createdEventBlob.toByteArray)
+                )
+                .toMap
             )
           )
         }
-        .transform(HttpErrorHandler.onGrpcNotFound(s"Round ${round} not found"))
     }
   }
 
@@ -550,34 +594,6 @@ class HttpScanHandler(
       respond: v0.ScanResource.ListDsoSequencersResponse.type
   )()(extracted: TraceContext): Future[v0.ScanResource.ListDsoSequencersResponse] = {
     implicit val tc = extracted
-
-    def extractSequencersForSynchronizersFromLegacyState(
-        nodeName: String,
-        synchronizerConfig: SynchronizerNodeConfig,
-    ) = {
-      val sequencers = for {
-        sequencer <- synchronizerConfig.sequencer.toScala
-        availableAfter <- sequencer.availableAfter.toScala
-      } yield definitions.DsoSequencer(
-        sequencer.migrationId,
-        None,
-        sequencer.sequencerId,
-        sequencer.url,
-        nodeName,
-        OffsetDateTime.ofInstant(availableAfter, ZoneOffset.UTC),
-      )
-      val legacySequencers = for {
-        legacyConfig <- synchronizerConfig.legacySequencerConfig.toScala.toList
-      } yield definitions.DsoSequencer(
-        legacyConfig.migrationId,
-        None,
-        legacyConfig.sequencerId,
-        legacyConfig.url,
-        nodeName,
-        OffsetDateTime.MIN,
-      )
-      (legacySequencers ++ sequencers).distinct
-    }
 
     def extractSequencersForSynchronizers(
         nodeName: String,
@@ -605,15 +621,10 @@ class HttpScanHandler(
     def extractSequencersFromNodeState(nodeState: SvNodeState) = {
       nodeState.state.synchronizerNodes.asScala.toVector
         .flatMap { case (synchronizerId, domainConfig) =>
-          val legacyConfig = extractSequencersForSynchronizersFromLegacyState(
+          extractSequencersForSynchronizers(
             nodeState.svName,
             domainConfig,
-          )
-          val physicalSequencers = extractSequencersForSynchronizers(
-            nodeState.svName,
-            domainConfig,
-          )
-          (legacyConfig ++ physicalSequencers).map(synchronizerId -> _)
+          ).map(synchronizerId -> _)
         }
     }
 
@@ -624,11 +635,25 @@ class HttpScanHandler(
         }
         .map(list =>
           list.map { case (synchronizerId, sequencers) =>
-            synchronizerId -> sequencers.filter { sequencer =>
+            val (uniqueSequencers, duplicates) =
+              DsoSequencerDeduplication.partitionUniqueBy(sequencers)(sequencer =>
+                (sequencer.synchronizerSerial, sequencer.id)
+              )
+            duplicates.foreach { case ((serial, sequencerId), duplicatedSequencers) =>
+              // the duplicate sequencer ids are important because they are used as aliases for the sequencer connection
+              // in the validator and that does not support duplicates
+              logger.warn(
+                s"Not serving sequencer $sequencerId for synchronizer $synchronizerId and serial ${serial
+                    .getOrElse("<none>")} as it is claimed by multiple SVs: ${duplicatedSequencers
+                    .map(_.svName)
+                    .mkString(", ")}"
+              )
+            }
+            synchronizerId -> uniqueSequencers.filter { sequencer =>
               UrlValidator.isValid(sequencer.url) match {
                 case Left(failure) =>
                   logger.warn(
-                    s"Not serving sequencer $sequencer for domain $synchronizerId as it has an invalid url: $failure"
+                    s"Not serving sequencer $sequencer for synchronizer $synchronizerId as it has an invalid url: $failure"
                   )
                   false
                 case Right(_) => true
@@ -820,6 +845,41 @@ class HttpScanHandler(
     }
   }
 
+  private def buildEventHistoryItem(
+      verdictWithViewsO: Option[eventStore.Verdict],
+      updateO: Option[TreeUpdateWithMigrationId],
+      appAndAssetActivityRecordO: Option[AppAndAssetActivityRecordT],
+      encoding: definitions.DamlValueEncoding,
+  )(implicit tc: TraceContext): definitions.EventHistoryItem = {
+    val encodedUpdateV2 = updateO.map(
+      ScanHttpEncodings.encodeUpdateV2(
+        _,
+        encoding,
+        ScanHttpEncodings.V1,
+        hashInclusionPolicy = ExternalHashInclusionPolicy.ApplyThreshold,
+        externalTransactionHashThresholdTime = externalTransactionHashThresholdTime,
+      )
+    )
+    val verdictEncoded = verdictWithViewsO.map { case (v, views) =>
+      ScanHttpEncodings.encodeVerdict(v, views)
+    }
+    val trafficSummaryEncoded = verdictWithViewsO.flatMap { case (v, _) =>
+      v.trafficSummaryO.map(ScanHttpEncodings.encodeTrafficSummary)
+    }
+    val appActivityRecordEncoded =
+      appAndAssetActivityRecordO.map(ScanHttpEncodings.encodeAppActivityRecord)
+    definitions.EventHistoryItem(
+      update = encodedUpdateV2,
+      verdict = verdictEncoded,
+      trafficSummary = trafficSummaryEncoded,
+      appActivityRecords = appActivityRecordEncoded,
+      assetActivityRecords =
+        ScanHttpEncodings.encodeAssetActivityRecord(appAndAssetActivityRecordO),
+      submittingAppProvider =
+        ScanHttpEncodings.encodeSubmittingAppProvider(appAndAssetActivityRecordO),
+    )
+  }
+
   def getEventById(
       updateId: String,
       encoding: definitions.DamlValueEncoding,
@@ -839,40 +899,19 @@ class HttpScanHandler(
         case Some((verdictWithViewsO, updateO)) =>
           val verdictRowIdO = verdictWithViewsO.map { case (v, _) => v.rowId }
           for {
-            appActivityRecordO <- verdictRowIdO match {
+            appAndAssetActivityRecordO <- verdictRowIdO match {
               case Some(rowId) =>
-                eventStore.getAppActivityRecords(Seq(rowId)).map(_.get(rowId))
+                eventStore.getAppAndAssetActivityRecords(Seq(rowId)).map(_.get(rowId))
               case None => Future.successful(None)
             }
-          } yield {
-            val encodedUpdateV2 = updateO
-              .map(
-                ScanHttpEncodings.encodeUpdateV2(
-                  _,
-                  encoding,
-                  ScanHttpEncodings.V1,
-                  hashInclusionPolicy = ExternalHashInclusionPolicy.ApplyThreshold,
-                  externalTransactionHashThresholdTime = externalTransactionHashThresholdTime,
-                )
-              )
-            val verdictEncoded = verdictWithViewsO.map { case (v, views) =>
-              ScanHttpEncodings.encodeVerdict(v, views)
-            }
-            val trafficSummaryEncoded = verdictWithViewsO.flatMap { case (v, _) =>
-              v.trafficSummaryO.map(ScanHttpEncodings.encodeTrafficSummary)
-            }
-            val appActivityRecordEncoded = appActivityRecordO.map(
-              ScanHttpEncodings.encodeAppActivityRecord
+          } yield Right(
+            buildEventHistoryItem(
+              verdictWithViewsO,
+              updateO,
+              appAndAssetActivityRecordO,
+              encoding,
             )
-            Right(
-              definitions.EventHistoryItem(
-                encodedUpdateV2,
-                verdictEncoded,
-                trafficSummaryEncoded,
-                appActivityRecordEncoded,
-              )
-            )
-          }
+          )
       }
     } yield result
   }
@@ -917,32 +956,16 @@ class HttpScanHandler(
         verdictRowIds = events.flatMap { case (verdictWithViewsO, _) =>
           verdictWithViewsO.map { case (v, _) => v.rowId }
         }
-        appActivityRecordMap <- eventStore.getAppActivityRecords(verdictRowIds)
+        appAndAssetActivityRecordMap <- eventStore.getAppAndAssetActivityRecords(verdictRowIds)
       } yield events.map { case (verdictWithViewsO, updateO) =>
-        val encodedUpdateV2 = updateO
-          .map(
-            ScanHttpEncodings.encodeUpdateV2(
-              _,
-              encoding,
-              ScanHttpEncodings.V1,
-              hashInclusionPolicy = ExternalHashInclusionPolicy.ApplyThreshold,
-              externalTransactionHashThresholdTime = externalTransactionHashThresholdTime,
-            )
-          )
-        val verdictEncoded = verdictWithViewsO.map { case (v, views) =>
-          ScanHttpEncodings.encodeVerdict(v, views)
+        val appAndAssetActivityRecordForEvent = verdictWithViewsO.flatMap { case (v, _) =>
+          appAndAssetActivityRecordMap.get(v.rowId)
         }
-        val trafficSummaryEncoded = verdictWithViewsO.flatMap { case (v, _) =>
-          v.trafficSummaryO.map(ScanHttpEncodings.encodeTrafficSummary)
-        }
-        val appActivityRecordEncoded = verdictWithViewsO.flatMap { case (v, _) =>
-          appActivityRecordMap.get(v.rowId).map(ScanHttpEncodings.encodeAppActivityRecord)
-        }
-        definitions.EventHistoryItem(
-          encodedUpdateV2,
-          verdictEncoded,
-          trafficSummaryEncoded,
-          appActivityRecordEncoded,
+        buildEventHistoryItem(
+          verdictWithViewsO,
+          updateO,
+          appAndAssetActivityRecordForEvent,
+          encoding,
         )
       }.toVector
     }
@@ -960,6 +983,24 @@ class HttpScanHandler(
         extracted,
       )
         .map(items => definitions.EventHistoryResponse(items))
+    }
+  }
+
+  override def getLatestEventRecordTime(
+      respond: ScanResource.GetLatestEventRecordTimeResponse.type
+  )()(extracted: TraceContext): Future[ScanResource.GetLatestEventRecordTimeResponse] = {
+    implicit val tc = extracted
+    withSpan(s"$workflowId.getLatestEventRecordTime") { _ => _ =>
+      eventStore.getLatestEventRecordTime(updateHistory.domainMigrationId).map {
+        case Some(timestamp) =>
+          ScanResource.GetLatestEventRecordTimeResponse.OK(
+            definitions.EventLatestRecordTimeResponse(Codec.encode(timestamp))
+          )
+        case None =>
+          ScanResource.GetLatestEventRecordTimeResponse.NotFound(
+            definitions.ErrorResponse("No events found")
+          )
+      }
     }
   }
 
@@ -1185,82 +1226,6 @@ class HttpScanHandler(
     }
   }
 
-  override def lookupTransferCommandCounterByParty(
-      respond: ScanResource.LookupTransferCommandCounterByPartyResponse.type
-  )(
-      party: String
-  )(extracted: TraceContext): Future[ScanResource.LookupTransferCommandCounterByPartyResponse] = {
-    implicit val tc = extracted
-    withSpan(s"$workflowId.lookupTransferCommandCounterByParty") { _ => _ =>
-      val partyId = PartyId.tryFromProtoPrimitive(party)
-      store
-        .lookupTransferCommandCounterByParty(
-          partyId
-        )
-        .map {
-          case Some(c) =>
-            v0.ScanResource.LookupTransferCommandCounterByPartyResponse.OK(
-              definitions.LookupTransferCommandCounterByPartyResponse(
-                c.toHttp
-              )
-            )
-          case None =>
-            v0.ScanResource.LookupTransferCommandCounterByPartyResponse.NotFound(
-              definitions.ErrorResponse(
-                s"No TransferCommandCounter found for party: $party, use 0 for the nonce"
-              )
-            )
-        }
-    }
-  }
-
-  override def lookupTransferCommandStatus(
-      respond: ScanResource.LookupTransferCommandStatusResponse.type
-  )(
-      sender: String,
-      nonce: Long,
-  )(extracted: TraceContext): Future[ScanResource.LookupTransferCommandStatusResponse] = {
-    implicit val tc = extracted
-    val senderParty = PartyId.tryFromProtoPrimitive(sender)
-    withSpan(s"$workflowId.lookupTransferCommandStatus") { _ => _ =>
-      for {
-        txLogEntryMap <- store.lookupLatestTransferCommandEvents(
-          senderParty,
-          nonce,
-          HttpScanHandler.MAX_TRANSFER_COMMAND_CONTRACTS,
-        )
-        filteredMap <- MonadUtil
-          .sequentialTraverse(txLogEntryMap.view.toList) { case (cid, entry) =>
-            // The update history ingests independently so this lookup can return None temporarily.
-            // We just filter out those contracts.
-            updateHistory
-              .lookupContractById(TransferCommand.COMPANION)(cid)
-              .map(
-                _.map(c =>
-                  cid.contractId -> definitions.TransferCommandContractWithStatus(
-                    c.toHttp,
-                    TxLogEntry.Http.toResponse(entry.status),
-                  )
-                )
-              )
-          }
-          .map(_.flatten.toMap)
-      } yield {
-        if (filteredMap.isEmpty) {
-          v0.ScanResource.LookupTransferCommandStatusResponseNotFound(
-            definitions.ErrorResponse(
-              s"Couldn't find transfer command for sender $senderParty with nonce $nonce created in the last 24h"
-            )
-          )
-        } else {
-          v0.ScanResource.LookupTransferCommandStatusResponseOK(
-            definitions.LookupTransferCommandStatusResponse(filteredMap)
-          )
-        }
-      }
-    }
-  }
-
   /** Filter the given ACS snapshot to contracts the given party is a stakeholder on */
   // TODO(#828) Move this logic inside a Canton gRPC API.
   private def filterAcsSnapshot(input: ByteString, stakeholder: PartyId): ByteString = {
@@ -1351,12 +1316,12 @@ class HttpScanHandler(
     }
   }
 
-  private def getRecordTimeAtOrBefore(migrationId: Long, before: CantonTimestamp)(implicit
+  private def getSnapshotRecordTimeAtOrBefore(migrationId: Long, before: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[Option[CantonTimestamp]] =
     OptionT(
       snapshotStore
-        .lookupSnapshotAtOrBefore(migrationId, before)
+        .lookupSnapshotAtOrBefore(migrationId, before, onlyIndexed = true)
     ).map {
       _.snapshotRecordTime
     }.value
@@ -1367,20 +1332,26 @@ class HttpScanHandler(
       extracted: TraceContext
   ): Future[ScanResource.GetDateOfMostRecentSnapshotBeforeResponse] = {
     implicit val tc: TraceContext = extracted
+
+    def notFound = ScanResource.GetDateOfMostRecentSnapshotBeforeResponseNotFound(
+      definitions.ErrorResponse(s"No snapshots found before $before")
+    )
+
     withSpan(s"$workflowId.getDateOfMostRecentSnapshotBefore") { _ => _ =>
       snapshotStore
-        .lookupSnapshotAtOrBefore(migrationId, Codec.tryDecode(Codec.OffsetDateTime)(before))
+        .lookupSnapshotAtOrBefore(
+          migrationId,
+          Codec.tryDecode(Codec.OffsetDateTime)(before),
+          onlyIndexed = true,
+        )
         .map {
+          case None => notFound
           case Some(snapshot) =>
             ScanResource.GetDateOfMostRecentSnapshotBeforeResponseOK(
               definitions
                 .AcsSnapshotTimestampResponse(
                   Codec.encode(snapshot.snapshotRecordTime)
                 )
-            )
-          case None =>
-            ScanResource.GetDateOfMostRecentSnapshotBeforeResponseNotFound(
-              definitions.ErrorResponse(s"No snapshots found before $before")
             )
         }
     }
@@ -1393,19 +1364,21 @@ class HttpScanHandler(
   ): Future[ScanResource.GetDateOfFirstSnapshotAfterResponse] = {
     implicit val tc: TraceContext = extracted
     withSpan(s"$workflowId.getDateOfFirstSnapshotAfter") { _ => _ =>
+      def notFound = ScanResource.GetDateOfFirstSnapshotAfterResponseNotFound(
+        definitions.ErrorResponse(s"No snapshots found after $after")
+      )
+
       snapshotStore
         .lookupSnapshotAfter(migrationId, Codec.tryDecode(Codec.OffsetDateTime)(after))
         .map {
+          case None => notFound
+          case Some(snapshot) if !snapshot.indexesCreated => notFound
           case Some(snapshot) =>
             ScanResource.GetDateOfFirstSnapshotAfterResponseOK(
               definitions
                 .AcsSnapshotTimestampResponse(
                   Codec.encode(snapshot.snapshotRecordTime)
                 )
-            )
-          case None =>
-            ScanResource.GetDateOfFirstSnapshotAfterResponseNotFound(
-              definitions.ErrorResponse(s"No snapshots found after $after")
             )
         }
     }
@@ -1423,6 +1396,12 @@ class HttpScanHandler(
           )
         )
       } else {
+        val snapshotTable: IncrementalAcsSnapshotTable =
+          if (perAcsSnapshotTablesEnabled) {
+            AcsSnapshotStore.IncrementalAcsSnapshotTable.NextV2
+          } else {
+            AcsSnapshotStore.IncrementalAcsSnapshotTable.Next
+          }
         for {
           synchronizerId <- store
             .lookupAmuletRules()
@@ -1475,7 +1454,7 @@ class HttpScanHandler(
               // - wall clock tests must take manual snapshots anyway, because they can't wait
               // - simtime tests will advanceTime(N.hours)
               snapshotStore.insertNewSnapshot(
-                lastSnapshot,
+                snapshotTable,
                 snapshotStore.currentMigrationId,
                 snapshotTime,
               )
@@ -1496,23 +1475,51 @@ class HttpScanHandler(
       recordTimeIsAtOrBefore: Boolean,
       exactQuery: CantonTimestamp => Future[S],
       toResponse: S => T,
+      labels: SnapshotQueryLabels,
   )(implicit tc: TraceContext): Future[Either[String, T]] = {
+    // Track use of optional filters.
+    scanApiMetrics.snapshotQueryRequests.inc()(labels.context)
     val recordTimeTs = Codec.tryDecode(Codec.OffsetDateTime)(recordTime)
     if (recordTimeIsAtOrBefore) {
       val snapshotQueryResult = for {
-        recordTime <- OptionT(getRecordTimeAtOrBefore(migrationId, recordTimeTs))
-        snapshotQueryResult <- OptionT.liftF(exactQuery(recordTime))
+        resolvedRecordTime <- OptionT(getSnapshotRecordTimeAtOrBefore(migrationId, recordTimeTs))
+        _ = logSnapshotAccess(labels, resolvedRecordTime)
+        snapshotQueryResult <- OptionT.liftF(exactQuery(resolvedRecordTime))
       } yield snapshotQueryResult
       snapshotQueryResult.fold[Either[String, T]](
         Left(s"No snapshots found before $recordTime")
       )(res => Right(toResponse(res)))
     } else {
+      logSnapshotAccess(labels, recordTimeTs)
       exactQuery(recordTimeTs).map(res => Right(toResponse(res)))
     }
   }
 
-  // Shared between /v0/state/acs and /v1/state/acs. The only difference between them is in `toResponse`.
+  private def logSnapshotAccess(
+      labels: SnapshotQueryLabels,
+      servedRecordTime: CantonTimestamp,
+  )(implicit tc: TraceContext): Unit = {
+    val servedInstant = servedRecordTime.toInstant
+    val age = java.time.Duration.between(servedInstant, clock.now.toInstant)
+    val requestedSnapshotAge =
+      if (age.compareTo(java.time.Duration.ofHours(3)) <= 0) "less_equal_3h"
+      else if (age.compareTo(java.time.Duration.ofHours(24)) <= 0) "less_equal_24h"
+      else if (age.compareTo(java.time.Duration.ofDays(7)) <= 0) "less_equal_7d"
+      else "greater_than_7d"
+    val slotStartHour = (servedInstant.atOffset(java.time.ZoneOffset.UTC).getHour / 3) * 3
+    val snapshotSlot = f"$slotStartHour%02d:00"
+    logger.debug(
+      s"snapshot_access" +
+        s" operation=${labels.operation}" +
+        s" record_time_match=${if (labels.atOrBefore) "at_or_before" else "exact"}" +
+        s" served_record_time=$servedRecordTime" +
+        s" requested_snapshot_age=$requestedSnapshotAge" +
+        s" snapshot_slot=$snapshotSlot"
+    )
+  }
+
   private def acsSnapshotQuery[T](
+      operation: String,
       migrationId: Long,
       recordTime: java.time.OffsetDateTime,
       recordTimeIsAtOrBefore: Boolean,
@@ -1524,17 +1531,17 @@ class HttpScanHandler(
   )(implicit
       tc: TraceContext
   ): Future[Either[String, T]] = {
+    val boundedPartyIds = maxSizeOrFail("party_ids", partyIds getOrElse Vector.empty)
+    val boundedTemplates = maxSizeOrFail("templates", templates getOrElse Vector.empty)
     def exactQuery(recordTimeTs: CantonTimestamp) = snapshotStore
       .queryAcsSnapshot(
         migrationId,
         recordTimeTs,
         after,
         PageLimit.tryCreate(pageSize),
-        partyIds
-          .getOrElse(Seq.empty)
+        boundedPartyIds
           .map(PartyId.tryFromProtoPrimitive),
-        templates
-          .getOrElse(Seq.empty)
+        boundedTemplates
           .map(_.split(":") match {
             case Array(packageName, moduleName, entityName) =>
               PackageQualifiedName(packageName, QualifiedName(moduleName, entityName))
@@ -1551,57 +1558,33 @@ class HttpScanHandler(
       recordTimeIsAtOrBefore,
       exactQuery,
       toResponse,
+      SnapshotQueryLabels(
+        operation = operation,
+        partyFilter = Presence(boundedPartyIds.nonEmpty),
+        templateFilter = Presence(boundedTemplates.nonEmpty),
+        atOrBefore = recordTimeIsAtOrBefore,
+        asOfRound = AsOfRound.NotApplicable,
+      ),
     )
 
   }
 
-  private def toAcsV0Response(migrationId: Long, result: QueryAcsSnapshotResult)(implicit
+  private def toAcsV2Response(
+      migrationId: Long,
+      damlValueEncoding: Option[DamlValueEncoding],
+      result: QueryAcsSnapshotResult,
+  )(implicit
       tc: TraceContext
   ) = {
-    definitions.AcsResponse(
-      Codec.encode(result.snapshotRecordTime),
-      migrationId,
-      result.createdEventsInPage
-        .map(event =>
-          CompactJsonScanHttpEncodings().javaToHttpCreatedEvent(
-            event.eventId,
-            event.event,
-          )
-        ),
-      result.afterToken.map {
-        case QueryAcsSnapshotPaginationToken.RowIdQueryAcsSnapshotPaginationToken(after) => after
-      },
+    val encodings = ScanHttpEncodings.fromDamlValueEncoding(
+      damlValueEncoding.getOrElse(DamlValueEncoding.CompactJson)
     )
-  }
-
-  private def toAcsV1Response(migrationId: Long, result: QueryAcsSnapshotResult)(implicit
-      tc: TraceContext
-  ) =
-    definitions.AcsResponseV1(
-      Codec.encode(result.snapshotRecordTime),
-      migrationId,
-      result.createdEventsInPage
-        .map(event =>
-          CompactJsonScanHttpEncodings().javaToHttpActiveContract(
-            event.eventId,
-            event.recordTime,
-            event.event,
-          )
-        ),
-      result.afterToken.map {
-        case QueryAcsSnapshotPaginationToken.RowIdQueryAcsSnapshotPaginationToken(after) => after
-      },
-    )
-
-  private def toAcsV2Response(migrationId: Long, result: QueryAcsSnapshotResult)(implicit
-      tc: TraceContext
-  ) =
     definitions.AcsResponseV2(
       Codec.encode(result.snapshotRecordTime),
       migrationId,
       result.createdEventsInPage
         .map(event =>
-          CompactJsonScanHttpEncodings().javaToHttpActiveContract(
+          encodings.javaToHttpActiveContract(
             event.eventId,
             event.recordTime,
             event.event,
@@ -1609,72 +1592,6 @@ class HttpScanHandler(
         ),
       result.afterToken.map(_.encodeToBase64),
     )
-
-  override def getAcsSnapshotAt(respond: ScanResource.GetAcsSnapshotAtResponse.type)(
-      body: AcsRequest
-  )(extracted: TraceContext): Future[ScanResource.GetAcsSnapshotAtResponse] = {
-    implicit val tc: TraceContext = extracted
-
-    def toResponse(result: QueryAcsSnapshotResult) =
-      ScanResource.GetAcsSnapshotAtResponseOK(
-        toAcsV0Response(body.migrationId, result)
-      )
-
-    withSpan(s"$workflowId.getAcsSnapshotAt") { _ => _ =>
-      acsSnapshotQuery(
-        migrationId = body.migrationId,
-        recordTime = body.recordTime,
-        recordTimeIsAtOrBefore =
-          body.recordTimeMatch.contains(AcsRequest.RecordTimeMatch.AtOrBefore),
-        after = body.after.map(
-          AcsSnapshotStore.QueryAcsSnapshotPaginationToken.RowIdQueryAcsSnapshotPaginationToken(_)
-        ),
-        pageSize = body.pageSize,
-        partyIds = body.partyIds,
-        templates = body.templates,
-        toResponse = toResponse,
-      ).map {
-        case Right(response) => response
-        case Left(errorMessage) =>
-          ScanResource.GetAcsSnapshotAtResponseNotFound(
-            ErrorResponse(errorMessage)
-          )
-      }
-    }
-  }
-
-  override def getAcsSnapshotAtV1(respond: ScanResource.GetAcsSnapshotAtV1Response.type)(
-      body: AcsRequest
-  )(extracted: TraceContext): Future[ScanResource.GetAcsSnapshotAtV1Response] = {
-    implicit val tc: TraceContext = extracted
-
-    def toResponse(result: QueryAcsSnapshotResult) = {
-      ScanResource.GetAcsSnapshotAtV1ResponseOK(
-        toAcsV1Response(body.migrationId, result)
-      )
-    }
-
-    withSpan(s"$workflowId.getAcsSnapshotAtV1") { _ => _ =>
-      acsSnapshotQuery(
-        migrationId = body.migrationId,
-        recordTime = body.recordTime,
-        recordTimeIsAtOrBefore =
-          body.recordTimeMatch.contains(AcsRequest.RecordTimeMatch.AtOrBefore),
-        after = body.after.map(
-          AcsSnapshotStore.QueryAcsSnapshotPaginationToken.RowIdQueryAcsSnapshotPaginationToken(_)
-        ),
-        pageSize = body.pageSize,
-        partyIds = body.partyIds,
-        templates = body.templates,
-        toResponse = toResponse,
-      ).map {
-        case Right(response) => response
-        case Left(errorMessage) =>
-          ScanResource.GetAcsSnapshotAtV1ResponseNotFound(
-            ErrorResponse(errorMessage)
-          )
-      }
-    }
   }
 
   override def getAcsSnapshotAtV2(respond: ScanResource.GetAcsSnapshotAtV2Response.type)(
@@ -1684,12 +1601,13 @@ class HttpScanHandler(
 
     def toResponse(result: QueryAcsSnapshotResult) = {
       ScanResource.GetAcsSnapshotAtV2ResponseOK(
-        toAcsV2Response(body.migrationId, result)
+        toAcsV2Response(body.migrationId, body.damlValueEncoding, result)
       )
     }
-
-    withSpan(s"$workflowId.getAcsSnapshotAtV1") { _ => _ =>
+    val opId = "getAcsSnapshotAtV2"
+    withSpan(s"$workflowId.$opId") { _ => _ =>
       acsSnapshotQuery(
+        operation = opId,
         migrationId = body.migrationId,
         recordTime = body.recordTime,
         recordTimeIsAtOrBefore =
@@ -1711,6 +1629,7 @@ class HttpScanHandler(
   }
 
   private def holdingStateQuery[T](
+      operation: String,
       migrationId: Long,
       recordTime: java.time.OffsetDateTime,
       recordTimeIsAtOrBefore: Boolean,
@@ -1721,13 +1640,15 @@ class HttpScanHandler(
   )(implicit
       tc: TraceContext
   ): Future[Either[String, T]] = {
+    val boundedOwnerPartyIds =
+      nonEmptyOrFail("owner_party_ids", maxSizeOrFail("owner_party_ids", ownerPartyIds))
     def exactQuery(recordTimeTs: CantonTimestamp) = snapshotStore
       .getHoldingsState(
         migrationId,
         recordTimeTs,
         after,
         PageLimit.tryCreate(pageSize),
-        nonEmptyOrFail("ownerPartyIds", ownerPartyIds).map(PartyId.tryFromProtoPrimitive),
+        boundedOwnerPartyIds.map(PartyId.tryFromProtoPrimitive),
       )
 
     queryWithOptionalAtOrBefore(
@@ -1736,65 +1657,16 @@ class HttpScanHandler(
       recordTimeIsAtOrBefore,
       exactQuery,
       toResponse,
+      SnapshotQueryLabels(
+        operation = operation,
+        // owner_party_ids is required on holdings/state.
+        partyFilter = Presence.Present,
+        // fixed to holding templates.
+        templateFilter = Presence.NotApplicable,
+        atOrBefore = recordTimeIsAtOrBefore,
+        asOfRound = AsOfRound.NotApplicable,
+      ),
     )
-  }
-
-  override def getHoldingsStateAt(respond: ScanResource.GetHoldingsStateAtResponse.type)(
-      body: HoldingsStateRequest
-  )(extracted: TraceContext): Future[ScanResource.GetHoldingsStateAtResponse] = {
-    implicit val tc: TraceContext = extracted
-    def toResponse(result: QueryAcsSnapshotResult) =
-      ScanResource.GetHoldingsStateAtResponseOK(toAcsV0Response(body.migrationId, result))
-
-    withSpan(s"$workflowId.getHoldingsStateAt") { _ => _ =>
-      holdingStateQuery(
-        migrationId = body.migrationId,
-        recordTime = body.recordTime,
-        recordTimeIsAtOrBefore =
-          body.recordTimeMatch.contains(HoldingsStateRequest.RecordTimeMatch.AtOrBefore),
-        after = body.after.map(
-          AcsSnapshotStore.QueryAcsSnapshotPaginationToken.RowIdQueryAcsSnapshotPaginationToken(_)
-        ),
-        pageSize = body.pageSize,
-        ownerPartyIds = body.ownerPartyIds,
-        toResponse = toResponse,
-      ).map {
-        case Right(response) => response
-        case Left(errorMessage) =>
-          ScanResource.GetHoldingsStateAtResponseNotFound(
-            ErrorResponse(errorMessage)
-          )
-      }
-    }
-  }
-
-  override def getHoldingsStateAtV1(respond: ScanResource.GetHoldingsStateAtV1Response.type)(
-      body: HoldingsStateRequest
-  )(extracted: TraceContext): Future[ScanResource.GetHoldingsStateAtV1Response] = {
-    implicit val tc: TraceContext = extracted
-    def toResponse(result: QueryAcsSnapshotResult) =
-      ScanResource.GetHoldingsStateAtV1ResponseOK(toAcsV1Response(body.migrationId, result))
-
-    withSpan(s"$workflowId.getHoldingsStateAtV1") { _ => _ =>
-      holdingStateQuery(
-        migrationId = body.migrationId,
-        recordTime = body.recordTime,
-        recordTimeIsAtOrBefore =
-          body.recordTimeMatch.contains(HoldingsStateRequest.RecordTimeMatch.AtOrBefore),
-        after = body.after.map(
-          AcsSnapshotStore.QueryAcsSnapshotPaginationToken.RowIdQueryAcsSnapshotPaginationToken(_)
-        ),
-        pageSize = body.pageSize,
-        ownerPartyIds = body.ownerPartyIds,
-        toResponse,
-      ).map {
-        case Right(response) => response
-        case Left(errorMessage) =>
-          ScanResource.GetHoldingsStateAtV1ResponseNotFound(
-            ErrorResponse(errorMessage)
-          )
-      }
-    }
   }
 
   override def getHoldingsStateAtV2(respond: ScanResource.GetHoldingsStateAtV2Response.type)(
@@ -1802,10 +1674,13 @@ class HttpScanHandler(
   )(extracted: TraceContext): Future[ScanResource.GetHoldingsStateAtV2Response] = {
     implicit val tc: TraceContext = extracted
     def toResponse(result: QueryAcsSnapshotResult) =
-      ScanResource.GetHoldingsStateAtV2ResponseOK(toAcsV2Response(body.migrationId, result))
-
-    withSpan(s"$workflowId.getHoldingsStateAtV1") { _ => _ =>
+      ScanResource.GetHoldingsStateAtV2ResponseOK(
+        toAcsV2Response(body.migrationId, body.damlValueEncoding, result)
+      )
+    val opId = "getHoldingsStateAtV2"
+    withSpan(s"$workflowId.$opId") { _ => _ =>
       holdingStateQuery(
+        operation = opId,
         migrationId = body.migrationId,
         recordTime = body.recordTime,
         recordTimeIsAtOrBefore =
@@ -1837,6 +1712,8 @@ class HttpScanHandler(
         partyIds,
         asOfRound,
       ) = body
+      val boundedPartyIds =
+        nonEmptyOrFail("owner_party_ids", maxSizeOrFail("owner_party_ids", partyIds))
 
       def exactQuery(recordTimeTs: CantonTimestamp) = for {
         round <- asOfRound match {
@@ -1858,7 +1735,7 @@ class HttpScanHandler(
           .getHoldingsSummary(
             migrationId,
             recordTimeTs,
-            nonEmptyOrFail("partyIds", partyIds).map(PartyId.tryFromProtoPrimitive),
+            boundedPartyIds.map(PartyId.tryFromProtoPrimitive),
             round,
           )
       } yield result
@@ -1891,6 +1768,13 @@ class HttpScanHandler(
         recordTimeMatch.contains(HoldingsSummaryRequest.RecordTimeMatch.AtOrBefore),
         exactQuery,
         toResponse,
+        SnapshotQueryLabels(
+          operation = "getHoldingsSummaryAt",
+          partyFilter = Presence.Present,
+          templateFilter = Presence.NotApplicable,
+          atOrBefore = recordTimeMatch.contains(HoldingsSummaryRequest.RecordTimeMatch.AtOrBefore),
+          asOfRound = if (asOfRound.isDefined) AsOfRound.Explicit else AsOfRound.Default,
+        ),
       ).map {
         case Right(response) => response
         case Left(errorMessage) =>
@@ -1914,6 +1798,8 @@ class HttpScanHandler(
         recordTimeMatch,
         partyIds,
       ) = body
+      val boundedPartyIds =
+        nonEmptyOrFail("owner_party_ids", maxSizeOrFail("owner_party_ids", partyIds))
 
       // The asOfRound parameter is only consumed by SpliceUtil.holdingFee, which feeds the
       // accumulated*HoldingFees* and totalAvailableCoin fields on HoldingsSummary. The v1
@@ -1925,7 +1811,7 @@ class HttpScanHandler(
           .getHoldingsSummary(
             migrationId,
             recordTimeTs,
-            nonEmptyOrFail("partyIds", partyIds).map(PartyId.tryFromProtoPrimitive),
+            boundedPartyIds.map(PartyId.tryFromProtoPrimitive),
             0L,
           )
 
@@ -1951,6 +1837,15 @@ class HttpScanHandler(
         recordTimeMatch.contains(HoldingsSummaryRequestV1.RecordTimeMatch.AtOrBefore),
         exactQuery,
         toResponse,
+        SnapshotQueryLabels(
+          operation = "getHoldingsSummaryAtV1",
+          partyFilter = Presence.Present,
+          templateFilter = Presence.NotApplicable,
+          atOrBefore =
+            recordTimeMatch.contains(HoldingsSummaryRequestV1.RecordTimeMatch.AtOrBefore),
+          // v1 has no as_of_round field.
+          asOfRound = AsOfRound.NotApplicable,
+        ),
       ).map {
         case Right(response) => response
         case Left(errorMessage) =>
@@ -2184,7 +2079,7 @@ class HttpScanHandler(
     implicit val tc = extracted
     withSpan(s"$workflowId.listAmuletPriceVotes") { _ => _ =>
       for {
-        amuletPriceVotes <- votesStore.listAmuletPriceVotes()
+        amuletPriceVotes <- activeVotesStore.listAmuletPriceVotes()
       } yield ScanResource.ListAmuletPriceVotesResponse.OK(
         definitions.ListAmuletPriceVotesResponse(
           amuletPriceVotes.map(_.toHttp).toVector
@@ -2211,7 +2106,7 @@ class HttpScanHandler(
       val limit = PageLimit.tryCreate(body.limit.intValue)
       val after = body.pageToken.map(_.longValue)
       for {
-        page <- votesStore.listVoteRequestResults(
+        page <- historicalVotesStore.listVoteRequestResults(
           VoteResultsFilters(
             body.actionName,
             body.accepted,
@@ -2225,22 +2120,127 @@ class HttpScanHandler(
       } yield {
         ScanResource.ListVoteRequestResultsResponse.OK(
           definitions.ListDsoRulesVoteResultsResponse(
-            page.resultsInPage
-              .map(voteResult => {
-                io.circe.parser
-                  .parse(
-                    ApiCodecCompressed
-                      .apiValueToJsValue(Contract.javaValueToLfValue(voteResult.toValue))
-                      .compactPrint
-                  )
-                  .valueOr(err =>
-                    ErrorUtil.invalidState(s"Failed to convert from spray to circe: $err")
-                  )
-              })
-              .toVector,
+            page.resultsInPage.map(encodeVoteResult).toVector,
             page.nextPageToken.map(BigInt(_)),
           )
         )
+      }
+    }
+  }
+
+  private def encodeVoteResult(voteResult: DsoRules_CloseVoteRequestResult)(implicit
+      tc: TraceContext
+  ): io.circe.Json =
+    io.circe.parser
+      .parse(
+        ApiCodecCompressed
+          .apiValueToJsValue(Contract.javaValueToLfValue(voteResult.toValue))
+          .compactPrint
+      )
+      .valueOr(err => ErrorUtil.invalidState(s"Failed to convert from spray to circe: $err"))
+
+  private def voteResultsFiltersV1(
+      filters: definitions.VoteResultsFiltersV1
+  ): DbVotesStore.Filters =
+    DbVotesStore.Filters(
+      actionName = filters.actionName,
+      accepted = filters.accepted,
+      requester = filters.requester,
+      effectiveFrom = filters.effectiveFrom.map(d =>
+        DbVotesStore.Filters.tryTimestamp("effective_from", d.toInstant)
+      ),
+      effectiveTo =
+        filters.effectiveTo.map(d => DbVotesStore.Filters.tryTimestamp("effective_to", d.toInstant)),
+    )
+
+  /** Unlike `/v0/admin/sv/voteresults`, which serves the txlog, the endpoints served from the votes
+    * store return nothing until it holds every vote result since the start of the network.
+    */
+  private def confirmVotesBackfillingIsCompleteThen[T](
+      body: => Future[T]
+  )(implicit tc: TraceContext): Future[T] =
+    votesStore.isBackfillingComplete().flatMap {
+      case true => body
+      case false =>
+        Future.failed(
+          Status.UNAVAILABLE
+            .withDescription(
+              "This scan instance has not yet replicated all vote results. " +
+                "Wait until replication is complete, or connect to a different scan instance."
+            )
+            .asRuntimeException()
+        )
+    }
+
+  override def listVoteRequestResultsV1(
+      respond: ScanResource.ListVoteRequestResultsV1Response.type
+  )(
+      body: definitions.ListVoteResultsRequestV1
+  )(extracted: TraceContext): Future[ScanResource.ListVoteRequestResultsV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.listVoteRequestResultsV1") { _ => _ =>
+      confirmVotesBackfillingIsCompleteThen {
+        votesStore
+          .listVoteResults(
+            body.filters.fold(DbVotesStore.Filters())(voteResultsFiltersV1),
+            PageLimit.tryCreate(body.pageSize),
+            body.pageToken.map(DbVotesStore.VoteResultsPageToken.tryDecodeFromBase64),
+          )
+          .map { page =>
+            ScanResource.ListVoteRequestResultsV1Response.OK(
+              definitions.ListVoteResultsResponseV1(
+                page.resultsInPage.map(encodeVoteResultV1).toVector,
+                page.nextPageToken.map(_.encodeToBase64),
+              )
+            )
+          }
+      }
+    }
+  }
+
+  private def encodeVoteResultV1(row: DbVotesStore.ServedVoteResult): definitions.VoteResultV1 =
+    definitions.VoteResultV1(
+      recordTime = row.recordTime.toInstant.atOffset(ZoneOffset.UTC),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      // Same as for backfilling: every vote result of a complete votes store is expected to have one.
+      dsoRulesContractId = row.contractId.getOrElse(
+        throw Status.INTERNAL
+          .withDescription(
+            s"The stored vote result in update ${row.updateId} at ${row.recordTime} has no DsoRules contract id"
+          )
+          .asRuntimeException()
+      ),
+      // Passed on as stored, without decoding it with the codegen of this app.
+      voteResult = io.circe.parser
+        .parse(row.choiceResult)
+        .valueOr(err =>
+          throw Status.INTERNAL
+            .withDescription(
+              s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+            )
+            .asRuntimeException()
+        ),
+      // TODO(#8080): include the DsoRules at the time of the vote
+      dsoRules = None,
+    )
+
+  override def countVoteRequestResultsV1(
+      respond: ScanResource.CountVoteRequestResultsV1Response.type
+  )(
+      body: definitions.VoteResultsFiltersV1
+  )(extracted: TraceContext): Future[ScanResource.CountVoteRequestResultsV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.countVoteRequestResultsV1") { _ => _ =>
+      confirmVotesBackfillingIsCompleteThen {
+        votesStore
+          .countVoteResults(voteResultsFiltersV1(body))
+          .map(count =>
+            ScanResource.CountVoteRequestResultsV1Response.OK(
+              definitions.CountVoteResultsResponseV1(count)
+            )
+          )
       }
     }
   }
@@ -2253,7 +2253,7 @@ class HttpScanHandler(
     implicit val tc: TraceContext = extracted
     withSpan(s"$workflowId.countVoteRequestResults") { _ => _ =>
       for {
-        count <- votesStore.countVoteRequestResults(
+        count <- historicalVotesStore.countVoteRequestResults(
           VoteResultsFilters(
             body.actionName,
             body.accepted,
@@ -2317,7 +2317,9 @@ class HttpScanHandler(
     withSpan(s"$workflowId.getMigrationInfo") { _ => _ =>
       val sourceHistory = updateHistory.sourceHistory
       for {
-        infoO <- sourceHistory.migrationInfo(body.migrationId)
+        infoO <- updateHistory.lastLegacyRecordTime
+          .map(_ => Future.successful(None))
+          .getOrElse(sourceHistory.migrationInfo(body.migrationId))
       } yield infoO match {
         case Some(info) =>
           ScanResource.GetMigrationInfoResponse.OK(
@@ -2387,18 +2389,20 @@ class HttpScanHandler(
           limit = PageLimit.tryCreate(body.limit),
         )
         .map { txs =>
-          definitions.GetImportUpdatesResponse(
-            txs
-              .map(
-                ScanHttpEncodings.encodeUpdate(
-                  _,
-                  encoding = definitions.DamlValueEncoding.members.ProtobufJson,
-                  version = ScanHttpEncodings.V1,
-                  hashInclusionPolicy = ExternalHashInclusionPolicy.ApplyThreshold,
-                  externalTransactionHashThresholdTime = externalTransactionHashThresholdTime,
+          ScanResource.GetImportUpdatesResponse.OK(
+            definitions.GetImportUpdatesResponse(
+              txs
+                .map(
+                  ScanHttpEncodings.encodeUpdate(
+                    _,
+                    encoding = definitions.DamlValueEncoding.members.ProtobufJson,
+                    version = ScanHttpEncodings.V1,
+                    hashInclusionPolicy = ExternalHashInclusionPolicy.ApplyThreshold,
+                    externalTransactionHashThresholdTime = externalTransactionHashThresholdTime,
+                  )
                 )
-              )
-              .toVector
+                .toVector
+            )
           )
         }
     }
@@ -2431,7 +2435,7 @@ class HttpScanHandler(
           .flatMap(_.getSequencerTrafficControlState(member))
         actualConsumed = actual.extraTrafficConsumed.value
         actualLimit = actual.extraTrafficLimit.value
-        targetTotalPurchased <- store.getTotalPurchasedMemberTraffic(member, domain)
+        targetTotalPurchased <- store.getTotalPurchasedMemberTraffic(StoreMemberId(member), domain)
       } yield {
         definitions.GetMemberTrafficStatusResponse(
           definitions.MemberTrafficStatus(
@@ -2548,7 +2552,9 @@ class HttpScanHandler(
     implicit val tc = extracted
     withSpan(s"$workflowId.getValidatorFaucetsByValidator") { _ => _ =>
       store
-        .getValidatorLicenseByValidator(validators.map(v => PartyId.tryFromProtoPrimitive(v)))
+        .getValidatorLicenseByValidator(
+          maxSizeOrFail("validator_ids", validators).map(v => PartyId.tryFromProtoPrimitive(v))
+        )
         .map(licenses =>
           ScanResource.GetValidatorFaucetsByValidatorResponse.OK(
             definitions
@@ -2565,6 +2571,7 @@ class HttpScanHandler(
   )()(extracted: TraceContext): Future[ScanResource.GetBackfillingStatusResponse] = {
     implicit val tc = extracted
     withSpan(s"$workflowId.getBackfillingStatus") { _ => _ =>
+      // TODO(#7728) include the votes store backfilling once we switch over the HTTP endpoints
       for {
         updateHistoryStatus <- updateHistory.getBackfillingState()
         txLogStatus <- store.multiDomainAcsStore.getTxLogBackfillingState()
@@ -2577,6 +2584,97 @@ class HttpScanHandler(
       )
     }
   }
+
+  /** Whether this Scan holds all vote results before `before`: its own backfilling must be
+    * complete (for the votes before its first ingested one), and its ingestion must have reached
+    * `before` (for the votes after it). The votes are ingested together with the ACS store, so
+    * it is the progress of that store that counts, not the progress of the update history.
+    */
+  private def votesAvailability(before: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[definitions.VotesAvailability] =
+    votesStore.isBackfillingComplete().map {
+      case false => definitions.VotesAvailability.Backfilling
+      case true =>
+        val acsStore = store.multiDomainAcsStore
+        if (acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before))
+          definitions.VotesAvailability.Available
+        else definitions.VotesAvailability.Ingesting
+    }
+
+  override def getVotesBackfillingStatus(
+      respond: ScanResource.GetVotesBackfillingStatusResponse.type
+  )(beforeRecordTime: OffsetDateTime)(
+      extracted: TraceContext
+  ): Future[ScanResource.GetVotesBackfillingStatusResponse] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.getVotesBackfillingStatus") { _ => _ =>
+      votesAvailability(CantonTimestamp.assertFromInstant(beforeRecordTime.toInstant)).map(
+        availability =>
+          ScanResource.GetVotesBackfillingStatusResponse.OK(
+            definitions.GetVotesBackfillingStatusResponse(availability)
+          )
+      )
+    }
+  }
+
+  override def getVotesBefore(respond: ScanResource.GetVotesBeforeResponse.type)(
+      body: definitions.GetVotesBeforeRequest
+  )(extracted: TraceContext): Future[ScanResource.GetVotesBeforeResponse] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.getVotesBefore") { _ => _ =>
+      val before = VotesBackfillCursor(
+        CantonTimestamp.assertFromInstant(body.beforeRecordTime.toInstant),
+        body.beforeEventNumber,
+      )
+      val limit = PageLimit.tryCreate(body.count)
+      votesAvailability(before.recordTime).flatMap {
+        case definitions.VotesAvailability.Available =>
+          votesStore
+            .listBackfillPage(before, limit)
+            .map(rows =>
+              ScanResource.GetVotesBeforeResponse.OK(
+                definitions.GetVotesBeforeResponse(
+                  rows.map(encodeVoteResultForBackfilling).toVector
+                )
+              )
+            )
+        case availability =>
+          Future.failed(
+            Status.FAILED_PRECONDITION
+              .withDescription(
+                s"This Scan cannot serve vote results before ${before.recordTime} yet: $availability"
+              )
+              .asRuntimeException()
+          )
+      }
+    }
+  }
+
+  private def encodeVoteResultForBackfilling(
+      row: DbVotesStore.ServedVoteResult
+  ): definitions.VoteResultForBackfilling =
+    definitions.VoteResultForBackfilling(
+      recordTime = row.recordTime.toInstant.atOffset(ZoneOffset.UTC),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      // Failing here makes peers backfill this page from other Scans, instead of spreading the gap.
+      contractId = row.contractId.getOrElse(
+        throw new IllegalStateException(
+          s"The stored vote result at ${row.recordTime} has no contract id"
+        )
+      ),
+      choiceResult = io.circe.parser
+        .parse(row.choiceResult)
+        .fold(
+          error =>
+            throw new IllegalStateException(
+              s"The stored vote result at ${row.recordTime} is not valid JSON: $error"
+            ),
+          identity,
+        ),
+    )
 
   override def featureSupport(respond: ScanResource.FeatureSupportResponse.type)()(
       extracted: TraceContext
@@ -2666,6 +2764,21 @@ class HttpScanHandler(
     }
   }
 
+  private def getStorageEncodings(
+      damlValueEncoding: Option[DamlValueEncoding]
+  ): NonEmptyList[ScanStorageConfig.Encoding] = {
+    // compact_json, the default of the other endpoints, is not available in bulk storage
+    val requested = damlValueEncoding.getOrElse(DamlValueEncoding.LedgerApiJson)
+    val encoding = ScanStorageConfig.Encoding
+      .fromDamlValueEncoding(requested)
+      .getOrElse(
+        throw io.grpc.Status.INVALID_ARGUMENT
+          .withDescription(s"Encoding '${requested.value}' is not available in bulk storage")
+          .asRuntimeException()
+      )
+    NonEmptyList.one(encoding)
+  }
+
   private def encodeBulkStorageObjects(objects: Seq[ObjectKeyAndChecksum], publicUrl: Uri) =
     objects.map { case ObjectKeyAndChecksum(key, digest) =>
       val encodedKey = URLEncoder.encode(key, StandardCharsets.UTF_8)
@@ -2678,7 +2791,8 @@ class HttpScanHandler(
   override def listBulkAcsSnapshotObjects(
       respond: ScanResource.ListBulkAcsSnapshotObjectsResponse.type
   )(
-      atOrBeforeRecordTime: OffsetDateTime
+      atOrBeforeRecordTime: OffsetDateTime,
+      damlValueEncoding: Option[DamlValueEncoding],
   )(extracted: TraceContext): Future[ScanResource.ListBulkAcsSnapshotObjectsResponse] = {
     implicit val tc = extracted
     import cats.implicits.*
@@ -2691,15 +2805,19 @@ class HttpScanHandler(
         )
       ) { case (bulkStorage, publicUrl) =>
         val recordTimeTs = Codec.tryDecode(Codec.OffsetDateTime)(atOrBeforeRecordTime)
-        bulkStorage.getCommittedObjectsForAcsSnapshotAtOrBefore(recordTimeTs).map {
-          case AcsSnapshotObjects(ts, objects) =>
+        bulkStorage
+          .getCommittedObjectsForAcsSnapshotAtOrBefore(
+            recordTimeTs,
+            getStorageEncodings(damlValueEncoding),
+          )
+          .map { case AcsSnapshotObjects(ts, objects) =>
             ScanResource.ListBulkAcsSnapshotObjectsResponse.OK(
               definitions.ListBulkAcsSnapshotObjectsResponse(
                 Codec.encode(ts),
                 encodeBulkStorageObjects(objects, publicUrl),
               )
             )
-        }
+          }
       }
 
     }
@@ -2728,6 +2846,7 @@ class HttpScanHandler(
             upToTs,
             PageLimit.tryCreate(body.pageSize),
             body.nextPageToken,
+            getStorageEncodings(body.damlValueEncoding),
           )
           .map { case UpdateHistoryObjectsResponse(objects, nextPageToken) =>
             ScanResource.ListBulkUpdateHistoryObjectsResponse.OK(
@@ -2753,10 +2872,51 @@ class HttpScanHandler(
             .asRuntimeException()
         )
       ) { bulkStorage =>
-        bulkStorage.getObjectChecksums(body.objectKeys).map { checksums =>
+        for {
+          checksums <- bulkStorage.getObjectChecksums(maxSizeOrFail("object_keys", body.objectKeys))
+        } yield {
           ScanResource.GetBulkObjectChecksumsResponse.OK(
             definitions.GetBulkObjectChecksumsResponse(
               checksums.map(definitions.GetBulkObjectChecksumsResponse.Checksums(_)).toVector
+            )
+          )
+        }
+      }
+    }
+  }
+
+  override def getBulkObjectsProgress(respond: ScanResource.GetBulkObjectsProgressResponse.type)(
+      atOrBeforeRecordTime: java.time.OffsetDateTime,
+      bucket: definitions.BulkStorageBucket,
+      kind: Option[definitions.BulkObjectKind],
+  )(
+      extracted: TraceContext
+  ): scala.concurrent.Future[ScanResource.GetBulkObjectsProgressResponse] = {
+    implicit val tc = extracted
+    withSpan(s"$workflowId.getBulkObjectProgress") { _ => _ =>
+      bulkStorage.fold(
+        Future.failed[ScanResource.GetBulkObjectsProgressResponse](
+          Status.UNIMPLEMENTED
+            .withDescription("Bulk storage is not configured")
+            .asRuntimeException()
+        )
+      ) { bulkStorage =>
+        val requested = CantonTimestamp.tryFromInstant(atOrBeforeRecordTime.toInstant)
+        val objectKind = kind.map(HttpScanHandler.fromHttpObjectKind)
+        for {
+          progress <- bucket match {
+            case definitions.BulkStorageBucket.members.Committed =>
+              bulkStorage.getCommittedProgressTimestamp(objectKind)
+            case definitions.BulkStorageBucket.members.Staging =>
+              bulkStorage.getStagingProgressTimestamp(objectKind)
+          }
+          firstOwnSegmentStart <- bulkStorage.getFirstOwnSegmentStart()
+        } yield {
+          ScanResource.GetBulkObjectsProgressResponse.OK(
+            definitions.GetBulkObjectsProgressResponse(
+              HttpScanHandler.toHttpAvailability(
+                BulkObjectsAvailability.of(progress, requested, firstOwnSegmentStart)
+              )
             )
           )
         }
@@ -2889,8 +3049,17 @@ class HttpScanHandler(
                     status = "Ok",
                     roundNumber = activityTotal.roundNumber,
                     totalAppActivityWeight = activityTotal.totalRoundAppActivityWeight,
+                    totalAssetActivityWeight = activityTotal.totalRoundAssetActivityWeight,
                     activePartiesCount = activityTotal.activeAppProviderPartiesCount,
                     activityRecordsCount = activityTotal.activityRecordsCount,
+                    totalAppRewardFromAppActivity =
+                      rewardTotal.totalAppRewardFromAppActivity.toString,
+                    totalAppRewardFromAssetActivity =
+                      rewardTotal.totalAppRewardFromAssetActivity.toString,
+                    issuancePerFeaturedAppActivity =
+                      rewardTotal.issuancePerFeaturedAppActivity.toString,
+                    issuancePerFeaturedAssetActivity =
+                      rewardTotal.issuancePerFeaturedAssetActivity.toString,
                     totalAppRewardMintingAllowance =
                       rewardTotal.totalAppRewardMintingAllowance.toString,
                     totalAppRewardThresholded = rewardTotal.totalAppRewardThresholded.toString,
@@ -2999,9 +3168,20 @@ class HttpScanHandler(
 }
 
 object HttpScanHandler {
-  // We expect a handful at most but want to somewhat guard against attacks
-  // so we just hardcode a limit of 100.
-  private val MAX_TRANSFER_COMMAND_CONTRACTS: Int = 100
+  private def toHttpAvailability(
+      availability: BulkObjectsAvailability
+  ): definitions.BulkObjectsAvailability =
+    availability match {
+      case BulkObjectsAvailability.Available => definitions.BulkObjectsAvailability.Available
+      case BulkObjectsAvailability.Processing => definitions.BulkObjectsAvailability.Processing
+      case BulkObjectsAvailability.Backfilling => definitions.BulkObjectsAvailability.Backfilling
+    }
+
+  private def fromHttpObjectKind(kind: definitions.BulkObjectKind): BulkObjectKind =
+    kind match {
+      case definitions.BulkObjectKind.members.Updates => BulkObjectKind.Updates
+      case definitions.BulkObjectKind.members.Snapshots => BulkObjectKind.Snapshots
+    }
 
   // for DsoSequencers that use the serial instead of the migration we set -1 as the migration id
   // we can't simply make it non required as it's part of the public API and it would break clients

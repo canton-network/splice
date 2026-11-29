@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.util
 
+import cats.syntax.either.*
 import cats.syntax.traverse.*
 import org.lfdecentralizedtrust.splice.codegen.java.splice.cometbft.{
   CometBftConfig,
@@ -12,18 +13,19 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.cometbft.{
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.{
   DsoDecentralizedSynchronizerConfig,
   MediatorConfig,
+  PhysicalSynchronizerNodeConfig,
   ScanConfig,
-  SequencerConfig,
+  SequencerConnectionConfig,
+  SequencerIdentityConfig,
   SynchronizerConfig,
   SynchronizerNodeConfig,
   SynchronizerNodeConfigLimits,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRulesConfig
-import org.lfdecentralizedtrust.splice.codegen.java.splice.{cometbft, dso}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dso
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.environment.DarResources
 import org.lfdecentralizedtrust.splice.sv.{LocalSynchronizerNode, SvSynchronizerNode}
-import org.lfdecentralizedtrust.splice.sv.cometbft.CometBftNode
 import org.lfdecentralizedtrust.splice.sv.config.{
   BeneficiaryConfig,
   SvScanConfig,
@@ -35,7 +37,7 @@ import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.TracedLogger
 import com.digitalasset.canton.protocol.AcsCommitmentsCatchUpParameters
 import com.digitalasset.canton.time.Clock
-import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
+import com.digitalasset.canton.topology.{PartyId, PhysicalSynchronizerId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.daml.lf.data.Ref.PackageVersion
 
@@ -64,13 +66,15 @@ object SvUtil {
     PositiveDurationSeconds.ofMinutes(30)
 
   val defaultAcsCommitmentsCatchUpParameters: AcsCommitmentsCatchUpParameters =
-    AcsCommitmentsCatchUpParameters(
-      // With the default reconciliation interval of 30m this corresponds to a catchup interval of 30m * 24 = 12 hours.
-      // Catchup mode will trigger after a participant has been lagging for 1 day i.e. 2 "catchup" intervals and
-      // the participant will only send an ACS commitment every 12 hours during catchup.
-      catchUpIntervalSkip = PositiveInt.tryCreate(24),
-      nrIntervalsToTriggerCatchUp = PositiveInt.tryCreate(2),
-    )
+    AcsCommitmentsCatchUpParameters
+      .create(
+        // With the default reconciliation interval of 30m this corresponds to a catchup interval of 30m * 24 = 12 hours.
+        // Catchup mode will trigger after a participant has been lagging for 1 day i.e. 2 "catchup" intervals and
+        // the participant will only send an ACS commitment every 12 hours during catchup.
+        catchUpIntervalSkip = PositiveInt.tryCreate(24),
+        nrIntervalsToTriggerCatchUp = PositiveInt.tryCreate(2),
+      )
+      .valueOr(err => throw new IllegalStateException(err))
 
   def weightDistributionForSv(
       memberSvRewardWeightBps: Long,
@@ -148,10 +152,9 @@ object SvUtil {
   case class LocalSequencerConfig(
       sequencerId: String,
       url: String,
-      migrationId: Long,
   )
 
-  def getSequencerConfig(synchronizerNode: Option[SvSynchronizerNode], migrationId: Long)(implicit
+  def getSequencerConfig(synchronizerNode: Option[SvSynchronizerNode])(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Option[LocalSequencerConfig]] = synchronizerNode.map { node =>
@@ -159,7 +162,6 @@ object SvUtil {
       LocalSequencerConfig(
         sequencerId.toProtoPrimitive,
         node.sequencerExternalPublicUrl,
-        migrationId,
       )
     }
   }.sequence
@@ -178,47 +180,19 @@ object SvUtil {
   }.sequence
 
   def getSV1SynchronizerNodeConfig(
-      cometBftNode: Option[CometBftNode],
       localSynchronizerNode: LocalSynchronizerNode,
       scanConfig: SvScanConfig,
-      synchronizerId: SynchronizerId,
+      synchronizerId: PhysicalSynchronizerId,
       clock: Clock,
-      migrationId: Long,
   )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[java.util.Map[String, SynchronizerNodeConfig]] = {
     for {
-      nodeConfigOpt <- cometBftNode
-        .map(_.getLocalNodeConfig())
-        .sequence
-      cometBftConfig = nodeConfigOpt
-        .map { cometBftNodeConfig =>
-          new CometBftConfig(
-            cometBftNodeConfig.cometbftNodes.view
-              .mapValues(config =>
-                new cometbft.CometBftNodeConfig(
-                  config.validatorPubKey,
-                  config.votingPower,
-                )
-              )
-              .toMap
-              .asJava,
-            cometBftNodeConfig.governanceKeys
-              .map(key => new cometbft.GovernanceKeyConfig(key.pubKey))
-              .asJava,
-            cometBftNodeConfig.sequencingKeys
-              .map(key => new cometbft.SequencingKeyConfig(key.pubKey))
-              .asJava,
-          )
-        }
-        .getOrElse(SvUtil.emptyCometBftConfig)
-      localSequencerConfig <- getSequencerConfig(Some(localSynchronizerNode), migrationId)
+      localSequencerConfig <- getSequencerConfig(Some(localSynchronizerNode))
       sequencerConfig = localSequencerConfig.map(c =>
-        new SequencerConfig(
-          migrationId,
+        new SequencerIdentityConfig(
           c.sequencerId,
-          c.url,
           Some(clock.now.toInstant).toJava,
         )
       )
@@ -230,14 +204,21 @@ object SvUtil {
       )
     } yield {
       Map(
-        synchronizerId.toProtoPrimitive -> new SynchronizerNodeConfig(
-          cometBftConfig,
-          sequencerConfig.toJava,
+        synchronizerId.logical.toProtoPrimitive -> new SynchronizerNodeConfig(
+          SvUtil.emptyCometBftConfig,
+          Optional.empty(),
           mediatorConfig.toJava,
           Optional.of(new ScanConfig(scanConfig.publicUrl.toString())),
           Optional.empty(),
-          Optional.empty(),
-          Optional.empty(),
+          sequencerConfig.toJava,
+          Optional.of(
+            Map(
+              java.lang.Long.valueOf(synchronizerId.serial.value.toLong) ->
+                new PhysicalSynchronizerNodeConfig(
+                  localSequencerConfig.map(c => new SequencerConnectionConfig(c.url)).toJava
+                )
+            ).asJava
+          ),
         )
       ).asJava
     }
@@ -359,4 +340,8 @@ object SvUtil {
   def toRelTime(duration: NonNegativeFiniteDuration): RelTime = new RelTime(
     duration.toInternal.toScala.toMicros
   )
+
+  def optionalJavaListToSeq[A](
+      javaList: java.util.Optional[java.util.List[A]]
+  ): Seq[A] = javaList.toScala.map(_.asScala.toSeq).getOrElse(Nil)
 }

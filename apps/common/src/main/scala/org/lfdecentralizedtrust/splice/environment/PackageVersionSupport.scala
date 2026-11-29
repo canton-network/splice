@@ -39,70 +39,6 @@ trait PackageVersionSupport extends NamedLogging {
     )
   }
 
-  // TODO(#1825): remove unused flag
-  def supportsTokenStandard(parties: Seq[PartyId], now: CantonTimestamp)(implicit
-      tc: TraceContext
-  ): Future[FeatureSupport] = {
-    isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceWallet,
-      now,
-      DarResources.wallet,
-      // this is the first version implementing the token standard
-      DarResources.wallet_0_1_9,
-      ignoreRedundantCheck = true,
-    )
-  }
-
-  // TODO(#1825): remove unused flag
-  def supportsDescriptionInTransferPreapprovals(parties: Seq[PartyId], now: CantonTimestamp)(
-      implicit tc: TraceContext
-  ): Future[FeatureSupport] = {
-    isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceWallet,
-      now,
-      DarResources.wallet,
-      // this is when the description field was added to transfer preapprovals
-      DarResources.wallet_0_1_9,
-      ignoreRedundantCheck = true,
-    )
-  }
-
-  // TODO(#6388): remove redundant version check
-  def supportsConvertFeaturedAppActivityMarkerObservers(
-      parties: Seq[PartyId],
-      now: CantonTimestamp,
-  )(implicit tc: TraceContext): Future[FeatureSupport] =
-    isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceAmulet,
-      now,
-      DarResources.amulet,
-      DarResources.amulet_0_1_16,
-      ignoreRedundantCheck = true,
-    )
-
-  // TODO(#6388): remove redundant version check
-  def supports24hSubmissionDelay(
-      amuletParties: Seq[PartyId],
-      dsoGovernanceParties: Seq[PartyId],
-      now: CantonTimestamp,
-  )(implicit
-      tc: TraceContext
-  ): Future[FeatureSupport] = {
-    isDarSupported(
-      Seq(
-        PackageIdResolver.Package.SpliceDsoGovernance -> dsoGovernanceParties,
-        PackageIdResolver.Package.SpliceAmulet -> amuletParties,
-      ),
-      now,
-      DarResources.amulet,
-      DarResources.amulet_0_1_17,
-      ignoreRedundantCheck = true,
-    )
-  }
-
   def supportsAmuletAllocationV2(
       parties: Seq[PartyId],
       now: CantonTimestamp,
@@ -120,55 +56,44 @@ trait PackageVersionSupport extends NamedLogging {
     )
   }
 
-  // Synonym for supports24hSubmissionDelay as both features were introduced in amulet_0_1_17
+  def supportsGovernanceLock(
+      parties: Seq[PartyId],
+      now: CantonTimestamp,
+  )(implicit
+      tc: TraceContext
+  ): Future[FeatureSupport] = {
+    isDarSupported(
+      Seq(
+        PackageIdResolver.Package.SpliceAmulet -> parties
+      ),
+      now,
+      DarResources.amulet,
+      DarResources.amulet_0_1_25,
+      ignoreRedundantCheck = false,
+    )
+  }
 
-  def supportsExpireTransferInstructions(
-      amuletParties: Seq[PartyId],
+  /** Whether DsoRules_SetSynchronizerNodeConfig takes the node states of the other SVs to check
+    * that an SV does not claim the sequencer or mediator id of another SV.
+    */
+  def supportsSynchronizerNodeIdClaimsCheck(
       dsoGovernanceParties: Seq[PartyId],
       now: CantonTimestamp,
   )(implicit
       tc: TraceContext
-  ): Future[FeatureSupport] = supports24hSubmissionDelay(amuletParties, dsoGovernanceParties, now)
-
-  def supportsExpireAmuletAllocations(
-      amuletParties: Seq[PartyId],
-      dsoGovernanceParties: Seq[PartyId],
-      now: CantonTimestamp,
-  )(implicit
-      tc: TraceContext
-  ): Future[FeatureSupport] = supports24hSubmissionDelay(amuletParties, dsoGovernanceParties, now)
-
-  // TODO(#6388): remove redundant version check
-  def supports24hSubmissionDelayDsoGovernance(parties: Seq[PartyId], now: CantonTimestamp)(implicit
-      tc: TraceContext
   ): Future[FeatureSupport] = {
     isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceDsoGovernance,
+      Seq(
+        PackageIdResolver.Package.SpliceDsoGovernance -> dsoGovernanceParties
+      ),
       now,
       DarResources.dsoGovernance,
-      DarResources.dsoGovernance_0_1_23,
-      ignoreRedundantCheck = true,
+      DarResources.dsoGovernance_0_1_32,
+      ignoreRedundantCheck = false,
     )
   }
 
-  // TODO(#6388): remove redundant version check
-  // TODO(#564) - ensure the right version is used
-  def supportsPhysicalSynchronizers(parties: Seq[PartyId], now: CantonTimestamp)(implicit
-      tc: TraceContext
-  ): Future[FeatureSupport] = {
-    isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceDsoGovernance,
-      now,
-      DarResources.dsoGovernance,
-      DarResources.dsoGovernance_0_1_24,
-      ignoreRedundantCheck = true,
-    )
-  }
-
-  // TODO(#6388): remove redundant version check
-  def supportsTrafficBasedAppRewards(parties: Seq[PartyId], now: CantonTimestamp)(implicit
+  def supportsTbarV1_1(parties: Seq[PartyId], now: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[FeatureSupport] =
     isDarSupported(
@@ -176,22 +101,17 @@ trait PackageVersionSupport extends NamedLogging {
       PackageIdResolver.Package.SpliceAmulet,
       now,
       DarResources.amulet,
-      DarResources.amulet_0_1_19,
+      DarResources.amulet_0_1_25,
       ignoreRedundantCheck = true,
     )
 
-  // TODO(#6388): remove redundant version check
-  def supportsMintingDelegation(parties: Seq[PartyId], now: CantonTimestamp)(implicit
-      tc: TraceContext
-  ): Future[FeatureSupport] =
-    isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceWallet,
-      now,
-      DarResources.wallet,
-      DarResources.wallet_0_1_16,
-      ignoreRedundantCheck = true,
-    )
+  /** The ids of the packages the ledger prefers for the given package requirements, i.e., for each package
+    * the newest version vetted by all of its parties.
+    */
+  def getPreferredPackageIds(
+      packageRequirements: Seq[(PackageIdResolver.Package, Seq[PartyId])],
+      at: CantonTimestamp,
+  )(implicit tc: TraceContext): Future[Seq[String]]
 
   private def isDarSupported(
       parties: Seq[PartyId],
@@ -239,6 +159,18 @@ class TopologyAwarePackageVersionSupport private[environment] (
     protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends PackageVersionSupport {
+
+  override def getPreferredPackageIds(
+      packageRequirements: Seq[(PackageIdResolver.Package, Seq[PartyId])],
+      at: CantonTimestamp,
+  )(implicit tc: TraceContext): Future[Seq[String]] =
+    connection
+      .getSupportedPackageVersion(
+        synchronizerId,
+        packageRequirements.map { case (k, v) => k.packageName -> v },
+        at,
+      )
+      .map(_.map(_.packageId))
 
   override def isPackageSupported(
       packageRequirements: Seq[(PackageIdResolver.Package, Seq[PartyId])],

@@ -4,19 +4,21 @@
 package org.lfdecentralizedtrust.splice.sv.admin.http
 
 import cats.data.{EitherT, OptionT}
-import cats.syntax.applicative.*
 import cats.syntax.option.*
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
 import com.digitalasset.canton.topology.transaction.SequencerSynchronizerState
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
-import com.google.protobuf.ByteString
 import io.grpc.{Status, StatusRuntimeException}
 import io.grpc.Status.Code
 import io.opentelemetry.api.trace.Tracer
+import org.apache.pekko.http.scaladsl.model.{ContentTypes, HttpEntity}
+import org.apache.pekko.stream.scaladsl.FileIO
 import org.lfdecentralizedtrust.splice.admin.http.HttpErrorHandler
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.svonboarding.SvOnboardingRequest
@@ -26,28 +28,44 @@ import org.lfdecentralizedtrust.splice.environment.*
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyResult
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyTransactionType.AuthorizedState
 import org.lfdecentralizedtrust.splice.http.HttpVotesHandler
-import org.lfdecentralizedtrust.splice.http.v0.{definitions, sv_public as v0}
+import org.lfdecentralizedtrust.splice.http.v0.{
+  definitions,
+  sv_public as v0,
+  sv_public_stream as v0Stream,
+}
 import org.lfdecentralizedtrust.splice.http.v0.sv_public.SvPublicResource as r0
+import org.lfdecentralizedtrust.splice.http.v0.sv_public_stream.SvPublicStreamResource as rStream
 import org.lfdecentralizedtrust.splice.store.{ActiveVotesStore, AppStoreWithIngestion}
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
 import org.lfdecentralizedtrust.splice.sv.{LocalSynchronizerNode, SvApp}
-import org.lfdecentralizedtrust.splice.sv.cometbft.CometBftClient
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
 import org.lfdecentralizedtrust.splice.sv.onboarding.DsoPartyHosting
-import org.lfdecentralizedtrust.splice.sv.onboarding.sponsor.DsoPartyMigration
+import org.lfdecentralizedtrust.splice.sv.onboarding.DsoPartyHosting.DsoPartyMigrationFailure
+import org.lfdecentralizedtrust.splice.sv.onboarding.{
+  SvOnboardingSnapshotId,
+  SvOnboardingSnapshotSha256,
+}
+import org.lfdecentralizedtrust.splice.sv.onboarding.sponsor.{
+  DsoPartyMigration,
+  SvOnboardingSnapshotService,
+}
+import org.lfdecentralizedtrust.splice.sv.onboarding.sponsor.SvOnboardingSnapshotService.{
+  SnapshotKey,
+  SnapshotState,
+}
 import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvSvStore}
 import org.lfdecentralizedtrust.splice.sv.util.{Secrets, SvOnboardingToken}
 import org.lfdecentralizedtrust.splice.sv.util.SvUtil.generateRandomOnboardingSecret
-import org.lfdecentralizedtrust.splice.util.{Codec, Contract, DsoInfo}
+import org.lfdecentralizedtrust.splice.util.{Codec, Contract}
 
-import java.util.Base64
-import scala.concurrent.{ExecutionContext, Future}
+import java.nio.file.{Files, NoSuchFileException, Path}
+import java.time.ZoneOffset
+import scala.concurrent.{ExecutionContext, Future, blocking}
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
 class HttpSvPublicHandler(
-    svUserName: String,
     svStoreWithIngestion: AppStoreWithIngestion[SvSvStore],
     dsoStoreWithIngestion: AppStoreWithIngestion[SvDsoStore],
     isDevNet: Boolean,
@@ -57,12 +75,13 @@ class HttpSvPublicHandler(
     synchronizerNodeService: SynchronizerNodeService[LocalSynchronizerNode],
     retryProvider: RetryProvider,
     dsoPartyMigration: DsoPartyMigration,
+    onboardingSnapshotService: SvOnboardingSnapshotService,
     protected val loggerFactory: NamedLoggerFactory,
-    initialRound: String,
 )(implicit
     ec: ExecutionContext,
     protected val tracer: Tracer,
 ) extends v0.SvPublicHandler[TraceContext]
+    with v0Stream.SvPublicStreamHandler[TraceContext]
     with Spanning
     with NamedLogging
     with HttpVotesHandler {
@@ -72,7 +91,7 @@ class HttpSvPublicHandler(
   private val svParty = dsoStore.key.svParty
   private val dsoParty = dsoStore.key.dsoParty
 
-  override protected val votesStore: ActiveVotesStore = dsoStore
+  override protected val activeVotesStore: ActiveVotesStore = dsoStore
   override protected val workflowId: String = this.getClass.getSimpleName
 
   /** Intended use: Other validators call this endpoint to onboard themselves,
@@ -354,34 +373,6 @@ class HttpSvPublicHandler(
     }
   }
 
-  /** Deprecated in favor of `getDsoInfoV1` in [[HttpSvOperatorHandler]], which requires
-    * authorization as SV operator. Kept public for backwards compatibility.
-    * TODO(DACH-NY/canton-network-internal#2106): Remove in 0.9.0
-    */
-  override def getDsoInfo(
-      respond: r0.GetDsoInfoResponse.type
-  )()(extracted: TraceContext): Future[r0.GetDsoInfoResponse] = {
-    implicit val traceContext: TraceContext = extracted
-    withSpan(s"$workflowId.getDsoInfo") { _ => _ =>
-      for {
-        latestOpenMiningRound <- dsoStore.getLatestActiveOpenMiningRound()
-        amuletRules <- dsoStore.getAssignedAmuletRules()
-        rulesAndStates <- dsoStore.getDsoRulesWithStateWithSvNodeStates()
-        dsoRules = rulesAndStates.dsoRules
-      } yield DsoInfo(
-        svUser = svUserName,
-        svParty = svParty,
-        dsoParty = dsoParty,
-        votingThreshold = Thresholds.requiredNumVotes(dsoRules),
-        latestMiningRound = latestOpenMiningRound.toContractWithState,
-        amuletRules = amuletRules.toContractWithState,
-        dsoRules = dsoRules,
-        svNodeStates = rulesAndStates.svNodeStates,
-        initialRound = Some(initialRound),
-      ).toHttp
-    }
-  }
-
   /** Intended use: A joining SV node calls this on its sponsoring SV to learn the
     * synchronizer migration id to use)
     *
@@ -400,184 +391,124 @@ class HttpSvPublicHandler(
     }
   }
 
-  /** Intended use: Interacting with CometBFT node monitoring/debugging/testing purposes
-    *
-    * Protection: Endpoint is protected by IP allowlisting
-    */
-  override def getCometBftNodeStatus(
-      respond: r0.GetCometBftNodeStatusResponse.type
-  )()(extracted: TraceContext): Future[
-    r0.GetCometBftNodeStatusResponse
-  ] = {
-    implicit val traceContext: TraceContext = extracted
-    withSpan(s"$workflowId.getCometBftNodeStatus") { _ => _ =>
-      withClientOrNotFound(respond.NotFound) {
-        _.nodeStatus()
-          .map(status =>
-            definitions.CometBftNodeStatusOrErrorResponse(
-              definitions.CometBftNodeStatusResponse(
-                status.nodeInfo.id,
-                status.syncInfo.catchingUp,
-                BigDecimal(status.validatorInfo.votingPower),
-              )
-            )
-          )
-      }
-    }
-  }
-
-  /** Intended use: Interacting with CometBFT node monitoring/debugging/testing purposes
-    *
-    * Protection: Endpoint is protected by IP allowlisting
-    */
-  override def cometBftJsonRpcRequest(
-      respond: r0.CometBftJsonRpcRequestResponse.type
-  )(
-      body: definitions.CometBftJsonRpcRequest
-  )(extracted: TraceContext): Future[r0.CometBftJsonRpcRequestResponse] = {
-    implicit val traceContext: TraceContext = extracted
-    withSpan(s"$workflowId.cometBftJsonRpcRequest") { _ => _ =>
-      withClientOrNotFound(respond.NotFound) { client =>
-        client
-          .jsonRpcCall(body.id, body.method.value, body.params.getOrElse(Map.empty))
-          .map(res =>
-            r0.CometBftJsonRpcRequestResponse.OK(
-              definitions.CometBftJsonRpcResponse(
-                res.jsonrpc,
-                res.id,
-                res.result,
-              )
-            )
-          )
-      }
-    }
-  }
-
   /** Intended use: Used by other SV operators
     *
     * Protection: Endpoint is protected by IP allowlisting
     */
-  override def onboardSvPartyMigrationAuthorize(
-      respond: r0.OnboardSvPartyMigrationAuthorizeResponse.type
+  override def onboardSvPartyMigrationPrepare(
+      respond: r0.OnboardSvPartyMigrationPrepareResponse.type
   )(
       body: definitions.OnboardSvPartyMigrationAuthorizeRequest
   )(
       extracted: TraceContext
-  ): Future[r0.OnboardSvPartyMigrationAuthorizeResponse] = {
+  ): Future[r0.OnboardSvPartyMigrationPrepareResponse] = {
     implicit val traceContext: TraceContext = extracted
-    withSpan(s"$workflowId.onboardSvPartyMigrationAuthorize") { _ => _ =>
-      (for {
-        candidateParty <- Codec.decode(Codec.Party)(body.candidatePartyId)
-      } yield {
-        val errorMessage =
-          s"Candidate party is not an sv and no `SvOnboardingConfirmed` for the candidate party is found."
-        for {
-          isCandidateOnboardingConfirmed <- isOnboardingConfirmed(candidateParty)
-          dsoRules <- dsoStore.getDsoRules()
-          isCandidateSv = SvApp.isSvParty(candidateParty, dsoRules)
-          contract <- dsoStore.lookupSvOnboardingConfirmedByParty(candidateParty)
-          candidateParticipantId = contract
-            .getOrElse(
-              throw Status.NOT_FOUND
-                .withDescription(errorMessage)
-                .asRuntimeException()
-            )
-          res <-
-            if (!isCandidateOnboardingConfirmed && !isCandidateSv)
-              Future.failed(
-                HttpErrorHandler.unauthorized(
-                  errorMessage
-                )
+    withSpan(s"$workflowId.onboardSvPartyMigrationPrepare") { _ => _ =>
+      Codec
+        .decode(Codec.Party)(body.candidatePartyId)
+        .fold(
+          errMsg => Future.failed(HttpErrorHandler.badRequest(errMsg)),
+          candidateParty =>
+            for {
+              participantId <- candidateParticipant(candidateParty)
+              prepared <- dsoPartyMigration
+                .authorizeParticipantForHostingDsoParty(participantId)
+                .value
+              response <- HttpSvPublicHandler.onboardSvPartyMigrationPrepareResponse(
+                onboardingSnapshotService,
+                prepared,
+                dsoPartyMigration.exportSnapshotToFile(_, participantId, _),
               )
-            else
-              authorizeParticipantForHostingDsoParty(
-                ParticipantId.tryFromProtoPrimitive(candidateParticipantId.payload.svParticipantId)
-              )
-        } yield res
-      }).fold(errMsg => Future.failed(HttpErrorHandler.badRequest(errMsg)), identity)
+            } yield response,
+        )
     }
   }
 
-  private def authorizeParticipantForHostingDsoParty(
-      participantId: ParticipantId
-  )(implicit tc: TraceContext): Future[r0.OnboardSvPartyMigrationAuthorizeResponse] = {
-    dsoPartyMigration
-      .authorizeParticipantForHostingDsoParty(participantId)
-      .fold(
-        {
-          case DsoPartyHosting
-                .RequiredProposalNotFound(
-                  partyToParticipantSerial
-                ) =>
-            r0.OnboardSvPartyMigrationAuthorizeResponseBadRequest(
-              definitions.ProposalNotFoundErrorResponse(
-                proposalNotFound = definitions.ProposalNotFoundErrorResponse.ProposalNotFound(
-                  BigInt(partyToParticipantSerial.value)
-                )
-              )
-            )
-        },
-        { acsBytes =>
-          // TODO(M3-57) consider if a more space-efficient encoding is necessary
-          val encoded = Base64.getEncoder.encodeToString(acsBytes.toByteArray)
-          r0.OnboardSvPartyMigrationAuthorizeResponseOK(
-            definitions.OnboardSvPartyMigrationAuthorizeResponse(
-              encoded
+  private def candidateParticipant(
+      candidateParty: PartyId
+  )(implicit tc: TraceContext): Future[ParticipantId] = {
+    val errorMessage =
+      s"Candidate party is not an sv and no `SvOnboardingConfirmed` for the candidate party is found."
+    for {
+      isCandidateOnboardingConfirmed <- isOnboardingConfirmed(candidateParty)
+      dsoRules <- dsoStore.getDsoRules()
+      isCandidateSv = SvApp.isSvParty(candidateParty, dsoRules)
+      contract <- dsoStore.lookupSvOnboardingConfirmedByParty(candidateParty)
+      candidateParticipantId = contract
+        .getOrElse(
+          throw Status.NOT_FOUND
+            .withDescription(errorMessage)
+            .asRuntimeException()
+        )
+      _ <-
+        if (!isCandidateOnboardingConfirmed && !isCandidateSv)
+          Future.failed(
+            HttpErrorHandler.unauthorized(
+              errorMessage
             )
           )
-        },
-      )
+        else Future.unit
+    } yield ParticipantId.tryFromProtoPrimitive(candidateParticipantId.payload.svParticipantId)
   }
 
   /** Intended use: Used by other SV operators
     *
     * Protection: Endpoint is protected by IP allowlisting
     */
-  override def onboardSvSequencer(
-      respond: r0.OnboardSvSequencerResponse.type
+  override def onboardSvSequencerPrepare(
+      respond: r0.OnboardSvSequencerPrepareResponse.type
   )(
       body: definitions.OnboardSvSequencerRequest
-  )(extracted: TraceContext): Future[r0.OnboardSvSequencerResponse] = {
+  )(extracted: TraceContext): Future[r0.OnboardSvSequencerPrepareResponse] = {
     implicit val traceContext: TraceContext = extracted
-    withSpan(s"$workflowId.onboardSvSequencer") { _ => _ =>
+    withSpan(s"$workflowId.onboardSvSequencerPrepare") { _ => _ =>
       Codec.decode(Codec.Sequencer)(body.sequencerId) match {
         case Left(err) => Future.failed(HttpErrorHandler.badRequest(err))
         case Right(sequencerId) =>
-          synchronizerNodeService
-            .activeSynchronizerNode()
-            .flatMap(node =>
-              getSequencerOnboardingState(
-                node.config.sequencer.isCantonBftSequencer,
-                node.sequencerAdminConnection,
-                sequencerId,
-              )
+          for {
+            node <- synchronizerNodeService.activeSynchronizerNode()
+            sequencerAdminConnection = node.sequencerAdminConnection
+            decentralizedSynchronizer <- dsoStore.getDsoRules().map(_.domain)
+            _ = logger.info(
+              s"Waiting for sequencer $sequencerId to be onboarded before querying its onboarding state"
             )
-            .map(onboardingState =>
-              r0.OnboardSvSequencerResponseOK(
-                definitions.OnboardSvSequencerResponse(
-                  Base64.getEncoder.encodeToString(onboardingState.toByteArray)
-                )
-              )
+            _ <- waitForNewSequencerObservedByExistingSequencer(
+              node.config.sequencer.isCantonBftSequencer,
+              sequencerAdminConnection,
+              decentralizedSynchronizer,
+              sequencerId,
             )
+            id <- onboardingSnapshotService.prepare(
+              SnapshotKey.SequencerOnboardingState(decentralizedSynchronizer, sequencerId),
+              file =>
+                retryProvider.retry(
+                  RetryFor.WaitingOnInitDependency,
+                  "export_sequencer_onboarding_state",
+                  s"Export the onboarding state of sequencer $sequencerId",
+                  sequencerAdminConnection.getOnboardingStateToFile(Left(sequencerId), file),
+                  logger,
+                ),
+            )
+          } yield respond.OK(definitions.OnboardSvSnapshotPrepareResponse(id.value))
       }
     }
   }
 
-  private def withClientOrNotFound[T](
-      notFound: definitions.ErrorResponse => T
-  )(call: CometBftClient => Future[T])(implicit tc: TraceContext) =
-    synchronizerNodeService
-      .activeSynchronizerNode()
-      .flatMap { node =>
-        node.cometbftNode
-          .map(_.cometBftClient)
-          .fold {
-            notFound(definitions.ErrorResponse("CometBFT is not configured."))
-              .pure[Future]
-          } {
-            call
-          }
-      }
+  /** Intended use: Used by other SV operators
+    *
+    * Protection: Endpoint is protected by IP allowlisting
+    */
+  override def onboardSvDownload(
+      respond: rStream.OnboardSvDownloadResponse.type
+  )(id: String)(extracted: TraceContext): Future[rStream.OnboardSvDownloadResponse] = {
+    implicit val traceContext: TraceContext = extracted
+    withSpan(s"$workflowId.onboardSvDownload") { _ => _ =>
+      HttpSvPublicHandler.onboardSvDownloadResponse(
+        onboardingSnapshotService,
+        SvOnboardingSnapshotId(id),
+      )
+    }
+  }
 
   private def isOnboardingConfirmed(party: PartyId)(implicit tc: TraceContext): Future[Boolean] = {
     // wait for a bit as it is possible the store ingression is not complete
@@ -606,14 +537,16 @@ class HttpSvPublicHandler(
       .map(_.isDefined)
   }
 
-  /** Returns the sequencing time the first topology transaction where the new sequencer is active */
+  /** Waits until the existing sequencer observes the new sequencer in the synchronizer topology and, for a BFT
+    * sequencer, in the ordering topology.
+    */
   private def waitForNewSequencerObservedByExistingSequencer(
       isBftSequencer: Boolean,
       sequencerAdminConnection: SequencerAdminConnection,
+      decentralizedSynchronizer: SynchronizerId,
       sequencerId: SequencerId,
   )(implicit traceContext: TraceContext): Future[Unit] = {
     for {
-      decentralizedSynchronizer <- dsoStore.getDsoRules().map(_.domain)
       _ <- retryProvider.getValueWithRetries(
         RetryFor.WaitingOnInitDependency, // the trigger runs every 30s, so this should be enough to observe the new sequencer
         "sequencer_added_to_topology_state",
@@ -670,25 +603,6 @@ class HttpSvPublicHandler(
           )
         } else Future.unit
     } yield ()
-  }
-
-  private def getSequencerOnboardingState(
-      isCantonBftSequencer: Boolean,
-      sequencerAdminConnection: SequencerAdminConnection,
-      sequencerId: SequencerId,
-  )(implicit traceContext: TraceContext): Future[ByteString] = {
-    logger.info(
-      s"Waiting for sequencer $sequencerId to be onboarded before querying its onboarding state"
-    )
-    for {
-      _ <- waitForNewSequencerObservedByExistingSequencer(
-        isCantonBftSequencer,
-        sequencerAdminConnection,
-        sequencerId,
-      )
-      _ = logger.info(s"Downloading sequencer onboarding state for $sequencerId")
-      onboardingState <- sequencerAdminConnection.getOnboardingState(Left(sequencerId))
-    } yield onboardingState
   }
 
   private def isCompleted(
@@ -885,6 +799,96 @@ class HttpSvPublicHandler(
               .value
         }
       } yield outcome
+    }
+  }
+}
+
+object HttpSvPublicHandler {
+
+  private val DownloadChunkSize = 1024 * 1024
+
+  private def proposalNotFoundResponse(
+      partyToParticipantSerial: PositiveInt
+  ): definitions.ProposalNotFoundErrorResponse =
+    definitions.ProposalNotFoundErrorResponse(
+      proposalNotFound = definitions.ProposalNotFoundErrorResponse.ProposalNotFound(
+        BigInt(partyToParticipantSerial.value)
+      )
+    )
+
+  private def acceptedStateNotFoundResponse(
+      participantId: ParticipantId
+  ): definitions.AcceptedStateNotFoundErrorResponse =
+    definitions.AcceptedStateNotFoundErrorResponse(
+      definitions.ErrorResponse(
+        s"Transaction where the participant $participantId was activated not found."
+      )
+    )
+
+  private[http] def onboardSvPartyMigrationPrepareResponse(
+      snapshotService: SvOnboardingSnapshotService,
+      prepared: Either[DsoPartyMigrationFailure, SnapshotKey.Acs],
+      exportSnapshot: (SnapshotKey.Acs, Path) => Future[Unit],
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[r0.OnboardSvPartyMigrationPrepareResponse] = {
+    val respond = r0.OnboardSvPartyMigrationPrepareResponse
+    prepared match {
+      case Left(DsoPartyHosting.RequiredProposalNotFound(partyToParticipantSerial)) =>
+        Future.successful(respond.BadRequest(proposalNotFoundResponse(partyToParticipantSerial)))
+      case Left(DsoPartyHosting.AcceptedStateNotFound(participantId)) =>
+        Future.successful(respond.BadRequest(acceptedStateNotFoundResponse(participantId)))
+      case Right(key) =>
+        snapshotService
+          .prepare(key, exportSnapshot(key, _))
+          .map(id => respond.OK(definitions.OnboardSvSnapshotPrepareResponse(id.value)))
+    }
+  }
+
+  private[http] def onboardSvDownloadResponse(
+      snapshotService: SvOnboardingSnapshotService,
+      id: SvOnboardingSnapshotId,
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[rStream.OnboardSvDownloadResponse] = {
+    val respond = rStream.OnboardSvDownloadResponse
+    val Pending = definitions.OnboardSvDownloadPendingResponse
+    def utc(time: CantonTimestamp) = time.toInstant.atOffset(ZoneOffset.UTC)
+    def notFound = respond.NotFound(definitions.ErrorResponse(s"Onboarding snapshot $id not found"))
+    def gone(reason: String) =
+      respond.Gone(definitions.ErrorResponse(s"Onboarding snapshot $id failed: $reason"))
+    Future {
+      blocking {
+        snapshotService.lookup(id) match {
+          case None => notFound
+          case Some(SnapshotState.Queued(queuedAt)) =>
+            respond.Accepted(Pending(Pending.Status.Queued, utc(queuedAt)))
+          case Some(SnapshotState.Exporting(queuedAt, startedAt)) =>
+            respond.Accepted(
+              Pending(Pending.Status.Exporting, utc(queuedAt), Some(utc(startedAt)))
+            )
+          case Some(SnapshotState.Failed(reason)) => gone(reason)
+          case Some(SnapshotState.Ready(file, sha256Base64)) =>
+            try
+              respond.OK(
+                HttpEntity(
+                  ContentTypes.`application/octet-stream`,
+                  Files.size(file),
+                  FileIO.fromPath(file, DownloadChunkSize),
+                ),
+                SvOnboardingSnapshotSha256.reprDigest(sha256Base64),
+              )
+            catch {
+              case _: NoSuchFileException =>
+                snapshotService.lookup(id) match {
+                  case Some(SnapshotState.Failed(reason)) => gone(reason)
+                  case _ => notFound
+                }
+            }
+        }
+      }
     }
   }
 }

@@ -37,9 +37,6 @@ import {
   DecentralizedSynchronizerUpgradeConfig,
   ansDomainPrefix,
   svUserIds,
-  SvCometBftGovernanceKey,
-  svCometBftGovernanceKeySecret,
-  svCometBftGovernanceKeyFromSecret,
   failOnAppVersionMismatch,
   networkWideConfig,
   getAdditionalJvmOptions,
@@ -57,10 +54,7 @@ import {
   approvedSvIdentitiesFile,
   CantonBftSynchronizerNode,
   configForSv,
-  DecentralizedSynchronizerNode,
-  getChainIdSuffix,
-  installSvLoopback,
-  sv1Config,
+  installLoopback,
   svsConfig,
   svRunbookConfig,
   SynchronizerNodes,
@@ -72,11 +66,12 @@ import { CloudPostgres, SplicePostgres } from '@canton-network/splice-pulumi-com
 import { createHash } from 'node:crypto';
 
 import { installRateLimits } from '../../common/src/ratelimit/rateLimit';
+import { scanRateLimitEnvVars } from '../../common/src/ratelimit/spliceRateLimits';
 import { SvAppConfig, ValidatorAppConfig } from './config';
 import { installPostgres } from './postgres';
 
 if (!isDevNet) {
-  console.error('Launching in non-devnet mode');
+  void pulumi.log.info('Launching in non-devnet mode');
 }
 
 type BootstrapCliConfig = {
@@ -100,13 +95,13 @@ export async function installNode(
   validatorAppConfig: ValidatorAppConfig,
   resolveValidator1PartyId?: () => Promise<string>
 ): Promise<void> {
-  console.error(
+  await pulumi.log.info(
     activeVersion.type === 'local'
       ? 'Using locally built charts by default'
       : `Using charts from the ghcr by default, version ${activeVersion.version}`
   );
-  console.error(`CLUSTER_BASENAME: ${CLUSTER_BASENAME}`);
-  console.error(`Installing SV node in namespace: ${svNamespaceStr}`);
+  await pulumi.log.info(`CLUSTER_BASENAME: ${CLUSTER_BASENAME}`);
+  await pulumi.log.info(`Installing SV node in namespace: ${svNamespaceStr}`);
 
   const xns = exactNamespace(svNamespaceStr, true);
 
@@ -119,15 +114,11 @@ export async function installNode(
       bootstrappingConfig,
     });
 
-  const loopback = installSvLoopback(xns, decentralizedSynchronizerMigrationConfig.usesCometbft());
+  const loopback = installLoopback(xns);
 
   const imagePullDeps = imagePullSecret(xns);
 
   const svKey = svKeyFromSecret(svAppConfig.svIdKeyGcpSecret);
-
-  const cometBftGovernanceKey = svAppConfig.externalGovernanceKeyGcpSecret
-    ? svCometBftGovernanceKeyFromSecret(svAppConfig.externalGovernanceKeyGcpSecret)
-    : undefined;
 
   await installSvAndValidator(
     {
@@ -145,7 +136,6 @@ export async function installNode(
       validatorWalletUserName: validatorAppConfig.walletUserName,
       disableOnboardingParticipantPromotionDelay:
         svAppConfig.disableOnboardingParticipantPromotionDelay,
-      cometBftGovernanceKey,
     },
     resolveValidator1PartyId
   );
@@ -202,7 +192,6 @@ type SvConfig = {
   onboardingName: string;
   validatorWalletUserName: string;
   disableOnboardingParticipantPromotionDelay: boolean;
-  cometBftGovernanceKey?: CnInput<SvCometBftGovernanceKey>;
 };
 
 function persistenceForPostgres(pg: SplicePostgres | CloudPostgres, values: ChartValues) {
@@ -234,7 +223,6 @@ async function installSvAndValidator(
     onboardingName,
     validatorWalletUserName,
     disableOnboardingParticipantPromotionDelay,
-    cometBftGovernanceKey,
   } = config;
 
   const svConfig = configForSv('sv');
@@ -246,11 +234,6 @@ async function installSvAndValidator(
 
   const canton = new SynchronizerNodes(
     decentralizedSynchronizerMigrationConfig,
-    {
-      self: { ...svRunbookConfig.cometBft, nodeName: onboardingName },
-      sv1: { ...sv1Config.cometBft, nodeName: sv1Config.nodeName },
-      peers: [],
-    },
     svRunbookConfig.ingressName
   );
 
@@ -280,7 +263,6 @@ async function installSvAndValidator(
     decentralizedSynchronizerMigrationConfig,
     {
       ...svConfig,
-      cometBftGovernanceKey,
       skipInitialization:
         svsConfig?.synchronizer?.skipInitialization &&
         !svsConfig?.synchronizer.forceSvRunbookInitialization,
@@ -297,7 +279,6 @@ async function installSvAndValidator(
         },
       ]
     : [];
-  const useCantonBft = decentralizedSynchronizerMigrationConfig.active.sequencer.enableBftSequencer;
   const svValues: ChartValues = {
     ...valuesFromYamlFile,
     ...commonSvAppValues,
@@ -324,6 +305,12 @@ async function installSvAndValidator(
     additionalJvmOptions: getAdditionalJvmOptions(svConfig.svApp?.additionalJvmOptions),
     resources: svConfig.svApp?.resources,
     persistentDataPvc: persistentHeapDumpsPvc(),
+    participantClient: {
+      adminApi: {
+        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
+        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
+      },
+    },
   };
 
   const svValuesWithSpecifiedAud: ChartValues = {
@@ -359,10 +346,7 @@ async function installSvAndValidator(
         .concat(canton.active.dependencies)
         .concat(svAppSecrets)
         .concat([appsPg])
-        .concat(participantBootstrapDumpSecret ? [participantBootstrapDumpSecret] : [])
-        .concat(
-          cometBftGovernanceKey ? svCometBftGovernanceKeySecret(xns, cometBftGovernanceKey) : []
-        ),
+        .concat(participantBootstrapDumpSecret ? [participantBootstrapDumpSecret] : []),
     }
   );
 
@@ -373,10 +357,10 @@ async function installSvAndValidator(
       SERIAL_ID: decentralizedSynchronizerMigrationConfig.active.id.toString(),
     }
   );
-  const cantonBftConfigFor = (node: DecentralizedSynchronizerNode) => {
+  const cantonBftConfigFor = (node: CantonBftSynchronizerNode) => {
     return {
       cantonBft: {
-        p2pUrl: (node as unknown as CantonBftSynchronizerNode).externalSequencerP2pAddress,
+        p2pUrl: node.externalSequencerP2pAddress,
       },
     };
   };
@@ -385,16 +369,14 @@ async function installSvAndValidator(
     synchronizers: {
       current: {
         ...defaultScanValues.synchronizers.current,
-        ...(useCantonBft ? cantonBftConfigFor(canton.active) : {}),
+        ...cantonBftConfigFor(canton.active),
       },
       ...(canton.upgrade
         ? {
             successor: {
               sequencer: canton.upgrade.namespaceInternalSequencerAddress,
               mediator: canton.upgrade.namespaceInternalMediatorAddress,
-              ...(decentralizedSynchronizerMigrationConfig.upgrade?.sequencer.enableBftSequencer
-                ? cantonBftConfigFor(canton.upgrade)
-                : {}),
+              ...cantonBftConfigFor(canton.upgrade),
             },
           }
         : {}),
@@ -403,9 +385,7 @@ async function installSvAndValidator(
             legacy: {
               sequencer: canton.legacy.namespaceInternalSequencerAddress,
               mediator: canton.legacy.namespaceInternalMediatorAddress,
-              ...(decentralizedSynchronizerMigrationConfig.legacy?.sequencer.enableBftSequencer
-                ? cantonBftConfigFor(canton.legacy)
-                : {}),
+              ...cantonBftConfigFor(canton.legacy),
             },
           }
         : {}),
@@ -420,11 +400,18 @@ async function installSvAndValidator(
       enable: true,
     },
     ...synchronizerValues,
-    additionalEnvVars: (defaultScanValues.additionalEnvVars || []).concat([
-      envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app'),
-    ]),
+    additionalEnvVars: (defaultScanValues.additionalEnvVars || [])
+      .concat(svConfig.scanApp?.additionalEnvVars || [])
+      .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
+      .concat(scanRateLimitEnvVars()),
     resources: svConfig.scanApp?.resources,
     pvc: persistentHeapDumpsPvc(),
+    participantClient: {
+      adminApi: {
+        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
+        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
+      },
+    },
   };
 
   const scanValuesWithFixedTokens = {
@@ -479,6 +466,12 @@ async function installSvAndValidator(
     maxVettingDelay: networkWideConfig?.maxVettingDelay,
     resources: svConfig.validatorApp?.resources,
     persistentDataPvc: persistentHeapDumpsPvc(),
+    participantClient: {
+      adminApi: {
+        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
+        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
+      },
+    },
   };
 
   const validatorValuesWithSpecifiedAud: ChartValues = {
@@ -544,7 +537,6 @@ function installInfoEndpoint(
       MD5_HASH_OF_APPROVED_SV_IDENTITIES: `"${createHash('md5')
         .update(readFileOrEmptyString(approvedSvIdentitiesFile()))
         .digest('hex')}"`,
-      CHAIN_ID_SUFFIX: `"${getChainIdSuffix()}"`,
     }
   );
 

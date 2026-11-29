@@ -10,12 +10,10 @@ import {
 import { ProposalListingSection } from '../components/governance/ProposalListingSection';
 import ProposalSearch from '../components/governance/ProposalSearch';
 import { Loading, useVotesHooks } from '@canton-network/splice-common-frontend';
-import { dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
-import dayjs from 'dayjs';
 import { ContractId } from '@daml/types';
 import { VoteRequest } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import { useSvConfig } from '../utils';
-import { PageHeader } from '../components/beta';
+import { PageHeader } from '../components/ui';
 import {
   actionTagToTitle,
   buildVoteHistoryData,
@@ -42,6 +40,7 @@ export const Governance: React.FC = () => {
 
   const votesHooks = useVotesHooks();
   const dsoInfosQuery = votesHooks.useDsoInfos();
+  const svInfoQuery = votesHooks.useSvInfo();
   const listVoteRequestsQuery = votesHooks.useListDsoRulesVoteRequests();
   const voteResultsInfiniteQuery = useInfiniteVoteRequestResults();
   const voteResultsCountQuery = useVoteRequestResultsCount();
@@ -51,7 +50,10 @@ export const Governance: React.FC = () => {
     : [];
   const votesQuery = votesHooks.useListVotes(voteRequestIds);
 
-  const svPartyId = dsoInfosQuery.data?.svPartyId;
+  // Undefined when there is no viewer SV (read-only mode): then there is no Action Required
+  // section and no Your Vote column, and every open proposal is in flight.
+  const svPartyId = svInfoQuery.data?.svPartyId;
+  const hasViewer = svPartyId !== undefined;
   const votingThreshold = dsoInfosQuery.data?.votingThreshold;
   const svs = dsoInfosQuery.data?.dsoRules.payload.svs;
   const alreadyVotedRequestIds: Set<ContractId<VoteRequest>> = useMemo(() => {
@@ -62,7 +64,7 @@ export const Governance: React.FC = () => {
 
   const voteHistory = useMemo(() => {
     const pages = voteResultsInfiniteQuery.data?.pages;
-    if (!pages || !svPartyId || votingThreshold === undefined) return [];
+    if (!pages || votingThreshold === undefined) return [];
 
     const allVoteResults = pages.flatMap(page => page.results);
     return buildVoteHistoryData(allVoteResults, amuletName, svPartyId, votingThreshold, svs);
@@ -71,7 +73,7 @@ export const Governance: React.FC = () => {
   const voteRequests = listVoteRequestsQuery.data;
 
   const actionRequiredBase = useMemo(() => {
-    if (!voteRequests) {
+    if (!voteRequests || !hasViewer) {
       return [];
     }
 
@@ -84,11 +86,11 @@ export const Governance: React.FC = () => {
             getGovernanceActionTag(vr.payload.action) as SupportedActionTag
           ],
         description: vr.payload.reason.body,
-        votingCloses: dayjs(vr.payload.voteBefore).format(dateTimeFormatISO),
-        createdAt: dayjs(vr.createdAt).format(dateTimeFormatISO),
+        votingCloses: vr.payload.voteBefore,
+        createdAt: vr.createdAt,
         requester: getRequesterPartyId(vr.payload.requester, svs),
       })) as ActionRequiredData[];
-  }, [voteRequests, alreadyVotedRequestIds, amuletName, svs]);
+  }, [voteRequests, hasViewer, alreadyVotedRequestIds, amuletName, svs]);
 
   const inflightBase = useMemo(() => {
     if (!voteRequests || votingThreshold === undefined) {
@@ -96,11 +98,9 @@ export const Governance: React.FC = () => {
     }
 
     return voteRequests
-      .filter(v => alreadyVotedRequestIds.has(v.payload.trackingCid || v.contractId))
+      .filter(v => !hasViewer || alreadyVotedRequestIds.has(v.payload.trackingCid || v.contractId))
       .map(v => {
-        const effectiveAt = v.payload.targetEffectiveAt
-          ? dayjs(v.payload.targetEffectiveAt).format(dateTimeFormatISO)
-          : 'Threshold';
+        const effectiveAt = v.payload.targetEffectiveAt ? v.payload.targetEffectiveAt : 'Threshold';
         const votes = v.payload.votes.entriesArray().map(e => e[1]);
 
         return {
@@ -110,7 +110,7 @@ export const Governance: React.FC = () => {
               getGovernanceActionTag(v.payload.action) as SupportedActionTag
             ],
           description: v.payload.reason.body,
-          votingThresholdDeadline: dayjs(v.payload.voteBefore).format(dateTimeFormatISO),
+          votingThresholdDeadline: v.payload.voteBefore,
           voteTakesEffect: effectiveAt,
           yourVote: computeYourVote(votes, svPartyId),
           status: 'In Progress',
@@ -119,10 +119,21 @@ export const Governance: React.FC = () => {
           requester: getRequesterPartyId(v.payload.requester, svs),
         } as ProposalListingData;
       });
-  }, [voteRequests, votingThreshold, alreadyVotedRequestIds, amuletName, svPartyId, svs]);
+  }, [
+    voteRequests,
+    votingThreshold,
+    hasViewer,
+    alreadyVotedRequestIds,
+    amuletName,
+    svPartyId,
+    svs,
+  ]);
 
+  // hasViewer comes from svInfoQuery, so wait for it too; otherwise operator mode would briefly
+  // render as if there were no viewer.
   const isLoading =
     dsoInfosQuery.isPending ||
+    svInfoQuery.isPending ||
     listVoteRequestsQuery.isPending ||
     votesQuery.isPending ||
     voteResultsInfiniteQuery.isPending;
@@ -156,7 +167,7 @@ export const Governance: React.FC = () => {
   });
 
   const searchVoteHistoryBase = useMemo(() => {
-    if (!svPartyId || votingThreshold === undefined) {
+    if (votingThreshold === undefined) {
       return [];
     }
 
@@ -212,14 +223,16 @@ export const Governance: React.FC = () => {
       <PageHeader
         title="Governance"
         actionElement={
-          <Button
-            id="initiate-proposal-button"
-            variant="pill"
-            component={RouterLink}
-            to={`/governance/proposals/create`}
-          >
-            Initiate Proposal
-          </Button>
+          votesHooks.isReadOnly ? undefined : (
+            <Button
+              id="initiate-proposal-button"
+              variant="pill"
+              component={RouterLink}
+              to={`/governance/proposals/create`}
+            >
+              Initiate Proposal
+            </Button>
+          )
         }
         data-testid="governance-page-header"
       />
@@ -230,14 +243,16 @@ export const Governance: React.FC = () => {
         <EmptyStateSection />
       ) : (
         <>
-          <ActionRequiredSection
-            actionRequiredRequests={actionRequiredRequests}
-            noDataMessage={
-              hasSearch
-                ? 'No action required items match your search.'
-                : 'No Action Required items available'
-            }
-          />
+          {hasViewer && (
+            <ActionRequiredSection
+              actionRequiredRequests={actionRequiredRequests}
+              noDataMessage={
+                hasSearch
+                  ? 'No action required items match your search.'
+                  : 'No Action Required items available'
+              }
+            />
+          )}
 
           <ProposalListingSection
             sectionTitle="In-flight Proposals"
@@ -246,10 +261,13 @@ export const Governance: React.FC = () => {
             noDataMessage={
               hasSearch
                 ? 'No in-flight proposals match your search.'
-                : 'No proposals are currently in flight. Proposals you have voted on will appear here while awaiting the voting threshold or deadline.'
+                : !hasViewer
+                  ? 'No proposals are currently in flight.'
+                  : 'No proposals are currently in flight. Proposals you have voted on will appear here while awaiting the voting threshold or deadline.'
             }
             uniqueId="inflight-proposals"
             showVoteStats
+            showYourVote={hasViewer}
             showThresholdDeadline
             sortOrder="effectiveAtAsc"
           />
@@ -269,11 +287,14 @@ export const Governance: React.FC = () => {
             noDataMessage={
               hasSearch
                 ? 'No vote history matches your search.'
-                : 'No data to show. You can see your vote history here after proposals meet their threshold deadline.'
+                : !hasViewer
+                  ? 'No data to show. Closed proposals appear here after they meet their threshold deadline.'
+                  : 'No data to show. You can see your vote history here after proposals meet their threshold deadline.'
             }
             uniqueId="vote-history"
             showStatus
             showVoteStats
+            showYourVote={hasViewer}
             fetchNextPage={hasSearch ? undefined : voteResultsInfiniteQuery.fetchNextPage}
             hasNextPage={hasSearch ? false : (voteResultsInfiniteQuery.hasNextPage ?? false)}
             isFetchingNextPage={hasSearch ? false : voteResultsInfiniteQuery.isFetchingNextPage}
@@ -290,23 +311,19 @@ export const Governance: React.FC = () => {
 };
 
 const EmptyStateSection: React.FC = () => (
-  <Stack mt={11} alignItems="center" gap="14px">
+  <Stack sx={{ mt: 11, alignItems: 'center', gap: '14px' }}>
     <InfoOutlined color="secondary" fontSize="large" />
-    <Typography fontSize={20} fontWeight="bold" mt={1}>
-      No data to show
-    </Typography>
-    <Typography fontSize={16}>
+    <Typography sx={{ fontSize: 20, fontWeight: 'bold', mt: 1 }}>No data to show</Typography>
+    <Typography sx={{ fontSize: 16 }}>
       This page will automatically update once there are in-flight proposals
     </Typography>
   </Stack>
 );
 
 const ErrorStateSection: React.FC = () => (
-  <Stack mt={11} alignItems="center" gap="14px">
+  <Stack sx={{ mt: 11, alignItems: 'center', gap: '14px' }}>
     <WarningAmberOutlined color="warning" fontSize="large" />
-    <Typography fontSize={20} fontWeight="bold" mt={1}>
-      Something went wrong
-    </Typography>
-    <Typography fontSize={16}>Please try to reload this page or contact support</Typography>
+    <Typography sx={{ fontSize: 20, fontWeight: 'bold', mt: 1 }}>Something went wrong</Typography>
+    <Typography sx={{ fontSize: 16 }}>Please try to reload this page or contact support</Typography>
   </Stack>
 );

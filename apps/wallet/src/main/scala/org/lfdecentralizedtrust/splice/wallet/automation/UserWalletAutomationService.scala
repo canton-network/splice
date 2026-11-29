@@ -9,7 +9,6 @@ import com.digitalasset.canton.time.Clock
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
-  AssignTrigger,
   AutomationServiceCompanion,
   SpliceAppAutomationService,
   TransferFollowTrigger,
@@ -147,7 +146,17 @@ class UserWalletAutomationService(
           scanConnection,
           treasury,
           dedupDuration,
-          packageVersionSupport,
+        )
+      )
+    } else if (config.useTokenStandardTransfer) {
+      registerTrigger(
+        new WalletTokenStandardSweepTrigger(
+          triggerContext,
+          store,
+          config,
+          scanConnection,
+          treasury,
+          dedupDuration,
         )
       )
     } else {
@@ -226,10 +235,10 @@ object UserWalletAutomationService extends AutomationServiceCompanion {
       aTrigger[CompleteBuyTrafficRequestTrigger],
       aTrigger[CollectRewardsAndMergeAmuletsTrigger],
       aTrigger[UnassignTrigger.Template[?, ?]],
-      aTrigger[AssignTrigger],
       aTrigger[TransferFollowTrigger],
       aTrigger[WalletTransferOfferSweepTrigger],
       aTrigger[WalletPreapprovalSweepTrigger],
+      aTrigger[WalletTokenStandardSweepTrigger],
       aTrigger[AutoAcceptTransferOffersTrigger],
       aTrigger[AmuletMetricsTrigger],
       aTrigger[ExpireMintingDelegationTrigger],

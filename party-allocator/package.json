@@ -6,6 +6,8 @@
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=build/bundle.js --sourcemap=inline --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "compile": "tsc --noEmit",
     "start": "node ./build/index.js",
+    "test": "LOG_LEVEL=silent vitest",
+    "test:sbt": "LOG_LEVEL=silent vitest --run",
     "check": "tsc --noEmit && npm run format:check && npm run lint:check",
     "fix": "npm run format:fix && npm run lint:fix",
     "format:check": "prettier --check -- src",
@@ -25,11 +27,16 @@
     "@typescript-eslint/eslint-plugin": "^7.7.1",
     "esbuild": "^0.25.9",
     "eslint": "^8.57.1",
-    "p-limit": "^7.1.1",
     "pino": "^9.9.5",
     "prettier": "^3.6.2",
     "typescript": "^5.7.3",
+    "vitest": "^4.1.11",
     "zod": "^4.1.5"
   },
-  "type": "module"
+  "type": "module",
+  "allowScripts": {
+    "esbuild": true,
+    "file:../../../token-standard/splice-api-token-transfer-instruction-v1/openapi-ts-client": true,
+    "file:../../../token-standard/dependencies/canton-json-api-v2/openapi-ts-client": true
+  }
 }

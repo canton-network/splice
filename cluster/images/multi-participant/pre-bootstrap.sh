@@ -12,6 +12,7 @@ function write_participant_config() {
     local base_port=$(( 5000 + ( $1 * 100 ) ))
 
     local health_port=$(( base_port + 61 ))
+    local http_health_port=$(( base_port + 71 ))
     local ledger_port=$(( base_port + 1 ))
     local admin_port=$(( base_port + 2 ))
     local http_ledger_port=$(( base_port + 3))
@@ -21,8 +22,10 @@ function write_participant_config() {
     cat <<EOF >> /app/app.conf
 canton.participants.participant_$index = {
     init = {
-        generate-topology-transactions-and-keys = false
-        identity.type = manual
+        generate-topology-transactions-and-keys = true
+        identity.type = auto
+        identity.identifier.type = explicit
+        identity.identifier.name = "participant_$index"
     }
 
     sequencer-client {
@@ -35,6 +38,11 @@ canton.participants.participant_$index = {
     monitoring.grpc-health-server {
         address = "0.0.0.0"
         port = $health_port
+    }
+
+    monitoring.http-health-server {
+        address = "0.0.0.0"
+        port = $http_health_port
     }
 
     storage {
@@ -113,7 +121,6 @@ canton.participants.participant_$index = {
         }
     }
 
-    # TODO(DACH-NY/canton-network-node#8331) Tune cache sizes
     # from https://docs.daml.com/2.8.0/canton/usermanual/performance.html#configuration
     # tune caching configs of the ledger api server
     ledger-api {

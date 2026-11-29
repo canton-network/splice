@@ -9,6 +9,7 @@ import {
 import { VoteRequest } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import { ContractId } from '@daml/types';
 import {
+  FeatureAppConfigUpdateProposal,
   ProposalDetails,
   ProposalVote,
   ProposalVotingInformation,
@@ -256,7 +257,7 @@ describe('Proposal Details Content', () => {
       PROPOSAL_CREATED_LABEL
     );
     expect(screen.getByTestId('proposal-details-created-at-value').textContent).toBe(
-      '2025-01-01 13:00'
+      '2025-01-01 13:00 (UTC+02:00)'
     );
 
     expect(screen.getByTestId('proposal-details-threshold-deadline-label').textContent).toBe(
@@ -269,12 +270,12 @@ describe('Proposal Details Content', () => {
     const votingClosesIso = within(votingInformationSection).getByTestId(
       'proposal-details-voting-closes-value'
     );
-    expect(votingClosesIso.textContent).toBe('2029-01-01 13:00');
+    expect(votingClosesIso.textContent).toBe('2029-01-01 13:00 (UTC+02:00)');
 
     const voteTakesEffectIso = within(votingInformationSection).getByTestId(
       'proposal-details-vote-takes-effect-value'
     );
-    expect(voteTakesEffectIso.textContent).toBe('2029-01-02 13:00');
+    expect(voteTakesEffectIso.textContent).toBe('2029-01-02 13:00 (UTC+02:00)');
 
     const status = screen.getByTestId('proposal-details-status-value');
     expect(status.textContent).toMatch(/Accepted/);
@@ -295,6 +296,23 @@ describe('Proposal Details Content', () => {
     );
     expect(screen.getByTestId('your-vote-accept')).toBeInTheDocument();
     expect(screen.getByTestId('your-vote-reject')).toBeInTheDocument();
+  });
+
+  test('should hide the created date when it is unknown', () => {
+    render(
+      <Wrapper>
+        <ProposalDetailsContent
+          currentSvPartyId={voteResult.votingInformation.requester}
+          contractId={voteResult.contractId}
+          proposalDetails={{ ...voteResult.proposalDetails, createdAt: undefined }}
+          votingInformation={voteResult.votingInformation}
+          votes={voteResult.votes}
+        />
+      </Wrapper>
+    );
+
+    expect(screen.queryByTestId('proposal-details-created-at-label')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('proposal-details-created-at-value')).not.toBeInTheDocument();
   });
 
   test('should render featured app proposal details', () => {
@@ -443,6 +461,65 @@ describe('Proposal Details Content', () => {
     });
     // ...but there's no current-value box (contract archived → currentWeight '')
     expect(screen.queryByTestId('config-change-current-value')).toBeNull();
+  });
+
+  test('should render amend featured app config proposal details', () => {
+    const amendDetails = {
+      actionName: 'Update Featured Application Metadata',
+      action: 'SRARC_CreateFeaturedAppConfigUpdateInstruction',
+      proposal: {
+        updates: [
+          {
+            provider: 'provider::1220aaaa',
+            scalarChanges: [
+              {
+                fieldName: 'appKind',
+                label: 'App Category',
+                currentValue: 'Default (unset)',
+                newValue: 'Featured Asset-Moving App',
+              },
+            ],
+            opsAdded: ['ops-carol::1220dddd'],
+            opsRemoved: ['ops-bob::1220cccc'],
+          },
+        ],
+      } as FeatureAppConfigUpdateProposal,
+    } as ProposalDetails;
+
+    render(
+      <Wrapper>
+        <ProposalDetailsContent
+          currentSvPartyId={voteRequest.votingInformation.requester}
+          contractId={voteRequest.contractId}
+          proposalDetails={amendDetails}
+          votingInformation={voteRequest.votingInformation}
+          votes={voteRequest.votes}
+        />
+      </Wrapper>
+    );
+
+    const action = screen.getByTestId('proposal-details-action-value');
+    expect(action.textContent).toMatch('Update Featured Application Metadata');
+
+    const amendSection = screen.getByTestId('proposal-details-amend-feature-app-section');
+    expect(amendSection).toBeInTheDocument();
+
+    const provider = screen.getByTestId('proposal-details-amend-provider-0');
+    expect(provider.textContent).toMatch('provider::1220aaaa');
+
+    // scalar change (appKind) renders via ConfigValuesChanges
+    expect(screen.getByTestId('config-change-field-label').textContent).toBe('App Category');
+    expect(screen.getByTestId('config-change-new-value').textContent).toMatch(
+      'Featured Asset-Moving App'
+    );
+
+    // opsParties diff: one added, one removed
+    expect(screen.getByTestId('proposal-details-amend-ops-0-added-0').textContent).toMatch(
+      'ops-carol::1220dddd'
+    );
+    expect(screen.getByTestId('proposal-details-amend-ops-0-removed-0').textContent).toMatch(
+      'ops-bob::1220cccc'
+    );
   });
 
   test('should render update sv reward weight proposal details', () => {

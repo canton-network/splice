@@ -1,7 +1,7 @@
 # Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-{{- $validatorAppLabel := "validator-app" }}
+{{- $validatorAppLabel := .Values.appLabels.validatorApp | default "validator-app" }}
 {{- $requiresMigrationPvc := and (not .Values.svValidator) (.Values.migration.attachPvc) }}
 apiVersion: apps/v1
 kind: Deployment
@@ -265,6 +265,7 @@ spec:
                 min-balance-usd = {{ $v.minBalanceUSD }}
                 receiver = {{ $v.receiver | quote }}
                 use-transfer-preapproval = {{ $v.useTransferPreapproval | default false }}
+                use-token-standard-transfer = {{ $v.useTokenStandardTransfer | default false }}
               }
               {{- end }}
             }
@@ -296,6 +297,15 @@ spec:
         {{- end }}
         - name: FAIL_ON_APP_VERSION_MISMATCH
           value: {{ .Values.failOnAppVersionMismatch | quote }}
+        # TODO(DACH-NY/canton-network-internal#8256): change this condition to .Values.disableAuth and remove .Values.participantClient.adminApi.disableAuth once we're ready to enable admin API auth by default
+        {{- if .Values.participantClient.adminApi.disableAuth }}
+        - name: ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH
+          value: |
+            canton.validator-apps.validator_backend.participant-client.admin-api.auth-config = ""
+            canton.validator-apps.validator_backend.participant-client.admin-api.auth-config = { type = "none" }
+        {{- else }}
+        {{- include "splice-util-lib.auth0-participant-admin-api-env-vars" (dict "appName" "validator" "keyName" "validator" "fixedTokens" (.Values.cluster).fixedTokens "secretOverrides" (.Values.participantClient.adminApi.auth).secretOverrides "secretName" (.Values.participantClient.adminApi.auth).secretName) | indent 8}}
+        {{- end }}
         {{- include "splice-util-lib.additional-env-vars" .Values.additionalEnvVars | indent 8}}
         {{- include "splice-util-lib.log-level" .Values | indent 8}}
         - name: SPLICE_APP_CONTACT_POINT
@@ -314,7 +324,15 @@ spec:
         - name: ADDITIONAL_CONFIG_MAX_VETTING_DELAY
           value: canton.validator-apps.validator_backend.max-vetting-delay = "{{ . }}"
         {{- end }}
+        {{- if .Values.allowedOrigins }}
+        - name: ADDITIONAL_CONFIG_ALLOWED_ORIGINS
+          value: |
+            canton.validator-apps.validator_backend.allowed-origins = {{ .Values.allowedOrigins | toJson }}
+        {{- end }}
         {{- if .Values.disableAuth }}
+        {{- if not .Values.allowedOrigins }}
+        {{- fail "allowedOrigins must be set when disableAuth is true" }}
+        {{- end }}
         - name: ADDITIONAL_CONFIG_DISABLE_AUTH
           value: |
             canton.validator-apps.validator_backend {
@@ -351,7 +369,7 @@ spec:
         - name: SPLICE_APP_VALIDATOR_AUTH_JWKS_READ_TIMEOUT
           value: {{ .Values.auth.jwks.readTimeout | quote }}
         {{ end }}
-        {{- include "splice-util-lib.auth0-env-vars" (dict "appName" "validator" "keyName" "validator" "fixedTokens" (.Values.cluster).fixedTokens "secretOverrides" (.Values.auth).secretOverrides) | indent 8}}
+        {{- include "splice-util-lib.auth0-env-vars" (dict "appName" "validator" "keyName" "validator" "fixedTokens" (.Values.cluster).fixedTokens "secretOverrides" (.Values.auth).secretOverrides "secretName" (.Values.auth).secretName) | indent 8}}
         {{- end }}
         ports:
         - containerPort: 5003

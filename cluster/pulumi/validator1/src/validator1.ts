@@ -21,7 +21,9 @@ import {
 } from '@canton-network/splice-pulumi-common';
 import { installLoopback } from '@canton-network/splice-pulumi-common-sv';
 import {
+  checkValidatorKeyDownloadForPeriodicBackups,
   installParticipant,
+  installWalletGateway,
   splitwellDarPaths,
 } from '@canton-network/splice-pulumi-common-validator';
 import {
@@ -77,16 +79,20 @@ export async function installValidator1(
       true
     ));
   const validatorDbName = `validator1`;
-
+  const nodeIdentifier = 'validator1';
   const participantDependsOn: CnInput<pulumi.Resource>[] = imagePullDeps.concat(loopback);
 
+  checkValidatorKeyDownloadForPeriodicBackups('validator1', validator1Config, backupConfig);
   const participant = await installParticipant(
     validator1Config,
     xns,
     auth0Client.getCfg(),
+    nodeIdentifier,
+    !participantBootstrapDump,
     validator1Config?.disableAuth,
     decentralizedSynchronizerMigrationConfig.active.version,
     defaultPostgres,
+    [],
     {
       dependsOn: participantDependsOn,
     }
@@ -124,14 +130,30 @@ export async function installValidator1(
     auth0Client: auth0Client,
     auth0ValidatorAppName: 'validator1',
     autoAcceptTransfers: autoAcceptTransfers,
-    nodeIdentifier: 'validator1',
+    nodeIdentifier,
     participantPruningConfig,
     deduplicationDuration: validator1Config?.deduplicationDuration,
     disableAuth: validator1Config?.disableAuth,
     version: activeVersion,
     additionalEnvVars: validator1Config?.validatorApp?.additionalEnvVars,
+    participant: {
+      disableParticipantAdminApiAuth: validator1Config?.participant?.disableParticipantAdminApiAuth,
+    },
   });
-  installIngress(xns, installSplitwell);
+  const walletGatewayConfig = validator1Config.walletGateway;
+  if (walletGatewayConfig.enabled) {
+    await installWalletGateway(
+      auth0Client,
+      xns,
+      walletGatewayConfig,
+      participant.participantAddress,
+      validatorPostgres,
+      validator1Config?.logging?.level,
+      [validator]
+    );
+  }
+
+  installIngress(xns, installSplitwell, walletGatewayConfig.enabled);
 
   if (installSplitwell) {
     installSpliceHelmChart(
@@ -157,7 +179,7 @@ export async function installValidator1(
   return validator;
 }
 
-function installIngress(xns: ExactNamespace, splitwell: boolean) {
+function installIngress(xns: ExactNamespace, splitwell: boolean, walletGateway: boolean) {
   installSpliceHelmChart(
     xns,
     `cluster-ingress-${xns.logicalName}`,
@@ -173,6 +195,7 @@ function installIngress(xns: ExactNamespace, splitwell: boolean) {
       },
       ingress: {
         splitwell: splitwell,
+        walletGateway: walletGateway,
         decentralizedSynchronizer: {},
       },
     }

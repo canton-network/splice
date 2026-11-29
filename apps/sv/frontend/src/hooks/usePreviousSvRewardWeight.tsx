@@ -3,7 +3,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 
-import { useSvAdminClient } from '../contexts/SvAdminServiceContext';
+import { useGovernanceReadClient } from '../contexts/GovernanceReadClientContext';
+import { retryOnRateLimit } from '@canton-network/splice-common-frontend';
 
 export interface PreviousSvRewardWeightResult {
   weight: string | undefined;
@@ -14,7 +15,7 @@ export function usePreviousSvRewardWeight(
   svParty: string | undefined,
   effectiveBefore: string | undefined
 ): PreviousSvRewardWeightResult {
-  const { getPreviousSvRewardWeight } = useSvAdminClient();
+  const { getPreviousSvRewardWeight } = useGovernanceReadClient();
   const query = useQuery({
     queryKey: ['getPreviousSvRewardWeight', svParty, effectiveBefore],
     queryFn: async () => {
@@ -22,7 +23,7 @@ export function usePreviousSvRewardWeight(
       return rewardWeight ?? null;
     },
     enabled: !!svParty,
-    retry: false,
+    retry: retryOnRateLimit,
   });
 
   return { weight: query.data ?? undefined, isPending: !!svParty && query.isPending };

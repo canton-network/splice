@@ -37,7 +37,7 @@ tests:
           path: spec.template.spec.initContainers[0]
           content:
             name: my-release-name-init
-            image: postgres:14
+            image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
             env:
               - name: PGPASSWORD
                 valueFrom:
@@ -117,7 +117,7 @@ tests:
           path: spec.template.spec.initContainers[0]
           content:
             name: my-release-name-init
-            image: postgres:14
+            image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
             env:
               - name: PGPASSWORD
                 valueFrom:

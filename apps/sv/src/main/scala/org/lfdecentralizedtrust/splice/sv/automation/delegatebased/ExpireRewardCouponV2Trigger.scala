@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
+import org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesGuard
 import org.lfdecentralizedtrust.splice.automation.*
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules_ClaimExpiredRewardsV2
@@ -12,9 +13,9 @@ import org.apache.pekko.stream.Materializer
 
 import scala.concurrent.{ExecutionContext, Future}
 import ExpireRewardCouponV2Trigger.{Coupon, CouponCid, Task, getStakeholders}
-import org.lfdecentralizedtrust.splice.environment.{DarResources, PackageIdResolver}
+import org.lfdecentralizedtrust.splice.environment.PackageIdResolver
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
-import org.lfdecentralizedtrust.splice.store.IgnoredPartiesStore
+import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
 import org.lfdecentralizedtrust.splice.sv.util.ContractStakeholders
 
@@ -25,7 +26,7 @@ class ExpireRewardCouponV2Trigger(
     override protected val svConfig: SvAppBackendConfig,
     override protected val context: TriggerContext,
     override protected val svTaskContext: SvTaskBasedTrigger.Context,
-    override protected val ignoredPartiesStore: IgnoredPartiesStore,
+    override protected val unavailablePartiesStore: UnavailablePartiesStore,
 )(implicit
     override val ec: ExecutionContext,
     mat: Materializer,
@@ -40,62 +41,50 @@ class ExpireRewardCouponV2Trigger(
       getStakeholders,
     )
     with SvTaskBasedTrigger[Task]
-    with IgnoredUnavailablePartiesGuard {
+    with UnavailablePartiesGuard {
   private val store = svTaskContext.dsoStore
 
   override def completeTaskAsDsoDelegate(task: Task, controller: String)(implicit
       tc: TraceContext
   ): Future[TaskOutcome] =
-    completeUnlessAmuletVersionIgnored(
-      task.work.vettedVersion.toString,
-      task.work.stakeholders,
-      ignoreUnresponsiveParties = true,
-    )(completeExpiryTaskAsDsoDelegate(task, controller))
+    completeExpiryBatchWithSplitting(task, getStakeholders)(
+      completeExpiryTaskAsDsoDelegate(_, controller)
+    )
 
   private def completeExpiryTaskAsDsoDelegate(task: Task, controller: String)(implicit
       tc: TraceContext
   ): Future[TaskOutcome] = {
     val expiredCoupons = task.work.expiredContracts
-    // The batch is already split by the amulet version so we skip the whole batch.
-    // The amulet version here is same as supportsTrafficBasedAppRewards.
-    if (task.work.vettedVersion < DarResources.amulet_0_1_19.metadata.version) {
-      Future.successful(
-        TaskSuccess(
-          s"Skipped batch of ${expiredCoupons.size} reward coupons at amulet version ${task.work.vettedVersion}: "
+    val cids = expiredCoupons.map(_.contractId).asJava
+    val expiryInformees = (task.work.stakeholders - store.key.dsoParty)
+      .map(_.toProtoPrimitive)
+      .toSeq
+      .distinct
+      .sorted
+    for {
+      dsoRules <- store.getDsoRules()
+      amuletRules <- store.getAmuletRules()
+      cmd = dsoRules.exercise(
+        _.exerciseDsoRules_ClaimExpiredRewardsV2(
+          amuletRules.contractId,
+          new AmuletRules_ClaimExpiredRewardsV2(
+            cids,
+            expiryInformees.asJava,
+          ),
+          controller,
         )
       )
-    } else {
-      val cids = expiredCoupons.map(_.contractId).asJava
-      val expiryInformees = (task.work.stakeholders - store.key.dsoParty)
-        .map(_.toProtoPrimitive)
-        .toSeq
-        .distinct
-        .sorted
-      for {
-        dsoRules <- store.getDsoRules()
-        amuletRules <- store.getAmuletRules()
-        cmd = dsoRules.exercise(
-          _.exerciseDsoRules_ClaimExpiredRewardsV2(
-            amuletRules.contractId,
-            new AmuletRules_ClaimExpiredRewardsV2(
-              cids,
-              expiryInformees.asJava,
-            ),
-            controller,
-          )
+      _ <- svTaskContext
+        .connection(SpliceLedgerConnectionPriority.Low)
+        .submit(
+          Seq(store.key.svParty),
+          Seq(store.key.dsoParty),
+          cmd,
         )
-        _ <- svTaskContext
-          .connection(SpliceLedgerConnectionPriority.Low)
-          .submit(
-            Seq(store.key.svParty),
-            Seq(store.key.dsoParty),
-            cmd,
-          )
-          .noDedup
-          .withSynchronizerId(dsoRules.domain)
-          .yieldUnit()
-      } yield TaskSuccess(s"archived ${expiredCoupons.size} expired reward coupons v2")
-    }
+        .noDedup
+        .withSynchronizerId(dsoRules.domain)
+        .yieldUnit()
+    } yield TaskSuccess(s"archived ${expiredCoupons.size} expired reward coupons v2")
   }
 
 }

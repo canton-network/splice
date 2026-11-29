@@ -7,7 +7,7 @@ import cats.data.NonEmptyList
 import com.digitalasset.canton.data.CantonTimestamp
 import org.lfdecentralizedtrust.splice.http.v0.definitions
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
-  AcsSnapshot,
+  AcsSnapshotInfo,
   IncrementalAcsSnapshot,
 }
 
@@ -24,7 +24,7 @@ import scala.util.matching.Regex
 case class ScanStorageConfig(
     dbAcsSnapshotPeriodHours: Int, // Period between two consecutive acs snapshots to be computed and stored in the DB
     bulkAcsSnapshotPeriodHours: Int, // Period between two consecutive acs snapshots to be dumped to bulk storage (currently must be <=24 hr, and a multiple of dbAcsSnapshotPeriodHours)
-    bulkDbReadChunkSize: Int, // Chunk size to read from the DB for copying to bulk storage
+    bulkZstdBlockSize: Long, // Size of each zstd block (amount of uncompressed data accumulated before passing to zstd for compression). Blocks are accumulated in memory before being compressed, so this should be kept small enough to avoid OOMs. However, too small block sizes will result in poorer compression ratios.
     bulkZstdFrameSize: Long, // Size of each zstd frame. In prod, must be >= 5 MB as each frame is written as a part in multi-part upload, which are enforced by most s3 implementations to be >= 5MB each
     bulkMaxFileSize: Long, // Max file size (estimated, may end up being slightly bigger) for bulk storage objects
     zstdCompressionLevel: Int,
@@ -44,8 +44,8 @@ case class ScanStorageConfig(
   private def timesToDoSnapshot(periodHours: Int) = (0 to 23).filter(_ % periodHours == 0)
 
   // Simplified version of computeSnapshotTimeAfter, which is correct only if `lastSnapshot` is a "legal" snapshot timestamp
-  // Since we get an AcsSnapshot here and not an arbitrary CantonTimestamp, we can assume that this snapshot is valid.
-  def nextSnapshotTime(lastSnapshot: AcsSnapshot): CantonTimestamp = {
+  // Since we get an AcsSnapshotInfo here and not an arbitrary CantonTimestamp, we can assume that this snapshot is valid.
+  def nextSnapshotTime(lastSnapshot: AcsSnapshotInfo): CantonTimestamp = {
     lastSnapshot.snapshotRecordTime.plus(Duration.ofHours(dbAcsSnapshotPeriodHours.toLong))
   }
   def nextSnapshotTime(lastSnapshot: IncrementalAcsSnapshot): CantonTimestamp = {
@@ -115,6 +115,9 @@ case class ScanStorageConfig(
     s"$segmentStartTimestamp~$endTimestamp"
   }
 
+  def getSegmentFolderOfObjectKey(objectKey: String): String =
+    objectKey.takeWhile(_ != '/')
+
   def getStartAndEndTimestampsForFolder(
       folder: String
   ): Either[String, (CantonTimestamp, CantonTimestamp)] = {
@@ -150,12 +153,22 @@ object ScanStorageConfig {
       (".*" + Regex.quote(prefix) + "_" + Regex.quote(key) + "_\\d+\\.zstd").r
   }
   object Encoding {
-    case object CompactJson
-        extends Encoding("compact_json", definitions.DamlValueEncoding.CompactJson)
+    case object LedgerApiJson
+        extends Encoding("ledger_api_json", definitions.DamlValueEncoding.LedgerApiJson)
     case object ProtobufJson
         extends Encoding("protobuf_json", definitions.DamlValueEncoding.ProtobufJson)
 
-    lazy val all: NonEmptyList[Encoding] = NonEmptyList.of[Encoding](CompactJson, ProtobufJson)
+    lazy val all: NonEmptyList[Encoding] = NonEmptyList.of[Encoding](LedgerApiJson, ProtobufJson)
+
+    /** None for encodings that are not available in bulk storage */
+    def fromDamlValueEncoding(
+        damlValueEncoding: definitions.DamlValueEncoding
+    ): Option[Encoding] =
+      damlValueEncoding match {
+        case definitions.DamlValueEncoding.members.LedgerApiJson => Some(LedgerApiJson)
+        case definitions.DamlValueEncoding.members.ProtobufJson => Some(ProtobufJson)
+        case definitions.DamlValueEncoding.members.CompactJson => None
+      }
   }
 }
 
@@ -163,7 +176,7 @@ object ScanStorageConfigs {
   val scanStorageConfigV1 = ScanStorageConfig(
     dbAcsSnapshotPeriodHours = 3,
     bulkAcsSnapshotPeriodHours = 24,
-    bulkDbReadChunkSize = 1000,
+    bulkZstdBlockSize = 1L * 1024 * 1024,
     bulkZstdFrameSize = 12L * 1024 * 1024,
     bulkMaxFileSize = 128L * 1024 * 1024,
     zstdCompressionLevel = 3,

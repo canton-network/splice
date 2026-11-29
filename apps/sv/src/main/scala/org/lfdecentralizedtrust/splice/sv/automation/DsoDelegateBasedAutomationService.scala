@@ -13,7 +13,7 @@ import org.lfdecentralizedtrust.splice.automation.AutomationServiceCompanion.{
 }
 import org.lfdecentralizedtrust.splice.automation.{AutomationService, AutomationServiceCompanion}
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
-import org.lfdecentralizedtrust.splice.store.{DomainTimeSynchronization, IgnoredPartiesStore}
+import org.lfdecentralizedtrust.splice.store.{DomainTimeSynchronization, UnavailablePartiesStore}
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.{BftScanConnection, ScanConnection}
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.*
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.ExpiredAmuletAllocationTrigger
@@ -30,6 +30,7 @@ class DsoDelegateBasedAutomationService(
     getPeerBftScanConnection: () => Future[BftScanConnection],
     retryProvider: RetryProvider,
     override protected val loggerFactory: NamedLoggerFactory,
+    val unavailablePartiesStore: UnavailablePartiesStore,
 )(implicit
     ec: ExecutionContextExecutor,
     mat: Materializer,
@@ -44,10 +45,6 @@ class DsoDelegateBasedAutomationService(
   override def companion
       : org.lfdecentralizedtrust.splice.sv.automation.DsoDelegateBasedAutomationService.type =
     DsoDelegateBasedAutomationService
-
-  val unavailablePartiesStore = new IgnoredPartiesStore(
-    triggerContext.config.ignoredPartyIds
-  )
 
   def start(): Unit = {
     registerTrigger(new AdvanceOpenMiningRoundTrigger(triggerContext, svTaskContext))
@@ -82,7 +79,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletTransferInstructionTrigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -91,7 +87,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletAllocationTrigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -100,7 +95,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletAllocationV2Trigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -112,6 +106,12 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(new ExpireIssuingMiningRoundTrigger(triggerContext, svTaskContext))
     registerTrigger(new ExpireStaleConfirmationsTrigger(triggerContext, svTaskContext))
     registerTrigger(new GarbageCollectAmuletPriceVotesTrigger(triggerContext, svTaskContext))
+    registerTrigger(
+      new ExecuteFeaturedAppConfigUpdateInstructionTrigger(triggerContext, svTaskContext)
+    )
+    registerTrigger(
+      new ExpireFeaturedAppConfigUpdateInstructionTrigger(triggerContext, svTaskContext)
+    )
 
     registerTrigger(new MergeUnclaimedRewardsTrigger(triggerContext, svTaskContext))
     registerTrigger(
@@ -229,8 +229,39 @@ class DsoDelegateBasedAutomationService(
         getPeerBftScanConnection,
       )
     )
+    registerTrigger(
+      new ExpireVestingLockTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new ExpireGovernanceLockTransferTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new ExpireGovernanceLockSubstitutionTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new ProvisionalFeaturedAppLockConversionTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
   }
-
 }
 
 object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
@@ -273,5 +304,11 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[BootstrapExternalPartyConfigStateInstructionTrigger],
     aTrigger[ProcessRewardsTrigger],
     aTrigger[ProcessRewardsDryRunTrigger],
+    aTrigger[ExpireVestingLockTrigger],
+    aTrigger[ExpireGovernanceLockTransferTrigger],
+    aTrigger[ExpireGovernanceLockSubstitutionTrigger],
+    aTrigger[ProvisionalFeaturedAppLockConversionTrigger],
+    aTrigger[ExecuteFeaturedAppConfigUpdateInstructionTrigger],
+    aTrigger[ExpireFeaturedAppConfigUpdateInstructionTrigger],
   )
 }

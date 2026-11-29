@@ -235,16 +235,16 @@ testSvOnboarding = do
 
   let sequencerConfig = Some SequencerConfig with
         migrationId = 0
-        sequencerId = "sequencer-id"
+        sequencerId = "sequencer-id-svX"
         url = "sequencer.address:1234"
         availableAfter = Some now
 
   let sequencerIdentityConfig = Some SequencerIdentityConfig with
-        sequencerId = "sequencer-id"
+        sequencerId = "sequencer-id-svX"
         availableAfter = Some now
 
   let mediatorConfig = Some MediatorConfig with
-        mediatorId = "mediator-id"
+        mediatorId = "mediator-id-svX"
 
   let scanConfig = Some ScanConfig with
         publicUrl = "https://scan1234.example.com"
@@ -374,6 +374,28 @@ testSvOnboardingConfirmedExpiry = do
 
   [(_, dsoRules)] <- query @DsoRules dso
   Map.keys (dsoRules.offboardedSvs) === [svX]
+
+
+testConfirmSvOnboardingRejectsExistingParticipant : Script ()
+testConfirmSvOnboardingRejectsExistingParticipant = do
+  (_, dso, (_, sv2, _, _)) <- initMainNet
+
+  [(dsoRulesCid, dsoRules)] <- query @DsoRules dso
+  let sv2ParticipantId = (fromSome (Map.lookup sv2 dsoRules.svs)).participantId
+  svX <- allocateParty "svX"
+  let confirm participantId = exerciseCmd dsoRulesCid DsoRules_ConfirmSvOnboarding with
+        newSvParty = svX
+        newSvName = "svX"
+        newParticipantId = participantId
+        newSvRewardWeight = 19
+        reason = "because"
+
+  -- the participant of sv2 cannot be used for another SV
+  submitMustFail dso $ confirm sv2ParticipantId
+
+  -- a fresh participant can be used
+  _ <- submit dso $ confirm "svX-participant-id"
+  pure ()
 
 
 testSvNameUniquenessNotInDevNet : Script ()

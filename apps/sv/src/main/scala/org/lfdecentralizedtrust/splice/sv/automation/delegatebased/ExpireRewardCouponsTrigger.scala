@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
+import org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesGuard
 import com.digitalasset.daml.lf.data.Ref.PackageVersion
 import org.lfdecentralizedtrust.splice.automation.{
   PollingParallelTaskExecutionTrigger,
@@ -20,13 +21,14 @@ import org.lfdecentralizedtrust.splice.sv.store.ExpiredRewardCouponsBatch
 import org.lfdecentralizedtrust.splice.util.{AssignedContract, Contract}
 import org.lfdecentralizedtrust.splice.util.PrettyInstances.*
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.canton.util.MonadUtil
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
-import org.lfdecentralizedtrust.splice.store.{IgnoredPartiesStore, PageLimit}
+import org.lfdecentralizedtrust.splice.store.{UnavailablePartiesStore, PageLimit}
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 
 import java.util.Optional
@@ -45,7 +47,7 @@ import org.lfdecentralizedtrust.splice.sv.util.ContractStakeholders
 class ExpireRewardCouponsTrigger(
     override protected val context: TriggerContext,
     override protected val svTaskContext: SvTaskBasedTrigger.Context,
-    override protected val ignoredPartiesStore: IgnoredPartiesStore,
+    override protected val unavailablePartiesStore: UnavailablePartiesStore,
     override protected val svConfig: SvAppBackendConfig,
 )(implicit
     override val ec: ExecutionContext,
@@ -53,7 +55,7 @@ class ExpireRewardCouponsTrigger(
     tracer: Tracer,
 ) extends PollingParallelTaskExecutionTrigger[Task]
     with SvTaskBasedTrigger[Task]
-    with IgnoredUnavailablePartiesGuard {
+    with UnavailablePartiesGuard {
   private val store = svTaskContext.dsoStore
 
   override protected def retrieveTasks()(implicit
@@ -64,7 +66,7 @@ class ExpireRewardCouponsTrigger(
       .getExpiredCouponsInBatchesPerRoundAndCouponType(
         dsoRules.domain,
         context.config.enableExpireValidatorFaucet,
-        Some(ignoredPartiesStore),
+        Some(unavailablePartiesStore),
         batchSize =
           PageLimit.tryCreate(svTaskContext.delegatelessAutomationExpiredRewardCouponBatchSize),
         numBatches =
@@ -76,13 +78,18 @@ class ExpireRewardCouponsTrigger(
       .map(seq => Random.shuffle(seq).take(context.config.parallelism))
   } yield batches
 
-  def dropUnvettedBatch[TCid, T](
-      batches: Map[Option[PackageVersion], Seq[Seq[Contract[TCid, T]]]]
+  private def dropUnvettedBatch[TCid, T](
+      batches: Map[Option[PackageVersion], Seq[Seq[Contract[TCid, T]]]],
+      stakeholders: ContractStakeholders[T],
   )(implicit tc: TraceContext): Iterable[(PackageVersion, Seq[Contract[TCid, T]])] =
-    batches.view.flatMap {
+    batches.toSeq.flatMap {
       case (Some(v), batches) => batches.map((v, _))
       case (None, batches) =>
-        logger.warn(s"No vetted amulet version for ${batches.flatMap(_.map(_.contractId))}")
+        val contracts = batches.flatten
+        ignorePartiesWithoutVettedAmulet(
+          stakeholders.getInformeesFromContracts(contracts),
+          contracts.map(_.contractId.contractId),
+        ).foreach(logger.info(_))
         Seq.empty
     }
 
@@ -126,20 +133,21 @@ class ExpireRewardCouponsTrigger(
         validatorLivenessActivityRecords = Seq.empty,
       )
       // The store query only produces batches with exactly one of the coupon types set so we also don't bother merging them here.
-      (dropUnvettedBatch(validatorCoupons).map { case (v, batch) =>
+      (dropUnvettedBatch(validatorCoupons, ValidatorCoupons).map { case (v, batch) =>
         Task(v, emptyBatch.copy(validatorCoupons = batch))
       } ++
-        dropUnvettedBatch(appCoupons).map { case (v, batch) =>
+        dropUnvettedBatch(appCoupons, AppRewardCoupons).map { case (v, batch) =>
           Task(v, emptyBatch.copy(appCoupons = batch))
         } ++
-        dropUnvettedBatch(svRewardCoupons).map { case (v, batch) =>
+        dropUnvettedBatch(svRewardCoupons, SvRewardCoupons).map { case (v, batch) =>
           Task(v, emptyBatch.copy(svRewardCoupons = batch))
         } ++
-        dropUnvettedBatch(validatorFaucets).map { case (v, batch) =>
+        dropUnvettedBatch(validatorFaucets, ValidatorFaucetCoupons).map { case (v, batch) =>
           Task(v, emptyBatch.copy(validatorFaucets = batch))
         } ++
-        dropUnvettedBatch(validatorLivenessActivityRecords).map { case (v, batch) =>
-          Task(v, emptyBatch.copy(validatorLivenessActivityRecords = batch))
+        dropUnvettedBatch(validatorLivenessActivityRecords, ValidatorLivenessActivityRecords).map {
+          case (v, batch) =>
+            Task(v, emptyBatch.copy(validatorLivenessActivityRecords = batch))
         }).toSeq
     }
 
@@ -156,18 +164,35 @@ class ExpireRewardCouponsTrigger(
   override def completeTaskAsDsoDelegate(task: Task, controller: String)(implicit
       tc: TraceContext
   ): Future[TaskOutcome] = {
-    val informees = ValidatorCoupons.getInformeesFromContracts(task.batch.validatorCoupons) ++
-      AppRewardCoupons.getInformeesFromContracts(task.batch.appCoupons) ++
-      SvRewardCoupons.getInformeesFromContracts(task.batch.svRewardCoupons) ++
-      ValidatorFaucetCoupons.getInformeesFromContracts(task.batch.validatorFaucets) ++
-      ValidatorLivenessActivityRecords.getInformeesFromContracts(
-        task.batch.validatorLivenessActivityRecords
-      )
-    completeUnlessAmuletVersionIgnored(
+    def withParties[T](coupons: Seq[Contract[?, T]], stakeholders: ContractStakeholders[T]) =
+      coupons.map(c => (c.contractId.contractId, stakeholders.getStakeholders(c.payload).toSet))
+    val batch = task.batch
+    val coupons =
+      withParties(batch.validatorCoupons, ValidatorCoupons) ++
+        withParties(batch.appCoupons, AppRewardCoupons) ++
+        withParties(batch.svRewardCoupons, SvRewardCoupons) ++
+        withParties(batch.validatorFaucets, ValidatorFaucetCoupons) ++
+        withParties(batch.validatorLivenessActivityRecords, ValidatorLivenessActivityRecords)
+    completeWithBatchSplitting(
       task.vettedAmuletVersion.toString,
-      informees,
-      ignoreUnresponsiveParties = true,
-    )(completeExpiryTaskAsDsoDelegate(task, controller))
+      task,
+      coupons,
+      (c: (String, Set[PartyId])) => c._2,
+      (t: Task, subBatch: Seq[(String, Set[PartyId])]) => {
+        val cids = subBatch.map(_._1).toSet
+        def keep[C <: Contract[?, ?]](cs: Seq[C]) =
+          cs.filter(c => cids.contains(c.contractId.contractId))
+        t.copy(batch =
+          t.batch.copy(
+            validatorCoupons = keep(t.batch.validatorCoupons),
+            appCoupons = keep(t.batch.appCoupons),
+            svRewardCoupons = keep(t.batch.svRewardCoupons),
+            validatorFaucets = keep(t.batch.validatorFaucets),
+            validatorLivenessActivityRecords = keep(t.batch.validatorLivenessActivityRecords),
+          )
+        )
+      },
+    )(completeExpiryTaskAsDsoDelegate(_, controller))
   }
 
   private def completeExpiryTaskAsDsoDelegate(

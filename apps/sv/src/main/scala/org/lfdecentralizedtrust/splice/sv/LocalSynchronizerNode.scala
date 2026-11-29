@@ -4,7 +4,11 @@
 package org.lfdecentralizedtrust.splice.sv
 
 import cats.syntax.either.*
-import com.daml.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmpty
+import com.digitalasset.canton.admin.api.client.data.SequencerConnectionPoolDelaysAccess.*
+import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
+import com.digitalasset.canton.admin.api.client.data.SubscriptionLivenessLimitsAccess.*
+import com.digitalasset.canton.protocol.StaticSynchronizerParametersAccess.*
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
 import com.digitalasset.canton.config.{ClientConfig, CryptoConfig, CryptoProvider}
@@ -30,26 +34,29 @@ import com.digitalasset.canton.topology.transaction.TopologyMapping.Code.{
 }
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
+import com.digitalasset.canton.version.ProtocolVersion
 import io.grpc.Status
-import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.stream.Materializer
-import org.lfdecentralizedtrust.splice.admin.api.client.commands.HttpCommandException
 import org.lfdecentralizedtrust.splice.environment.*
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyTransactionType.AuthorizedState
 import TopologyAdminConnection.TopologySnapshot
 import org.lfdecentralizedtrust.splice.http.HttpClient
 import org.lfdecentralizedtrust.splice.sv.admin.api.client.SvConnection
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.onboarding.SvOnboardingUnlimitedTrafficTrigger.UnlimitedTraffic
-import org.lfdecentralizedtrust.splice.sv.cometbft.CometBftNode
-import org.lfdecentralizedtrust.splice.sv.config.SvSynchronizerNodeConfig
+import org.lfdecentralizedtrust.splice.sv.config.{
+  SvOnboardingSnapshotsConfig,
+  SvSynchronizerNodeConfig,
+}
+import org.lfdecentralizedtrust.splice.sv.onboarding.joining.SvOnboardingSnapshotDownload
 import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 
 import java.time.Instant
-import scala.concurrent.{ExecutionContextExecutor, Future}
+import scala.concurrent.{ExecutionContextExecutor, Future, blocking}
+import scala.util.Success
+import scala.util.control.NonFatal
 
 /** Connections to the domain node (composed of sequencer + mediator) operated by the SV running this SV app.
   * Note that this is optional. An SV app can run without a dedicated domain node.
-  * TODO(DACH-NY/canton-network-node#5195) Consider making this mandatory.
   */
 class LocalSynchronizerNode(
     participantAdminConnection: ParticipantAdminConnection,
@@ -59,7 +66,6 @@ class LocalSynchronizerNode(
     override protected[this] val retryProvider: RetryProvider,
     sequencerConfig: SequencerConfig,
     val config: SvSynchronizerNodeConfig,
-    override val cometbftNode: Option[CometBftNode],
 )(implicit
     ec: ExecutionContextExecutor,
     httpClient: HttpClient,
@@ -73,7 +79,7 @@ class LocalSynchronizerNode(
       sequencerConfig,
       config.mediator.sequencerRequestAmplification,
       config.mediator.sequencerConnectionPoolDelays,
-      cometbftNode,
+      config.mediator.subscriptionLivenessLimits,
     )
     with RetryProvider.Has
     with FlagCloseable
@@ -89,11 +95,18 @@ class LocalSynchronizerNode(
       : Option[org.lfdecentralizedtrust.splice.sv.config.SequencerPruningConfig] =
     config.sequencer.pruning
 
-  def staticSynchronizerParameters(serial: NonNegativeInt): StaticSynchronizerParameters = {
-    SynchronizerParametersConfig()
+  def staticSynchronizerParameters(
+      serial: NonNegativeInt,
+      protocolVersion: ProtocolVersion,
+  ): StaticSynchronizerParameters = {
+    SynchronizerParametersConfig(synchronizerLimits =
+      config.synchronizerLimits
+        .map(_.toInternal)
+        .filter(_ => protocolVersion >= ProtocolVersion.v36)
+    )
       .toStaticSynchronizerParameters(
         CryptoConfig(provider = CryptoProvider.Jce),
-        config.protocolVersion,
+        protocolVersion,
         config.serial
           .getOrElse(serial),
       )
@@ -185,10 +198,11 @@ class LocalSynchronizerNode(
   }
 
   def addLocalMediatorIdentityIfRequired(
-      synchronizerId: SynchronizerId
+      synchronizerId: SynchronizerId,
+      protocolVersion: ProtocolVersion,
   )(implicit traceContext: TraceContext): Future[Unit] = {
     onMediatorNotInitialized {
-      addMediatorIdentityTransactions(synchronizerId)
+      addMediatorIdentityTransactions(synchronizerId, protocolVersion)
     }
   }
 
@@ -213,14 +227,14 @@ class LocalSynchronizerNode(
   }
 
   private def addMediatorIdentityTransactions(
-      synchronizerId: SynchronizerId
+      synchronizerId: SynchronizerId,
+      protocolVersion: ProtocolVersion,
   )(implicit traceContext: TraceContext) = {
     logger.info("Adding mediator identity transactions")
     for {
       mediatorId <- mediatorAdminConnection.getMediatorId
-      identity <- mediatorAdminConnection.getIdentityTransactions(
-        mediatorId.uid,
-        TopologyStoreId.Authorized,
+      identity <- mediatorAdminConnection.generateOnboardingTopologyTransactions(
+        protocolVersion
       )
       _ <- addIdentityTransactions(
         "mediator",
@@ -312,6 +326,7 @@ class LocalSynchronizerNode(
               internalSequencerConnection,
               mediatorSequencerAmplification.toInternal,
               mediatorSequencerConnectionPoolDelays.toInternal,
+              mediatorSubscriptionLivenessLimits.toInternal,
             )
           case NodeStatus.Success(_) =>
             logger.info("Mediator is already initialized")
@@ -354,6 +369,7 @@ class LocalSynchronizerNode(
   def addLocalSequencerIdentityIfRequired(
       synchronizerAlias: SynchronizerAlias,
       synchronizerId: SynchronizerId,
+      protocolVersion: ProtocolVersion,
   )(implicit traceContext: TraceContext): Future[Unit] =
     retryProvider
       .getValueWithRetries(
@@ -369,6 +385,7 @@ class LocalSynchronizerNode(
           addLocalSequencerIdentity(
             synchronizerAlias,
             synchronizerId,
+            protocolVersion,
           )
         case Right(NodeStatus.Success(_)) =>
           logger.info("Sequencer identity is already added")
@@ -378,15 +395,15 @@ class LocalSynchronizerNode(
   private def addLocalSequencerIdentity(
       synchronizerAlias: SynchronizerAlias,
       synchronizerId: SynchronizerId,
+      protocolVersion: ProtocolVersion,
   )(implicit traceContext: TraceContext): Future[Unit] = {
     logger.info(
       s"Adding sequencer identity transactions for domain ${synchronizerAlias.toProtoPrimitive}"
     )
     for {
       sequencerId <- sequencerAdminConnection.getSequencerId
-      identity <- sequencerAdminConnection.getIdentityTransactions(
-        sequencerId.uid,
-        TopologyStoreId.Authorized,
+      identity <- sequencerAdminConnection.generateOnboardingTopologyTransactions(
+        protocolVersion
       )
       _ <- addIdentityTransactions(
         "sequencer",
@@ -401,6 +418,7 @@ class LocalSynchronizerNode(
     */
   def onboardLocalSequencerIfRequired(
       svConnection: => Future[SvConnection],
+      onboardingSnapshotsConfig: SvOnboardingSnapshotsConfig,
       preInit: () => Future[Unit],
   )(implicit traceContext: TraceContext): Future[PhysicalSynchronizerId] =
     retryProvider
@@ -415,37 +433,58 @@ class LocalSynchronizerNode(
         case Left(NodeStatus.NotInitialized(_, _, _)) =>
           logger.info("Onboarding sequencer")
           svConnection
-            .flatMap(svConnection => preInit().flatMap(_ => onboardLocalSequencer(svConnection)))
+            .flatMap(svConnection =>
+              preInit().flatMap(_ => onboardLocalSequencer(svConnection, onboardingSnapshotsConfig))
+            )
         case Right(NodeStatus.Success(s)) =>
           logger.info("Sequencer is already onboarded")
+          val download = SvOnboardingSnapshotDownload.downloadDirectory(
+            onboardingSnapshotsConfig,
+            LocalSynchronizerNode.SnapshotDownloadName,
+          )
+          try blocking(SvOnboardingSnapshotDownload.deleteDownload(download))
+          catch {
+            case NonFatal(error) =>
+              logger.warn(s"Failed to delete sequencer snapshot download $download", error)
+          }
           Future.successful(s.synchronizerId)
       }
 
   private def onboardLocalSequencer(
-      svConnection: SvConnection
+      svConnection: SvConnection,
+      onboardingSnapshotsConfig: SvOnboardingSnapshotsConfig,
   )(implicit traceContext: TraceContext): Future[PhysicalSynchronizerId] = {
-    for {
+    val snapshotDownload =
+      SvOnboardingSnapshotDownload(
+        onboardingSnapshotsConfig,
+        LocalSynchronizerNode.SnapshotDownloadName,
+      )
+    (for {
       sequencerId <- sequencerAdminConnection.getSequencerId
       _ = logger.info(s"Onboarding sequencer $sequencerId through sponsoring SV")
-      onboardingState <- retryProvider.retry(
-        RetryFor.WaitingOnInitDependency,
+      onboardingStateFilePath <- retryProvider.retry(
+        RetryFor.WaitingOnInitDependencyLong,
         "onboarding_sequencer",
-        "Onbarding sequencer through sponsoring SV",
-        svConnection.onboardSvSequencer(sequencerId).recover {
-          // TODO(DACH-NY/canton-network-node#13410) - remove once canton returns a retryable error
-          case HttpCommandException(_, StatusCodes.BadRequest, responseBody)
-              if responseBody.message.contains("SNAPSHOT_NOT_FOUND") =>
-            throw Status.NOT_FOUND
-              .withDescription(responseBody.message)
-              .asRuntimeException()
-          case HttpCommandException(_, StatusCodes.BadRequest, responseBody)
-              if responseBody.message.contains("BLOCK_NOT_FOUND") =>
-            // ensure the request is retried as the sequencer will eventually finish processing the block
-            throw Status.NOT_FOUND
-              .withDescription(responseBody.message)
-              .asRuntimeException()
-        },
+        "Onboarding sequencer through sponsoring SV",
+        retryProvider
+          .retry(
+            RetryFor.WaitingOnInitDependencyLong,
+            "prepare_sequencer_onboarding_snapshot",
+            s"Prepare the onboarding state of sequencer $sequencerId on sponsoring SV",
+            svConnection.prepareSequencerOnboardingSnapshot(sequencerId),
+            logger,
+          )
+          .flatMap(id =>
+            snapshotDownload.downloadWithRetries(
+              id,
+              svConnection.downloadOnboardingSnapshot,
+              retryProvider,
+              RetryFor.WaitingOnInitDependencyLong,
+              logger,
+            )
+          ),
         logger,
+        SvOnboardingSnapshotDownload.RetryOnPrepareAgain(_),
       )
       _ = logger.info(s"Onboarded sequencer $sequencerId")
       _ = logger.info(
@@ -458,8 +497,8 @@ class LocalSynchronizerNode(
         sequencerAdminConnection.getStatus.flatMap {
           case NodeStatus.NotInitialized(_, _, _) =>
             for {
-              _ <- sequencerAdminConnection.initializeFromOnboardingState(
-                onboardingState
+              _ <- sequencerAdminConnection.initializeFromOnboardingStateFile(
+                onboardingStateFilePath
               )
               status <- sequencerAdminConnection.getStatus
             } yield status.successOption.fold(
@@ -479,7 +518,7 @@ class LocalSynchronizerNode(
         },
         logger,
       )
-    } yield synchronizerId
+    } yield synchronizerId).andThen { case Success(_) => snapshotDownload.delete() }
   }
 
   def ensureMediatorSequencerRequestAmplification()(implicit
@@ -520,6 +559,7 @@ class LocalSynchronizerNode(
           sequencerConnection,
           mediatorSequencerAmplification.toInternal,
           mediatorSequencerConnectionPoolDelays.toInternal,
+          mediatorSubscriptionLivenessLimits.toInternal,
         ),
       logger,
     )
@@ -544,10 +584,10 @@ class LocalSynchronizerNode(
 }
 
 object LocalSynchronizerNode {
+  val SnapshotDownloadName = "sequencer"
+
   def toEndpoint(config: ClientConfig): Endpoint = Endpoint(config.address, config.port)
 
-  // TODO(DACH-NY/canton-network-node#5107) Consider using something other than a ClientConfig in the config file
-  // to simplify conversion to GrpcSequencerConnection.
   private def toEndpoints(config: ClientConfig): NonEmpty[Set[Endpoint]] =
     NonEmpty.mk(Set, toEndpoint(config))
 

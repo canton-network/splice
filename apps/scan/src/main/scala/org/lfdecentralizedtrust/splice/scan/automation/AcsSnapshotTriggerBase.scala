@@ -13,7 +13,7 @@ import org.lfdecentralizedtrust.splice.automation.{
 }
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
-  AcsSnapshot,
+  AcsSnapshotInfo,
   IncrementalAcsSnapshot,
   IncrementalAcsSnapshotTable,
 }
@@ -61,7 +61,7 @@ abstract class AcsSnapshotTriggerBase(
       store
         .initializeIncrementalSnapshot(
           table = snapshotTable,
-          initializeFrom = from,
+          initializeFromT = from,
           targetRecordTime = nextAt,
         )
         .map(_ => TaskSuccess(s"Initialized incremental snapshot from $from"))
@@ -111,8 +111,12 @@ abstract class AcsSnapshotTriggerBase(
         .map(size => {
           snapshotMetrics.latestRecordTimeSave.updateValue(snapshot.recordTime)
           size match {
-            case Some(v) => snapshotMetrics.snapshotSize.updateValue(v)
-            case None => snapshotMetrics.snapshotSize.updateValue(-1)
+            case Some(v) =>
+              snapshotMetrics.snapshotSize.updateValue(v.createRows)
+              snapshotMetrics.snapshotStakeholdersSize.updateValue(v.stakeholderRows)
+            case None =>
+              snapshotMetrics.snapshotSize.updateValue(-1)
+              snapshotMetrics.snapshotStakeholdersSize.updateValue(-1)
           }
           TaskSuccess(s"Saved incremental snapshot at ${snapshot.recordTime}")
         })
@@ -157,7 +161,7 @@ abstract class AcsSnapshotTriggerBase(
 
   protected def getLatestSnapshot(migrationId: Long)(implicit
       tc: TraceContext
-  ): Future[Option[AcsSnapshot]] = {
+  ): Future[Option[AcsSnapshotInfo]] = {
     store.lookupSnapshotAtOrBefore(migrationId, CantonTimestamp.MaxValue)
   }
 
@@ -211,7 +215,7 @@ object AcsSnapshotTriggerBase {
   /** Determines the next task to perform in order to update the incremental snapshot for the given migration.
     *
     * @param migrationId the migration for which to retrieve the task
-    * @param isHistoryBackfilled check if the history backfilling is complete for a given migration
+    * @param mayStart check if snapshots may be taken for a given migration
     * @param getIncrementalSnapshot the current incremental snapshot, if it exists
     * @param getLatestSnapshot the latest full snapshot for a given migration
     * @param getMinRecordTime the record time of the first non-import update for a given migration
@@ -224,9 +228,9 @@ object AcsSnapshotTriggerBase {
     */
   def retrieveTaskForMigration(
       migrationId: Long,
-      isHistoryBackfilled: (Long) => Future[Boolean],
+      mayStart: (Long) => Future[Boolean],
       getIncrementalSnapshot: () => Future[Option[IncrementalAcsSnapshot]],
-      getLatestSnapshot: (Long) => Future[Option[AcsSnapshot]],
+      getLatestSnapshot: (Long) => Future[Option[AcsSnapshotInfo]],
       getMinRecordTime: (Long) => Future[Option[CantonTimestamp]],
       getMaxRecordTime: (Long) => Future[Option[CantonTimestamp]],
       getLastIngestedRecordTime: (Long) => Option[CantonTimestamp],
@@ -237,10 +241,9 @@ object AcsSnapshotTriggerBase {
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[RetrieveTaskForMigrationResult] = {
-    isHistoryBackfilled(migrationId).flatMap {
+    mayStart(migrationId).flatMap {
       case false =>
-        // UpdateHistoryBackfillingTrigger is still running for this migration,
-        // wait until it's done.
+        // Snapshots may not start yet for this migration (history backfilling or the snapshot seed is pending).
         Future.successful(RetrieveTaskForMigrationResult.Waiting)
       case true =>
         getIncrementalSnapshot().flatMap {
@@ -281,7 +284,7 @@ object AcsSnapshotTriggerBase {
   }
 
   private def retrieveTaskFromFullSnapshot(
-      latestSnapshot: AcsSnapshot,
+      latestSnapshot: AcsSnapshotInfo,
       migrationId: Long,
       getMaxRecordTime: (Long) => Future[Option[CantonTimestamp]],
       storageConfig: ScanStorageConfig,
@@ -437,7 +440,7 @@ object AcsSnapshotTriggerBase {
   }
 
   sealed trait Task extends PrettyPrinting
-  case class InitializeIncrementalSnapshotTask(from: AcsSnapshot, nextAt: CantonTimestamp)
+  case class InitializeIncrementalSnapshotTask(from: AcsSnapshotInfo, nextAt: CantonTimestamp)
       extends Task {
     override def pretty: Pretty[this.type] =
       prettyOfClass(

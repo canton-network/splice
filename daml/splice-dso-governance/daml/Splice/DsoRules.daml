@@ -21,6 +21,9 @@ import Splice.Amulet
 import Splice.Amulet.RewardAccountingV2 qualified as RewardAccountingV2
 import Splice.AmuletRules
 import Splice.ExternalPartyAmuletRules
+import Splice.GovernanceLock
+import Splice.GovernanceLock.Substitution
+import Splice.GovernanceLock.Transfer
 import Splice.TokenStandard.Utils qualified as TSU
 
 import Splice.ExternalPartyConfigState
@@ -35,6 +38,7 @@ import Splice.Ans
 import Splice.SvOnboarding
 import Splice.DSO.AmuletPrice
 import Splice.DSO.DecentralizedSynchronizer
+import Splice.DSO.Instruction
 import Splice.DSO.SvState
 import Splice.Schedule
 import Splice.Util
@@ -122,6 +126,8 @@ data DsoRules_ActionRequiringConfirmation
     -- ^ Create BootstrapExternalPartyConfigStateInstruction
   | SRARC_UpdateFeaturedAppRight DsoRules_UpdateFeaturedAppRight
     -- ^ Update a specific featured app right.
+  | SRARC_CreateFeaturedAppConfigUpdateInstruction DsoRules_CreateFeaturedAppConfigUpdateInstruction
+    -- ^ Voted action to change to a featured app right's config.
   deriving (Eq, Show, Serializable)
 
 data AnsEntryContext_ActionRequiringConfirmation
@@ -236,6 +242,17 @@ data DsoRules_UpdateFeaturedAppRightResult = DsoRules_UpdateFeaturedAppRightResu
     result : FeaturedAppRight_UpdateResult
   deriving (Serializable)
 
+data DsoRules_CreateFeaturedAppConfigUpdateInstructionResult = DsoRules_CreateFeaturedAppConfigUpdateInstructionResult with
+    instructionCids : [ContractId FeaturedAppConfigUpdateInstruction]
+  deriving (Serializable)
+
+data DsoRules_ExecuteFeaturedAppConfigUpdateInstructionResult = DsoRules_ExecuteFeaturedAppConfigUpdateInstructionResult with
+    result : FeaturedAppRight_UpdateConfigResult
+  deriving (Serializable)
+
+data DsoRules_ExpireFeaturedAppConfigUpdateInstructionResult = DsoRules_ExpireFeaturedAppConfigUpdateInstructionResult
+  deriving (Serializable)
+
 data DsoRules_OnboardValidatorResult = DsoRules_OnboardValidatorResult with
     validatorLicense : ContractId ValidatorLicense
   deriving (Serializable)
@@ -348,6 +365,18 @@ data DsoRules_ExpireDevelopmentFundCouponResult = DsoRules_ExpireDevelopmentFund
     result : DevelopmentFundCoupon_DsoExpireResult
   deriving (Serializable)
 
+data DsoRules_GovernanceLock_ConvertProvisionalFeaturedAppLockResult = DsoRules_GovernanceLock_ConvertProvisionalFeaturedAppLockResult {}
+  deriving (Serializable)
+
+data DsoRules_GovernanceLock_DsoExpireResult = DsoRules_GovernanceLock_DsoExpireResult {}
+  deriving (Serializable)
+
+data DsoRules_GovernanceLockSubstitution_DsoExpireResult = DsoRules_GovernanceLockSubstitution_DsoExpireResult {}
+  deriving (Serializable)
+
+data DsoRules_GovernanceLockTransfer_DsoExpireResult = DsoRules_GovernanceLockTransfer_DsoExpireResult {}
+  deriving (Serializable)
+
 data DsoRules_MiningRound_CloseResult = DsoRules_MiningRound_CloseResult with
     closedRound : ContractId ClosedMiningRound
   deriving (Serializable)
@@ -380,6 +409,11 @@ data DsoRules_ExpireTransferPreapprovalResult = DsoRules_ExpireTransferPreapprov
 data DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkersResult = DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkersResult
   with
     result : AmuletRules_ConvertFeaturedAppActivityMarkersResult
+  deriving (Serializable)
+
+data DsoRules_AmuletRules_MigrateContractStateSchemaResult = DsoRules_AmuletRules_MigrateContractStateSchemaResult
+  with
+    result : AmuletRules_MigrateContractStateSchemaResult
   deriving (Serializable)
 
 data DsoRules_CreateUnallocatedUnclaimedActivityRecordResult = DsoRules_CreateUnallocatedUnclaimedActivityRecordResult with
@@ -711,6 +745,9 @@ template DsoRules with
         synchronizerId : Text
         newNodeConfig : SynchronizerNodeConfig
         nodeStateCid : ContractId SvNodeState
+        otherSvNodeStateCids : Optional (Map.Map Party (ContractId SvNodeState))
+          -- ^ The node states of all other SVs, used to check that the sequencer and mediator ids in
+          -- `newNodeConfig` are not already claimed by another SV. Required, optional only for upgrading.
       controller sv
       do
         -- check that the synchronizer is known
@@ -724,6 +761,25 @@ template DsoRules with
         let svName = info.name
         nodeState <- fetchAndArchive (ForSvNode with dso; sv; svName) nodeStateCid
         let state = nodeState.state
+        -- check that no other SV claims the same sequencer or mediator ids.
+        -- Every current SV has exactly one active SvNodeState, so requiring the states of exactly all other SVs
+        -- ensures none of them can be left out.
+        otherNodeStateCids <- case otherSvNodeStateCids of
+          None -> fail "The node states of all other SVs must be provided"
+          Some cids -> pure cids
+        let otherSvs = Map.delete sv svs
+        require "The node states of exactly all other SVs are provided" (Map.keys otherNodeStateCids == Map.keys otherSvs)
+        otherSvsSynchronizerNodes <- forA (Map.toList otherSvs) $ \(otherSv, otherSvInfo) ->
+          case Map.lookup otherSv otherNodeStateCids of
+            None -> fail ("No node state provided for SV " <> show otherSv)
+            Some otherNodeStateCid -> do
+              otherNodeState <- fetchChecked (ForSvNode with dso; sv = otherSv; svName = otherSvInfo.name) otherNodeStateCid
+              pure otherNodeState.state.synchronizerNodes
+        requireNoNodeIdsClaimedByOtherSvs
+          synchronizerId
+          (Map.lookup synchronizerId state.synchronizerNodes)
+          newNodeConfig
+          otherSvsSynchronizerNodes
         svNodeState <- create nodeState with
           state = state with
             synchronizerNodes = Map.insert synchronizerId newNodeConfig state.synchronizerNodes
@@ -1074,12 +1130,16 @@ template DsoRules with
       with
         provider : Party
         activityWeight : Optional Decimal
+        appKind : Optional FeaturedAppKind
+        opsParties : Optional [Party]
       controller dso
       do
         featuredAppRight <- create FeaturedAppRight with
           dso
           provider
           activityWeight
+          appKind
+          opsParties
         return DsoRules_GrantFeaturedAppRightResult with ..
 
     nonconsuming choice DsoRules_RevokeFeaturedAppRight : DsoRules_RevokeFeaturedAppRightResult
@@ -1101,6 +1161,46 @@ template DsoRules with
         void $ fetchChecked (ForDso with dso) rightCid
         result <- exercise rightCid update
         return DsoRules_UpdateFeaturedAppRightResult with result
+
+    nonconsuming choice DsoRules_CreateFeaturedAppConfigUpdateInstruction : DsoRules_CreateFeaturedAppConfigUpdateInstructionResult
+      with
+        updates : [(Party, FeaturedAppRight_UpdateConfig)]
+      controller dso
+      do
+        now <- getTime
+        let expiresAt = now `addRelTime` config.voteRequestTimeout
+        -- We don't check for duplicate provider here as that would prevent vote execution.
+        -- The sequence of execution of update instructions is not guaranteed,
+        -- and thus more than one update for a provider should be avoided.
+        instructionCids <- forA updates $ \(provider, update) ->
+          create FeaturedAppConfigUpdateInstruction with
+            dso; provider; update; expiresAt
+        pure DsoRules_CreateFeaturedAppConfigUpdateInstructionResult with
+          instructionCids
+
+    nonconsuming choice DsoRules_ExecuteFeaturedAppConfigUpdateInstruction : DsoRules_ExecuteFeaturedAppConfigUpdateInstructionResult
+      with
+        instructionCid : ContractId FeaturedAppConfigUpdateInstruction
+        rightCid : ContractId FeaturedAppRight
+        sv : Party
+      controller sv
+      do
+        void $ getAndValidateSvParty this (Some sv)
+        instruction <- fetchAndArchive (ForDso dso) instructionCid
+        void $ fetchChecked (ForOwner with dso; owner = instruction.provider) rightCid
+        result <- exercise rightCid instruction.update
+        pure DsoRules_ExecuteFeaturedAppConfigUpdateInstructionResult with result
+
+    nonconsuming choice DsoRules_ExpireFeaturedAppConfigUpdateInstruction : DsoRules_ExpireFeaturedAppConfigUpdateInstructionResult
+      with
+        instructionCid : ContractId FeaturedAppConfigUpdateInstruction
+        sv : Party
+      controller sv
+      do
+        void $ getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso dso) instructionCid
+        void $ exercise instructionCid FeaturedAppConfigUpdateInstruction_Expire
+        pure DsoRules_ExpireFeaturedAppConfigUpdateInstructionResult
 
 
     -- Validator onboarding
@@ -1172,6 +1272,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) cid
         exercise cid SvOnboardingRequest_Expire
         return DsoRules_ExpireSvOnboardingRequestResult
 
@@ -1182,7 +1283,6 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
-        -- TODO(#3756) Enable archiving also before the sv is added, after a matching `SvOnboardingConfirmed` contract is created.
         svOnboardingRequest <- fetchAndArchive (ForDso with dso) svOnboardingRequestCid
         let maybeSv = Map.lookup svOnboardingRequest.candidateParty svs
         require "SV party is an SV" (isSome maybeSv)
@@ -1203,6 +1303,7 @@ template DsoRules with
           then
             require "SV name is expected to be new unless in devnet" (newSvName `notElem` (map (.name) (Map.values svs)))
           else pure ()
+        require "Participant is not already used by another SV" (newParticipantId `notElem` map (.participantId) (Map.values svs))
         now <- getTime
         let expiresAt = now `addRelTime` config.svOnboardingConfirmedTimeout
         onboardingConfirmed <- create SvOnboardingConfirmed with
@@ -1245,7 +1346,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
-        TSU.requireMatchExpected  ("expireAllocations.expectedDso", expireAllocations.expectedDso) dso
+        TSU.requireMatchExpected ("expireAllocations.expectedDso", expireAllocations.expectedDso) dso
 
         res <- exercise extAmuletRulesCid (expireAllocations with expectedDso = dso)
         pure DsoRules_ExpireAmuletAllocationsResult with result = res
@@ -1270,7 +1371,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
-        require ("expectedDso " <> show transferInsts.expectedDso <> " matches the actualDso " <> show dso) (transferInsts.expectedDso == dso)
+        TSU.requireMatchExpected ("transferInsts.expectedDso", transferInsts.expectedDso) dso
         res <- exercise amuletRulesCid (transferInsts with expectedDso = dso)
         pure DsoRules_Amulet_ExpireTransferInstructionsResult with result = res
 
@@ -1290,6 +1391,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) cid
         result <- exercise cid choiceArg
         return DsoRules_Amulet_ExpireV2Result with
           expireSum = result.expireSum
@@ -1302,6 +1404,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) cid
         result <- exercise cid choiceArg
         return DsoRules_LockedAmulet_ExpireAmuletResult with
           expireSum = result.expireSum
@@ -1314,6 +1417,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) cid
         result <- exercise cid choiceArg
         return DsoRules_LockedAmulet_ExpireAmuletV2Result with
           expireSum = result.expireSum
@@ -1333,6 +1437,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         amuletPrice <- fetchMedianAmuletPrice dso (Map.keys svs) amuletPriceVoteCids
         result <- exercise amuletRulesCid AmuletRules_AdvanceOpenMiningRounds with ..
         return DsoRules_AdvanceOpenMiningRoundsResult with
@@ -1349,6 +1454,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid AmuletRules_UpdateExternalPartyConfigStates with ..
         return DsoRules_UpdateExternalPartyConfigStatesResult with
           newExternalPartyConfigStateCid = result.newExternalPartyConfigStateCid
@@ -1365,6 +1471,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) ansEntryContextCid
         summary <- exercise ansEntryContextCid choiceArg
         return DsoRules_CollectEntryRenewalPaymentResult with
           ansEntry = summary.entryCid
@@ -1378,6 +1485,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) ansEntryCid
         exercise ansEntryCid choiceArg
         pure DsoRules_ExpireAnsEntryResult
 
@@ -1390,6 +1498,8 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) subscriptionIdleStateCid
+        void $ fetchChecked (ForDso with dso) ansEntryContextCid
         result <- exercise subscriptionIdleStateCid choiceArg
         exercise ansEntryContextCid (AnsEntryContext_Terminate dso result.terminatedSubscription)
         pure DsoRules_ExpireSubscriptionResult
@@ -1402,6 +1512,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) ansEntryContextCid
         exercise ansEntryContextCid (AnsEntryContext_Terminate dso terminatedSubscriptionCid)
         pure DsoRules_TerminateSubscriptionResult
 
@@ -1530,6 +1641,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid choiceArg
         return DsoRules_ClaimExpiredRewardsV2Result with
           result
@@ -1542,6 +1654,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) processRewardsCid
         result <- exercise processRewardsCid choiceArg
         return DsoRules_ProcessRewardsV2_ProcessBatchResult with
           result
@@ -1554,6 +1667,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid choiceArg
         return DsoRules_UnhideRewardCouponsV2Result with
           result
@@ -1567,6 +1681,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid choiceArg
         return DsoRules_ArchiveDryRunRewardAccountingV2Result with
           result
@@ -1581,6 +1696,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         require "Number of unclaimed rewards is above the configured threshold" $ length unclaimedRewardCids > config.numUnclaimedRewardsThreshold
         result <- exercise amuletRulesCid AmuletRules_MergeUnclaimedRewards with ..
         return DsoRules_MergeUnclaimedRewardsResult with
@@ -1595,6 +1711,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid choiceArg
         return DsoRules_MergeUnclaimedDevelopmentFundCouponsResult with result
 
@@ -1606,8 +1723,61 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) developmentFundCouponCid
         result <- exercise developmentFundCouponCid DevelopmentFundCoupon_DsoExpire
         pure $ DsoRules_ExpireDevelopmentFundCouponResult with result
+
+    nonconsuming choice DsoRules_GovernanceLock_ConvertProvisionalFeaturedAppLock : DsoRules_GovernanceLock_ConvertProvisionalFeaturedAppLockResult
+      -- ^ Converts a provisional featured app `GovernanceLock` to a true featured app lock.
+      with
+        governanceLockCid : ContractId GovernanceLock
+        featuredAppRightCid : ContractId FeaturedAppRight
+        sv : Party
+      controller sv
+      do
+        _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) governanceLockCid
+        exercise governanceLockCid GovernanceLock_DsoConvertProvisionalFeaturedAppLock with featuredAppRightCid
+        pure DsoRules_GovernanceLock_ConvertProvisionalFeaturedAppLockResult
+
+    nonconsuming choice DsoRules_GovernanceLock_DsoExpire : DsoRules_GovernanceLock_DsoExpireResult
+      -- ^ Expires a fully vested `GovernanceLock`, so that SVs can garbage-collect
+      -- locks that nobody has bothered to withdraw.
+      with
+        governanceLockCid : ContractId GovernanceLock
+        sv : Party
+      controller sv
+      do
+        _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) governanceLockCid
+        exercise governanceLockCid GovernanceLock_DsoExpire
+        pure $ DsoRules_GovernanceLock_DsoExpireResult
+
+    nonconsuming choice DsoRules_GovernanceLockSubstitution_DsoExpire : DsoRules_GovernanceLockSubstitution_DsoExpireResult
+      -- ^ Withdraws an expired substitution proposal, so that SVs can garbage-collect
+      -- proposals that nobody accepted or withdrew, returning the funds to their owner.
+      with
+        substitutionCid : ContractId GovernanceLockSubstitution
+        sv : Party
+      controller sv
+      do
+        _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) substitutionCid
+        _ <- exercise substitutionCid GovernanceLockSubstitution_DsoExpire
+        pure $ DsoRules_GovernanceLockSubstitution_DsoExpireResult
+
+    nonconsuming choice DsoRules_GovernanceLockTransfer_DsoExpire : DsoRules_GovernanceLockTransfer_DsoExpireResult
+      -- ^ Expires a lock transfer proposal that the receiver never accepted, so
+      -- that SVs can garbage-collect proposals left behind by their senders.
+      with
+        transferCid : ContractId GovernanceLockTransfer
+        sv : Party
+      controller sv
+      do
+        _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) transferCid
+        _ <- exercise transferCid GovernanceLockTransfer_DsoExpire
+        pure $ DsoRules_GovernanceLockTransfer_DsoExpireResult
 
     nonconsuming choice DsoRules_MiningRound_Close : DsoRules_MiningRound_CloseResult
       with
@@ -1617,6 +1787,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid AmuletRules_MiningRound_Close with ..
         return DsoRules_MiningRound_CloseResult with
           closedRound = result.closedRoundCid
@@ -1647,6 +1818,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         require "Number of member traffic contracts is above the configured threshold" $ length trafficCids > config.numMemberTrafficContractsThreshold
         result <- exercise amuletRulesCid AmuletRules_MergeMemberTrafficContracts with ..
         return DsoRules_MergeMemberTrafficContractsResult with
@@ -1702,6 +1874,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) transferPreapprovalCid
         exercise transferPreapprovalCid TransferPreapproval_Expire
         pure DsoRules_ExpireTransferPreapprovalResult
 
@@ -1713,8 +1886,20 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
         result <- exercise amuletRulesCid argument
         pure DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkersResult with result
+
+    nonconsuming choice DsoRules_AmuletRules_MigrateContractStateSchema : DsoRules_AmuletRules_MigrateContractStateSchemaResult
+      with
+        amuletRulesCid : ContractId AmuletRules
+        sv : Party
+      controller sv
+      do
+        _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
+        result <- exercise amuletRulesCid AmuletRules_MigrateContractStateSchema
+        pure DsoRules_AmuletRules_MigrateContractStateSchemaResult with result
 
     -- Unallocated unclaimed activity record
     ----------------------------------------
@@ -1789,6 +1974,7 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) unclaimedActivityRecordCid
         UnclaimedActivityRecord_DsoExpireResult unclaimedRewardCid <-
           exercise unclaimedActivityRecordCid UnclaimedActivityRecord_DsoExpire
         pure DsoRules_ExpireUnclaimedActivityRecordResult with unclaimedRewardCid
@@ -1876,6 +2062,7 @@ executeActionRequiringConfirmation dso dsoRulesCid amuletRulesCid act = case act
       SRARC_CreateTransferCommandCounter choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateUnallocatedUnclaimedActivityRecord choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateBootstrapExternalPartyConfigStateInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_CreateFeaturedAppConfigUpdateInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
   ARC_AnsEntryContext with .. -> do
     void $ fetchChecked (ForDso with dso) ansEntryContextCid
     case ansEntryContextAction of

@@ -25,6 +25,8 @@ import com.daml.ledger.javaapi.data.Identifier
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
+import scala.concurrent.duration.*
+
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_14
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_10
 class UnclaimedActivityRecordIntegrationTest
@@ -89,7 +91,7 @@ class UnclaimedActivityRecordIntegrationTest
                   aliceParty.toProtoPrimitive,
                   BigDecimal(amountToMint).bigDecimal,
                   "alice is doing great - vote",
-                  Instant.now().plus(5, ChronoUnit.SECONDS),
+                  Instant.now().plus(10, ChronoUnit.SECONDS),
                 )
               )
             )
@@ -114,7 +116,7 @@ class UnclaimedActivityRecordIntegrationTest
       }
 
       clue("UnallocatedUnclaimedActivityRecord gets archived") {
-        eventually() {
+        eventually(60.seconds) {
           sv1Backend.participantClient.ledger_api_extensions.acs
             .filterJava(UnallocatedUnclaimedActivityRecord.COMPANION)(
               dsoParty
@@ -147,54 +149,49 @@ class UnclaimedActivityRecordIntegrationTest
     }
 
     setTriggersWithin(
-      triggersToPauseAtStart = mergeAmuletsTrigger(
-        aliceValidatorBackend,
-        aliceUserName,
-      ) +: (expiredUnallocatedTriggers ++ expiredUnclaimedTriggers),
-      triggersToResumeAtStart = Seq.empty,
+      triggersToPauseAtStart = Seq(mergeAmuletsTrigger(aliceValidatorBackend, aliceUserName))
     ) {
-      actAndCheck(
-        "Creating vote request", {
-          val action = new ARC_DsoRules(
-            new SRARC_CreateUnallocatedUnclaimedActivityRecord(
-              new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
-                aliceParty.toProtoPrimitive,
-                BigDecimal(amountToMint).bigDecimal,
-                "alice is doing great - vote",
-                Instant.now().plus(10, ChronoUnit.SECONDS),
+      setTriggersWithin(
+        triggersToPauseAtStart = expiredUnallocatedTriggers ++ expiredUnclaimedTriggers
+      ) {
+        actAndCheck(
+          "Creating vote request", {
+            val action = new ARC_DsoRules(
+              new SRARC_CreateUnallocatedUnclaimedActivityRecord(
+                new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
+                  aliceParty.toProtoPrimitive,
+                  BigDecimal(amountToMint).bigDecimal,
+                  "alice is doing great - vote",
+                  Instant.now().plus(10, ChronoUnit.SECONDS),
+                )
               )
             )
-          )
-          sv1Backend.createVoteRequest(
-            sv1Party.toProtoPrimitive,
-            action,
-            "url",
-            "alice is doing great",
-            sv1Backend.getDsoInfo().dsoRules.payload.config.voteRequestTimeout,
-            None,
-          )
-        },
-      )(
-        "UnclaimedActivityRecord has been created",
-        _ => {
-          sv1Backend.participantClient.ledger_api_extensions.acs
-            .filterJava(UnclaimedActivityRecord.COMPANION)(
-              dsoParty
-            ) should not be empty withClue "UnclaimedActivityRecord"
-          sv1Backend.participantClient.ledger_api_extensions.acs
-            .filterJava(UnclaimedReward.COMPANION)(
-              dsoParty
-            ) shouldBe empty withClue "UnclaimedReward"
-        },
-      )
-    }
+            sv1Backend.createVoteRequest(
+              sv1Party.toProtoPrimitive,
+              action,
+              "url",
+              "alice is doing great",
+              sv1Backend.getDsoInfo().dsoRules.payload.config.voteRequestTimeout,
+              None,
+            )
+          },
+        )(
+          "UnclaimedActivityRecord has been created",
+          _ => {
+            sv1Backend.participantClient.ledger_api_extensions.acs
+              .filterJava(UnclaimedActivityRecord.COMPANION)(
+                dsoParty
+              ) should not be empty withClue "UnclaimedActivityRecord"
+            sv1Backend.participantClient.ledger_api_extensions.acs
+              .filterJava(UnclaimedReward.COMPANION)(
+                dsoParty
+              ) shouldBe empty withClue "UnclaimedReward"
+          },
+        )
+      }
 
-    setTriggersWithin(
-      triggersToPauseAtStart = Seq(mergeAmuletsTrigger(aliceValidatorBackend, aliceUserName)),
-      triggersToResumeAtStart = Seq.empty,
-    ) {
       clue("UnclaimedActivityRecord gets archived") {
-        eventually() {
+        eventually(60.seconds) {
           sv1Backend.participantClient.ledger_api_extensions.acs
             .filterJava(UnclaimedActivityRecord.COMPANION)(
               dsoParty

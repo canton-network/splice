@@ -4,7 +4,6 @@
 package org.lfdecentralizedtrust.splice.config
 
 import com.digitalasset.canton.config.*
-import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.config.StartupMemoryCheckConfig.ReportingLevel.Warn
 import com.digitalasset.canton.environment.CantonNodeParameters
 import com.digitalasset.canton.sequencing.client.SequencerClientConfig
@@ -29,10 +28,6 @@ abstract class SpliceBackendConfig extends LocalNodeConfig {
 
 }
 
-/** Abstraction to remove code duplication when implementing Canton traits and specifying parameters we don't use
-  * anyway.
-  */
-abstract class GrpcClientConfig extends NodeConfig {}
 abstract class HttpClientConfig extends NetworkAppNodeConfig {}
 
 final case class SplicePostgresConfig(
@@ -91,10 +86,12 @@ final case class EnabledFeaturesConfig(
     // For now, we always need to do this as Canton does not update the configuration until a reconnect.
     // On 3.5 we should be able to set it to false.
     reconnectOnSynchronizerConfigurationChange: Boolean = true,
-    enableUnsupportedDarsUnvetting: Boolean = true,
     enableValidatorDarsUnvetting: Boolean = true,
     ignorePartyIdWithIgnoredAmulet: Boolean = true,
     naiveUnresponsivePartiesAutoIgnore: Boolean = true,
+    enablePersistedUnavailableParties: Boolean = false,
+    // only takes effect together with enablePersistedUnavailableParties
+    enableVettingFailureBatchSplitting: Boolean = false,
 )
 
 final case class SpliceCachingConfigs(
@@ -121,7 +118,6 @@ case class SharedSpliceAppParameters(
     upgradesConfig: UpgradesConfig = UpgradesConfig(),
     circuitBreakers: CircuitBreakersConfig = CircuitBreakersConfig(),
     enabledFeatures: EnabledFeaturesConfig = EnabledFeaturesConfig(),
-    // TODO(DACH-NY/canton-network-node#736): likely remove all of the following:
     override val cachingConfigs: CachingConfigs,
     override val enableAdditionalConsistencyChecks: Boolean,
     override val enablePreviewFeatures: Boolean,
@@ -133,6 +129,7 @@ case class SharedSpliceAppParameters(
 ) extends CantonNodeParameters {
   override def alphaVersionSupport: Boolean = false
   override def betaVersionSupport: Boolean = false
+  override def enableKeyDownload: Boolean = false
 
   override def tracing: TracingConfig = monitoringConfig.tracing
 
@@ -146,11 +143,11 @@ case class SharedSpliceAppParameters(
 
   override def startupMemoryCheckConfig: StartupMemoryCheckConfig = StartupMemoryCheckConfig(Warn)
 
-  def dispatchQueueBackpressureLimit: NonNegativeInt = ???
-
   override def topologyConfig: TopologyConfig = ???
 
   override def sanitizePublicErrorMessages: Boolean = true
 
   override def enableTestingFeatures = false
+
+  override def devVersionSupport = false
 }

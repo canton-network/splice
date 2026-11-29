@@ -5,7 +5,7 @@ package org.lfdecentralizedtrust.splice.console
 
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
 import com.digitalasset.canton.console.{BaseInspection, Help}
-import com.digitalasset.canton.topology.{ParticipantId, PartyId}
+import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.auth.AuthUtil
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
@@ -94,43 +94,6 @@ abstract class SvAppReference(
       httpCommand(HttpSvOperatorAppClient.GetDsoInfo)
     }
 
-  @Help.Summary("Get the CometBFT node status")
-  def cometBftNodeStatus(): definitions.CometBftNodeStatusResponse =
-    consoleEnvironment.run {
-      httpCommand(HttpSvPublicAppClient.GetCometBftNodeStatus())
-    }
-
-  @Help.Summary("Get the CometBFT node dump")
-  def cometBftNodeDebugDump(): definitions.CometBftNodeDumpResponse =
-    consoleEnvironment.run {
-      httpCommand(HttpSvOperatorAppClient.GetCometBftNodeDump())
-    }
-
-  @Help.Summary("Make a CometBFT Json RPC request")
-  def cometBftJsonRpcRequest(
-      id: definitions.CometBftJsonRpcRequestId,
-      method: definitions.CometBftJsonRpcRequest.Method,
-      params: Map[String, io.circe.Json] = Map.empty,
-  ): definitions.CometBftJsonRpcResponse =
-    consoleEnvironment.run {
-      httpCommand(HttpSvPublicAppClient.CometBftJsonRpcRequest(id, method, params))
-    }
-
-  def onboardSvPartyMigrationAuthorize(
-      participantId: ParticipantId,
-      candidateParty: PartyId,
-  ): HttpSvPublicAppClient.OnboardSvPartyMigrationAuthorizeResponse =
-    consoleEnvironment
-      .run {
-        httpCommand(
-          HttpSvPublicAppClient.OnboardSvPartyMigrationAuthorize(
-            participantId,
-            candidateParty,
-          )
-        )
-      }
-      .fold(throw _, identity)
-
   @Help.Summary("Cancel a running logical synchronizer upgrade by removing its LSU announcement")
   def cancelLogicalSynchronizerUpgrade(): Unit =
     consoleEnvironment.run {
@@ -184,6 +147,17 @@ abstract class SvAppReference(
         throw new RuntimeException("No latest vote request found")
       )
     latestVoteRequest.payload.trackingCid.toScala.getOrElse(latestVoteRequest.contractId)
+  }
+
+  @Help.Summary("List vote requests by their trackingCids")
+  def listVoteRequestsByTrackingCid(
+      trackingCids: Seq[VoteRequest.ContractId]
+  ): Seq[Contract[VoteRequest.ContractId, VoteRequest]] = {
+    consoleEnvironment.run {
+      httpCommand(
+        HttpSvOperatorAppClient.ListVoteRequestsByTrackingCid(trackingCids)
+      )
+    }
   }
 
   @Help.Summary("Lookup vote request")
@@ -366,12 +340,6 @@ class SvAppBackendReference(
       )
     }
 
-  @Help.Summary("Get the CometBFT node debug dump")
-  def cometBftNodeDump(): definitions.CometBftNodeDumpResponse =
-    consoleEnvironment.run {
-      httpCommand(HttpSvOperatorAppClient.GetCometBftNodeDump())
-    }
-
   @Help.Summary("Get the party to participant mapping for a given party")
   def getPartyToParticipant(partyId: String): definitions.GetPartyToParticipantResponseV1 =
     consoleEnvironment.run {
@@ -400,11 +368,6 @@ class SvAppBackendReference(
 
   lazy val sequencerClient: SequencerClientReference =
     sequencerClientFor(_.current)
-
-  lazy val sequencerClientSuccessor: SequencerClientReference =
-    sequencerClientFor(
-      _.successor.getOrElse(throw new IllegalStateException("successor not configured"))
-    )
 
   def sequencerClientFor(
       node: SvSynchronizerNodesConfig => SvSynchronizerNodeConfig

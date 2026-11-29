@@ -25,7 +25,8 @@ class UpdateHistoryIntegrationTest
     with TimeTestUtil
     with HasActorSystem
     with HasExecutionContext
-    with UpdateHistoryTestUtil {
+    with UpdateHistoryTestUtil
+    with TriggerTestUtil {
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -95,10 +96,8 @@ class UpdateHistoryIntegrationTest
     actAndCheck(
       "Advance one round, to commit transactions related to the round infrastructure", {
         val previousRound = currentRoundInScan()
-        // Note: runOnce() does nothing if there is no work to be done.
-        eventually() {
-          advanceRoundsTrigger.runOnce().futureValue should be(true)
-        }
+        // Note: running the trigger does nothing if there is no work to be done.
+        runUntilTaskSucceeds(advanceRoundsTrigger)
         previousRound
       },
     )(
@@ -110,7 +109,7 @@ class UpdateHistoryIntegrationTest
 
     val (_, paymentRequest) =
       actAndCheck(timeUntilSuccess = 40.seconds, maxPollInterval = 1.second)(
-        "alice initiates transfer on splitwell domain",
+        "alice initiates transfer",
         aliceSplitwellClient.initiateTransfer(
           key,
           Seq(
@@ -131,11 +130,11 @@ class UpdateHistoryIntegrationTest
       "alice initiates payment accept request on global domain",
       aliceWalletClient.acceptAppPaymentRequest(paymentRequest.contractId),
     )(
-      "alice sees balance update on splitwell domain",
+      "alice sees balance update on the global synchronizer",
       _ =>
         inside(aliceSplitwellClient.listBalanceUpdates(key)) { case Seq(update) =>
           val synchronizerId = aliceValidatorBackend.participantClient.synchronizers.id_of(
-            SynchronizerAlias.tryCreate("splitwell")
+            SynchronizerAlias.tryCreate("global")
           )
           aliceValidatorBackend.participantClient.ledger_api_extensions.acs
             .lookup_contract_domain(

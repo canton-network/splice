@@ -3,6 +3,7 @@
 import {
   AmuletPriceVote,
   DsoInfo,
+  SvInfo,
   SvVote,
   VotesHooks,
   VotesHooksContext,
@@ -18,13 +19,21 @@ import {
 import { ContractId } from '@daml/types';
 
 import * as svHooks from '../hooks';
-import { useDsoInfos as svAppUseDsoInfos } from '../contexts/SvContext';
+import { useDsoInfos as useSvAppDsoInfos } from '../contexts/SvContext';
+import { useDappModeConfig } from '../utils';
 
 export const SvAppVotesHooksProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
+  const dappMode = useDappModeConfig();
   const hooks: VotesHooks = {
-    isReadOnly: false,
+    // TODO(#8297): once votes are cast through the wallet, dApp mode is no longer read-only;
+    // derive this from the wallet connection and the chosen SV instead.
+    isReadOnly: dappMode !== undefined,
     useDsoInfos(): UseQueryResult<DsoInfo> {
-      return svAppUseDsoInfos();
+      return useSvAppDsoInfos();
+    },
+    useSvInfo(): UseQueryResult<Partial<SvInfo>> {
+      // The sv-app has both DsoInfo and SvInfo in a single endpoint
+      return useSvAppDsoInfos();
     },
     useListDsoRulesVoteRequests(): UseQueryResult<Contract<VoteRequest>[]> {
       return svHooks.useListDsoRulesVoteRequests();

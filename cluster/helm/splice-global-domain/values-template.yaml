@@ -4,13 +4,15 @@
 imageRepo: "ghcr.io/digital-asset/decentralized-canton-sync/docker"
 
 enableHealthProbes: true
+# Enable the HTTP health endpoints (port 5071) and use them instead of the gRPC health service (port 5061) for the probes
+httpHealthProbes: true
 
 # Custom annotations and labels for deployed resources
 pod:
   annotations: {}
   labels: {}
 
-defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=12 -XX:ActiveProcessorCount=12 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof
+defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=12 -XX:ActiveProcessorCount=12 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof -XX:-UseBASE64Intrinsics
 resources:
   limits:
     memory: 8Gi
@@ -21,14 +23,12 @@ resources:
 sequencer:
   imageName: "canton-sequencer"
   additionalJvmOptions: ""
-  cometbft:
-    imageName: "canton-cometbft-sequencer"
   persistence:
     host: postgres.sv-1.svc.cluster.local
     secretName: "postgres-secrets"
     databaseName: cantonnet_sequencer
     port: 5432
-    initImageName: "postgres:14"
+    initImageName: "postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
 #    secretOverrides:
 #      postgresPassword: ""
   resources:
@@ -46,7 +46,7 @@ mediator:
     secretName: "postgres-secrets"
     databaseName: cantonnet_mediator
     port: 5432
-    initImageName: "postgres:14"
+    initImageName: "postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
 #    secretOverrides:
 #      postgresPassword: ""
 

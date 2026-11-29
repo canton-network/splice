@@ -32,6 +32,9 @@
         "imageName": {
           "type": "string"
         },
+        "secretName": {
+          "type": "string"
+        },
         "secretOverrides": {
           "type": "object",
           "properties": {
@@ -149,6 +152,9 @@
         "enabled": {
           "type": "boolean"
         },
+        "secretName": {
+          "type": "string"
+        },
         "secretOverrides": {
           "type": "object",
           "properties": {
@@ -157,6 +163,53 @@
             },
             "url": {
               "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "appLabels": {
+      "type": "object",
+      "properties": {
+        "validatorApp": { "type": "string" },
+        "walletWebUi": { "type": "string" },
+        "ansWebUi": { "type": "string" }
+      }
+    },
+    "participantClient": {
+      "type": "object",
+      "description": "Configuration parameters for the participant client.",
+      "properties": {
+        "adminApi": {
+          "type": "object",
+          "properties": {
+            "disableAuth": {
+              "type": "boolean"
+            },
+            "auth": {
+              "type": "object",
+              "properties": {
+                "secretName": {
+                  "type": "string"
+                },
+                "secretOverrides": {
+                  "type": "object",
+                  "properties": {
+                    "audience": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "type": "string"
+                    },
+                    "clientSecret": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -440,6 +493,9 @@
               "pattern": "^http[s]?://.+$",
               "description": "The URL for the JWKS endpoint for the validator app API"
             },
+            "secretName": {
+              "type": "string"
+            },
             "secretOverrides": {
               "type": "object",
               "properties": {
@@ -471,10 +527,16 @@
         "disableAuth": {
           "type": "boolean"
         },
+        "allowedOrigins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "if": {
           "properties": {
             "disableAuth": {
-              "const": "true"
+              "const": true
             }
           }
         },

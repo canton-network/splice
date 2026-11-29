@@ -7,20 +7,22 @@ import cats.data.EitherT
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.synchronizer.sequencer.SequencerSnapshot as CantonSequencerSnapshot
 import com.digitalasset.canton.topology.store.StoredTopologyTransactions.GenericStoredTopologyTransactions
-import com.digitalasset.canton.topology.{ParticipantId, PartyId, SequencerId}
-import com.google.protobuf.ByteString
+import com.digitalasset.canton.topology.{PartyId, SequencerId}
 import org.apache.pekko.http.scaladsl.model.{HttpHeader, HttpResponse, StatusCodes}
+import org.apache.pekko.http.scaladsl.model.headers.{ByteRange, Range}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.svonboarding.{
   SvOnboardingConfirmed,
   SvOnboardingRequest,
 }
+import org.lfdecentralizedtrust.splice.admin.api.client.commands.HttpCommand
 import org.lfdecentralizedtrust.splice.environment.RetryProvider.QuietNonRetryableException
 import org.lfdecentralizedtrust.splice.http.v0.{definitions, sv_public as http}
+import org.lfdecentralizedtrust.splice.sv.admin.api.client.SvStreamClient
 import org.lfdecentralizedtrust.splice.sv.http.SvHttpClient.BaseCommandPublic
+import org.lfdecentralizedtrust.splice.sv.onboarding.SvOnboardingSnapshotId
 import org.lfdecentralizedtrust.splice.util.{Codec, TemplateJsonDecoder}
 
-import java.util.Base64
 import scala.concurrent.Future
 
 object HttpSvPublicAppClient {
@@ -186,18 +188,14 @@ object HttpSvPublicAppClient {
   ) extends QuietNonRetryableException(
         s"Party migration failed as required proposals were not found. Found base mappings: PartyToParticipant($partyToParticipantMappingSerial)"
       )
-  case class OnboardSvPartyMigrationAuthorizeResponse(
-      acsSnapshot: ByteString
-  )
 
-  case class OnboardSvPartyMigrationAuthorize(
-      participantId: ParticipantId,
-      candidate: PartyId,
+  case class OnboardSvPartyMigrationPrepare(
+      candidate: PartyId
   ) extends BaseCommandPublic[
-        http.OnboardSvPartyMigrationAuthorizeResponse,
+        http.OnboardSvPartyMigrationPrepareResponse,
         Either[
           OnboardSvPartyMigrationAuthorizeProposalNotFound,
-          OnboardSvPartyMigrationAuthorizeResponse,
+          SvOnboardingSnapshotId,
         ],
       ] {
     override val nonErrorStatusCodes = Set(StatusCodes.BadRequest)
@@ -208,8 +206,8 @@ object HttpSvPublicAppClient {
     ): EitherT[Future, Either[
       Throwable,
       HttpResponse,
-    ], http.OnboardSvPartyMigrationAuthorizeResponse] =
-      client.onboardSvPartyMigrationAuthorize(
+    ], http.OnboardSvPartyMigrationPrepareResponse] =
+      client.onboardSvPartyMigrationPrepare(
         body = definitions.OnboardSvPartyMigrationAuthorizeRequest(
           candidate.toProtoPrimitive
         ),
@@ -219,14 +217,14 @@ object HttpSvPublicAppClient {
     override def handleOk()(implicit
         decoder: TemplateJsonDecoder
     ) = {
-      case http.OnboardSvPartyMigrationAuthorizeResponse.BadRequest(
+      case http.OnboardSvPartyMigrationPrepareResponse.BadRequest(
             definitions.OnboardSvPartyMigrationAuthorizeErrorResponse.members
               .AcceptedStateNotFoundErrorResponse(
                 response
               )
           ) =>
         Left(response.acceptedStateNotFound.error)
-      case http.OnboardSvPartyMigrationAuthorizeResponse.BadRequest(
+      case http.OnboardSvPartyMigrationPrepareResponse.BadRequest(
             definitions.OnboardSvPartyMigrationAuthorizeErrorResponse.members
               .ProposalNotFoundErrorResponse(
                 response
@@ -239,36 +237,20 @@ object HttpSvPublicAppClient {
             )
           )
         )
-      case http.OnboardSvPartyMigrationAuthorizeResponse.OK(
-            definitions.OnboardSvPartyMigrationAuthorizeResponse(
-              encodedAcsSnapshot
-            )
-          ) =>
-        Right(
-          Right(
-            OnboardSvPartyMigrationAuthorizeResponse(
-              ByteString.copyFrom(Base64.getDecoder.decode(encodedAcsSnapshot))
-            )
-          )
-        )
+      case http.OnboardSvPartyMigrationPrepareResponse.OK(response) =>
+        Right(Right(SvOnboardingSnapshotId(response.id)))
     }
   }
 
-  case class OnboardSvSequencer(
+  case class OnboardSvSequencerPrepare(
       sequencerId: SequencerId
-  ) extends BaseCommandPublic[
-        http.OnboardSvSequencerResponse,
-        ByteString,
-      ] {
+  ) extends BaseCommandPublic[http.OnboardSvSequencerPrepareResponse, SvOnboardingSnapshotId] {
 
     override def submitRequest(
         client: Client,
         headers: List[HttpHeader],
-    ): EitherT[Future, Either[
-      Throwable,
-      HttpResponse,
-    ], http.OnboardSvSequencerResponse] =
-      client.onboardSvSequencer(
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.OnboardSvSequencerPrepareResponse] =
+      client.onboardSvSequencerPrepare(
         body = definitions.OnboardSvSequencerRequest(
           Codec.encode(sequencerId)
         ),
@@ -276,78 +258,38 @@ object HttpSvPublicAppClient {
       )
 
     override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
-      case http.OnboardSvSequencerResponse.OK(
-            definitions.OnboardSvSequencerResponse(onboardingState)
-          ) =>
-        Right(ByteString.copyFrom(Base64.getDecoder().decode(onboardingState)))
+      case http.OnboardSvSequencerPrepareResponse.OK(response) =>
+        Right(SvOnboardingSnapshotId(response.id))
     }
   }
 
-  case class GetCometBftNodeStatus()
-      extends BaseCommandPublic[
-        http.GetCometBftNodeStatusResponse,
-        definitions.CometBftNodeStatusResponse,
+  case class OnboardSvDownload(
+      id: SvOnboardingSnapshotId,
+      offset: Long,
+  ) extends HttpCommand[
+        SvStreamClient.OnboardSvDownloadResponse,
+        SvStreamClient.OnboardSvDownloadResponse,
+        SvStreamClient,
       ] {
+    override val createGenClientFn = (fn, host, ec, mat) =>
+      SvStreamClient.httpClient(fn, host)(ec, mat)
+
+    override val nonErrorStatusCodes = Set(StatusCodes.RangeNotSatisfiable)
 
     override def submitRequest(
         client: Client,
         headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetCometBftNodeStatusResponse] =
-      client.getCometBftNodeStatus(
-        headers = headers
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], SvStreamClient.OnboardSvDownloadResponse] =
+      client.onboardSvDownload(
+        id.value,
+        headers = if (offset > 0) Range(ByteRange.fromOffset(offset)) :: headers else headers,
       )
 
-    override def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[
-      http.GetCometBftNodeStatusResponse,
-      Either[String, definitions.CometBftNodeStatusResponse],
-    ] = {
-      case http.GetCometBftNodeStatusResponse.OK(
-            definitions.CometBftNodeStatusOrErrorResponse.members
-              .CometBftNodeStatusResponse(response)
-          ) =>
-        Right(response)
-      case http.GetCometBftNodeStatusResponse.OK(
-            definitions.CometBftNodeStatusOrErrorResponse.members.ErrorResponse(response)
-          ) =>
-        Left(response.error)
-    }
-  }
-
-  case class CometBftJsonRpcRequest(
-      id: definitions.CometBftJsonRpcRequestId,
-      method: definitions.CometBftJsonRpcRequest.Method,
-      params: Map[String, io.circe.Json],
-  ) extends BaseCommandPublic[
-        http.CometBftJsonRpcRequestResponse,
-        definitions.CometBftJsonRpcResponse,
-      ] {
-
-    override def submitRequest(
-        client: Client,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.CometBftJsonRpcRequestResponse] =
-      client.cometBftJsonRpcRequest(
-        headers = headers,
-        body = definitions.CometBftJsonRpcRequest(id, method, Some(params)),
-      )
-
-    override def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[
-      http.CometBftJsonRpcRequestResponse,
-      Either[String, definitions.CometBftJsonRpcResponse],
-    ] = {
-      case http.CometBftJsonRpcRequestResponse.OK(
-            definitions.CometBftJsonRpcOrErrorResponse.members.CometBftJsonRpcResponse(response)
-          ) =>
-        Right(response)
-      case http.CometBftJsonRpcRequestResponse.OK(
-            definitions.CometBftJsonRpcOrErrorResponse.members.ErrorResponse(response)
-          ) =>
-        Left(response.error)
-      case http.CometBftJsonRpcRequestResponse.NotFound(response) => Left(response.error)
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = { case response =>
+      Right(response)
     }
   }
 

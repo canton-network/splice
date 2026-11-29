@@ -4,20 +4,9 @@ BEGIN
   DECLARE max_available_timestamp TIMESTAMP;
   DECLARE max_closed_timestamp TIMESTAMP;
 
-  -- 1. Check if production table exists; if not, create shell table
-  IF NOT EXISTS (
-    SELECT 1 
-    FROM {{prodInfoSchema}}
-    WHERE table_name = '{{tableName}}'
-  ) THEN
-    CREATE TABLE {{prodTable}}
-    PARTITION BY record_date AS 
-    SELECT 
-      *, 
-      {{recordDateExpr}} AS record_date
-    FROM {{stagingTable}} AS staging
-    WHERE 1 = 0;
-  END IF;
+  {{createProdTable}}
+
+  {{checkProdSchema}}
 
   -- 2. Create central watermark tracking table using INT64 (microseconds)
   CREATE TABLE IF NOT EXISTS {{watermarksTable}} (
@@ -63,8 +52,8 @@ BEGIN
 
   -- 6. Filter incremental data with Primary Key Deduplication & Partition Pruning
   CREATE TEMP TABLE temp_incremental AS (
-    SELECT 
-      staging.*, 
+    SELECT
+      {{stagingColumns}},
       {{recordDateExpr}} AS record_date
     FROM {{stagingTable}} AS staging
     WHERE (
@@ -87,8 +76,16 @@ BEGIN
   -- 7. Perform append and update watermark if valid new records exist
   IF EXISTS (SELECT 1 FROM temp_incremental) THEN
     
-    INSERT INTO {{prodTable}}
-    SELECT * FROM temp_incremental;
+    -- by column name: columns added to production since it was
+    -- created come after record_date
+    INSERT INTO {{prodTable}} (
+      {{columns}},
+      record_date
+    )
+    SELECT
+      {{columns}},
+      record_date
+    FROM temp_incremental;
 
     UPDATE {{watermarksTable}}
     SET last_watermark_time = UNIX_MICROS(max_closed_timestamp)

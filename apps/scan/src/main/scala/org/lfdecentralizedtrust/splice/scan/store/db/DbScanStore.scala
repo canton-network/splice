@@ -3,8 +3,12 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.db
 
+import com.digitalasset.canton.tracing.TraceContext
+
+import org.lfdecentralizedtrust.splice.store.db.DbMultiDomainAcsStore
+
 import com.daml.ledger.javaapi.data.codegen.ContractId
-import com.daml.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.{
   AsyncOrSyncCloseable,
@@ -15,8 +19,7 @@ import com.digitalasset.canton.lifecycle.{
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.resource.DbStorage.Implicits.BuilderChain.toSQLActionBuilderChain
-import com.digitalasset.canton.topology.{Member, ParticipantId, PartyId, SynchronizerId}
-import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.topology.{ParticipantId, PartyId, SynchronizerId}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules,
@@ -31,44 +34,42 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_UpdateSvRewardWeight
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.{
-  ExternalPartyAmuletRules,
-  TransferCommand,
-  TransferCommandCounter,
+import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock.{
+  GovernanceLock,
+  GovernanceLockKey,
 }
+import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.validatorlicense.ValidatorLicense
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.scan.store.TxLogEntry.EntryType
 import org.lfdecentralizedtrust.splice.scan.store.db.ScanTables.txLogTableName
 import org.lfdecentralizedtrust.splice.scan.store.{
-  OpenMiningRoundTxLogEntry,
   ScanStore,
   ScanTxLogParser,
-  TransferCommandTxLogEntry,
   TxLogEntry,
   VoteRequestTxLogEntry,
 }
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractCompanion
 import org.lfdecentralizedtrust.splice.store.db.StoreDescriptor
 import org.lfdecentralizedtrust.splice.store.db.{
-  AcsQueries,
+  SingleSynchronizerAcsQueries,
   AcsTables,
   DbTxLogAppStore,
   TxLogQueries,
 }
 import org.lfdecentralizedtrust.splice.store.{
+  AdditionalIngestionSink,
   DbVotesAcsStoreQueryBuilder,
   DbVotesTxLogStoreQueryBuilder,
   Limit,
-  VoteResultsFilters,
   ResultsPage,
   TxLogStore,
-  UpdateHistory,
+  VoteResultsFilters,
 }
 import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
-  PackageQualifiedName,
+  GovernanceLockUtil,
   QualifiedName,
   TemplateJsonDecoder,
 }
@@ -76,6 +77,7 @@ import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInt
 import io.grpc.Status
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.store.UpdateHistoryQueries.UpdateHistoryQueries
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.AcsQueries.AcsStoreId
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 
@@ -97,21 +99,114 @@ class DbScanTxLogStoreConfig(loggerFactory: NamedLoggerFactory)
 }
 
 object DbScanStore {
-  type CacheKey = java.lang.Long // caffeine metrics function demands AnyRefs
-  type CacheValue = BigDecimal
+
+  /** Looks up the store ids, and creates the store. */
+  def create(
+      key: ScanStore.Key,
+      storage: DbStorage,
+      loggerFactory: NamedLoggerFactory,
+      retryProvider: RetryProvider,
+      domainMigrationId: Long,
+      synchronizerId: SynchronizerId,
+      participantId: ParticipantId,
+      ingestionConfig: IngestionConfig,
+      storeMetrics: DbScanStoreMetrics,
+      defaultLimit: Limit,
+      acsStoreDescriptorUserVersion: Option[Long] = None,
+      txLogStoreDescriptorUserVersion: Option[Long] = None,
+      additionalIngestionSinks: Seq[AdditionalIngestionSink] = Seq.empty,
+  )(implicit
+      ec: ExecutionContext,
+      templateJsonDecoder: TemplateJsonDecoder,
+      closeContext: CloseContext,
+      tc: TraceContext,
+  ): Future[DbScanStore] =
+    DbMultiDomainAcsStore
+      .lookupStoreIds(
+        storage,
+        acsStoreDescriptor(key, participantId, acsStoreDescriptorUserVersion),
+        Some(txLogStoreDescriptor(key, participantId, txLogStoreDescriptorUserVersion)),
+      )
+      .map { storeIds =>
+        new DbScanStore(
+          key = key,
+          storage = storage,
+          loggerFactory = loggerFactory,
+          retryProvider = retryProvider,
+          domainMigrationId = domainMigrationId,
+          synchronizerId = synchronizerId,
+          participantId = participantId,
+          ingestionConfig = ingestionConfig,
+          storeIds,
+          storeMetrics = storeMetrics,
+          defaultLimit = defaultLimit,
+          acsStoreDescriptorUserVersion = acsStoreDescriptorUserVersion,
+          txLogStoreDescriptorUserVersion = txLogStoreDescriptorUserVersion,
+          additionalIngestionSinks = additionalIngestionSinks,
+        )
+      }
+
+  // Any change in the store descriptor will lead to previously deployed applications
+  // forgetting all persisted data once they upgrade to the new version.
+  // WARNING: Reinitializing the acs store is a very expensive operation, as it currently fetches the full
+  // unfiltered ACS from the participant, irrespective of the filter defined by `acsContractFilter`.
+  // This may lead to the entire app being unavailable or not working properly until the full ACS has been ingested.
+  // Do not modify any part of the store descriptor unless you are sure that the resulting downtime is acceptable.
+  // If you do modify it, make sure to very clearly document in the release notes that there will be planned downtime,
+  // and notify the person coordinating the deployment.
+  def acsStoreDescriptor(
+      key: ScanStore.Key,
+      participantId: ParticipantId,
+      acsStoreDescriptorUserVersion: Option[Long],
+  ): StoreDescriptor =
+    StoreDescriptor(
+      version = 3,
+      name = "DbScanStore",
+      party = key.dsoParty,
+      participant = participantId,
+      key = Map(
+        "dsoParty" -> key.dsoParty.toProtoPrimitive
+      ),
+      userVersion = acsStoreDescriptorUserVersion,
+    )
+
+  // WARNING: Do not change the txlog store descriptor.
+  //
+  // The TxLog store id identifies the ingestion sinks that store historical data and must witness
+  // every single update: the TxLog and the votes store. Unlike the ACS, their content cannot be rebuilt
+  // from the current state of the ledger. A new descriptor yields a new store id, and the history
+  // ingested under the old one is lost.
+  def txLogStoreDescriptor(
+      key: ScanStore.Key,
+      participantId: ParticipantId,
+      txLogStoreDescriptorUserVersion: Option[Long],
+  ): StoreDescriptor =
+    StoreDescriptor(
+      version = 1,
+      name = "DbScanStore",
+      party = key.dsoParty,
+      participant = participantId,
+      key = Map(
+        "dsoParty" -> key.dsoParty.toProtoPrimitive
+      ),
+      userVersion = txLogStoreDescriptorUserVersion,
+    )
 }
-class DbScanStore(
+class DbScanStore private (
     override val key: ScanStore.Key,
     storage: DbStorage,
     override protected val loggerFactory: NamedLoggerFactory,
     override protected val retryProvider: RetryProvider,
     val domainMigrationId: Long,
+    synchronizerId: SynchronizerId,
     participantId: ParticipantId,
     ingestionConfig: IngestionConfig,
+    storeIds: DbMultiDomainAcsStore.StoreIds,
     storeMetrics: DbScanStoreMetrics,
     override val defaultLimit: Limit,
-    acsStoreDescriptorUserVersion: Option[Long] = None,
-    txLogStoreDescriptorUserVersion: Option[Long] = None,
+    acsStoreDescriptorUserVersion: Option[Long],
+    txLogStoreDescriptorUserVersion: Option[Long],
+    additionalIngestionSinks: Seq[AdditionalIngestionSink],
 )(implicit
     override protected val ec: ExecutionContext,
     templateJsonDecoder: TemplateJsonDecoder,
@@ -121,46 +216,27 @@ class DbScanStore(
       ScanTables.acsTableName,
       ScanTables.txLogTableName,
       interfaceViewsTableNameOpt = None,
-      // Any change in the store descriptor will lead to previously deployed applications
-      // forgetting all persisted data once they upgrade to the new version.
-      // WARNING: Reinitializing the acs store is a very expensive operation, as it currently fetches the full
-      // unfiltered ACS from the participant, irrespective of the filter defined by `acsContractFilter`.
-      // This may lead to the entire app being unavailable or not working properly until the full ACS has been ingested.
-      // Do not modify any part of the store descriptor unless you are sure that the resulting downtime is acceptable.
-      // If you do modify it, make sure to very clearly document in the release notes that there will be planned downtime,
-      // and notify the person coordinating the deployment.
-      acsStoreDescriptor = StoreDescriptor(
-        version = 3,
-        name = "DbScanStore",
-        party = key.dsoParty,
-        participant = participantId,
-        key = Map(
-          "dsoParty" -> key.dsoParty.toProtoPrimitive
-        ),
-        userVersion = acsStoreDescriptorUserVersion,
-      ),
-      txLogStoreDescriptor = StoreDescriptor(
-        version = 1,
-        name = "DbScanStore",
-        party = key.dsoParty,
-        participant = participantId,
-        key = Map(
-          "dsoParty" -> key.dsoParty.toProtoPrimitive
-        ),
-        userVersion = txLogStoreDescriptorUserVersion,
-      ),
-      domainMigrationId,
-      ingestionConfig,
+      acsStoreDescriptor =
+        DbScanStore.acsStoreDescriptor(key, participantId, acsStoreDescriptorUserVersion),
+      txLogStoreDescriptor =
+        DbScanStore.txLogStoreDescriptor(key, participantId, txLogStoreDescriptorUserVersion),
+      storeIds = storeIds,
+      migrationId = domainMigrationId,
+      synchronizerId = synchronizerId,
+      ingestionConfig = ingestionConfig,
+      additionalIngestionSinks = additionalIngestionSinks,
     )
     with ScanStore
     with AcsTables
-    with AcsQueries
+    with SingleSynchronizerAcsQueries
     with TxLogQueries[TxLogEntry]
     with UpdateHistoryQueries
     with FlagCloseableAsync
     with RetryProvider.Has
     with DbVotesAcsStoreQueryBuilder
     with DbVotesTxLogStoreQueryBuilder[TxLogEntry] {
+
+  override protected implicit val dbProfile: DbStorage.Profile = storage.profile
 
   import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
   import multiDomainAcsStore.waitUntilAcsIngested
@@ -177,10 +253,7 @@ class DbScanStore(
   }
 
   private[splice] def acsStoreId: AcsStoreId = multiDomainAcsStore.acsStoreId
-  private[splice] def txLogStoreId: TxLogStoreId = multiDomainAcsStore.txLogStoreId
-  // Round totals are derived from TxLog entries, and are therefore linked to that store
-  private[splice] def roundTotalsStoreId: TxLogStoreId = txLogStoreId
-
+  override private[splice] def txLogStoreId: TxLogStoreId = multiDomainAcsStore.txLogStoreId
   override def lookupAmuletRules()(implicit
       tc: TraceContext
   ): Future[Option[ContractWithState[AmuletRules.ContractId, AmuletRules]]] =
@@ -366,28 +439,42 @@ class DbScanStore(
     } yield contractWithStateFromRow(TransferPreapproval.COMPANION)(row)).value
   }
 
-  override def lookupTransferCommandCounterByParty(
-      partyId: PartyId
-  )(implicit tc: TraceContext): Future[
-    Option[ContractWithState[TransferCommandCounter.ContractId, TransferCommandCounter]]
-  ] = waitUntilAcsIngested {
-    (for {
-      row <- storage
-        .querySingle(
+  override def listGovernanceLocksByKey(
+      key: GovernanceLockKey,
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[ContractWithState[GovernanceLock.ContractId, GovernanceLock]]] =
+    waitUntilAcsIngested {
+      val (lockType, lockSubject) =
+        GovernanceLockUtil.specificationTypeAndSubject(key.specification)
+      val specification = payloadJsonFromDefinedDataType(key.specification)
+      for {
+        rows <- storage.query(
           selectFromAcsTableWithState(
             ScanTables.acsTableName,
             acsStoreId,
             domainMigrationId,
-            TransferCommandCounter.COMPANION,
+            GovernanceLock.COMPANION,
+            // The type and subject use the index, but only the specification
+            // also matches the vesting period and end time.
             additionalWhere = sql"""
-                and wallet_party = $partyId
+              and governance_lock_type = ${lengthLimited(lockType.storeValue)}
+              and governance_lock_subject = ${lengthLimited(lockSubject)}
+              and create_arguments->>'owner' = ${key.owner}
+              and create_arguments->'specification' = $specification
             """,
-            orderLimit = sql"limit 1",
-          ).headOption,
-          "lookupTransferCommandCounterReceiver",
+            orderLimit = sql"""
+              order by (create_arguments->>'amount')::numeric desc, event_number
+              limit ${sqlLimit(limit)}
+            """,
+          ),
+          "listGovernanceLocksByKey",
         )
-    } yield contractWithStateFromRow(TransferCommandCounter.COMPANION)(row)).value
-  }
+      } yield applyLimit("listGovernanceLocksByKey", limit, rows).map(
+        contractWithStateFromRow(GovernanceLock.COMPANION)(_)
+      )
+    }
 
   override def lookupFeaturedAppRight(
       providerPartyId: PartyId
@@ -406,7 +493,7 @@ class DbScanStore(
               additionalWhere = sql"""
                     and featured_app_right_provider = $providerPartyId
                  """,
-              orderLimit = sql"limit 1",
+              orderLimit = sql"order by acs.created_at desc, acs.contract_id limit 1",
             ).headOption,
             "findFeaturedAppRight",
           )
@@ -414,7 +501,8 @@ class DbScanStore(
     }
 
   override def listFeaturedAppRightsByProvider(
-      providerPartyId: PartyId
+      providerPartyId: PartyId,
+      limit: Limit,
   )(implicit
       tc: TraceContext
   ): Future[Seq[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
@@ -429,39 +517,15 @@ class DbScanStore(
             additionalWhere = sql"""
                   and featured_app_right_provider = $providerPartyId
                """,
+            orderLimit =
+              sql"""order by acs.created_at desc, acs.contract_id limit ${sqlLimit(limit)}""",
           ),
           "listFeaturedAppRightsByProvider",
         )
-      } yield rows.map(contractWithStateFromRow(FeaturedAppRight.COMPANION))
+      } yield applyLimit("listFeaturedAppRightsByProvider", limit, rows).map(
+        contractWithStateFromRow(FeaturedAppRight.COMPANION)
+      )
     }
-
-  override def getAmuletConfigForRound(round: Long)(implicit
-      tc: TraceContext
-  ): Future[OpenMiningRoundTxLogEntry] = waitUntilAcsIngested {
-    for {
-      row <- storage
-        .querySingle(
-          selectFromTxLogTable(
-            txLogTableName,
-            txLogStoreId,
-            where = sql"""
-                   entry_type = ${EntryType.OpenMiningRoundTxLogEntry} and
-                   round = $round
-              """,
-            orderLimit = sql"order by entry_number desc limit 1",
-          ).headOption,
-          "getAmuletConfigForRound",
-        )
-        .value
-      entry = row.map(txLogEntryFromRow[OpenMiningRoundTxLogEntry](txLogConfig))
-      result <- entry match {
-        case Some(omr: OpenMiningRoundTxLogEntry) =>
-          Future.successful(omr)
-        case None =>
-          Future.failed(txLogNotFound())
-      }
-    } yield result
-  }
 
   override def listSvNodeStates()(implicit tc: TraceContext): Future[Seq[SvNodeState]] =
     for {
@@ -497,7 +561,7 @@ class DbScanStore(
   override def getValidatorLicenseByValidator(validators: Vector[PartyId])(implicit
       tc: TraceContext
   ): Future[Seq[Contract[ValidatorLicense.ContractId, ValidatorLicense]]] = waitUntilAcsIngested {
-    NonEmpty.from(validators) match {
+    NonEmpty.from(validators.distinct) match {
       case None => Future.successful(Seq.empty)
       case Some(validators) =>
         val validatorPartyIds = DbStorage.toInClause("validator", validators)
@@ -510,11 +574,12 @@ class DbScanStore(
                 domainMigrationId,
                 ValidatorLicense.COMPANION,
                 where = validatorPartyIds,
+                orderLimit = sql"limit ${sqlLimit(defaultLimit)}",
               ),
               "getValidatorLicenseByValidator",
             )
         } yield {
-          rows
+          applyLimit("getValidatorLicenseByValidator", defaultLimit, rows)
             .map(
               contractFromRow(ValidatorLicense.COMPANION)(_)
             )
@@ -522,8 +587,11 @@ class DbScanStore(
     }
   }
 
-  override def getTotalPurchasedMemberTraffic(memberId: Member, synchronizerId: SynchronizerId)(
-      implicit tc: TraceContext
+  override def getTotalPurchasedMemberTraffic(
+      memberId: StoreMemberId,
+      synchronizerId: SynchronizerId,
+  )(implicit
+      tc: TraceContext
   ): Future[Long] = waitUntilAcsIngested {
     for {
       sum <- storage
@@ -537,7 +605,7 @@ class DbScanStore(
                 and template_id_qualified_name = ${QualifiedName(
               MemberTraffic.TEMPLATE_ID_WITH_PACKAGE_ID
             )}
-                and member_traffic_member = ${lengthLimited(memberId.toProtoPrimitive)}
+                and member_traffic_member = $memberId
                 and member_traffic_domain = ${lengthLimited(synchronizerId.toProtoPrimitive)}
              """.as[Long].headOption,
           "getTotalPurchasedMemberTraffic",
@@ -711,66 +779,4 @@ class DbScanStore(
     } yield result.map(contractFromRow(VoteRequest.COMPANION)(_))
   }
 
-  override def lookupLatestTransferCommandEvents(sender: PartyId, nonce: Long, limit: Int)(implicit
-      tc: TraceContext
-  ): Future[Map[TransferCommand.ContractId, TransferCommandTxLogEntry]] =
-    waitUntilAcsIngested {
-      for {
-        // This query is linear in the number of events that match (sender, nonce).
-        // Given that for each TransferCommand that's at most 2 and we expect few nonce conflicts
-        // this is acceptable.
-        result <- storage
-          .query(
-            sql"""
-              with ranked_rows as (
-                select #${TxLogQueries.SelectFromTxLogTableResult
-                .sqlColumnsCommaSeparated()}, rank() over (partition by transfer_command_contract_id order by entry_number desc) from #${ScanTables.txLogTableName}
-                where store_id = $txLogStoreId
-                  and entry_type = ${TxLogEntry.EntryType.TransferCommandTxLogEntry}
-                  and transfer_command_sender = ${sender}
-                  and transfer_command_nonce = $nonce
-              )
-              select #${TxLogQueries.SelectFromTxLogTableResult.sqlColumnsCommaSeparated()}
-              from ranked_rows
-              where rank = 1
-              limit $limit
-            """.toActionBuilder.as[TxLogQueries.SelectFromTxLogTableResult],
-            "getLatestTransferCommandEventByContractId",
-          )
-      } yield result
-        .map(txLogEntryFromRow[TransferCommandTxLogEntry](txLogConfig))
-        .map(entry => new TransferCommand.ContractId(entry.contractId) -> entry)
-        .toMap
-    }
-
-  // TODO (#934): this method probably belongs in UpdateHistory instead
-  override def lookupContractByRecordTime[C, TCId <: ContractId[?], T](
-      companion: C,
-      updateHistory: UpdateHistory,
-      recordTime: CantonTimestamp,
-  )(implicit
-      companionClass: ContractCompanion[C, TCId, T],
-      tc: TraceContext,
-  ): Future[Option[Contract[TCId, T]]] = {
-    val pqn @ PackageQualifiedName(packageName, QualifiedName(moduleName, entityName)) =
-      companionClass.packageQualifiedName(companion)
-    for {
-      row <- storage
-        .querySingle(
-          selectFromUpdateCreatesTableResult(
-            updateHistory.historyId,
-            where = sql"""template_id_module_name = ${lengthLimited(moduleName)}
-              and template_id_entity_name = ${lengthLimited(entityName)}
-              and package_name = ${lengthLimited(packageName)}
-              and record_time > $recordTime""",
-            // TODO(#934): Order by row_id is suspicious
-            orderLimit = sql"""order by row_id asc limit 1""",
-          ).headOption,
-          s"lookup[$pqn]",
-        )
-        .value
-    } yield {
-      row.map(contractFromEvent(companion)(_))
-    }
-  }
 }

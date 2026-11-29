@@ -20,7 +20,7 @@ import {
 } from '@mui/material';
 
 import { useOpenMiningRounds } from '../../hooks/useOpenMiningRounds';
-import { useSvConfig } from '../../utils';
+import { useOperatorConfig, useSvConfig } from '../../utils';
 
 const OpenMiningRounds: React.FC = () => {
   const config = useSvConfig();
@@ -34,13 +34,13 @@ const OpenMiningRounds: React.FC = () => {
     return <p>Error, something went wrong.</p>;
   }
 
-  const sortedRounds = openMiningRoundsQuery.data.sort(
+  const sortedRounds = openMiningRoundsQuery.data.toSorted(
     (a, b) => parseInt(b.payload.round.number) - parseInt(a.payload.round.number)
   );
 
   return (
     <>
-      <Typography mt={6} variant="h4">
+      <Typography variant="h4" sx={{ mt: 6 }}>
         Open Mining Rounds
       </Typography>
       <TableContainer>
@@ -102,7 +102,7 @@ const OpenMiningRoundRow: React.FC<OpenMiningRoundRowProps> = ({
 };
 
 const OpenMiningRoundsWithContexts: React.FC = () => {
-  const config = useSvConfig();
+  const config = useOperatorConfig();
   return (
     <SvClientProvider url={config.services.sv.url}>
       <OpenMiningRounds />

@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
+import org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesGuard
 import org.lfdecentralizedtrust.splice.automation.*
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.TransferPreapproval
 import org.lfdecentralizedtrust.splice.util.AssignedContract
@@ -16,13 +17,13 @@ import org.lfdecentralizedtrust.splice.sv.util.ContractStakeholders
 import java.util.Optional
 import scala.concurrent.{ExecutionContext, Future}
 import ExpireTransferPreapprovalsTrigger.{Task, getStakeholders}
-import org.lfdecentralizedtrust.splice.store.IgnoredPartiesStore
+import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 
 class ExpireTransferPreapprovalsTrigger(
     override protected val context: TriggerContext,
     override protected val svTaskContext: SvTaskBasedTrigger.Context,
     override protected val svConfig: SvAppBackendConfig,
-    override protected val ignoredPartiesStore: IgnoredPartiesStore,
+    override protected val unavailablePartiesStore: UnavailablePartiesStore,
 )(implicit
     override val ec: ExecutionContext,
     mat: Materializer,
@@ -32,14 +33,14 @@ class ExpireTransferPreapprovalsTrigger(
       TransferPreapproval,
     ](
       svTaskContext.dsoStore.multiDomainAcsStore,
-      svTaskContext.dsoStore.listExpiredTransferPreapprovals(Some(ignoredPartiesStore)),
+      svTaskContext.dsoStore.listExpiredTransferPreapprovals(Some(unavailablePartiesStore)),
       TransferPreapproval.COMPANION,
     )
     with SvTaskBasedTrigger[ScheduledTaskTrigger.ReadyTask[AssignedContract[
       TransferPreapproval.ContractId,
       TransferPreapproval,
     ]]]
-    with IgnoredUnavailablePartiesGuard {
+    with UnavailablePartiesGuard {
 
   private val store = svTaskContext.dsoStore
 

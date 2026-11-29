@@ -195,8 +195,8 @@ abstract class ValidatorStoreTest extends StoreTestBase with HasExecutionContext
         for {
           store <- mkStore()
           signatories = Seq(dsoParty, validator, user1)
-          preapproval1 = transferPreapproval(user1, validator, time(0), expiresAt = time(2))
-          preapproval2 = transferPreapproval(user2, validator, time(0), expiresAt = time(3))
+          preapproval1 = transferPreapproval(user1, validator, time(0), expiresAt = time(4))
+          preapproval2 = transferPreapproval(user2, validator, time(0), expiresAt = time(5))
           _ <- dummyDomain.create(preapproval1, createdEventSignatories = signatories)(
             store.multiDomainAcsStore
           )
@@ -205,17 +205,21 @@ abstract class ValidatorStoreTest extends StoreTestBase with HasExecutionContext
           )
         } yield {
           def expiringContractsAt(timestamp: CantonTimestamp) = store
-            .listExpiringTransferPreapprovals(NonNegativeFiniteDuration.ofSeconds(2))(
+            .listExpiringTransferPreapprovals(NonNegativeFiniteDuration.ofSeconds(3))(
               timestamp,
               PageLimit.tryCreate(10),
             )(TraceContext.empty)
             .futureValue
             .map(_.contract)
 
-          expiringContractsAt(time(0)) should be(empty)
-          expiringContractsAt(time(1)) should contain theSameElementsAs Seq(preapproval1)
-          expiringContractsAt(time(2)) should contain theSameElementsAs Seq(preapproval2)
-          expiringContractsAt(time(3)) should be(empty)
+          expiringContractsAt(time(1)) should be(empty)
+          expiringContractsAt(time(2)) should contain theSameElementsAs Seq(preapproval1)
+          expiringContractsAt(time(3)) should contain theSameElementsAs Seq(
+            preapproval1,
+            preapproval2,
+          )
+          expiringContractsAt(time(4)) should contain theSameElementsAs Seq(preapproval2)
+          expiringContractsAt(time(5)) should be(empty)
         }
       }
     }
@@ -365,21 +369,22 @@ class DbValidatorStoreTest
     implicit val templateJsonDecoder: TemplateJsonDecoder =
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
-    val store = new DbValidatorStore(
-      key = storeKey,
-      storage = storage,
-      loggerFactory = loggerFactory,
-      retryProvider =
-        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
-      domainMigrationId,
-      participantId = mkParticipantId("ValidatorStoreTest"),
-      IngestionConfig(),
-      defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
-    )
     for {
-      _ <- store.multiDomainAcsStore.testIngestionSink.initialize()
+      store <- DbValidatorStore.create(
+        key = storeKey,
+        storage = storage,
+        loggerFactory = loggerFactory,
+        retryProvider =
+          RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+        domainMigrationId,
+        synchronizerId = dummyDomain,
+        participantId = mkParticipantId("ValidatorStoreTest"),
+        IngestionConfig(),
+        defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
+      )
+      _ <- store.multiDomainAcsStore.testIngestionSink.initialize(mockLedgerConnection())
       _ <- store.multiDomainAcsStore.testIngestionSink
-        .ingestAcs(nextOffset(), Seq.empty, Seq.empty, Seq.empty)
+        .ingestAcs(nextOffset(), Seq.empty)
       _ <- store.domains.ingestionSink.ingestConnectedDomains(
         Map(synchronizerAlias -> dummyDomain)
       )

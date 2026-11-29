@@ -51,7 +51,6 @@ createSingleReceiverPaymentRequest app provider sender receiver amount = do
 acceptPaymentRequest : AmuletApp -> AmuletUser -> Party -> Optional(ContractId FeaturedAppRight) -> ContractId AppPaymentRequest -> ContractId Amulet -> Script (ContractId AcceptedAppPayment)
 acceptPaymentRequest app sender walletProvider providerFeaturedAppRight transferRequest amulet = do
   context <- getPaymentTransferContextFeaturedApp app sender providerFeaturedAppRight
-  -- TODO(#2957): remove read-as DSO party.
   result <- submit (actAs sender.primaryParty <> actAs walletProvider <> readAs app.dso) $ exerciseCmd transferRequest AppPaymentRequest_Accept with
     inputs = [InputAmulet amulet]
     context
@@ -547,6 +546,48 @@ testCO_MergeTransferInputs = script do
 
   pure ()
 
+testSelfGrantFeaturedAppRight : Script ()
+testSelfGrantFeaturedAppRight = script do
+  DefaultAppWithUsers{..} <- setupDefaultAppWithUsers
+
+  install <- submit (actAs alice.primaryParty <> actAs aliceValidator.primaryParty) $ createCmd $ WalletAppInstall with
+    endUserParty = alice.primaryParty
+    endUserName = "alice_user"
+    dsoParty = app.dso
+    validatorParty = aliceValidator.primaryParty
+  (amuletRulesCid, _) <- fetchAmuletRulesByKey app.dso
+
+  customCid <- submit (actAs aliceValidator.primaryParty <> readAs app.dso) $
+    exerciseCmd install WalletAppInstall_FeaturedAppRights_SelfGrant with
+      amuletRulesCid
+      activityWeight = Some 2.5
+      appKind = Some FAK_AssetMoving
+      opsParties = Some [bob.primaryParty]
+  Some customRight <- queryContractId alice.primaryParty customCid.featuredAppRight
+  customRight === FeaturedAppRight with
+    dso = app.dso
+    provider = alice.primaryParty
+    activityWeight = Some 2.5
+    appKind = Some FAK_AssetMoving
+    opsParties = Some [bob.primaryParty]
+
+  -- opsParties is limited to 20 entries
+  opsParties <- forA [1..21] $ \i -> allocateParty ("ops" <> show i)
+  submit (actAs aliceValidator.primaryParty <> readAs app.dso) $
+    exerciseCmd install WalletAppInstall_FeaturedAppRights_SelfGrant with
+      amuletRulesCid
+      activityWeight = None
+      appKind = None
+      opsParties = Some (take 20 opsParties)
+  submitMustFail (actAs aliceValidator.primaryParty <> readAs app.dso) $
+    exerciseCmd install WalletAppInstall_FeaturedAppRights_SelfGrant with
+      amuletRulesCid
+      activityWeight = None
+      appKind = None
+      opsParties = Some opsParties
+
+  pure ()
+
 testTransferPreapproval : Script ()
 testTransferPreapproval = script do
   DefaultAppWithUsers{..} <- setupDefaultAppWithUsers
@@ -932,7 +973,6 @@ testInsufficientFundsBatchSubscriptions = script do
 
   context <- getPaymentTransferContext app alice
   amulet <- tap  app alice 5.0
-  -- TODO(#2957): remove read-as DSO party.
   submitMustFail''
     (expectErrorId "splice.lfdecentralizedtrust.org/insufficient-funds")
     (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $
@@ -942,7 +982,6 @@ testInsufficientFundsBatchSubscriptions = script do
       context
 
   amulet <- tap app alice 15.0
-  -- TODO(#2957): remove read-as DSO party.
   WalletAppInstall_ExecuteBatchResult { outcomes } <- submit (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $ exerciseCmd install WalletAppInstall_ExecuteBatch with
     inputs = [InputAmulet amulet]
     operations = [CO_SubscriptionAcceptAndMakeInitialPayment subscriptionRequestCid]
@@ -956,7 +995,6 @@ testInsufficientFundsBatchSubscriptions = script do
   passTime (days 27)
   runNextIssuance app
   amulet <- tap app alice 5.0
-  -- TODO(#2957): remove read-as DSO party.
   submitMustFail''
     (expectErrorId "splice.lfdecentralizedtrust.org/insufficient-funds")
     (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $
@@ -966,7 +1004,6 @@ testInsufficientFundsBatchSubscriptions = script do
       context
 
   amulet <- tap app alice 15.0
-  -- TODO(#2957): remove read-as DSO party.
   WalletAppInstall_ExecuteBatchResult { outcomes } <- submit (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $ exerciseCmd install WalletAppInstall_ExecuteBatch with
     inputs = [InputAmulet amulet]
     operations = [CO_SubscriptionMakePayment subscriptionIdleStateCid]
@@ -990,7 +1027,6 @@ executeAmuletOperation app user op = do
   [(installCid, install)] <- queryFilter @WalletAppInstall user.primaryParty (\i -> i.endUserParty == user.primaryParty)
   context <- getPaymentTransferContext app user
   amulets <- queryFilter @Amulet user.primaryParty (\amulet -> amulet.owner == user.primaryParty)
-  -- TODO(#2957): remove read-as DSO party.
   result <- submit (actAs install.validatorParty <> readAs install.endUserParty <> readAs app.dso) $
     exerciseCmd installCid WalletAppInstall_ExecuteBatch with
       inputs = [InputAmulet amulet._1 | amulet <- amulets]
@@ -1004,7 +1040,6 @@ executeAmuletOperationMustFail app user op check = do
   [(installCid, install)] <- queryFilter @WalletAppInstall user.primaryParty (\i -> i.endUserParty == user.primaryParty)
   context <- getPaymentTransferContext app user
   amulets <- queryFilter @Amulet user.primaryParty (\amulet -> amulet.owner == user.primaryParty)
-  -- TODO(#2957): remove read-as DSO party.
   submitMustFail'' check (actAs install.validatorParty <> foldMap readAs [install.endUserParty, install.validatorParty, app.dso]) $
     exerciseCmd installCid WalletAppInstall_ExecuteBatch with
       inputs = [InputAmulet amulet._1 | amulet <- amulets]

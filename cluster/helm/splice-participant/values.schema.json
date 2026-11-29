@@ -6,9 +6,16 @@
     "imageRepo",
     "participantAdminUserNameFrom",
     "persistence",
-    "imageName"
+    "imageName",
+    "nodeIdentifier",
+    "enableAutoInit",
+    "enableTopologyKeyMonitorAccess"
   ],
   "properties": {
+    "nodeIdentifier": {
+      "type": "string",
+      "minLength": 1
+    },
     "securityContexts": {
       "type": ["object"],
       "properties": {
@@ -58,6 +65,9 @@
       "type": "object"
     },
     "enableHealthProbes": {
+      "type": "boolean"
+    },
+    "httpHealthProbes": {
       "type": "boolean"
     },
     "enablePostgresMetrics": {
@@ -164,10 +174,19 @@
     "disableAuth": {
       "type": "boolean"
     },
+    "enableKeyDownload": {
+      "type": "boolean"
+    },
+    "enableAutoInit": {
+      "type": "boolean"
+    },
+    "enableRepairCommands": {
+      "type": "boolean"
+    },
     "if": {
       "properties": {
         "disableAuth": {
-          "const": "true"
+          "const": true
         }
       }
     },
@@ -229,6 +248,55 @@
     },
     "affinity": {
       "type": "object"
+    },
+    "adminApi": {
+      "type": "object",
+      "description": "Configuration parameters for the participant Admin API",
+      "properties": {
+        "disableAuth": {
+          "type": "boolean"
+        },
+        "auth": {
+          "type": "object",
+          "required": ["jwksUrl", "targetAudience", "user"],
+          "properties": {
+            "jwksUrl": {
+              "type": "string"
+            },
+            "targetAudience": {
+              "type": "string"
+            },
+            "user": {
+              "type": "string"
+            },
+            "additionalUsers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "disableAuth": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "auth"
+            ]
+          }
+        }
+      ]
+    },
+    "enableTopologyKeyMonitorAccess": {
+      "type": "boolean"
     }
   }
 }

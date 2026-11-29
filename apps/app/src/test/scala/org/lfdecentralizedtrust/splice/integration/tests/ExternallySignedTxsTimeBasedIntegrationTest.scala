@@ -3,7 +3,7 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import com.daml.ledger.api.v2.interactive.InteractiveSubmissionServiceOuterClass.PreparedTransaction
 import com.digitalasset.canton.data.CantonTimestamp
 import org.lfdecentralizedtrust.splice.http.v0.definitions
-import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.CompactJson
+import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.LedgerApiJson
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
 import org.lfdecentralizedtrust.splice.util.{TimeTestUtil, WalletTestUtil}
@@ -44,7 +44,7 @@ class ExternallySignedTxsTimeBasedIntegrationTest
       val (_, updateId) =
         submitExternalPartySetupProposal(aliceValidatorBackend, onboarding1, preparePartySetup1)
       val update = eventuallySucceeds() {
-        sv1ScanBackend.getUpdate(updateId, encoding = CompactJson)
+        sv1ScanBackend.getUpdate(updateId, encoding = LedgerApiJson)
       }
       inside(update) {
         case definitions.UpdateHistoryItem.members.UpdateHistoryTransaction(transaction) =>
@@ -83,7 +83,7 @@ class ExternallySignedTxsTimeBasedIntegrationTest
       submitExternalPartySetupProposal(aliceValidatorBackend, onboarding2, preparePartySetup2)
       val beforePrepare = env.environment.clock.now
 
-      executeTransferViaTokenStandard(
+      executeTransferViaTokenStandardV1(
         aliceValidatorBackend.participantClientWithAdminToken,
         onboarding1.richPartyId,
         onboarding2.party,
@@ -91,7 +91,7 @@ class ExternallySignedTxsTimeBasedIntegrationTest
         transferinstruction.v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Direct,
         expectedTimeBounds =
           Some((beforePrepare, beforePrepare.plusSeconds(10 * 60).addMicros(-1))),
-        advanceTimeBeforeExecute = Some(Duration.ofMinutes(9)),
+        beforeExecute = Some(() => advanceTime(Duration.ofMinutes(9))),
       )
 
       val afterExecute = env.environment.clock.now

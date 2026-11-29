@@ -4,12 +4,12 @@
     "main": "src/index.ts",
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.6",
+        "@eslint/js": "9.39.5",
         "@jest/globals": "^30.4.1",
         "@trivago/prettier-plugin-sort-imports": "^6.0.2",
         "@types/request": "^2.48.13",
         "@typescript-eslint/eslint-plugin": "^8.65.0",
         "@typescript-eslint/parser": "^8.57.2",
-        "@eslint/js": "9.39.5",
         "eslint-config-prettier": "10.1.8",
         "eslint-plugin-import": "^2.32.0",
         "eslint-plugin-promise": "^7.3.0",
@@ -31,7 +31,7 @@
         "down": "PULUMI_CONFIG_PASSPHRASE= ts-node ./pulumiDown.ts",
         "refresh": "PULUMI_CONFIG_PASSPHRASE= ts-node ./pulumiRefresh.ts",
         "cancel": "PULUMI_CONFIG_PASSPHRASE= ts-node ./pulumiCancel.ts",
-        "test": "jest",
+        "test": "NODE_OPTIONS=--experimental-vm-modules jest",
         "resolve-config": "ts-node ./resolvedConfigEmitter.ts"
     },
     "workspaces": [
@@ -58,7 +58,7 @@
         "sv"
     ],
     "dependencies": {
-        "@google-cloud/sql": "^0.24.0",
+        "@google-cloud/sql": "^0.29.0",
         "commander": "^14.0.3"
     }
 }

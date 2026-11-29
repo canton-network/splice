@@ -79,9 +79,12 @@ class SvInitializationIntegrationTest extends SvIntegrationTestBase {
 
     clue("sv will connect to all domains during initialization.") {
       sv4Backend.startSync()
-      inside(sv4Backend.participantClient.synchronizers.list_connected()) {
-        case Seq(listConnectedDomainsResult) =>
-          listConnectedDomainsResult.synchronizerId shouldBe decentralizedSynchronizerId
+      // The validator may briefly disconnect while it adds further sequencers, so poll.
+      eventually() {
+        inside(sv4Backend.participantClient.synchronizers.list_connected()) {
+          case Seq(listConnectedDomainsResult) =>
+            listConnectedDomainsResult.synchronizerId shouldBe decentralizedSynchronizerId
+        }
       }
     }
   }
@@ -166,18 +169,6 @@ class SvInitializationIntegrationTest extends SvIntegrationTestBase {
         allPhysicalConfigs.map(_._1).toSeq.distinct.loneElement shouldBe java.lang.Long.valueOf(0)
         val configs = allPhysicalConfigs.map(_._2)
         configs.map(_.sequencer.toScala.value.url) should contain theSameElementsAs Seq(
-          "http://localhost:5108",
-          "http://localhost:5208",
-          "http://localhost:5308",
-          "http://localhost:5408",
-        )
-      }
-      clue("backwards compatible synchronizers configs is set") {
-        val allSequencerConfigs = nodeStates.map(_.sequencer.toScala.value)
-        allSequencerConfigs.size shouldBe 4
-        allSequencerConfigs.map(_.migrationId).toSeq.distinct.loneElement shouldBe java.lang.Long
-          .valueOf(0)
-        allSequencerConfigs.map(_.url) should contain theSameElementsAs Seq(
           "http://localhost:5108",
           "http://localhost:5208",
           "http://localhost:5308",

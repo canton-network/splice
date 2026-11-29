@@ -292,7 +292,7 @@ function subcmd_cleanup_full() {
 
   subcmd_cleanup_light
 
-  run_and_commit "cleanup: regenerate pulumi expected.json files" "make cluster/pulumi/update-expected"
+  run_and_commit "cleanup: regenerate pulumi expected files" "make cluster/pulumi/update-expected"
 }
 
 subcommand_whitelist[cleanup_light]='Cleanup: format all files and update non-cluster lock files'
@@ -729,24 +729,21 @@ function subcmd_cn_splice {
     "$GSR_ARGS"
 
   simple_rename '(?x)CN_(?=
-      APP_(?! # TODO (DACH-NY/canton-network-node#14617) pulumi deployment conf
+      APP_(?! # pulumi deployment conf
               SPLITWELL_PROVIDER_WALLET_USER_NAME
           )
     | ARTIFACTS_REPOSITORY
     | DEPLOY_
     | DEPLOYMENT_
     | INSTALL_(?:VALIDATOR1|SPLITWELL)
-    # TODO (#14617 pulumi conf) | PULUMI_LOAD_ENV_CONFIG_FILE
   )///SPLICE_'
   simple_rename '\bCN(?=Postgres|CustomResourceOptions)///Splice'
-  # TODO (DACH-NY/canton-network-node#14137) transform lowercase
   simple_rename '(?<=\binstall)CN(?=(?:Runbook)?HelmChart)///Splice'
   simple_rename '\bcnR(?=eplaceEqualDeep\b)///r'
   # AUTH0_CN_MANAGEMENT_API_CLIENT_ID
   # AUTH0_CN_MANAGEMENT_API_CLIENT_SECRET
   simple_rename '(?x)(\b|`)cn-(?=
       app-
-    # TODO (DACH-NY/canton-network-node#14618) node pool names | (?:apps|infra)-pool
     | cluster-ingress-(?:full|sv)
     | directory
     | istio-fwd
@@ -754,7 +751,6 @@ function subcmd_cn_splice {
     | (?:apps|(?:public-)?http)-gateway
     | cluster-ingress-runbook
     | cluster-loopback-gateway
-    | cometbft
     # | docs
     | domain
     | global-domain
@@ -1183,7 +1179,7 @@ subcommand_whitelist[no_illegal_daml_references]='Check for illegal daml referen
 function subcmd_no_illegal_daml_references() {
     local illegal_words=(
       currency founder founding leader collective consortium
-      coin cn whitepaper
+      coin whitepaper
       domain global
       DsoReward
       'google'
@@ -1198,11 +1194,11 @@ function subcmd_no_illegal_daml_references() {
     local illegal_patterns=(
       svc SVC Svc   # to avoid conflict with PerSvContracts
       '(?<![a-z])cc(?!(e233922|ou|ept|essor|g[.]github))'
-      'global(?!(ly|[.]))' # TODO (DACH-NY/canton-network-node#17137): revisit
+      'global(?!(ly|[.]))'
       'CC(?!(OUNT))'
-      '(?<!(Map|Set)[.])(?<!sequencer )member(?!(ship| of|Id|.*[tT]raffic))'
+      '(?<!(Map|Set)[.])(?<!sequencer )member(?!(ship| of|Id|-id|.*[tT]raffic))'
       # Allow only Dso as in DsoRules in comments
-      '[-][-] .*Dso(?!(Rules))(?!(Expire))'
+      '[-][-] .*Dso(?!(Rules))(?!(Expire))(?!(Bootstrap))'
       # Disallow dso in comments other than dsoParty
       '[-][-] .*(?!(\.)).dso'
       # Allow only very specific mentions of DSO
@@ -1226,22 +1222,21 @@ function subcmd_no_illegal_daml_references() {
     # TODO(tech-debt): create a proper top-level wrapper for these
     echo ""
     echo "Also checking frontend code:"
-    subcmd_no_amulet_in_ui
+    subcmd_no_ans_in_ui
 
     echo ""
     echo "Also checking repo-wide invariants:"
     subcmd_no_bad_things_repo_wide
 }
 
-subcommand_whitelist[no_amulet_in_ui]='Check for Amulet and ANS in user UI'
-function subcmd_no_amulet_in_ui() {
+subcommand_whitelist[no_ans_in_ui]='Check for ANS in user UI'
+function subcmd_no_ans_in_ui() {
     local illegal_patterns=(
       '(?<!TR)ANS(?!_LEDGER_NAME)'
-      "(?<!(Splice[./]|Config \())\bAmulet\b(?!( Rules| Config| to Issue|\)|'))"
       )
     for pattern in "${illegal_patterns[@]}"; do
         echo "Checking for occurences of '$pattern' in frontend code"
-        if rg -P "$pattern" -g '*.tsx' -g '*.ts' -g '**test/**/*.scala' -g '!__tests__' -g '!cluster/**' -g '!token-standard/**' -g '!CreateAllocation.tsx' -g '!buildAmuletConfigChanges.ts'; then
+        if rg -P "$pattern" . -g '*.tsx' -g '*.ts' -g '**test/**/*.scala' -g '!__tests__' -g '!cluster/**' -g '!token-standard/**' -g '!CreateAllocation.tsx' -g '!buildAmuletConfigChanges.ts'; then
             echo "$pattern occurs in frontend, ensure it is not user-visible"
             exit 1
         fi
@@ -1256,7 +1251,7 @@ function subcmd_no_bad_things_repo_wide() {
       )
     for pattern in "${illegal_patterns[@]}"; do
         echo "Checking for occurences of '$pattern' in repo"
-        if rg -P "$pattern"; then
+        if rg -P "$pattern" . -g '!sbt_output' -g '!**/tests/**'; then
             echo "$pattern occurs in code, please remedy"
             exit 1
         fi

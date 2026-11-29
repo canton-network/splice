@@ -956,6 +956,8 @@ abstract class UserWalletStoreTest extends TransferInputStoreTest with HasExecut
       }
 
     }
+
+    testGovernanceLockIngestion(user1, dsoParty, user2, () => mkStore(user1))
   }
 
   "getOutstandingTransferOffers" in {
@@ -2114,21 +2116,22 @@ class DbUserWalletStoreTest
     implicit val templateJsonDecoder: TemplateJsonDecoder =
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
-    val store = new DbUserWalletStore(
-      key = storeKey(endUserParty),
-      storage = storage,
-      loggerFactory = loggerFactory,
-      retryProvider =
-        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
-      migrationId,
-      participantId = mkParticipantId("UserWalletStoreTest"),
-      IngestionConfig(),
-      defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
-    )
     for {
-      _ <- store.multiDomainAcsStore.testIngestionSink.initialize()
+      store <- DbUserWalletStore.create(
+        key = storeKey(endUserParty),
+        storage = storage,
+        loggerFactory = loggerFactory,
+        retryProvider =
+          RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+        migrationId,
+        synchronizerId = dummyDomain,
+        participantId = mkParticipantId("UserWalletStoreTest"),
+        IngestionConfig(),
+        defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
+      )
+      _ <- store.multiDomainAcsStore.testIngestionSink.initialize(mockLedgerConnection())
       _ <- store.multiDomainAcsStore.testIngestionSink
-        .ingestAcs(acsOffset, Seq.empty, Seq.empty, Seq.empty)
+        .ingestAcs(acsOffset, Seq.empty)
       _ <- store.domains.ingestionSink.ingestConnectedDomains(
         Map(synchronizerAlias -> dummyDomain)
       )

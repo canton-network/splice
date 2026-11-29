@@ -8,11 +8,14 @@ import {
   conditionalString,
   config,
 } from '@canton-network/splice-pulumi-common';
+import { legacyMaxStalenessErrorTag } from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
 
 import { slackAlertNotificationChannel, slackToken } from './alertings';
 import { type GcpQuotaAlertsConfig, monitoringConfig, type NatPortUsageConfig } from './config';
 
 const enableChaosMesh = config.envFlag('ENABLE_CHAOS_MESH');
+
+const topologyKeyMonitorContainerName = 'topology-key-monitor';
 
 function ensureTrailingNewline(s: string): string {
   return s.endsWith('\n') ? s : `${s}\n`;
@@ -57,6 +60,25 @@ function getAlertStrategy(notificationChannel: gcp.monitoring.NotificationChanne
         renotifyInterval: `${4 * 60 * 60}s`, // 4 hours
       },
     ],
+  };
+}
+
+type AlertPolicyBaseArgs = Pick<
+  gcp.monitoring.AlertPolicyArgs,
+  'alertStrategy' | 'combiner' | 'notificationChannels' | 'userLabels'
+>;
+
+// Arguments shared by all our alert policies: same notification channel, same
+// strategy, and the cluster label that alert routing filters on.
+function getAlertPolicyBaseArgs(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): AlertPolicyBaseArgs {
+  return {
+    alertStrategy: getAlertStrategy(notificationChannel),
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    // severity: 'SEVERITY_UNSPECIFIED', // "Policy Severity Level"
   };
 }
 
@@ -200,6 +222,67 @@ ${ensureTrailingNewline(loggedSecretsFilter)}`;
   });
 }
 
+export function installTopologyKeyMonitorAlerts(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const topologyKeyMonitorMetric = new gcp.logging.Metric('topology_key_monitor_warnings', {
+    name: `topology_key_monitor_warnings_${CLUSTER_BASENAME}`,
+    description: 'Logs of the topology key monitor with a severity level of warning or above',
+    filter: `resource.labels.cluster_name="${CLUSTER_NAME}"
+resource.type="k8s_container"
+resource.labels.container_name="${topologyKeyMonitorContainerName}"
+severity>=WARNING
+`,
+    labelExtractors: {
+      cluster: 'EXTRACT(resource.labels.cluster_name)',
+      namespace: 'EXTRACT(resource.labels.namespace_name)',
+    },
+    metricDescriptor: {
+      labels: [
+        {
+          description: 'Pod namespace',
+          key: 'namespace',
+        },
+        {
+          description: 'Cluster name',
+          key: 'cluster',
+        },
+      ],
+      metricKind: 'DELTA',
+      valueType: 'INT64',
+    },
+  });
+
+  const displayName = `Topology key monitor warnings in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('topologyKeyMonitorAlert', {
+    alertStrategy: getAlertStrategy(notificationChannel),
+    combiner: 'OR',
+    conditions: [
+      {
+        conditionThreshold: {
+          aggregations: [
+            {
+              alignmentPeriod: '600s',
+              crossSeriesReducer: 'REDUCE_SUM',
+              groupByFields: ['metric.label.cluster'],
+              perSeriesAligner: 'ALIGN_SUM',
+            },
+          ],
+          comparison: 'COMPARISON_GT',
+          duration: '0s',
+          filter: pulumi.interpolate`resource.type="k8s_container" AND metric.type = "logging.googleapis.com/user/${topologyKeyMonitorMetric.name}"`,
+          trigger: {
+            count: 1,
+          },
+        },
+        displayName: displayName,
+      },
+    ],
+    displayName: displayName,
+    notificationChannels: [notificationChannel.name],
+  });
+}
+
 // https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-upgrades#control_plane_upgrade_logs
 export function installClusterMaintenanceUpdateAlerts(
   notificationChannel: gcp.monitoring.NotificationChannel
@@ -325,16 +408,7 @@ export function installGcpQuotaAlerts(
   const rollingWindowDuration = `${rollingWindowSeconds}s`;
   const retestWindowDuration = `${retestWindowSeconds}s`;
 
-  const baseArgs: Pick<
-    gcp.monitoring.AlertPolicyArgs,
-    'alertStrategy' | 'combiner' | 'notificationChannels' | 'userLabels'
-  > = {
-    alertStrategy: getAlertStrategy(notificationChannel),
-    combiner: 'OR',
-    notificationChannels: [notificationChannel.name],
-    userLabels: { cluster: CLUSTER_BASENAME },
-    // severity: 'SEVERITY_UNSPECIFIED', // "Policy Severity Level"
-  };
+  const baseArgs = getAlertPolicyBaseArgs(notificationChannel);
 
   new gcp.monitoring.AlertPolicy('quotaExceededAlert', {
     ...baseArgs,
@@ -444,15 +518,7 @@ export function installNatAlerts(
   notificationChannel: gcp.monitoring.NotificationChannel,
   natConfig: NatPortUsageConfig
 ): void {
-  const baseArgs: Pick<
-    gcp.monitoring.AlertPolicyArgs,
-    'alertStrategy' | 'combiner' | 'notificationChannels' | 'userLabels'
-  > = {
-    alertStrategy: getAlertStrategy(notificationChannel),
-    combiner: 'OR',
-    notificationChannels: [notificationChannel.name],
-    userLabels: { cluster: CLUSTER_BASENAME },
-  };
+  const baseArgs = getAlertPolicyBaseArgs(notificationChannel);
 
   const prometheusDefaults = {
     duration: '0s',
@@ -522,6 +588,80 @@ export function installNatAlerts(
   });
 }
 
+export function installSequencerParticipantRegistrationAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Participant registered with sv-1 sequencer in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('sequencerParticipantRegistrationAlert', {
+    alertStrategy: {
+      autoClose: '1800s',
+      // Minimum allowed for log match alerts; registrations within this period are not notified separately.
+      notificationRateLimit: { period: '300s' },
+    },
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    displayName,
+    documentation: {
+      subject: `Participant \${log.extracted_label.participant} registered in ${CLUSTER_BASENAME}`,
+      content: `Participant \`\${log.extracted_label.participant}\` was registered in ${CLUSTER_BASENAME}.`,
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="k8s_container"
+resource.labels.cluster_name="${CLUSTER_NAME}"
+resource.labels.namespace_name="sv-1"
+resource.labels.container_name="sequencer"
+jsonPayload.message:"Topology change has triggered sequencer registration of member PAR::"`,
+          labelExtractors: {
+            participant:
+              'REGEXP_EXTRACT(jsonPayload.message, "registration of member (PAR::[^ ]+)")',
+          },
+        },
+      },
+    ],
+  });
+}
+
+export function installSequencerForkDetectedAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Sequencer fork detected in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('sequencerForkDetectedAlert', {
+    alertStrategy: {
+      autoClose: '1800s',
+      notificationRateLimit: { period: '7200s' }, //2h
+    },
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    displayName,
+    documentation: {
+      subject: `Sequencer fork detected in ${CLUSTER_BASENAME}`,
+      content: `A sequencer fork (\`SEQUENCER_FORK_DETECTED\`) was reported by \`\${log.extracted_label.container}\` in namespace \`\${log.extracted_label.namespace}\` (pod \`\${log.extracted_label.pod}\`) in ${CLUSTER_BASENAME}. This should never happen in normal operation; restoring from a correctly ordered backup is likely required. See the Canton \`SEQUENCER_FORK_DETECTED\` error documentation for details.`,
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="k8s_container"
+resource.labels.cluster_name="${CLUSTER_NAME}"
+jsonPayload."error-code"="SEQUENCER_FORK_DETECTED"`,
+          labelExtractors: {
+            namespace: 'EXTRACT(resource.labels.namespace_name)',
+            container: 'EXTRACT(resource.labels.container_name)',
+            pod: 'EXTRACT(resource.labels.pod_name)',
+          },
+        },
+      },
+    ],
+  });
+}
+
 export function installCloudSqlTxIdUtilizationAlert(
   notificationChannel: gcp.monitoring.NotificationChannel
 ): void {
@@ -549,6 +689,43 @@ export function installCloudSqlTxIdUtilizationAlert(
             count: 1,
           },
           thresholdValue: 0.8,
+        },
+      },
+    ],
+  });
+}
+
+// Fires while the legacy BigQuery max_staleness check, a scheduled query
+// installed with the legacy Datastream (common-sv bigQuery.ts), fails
+export function installLegacyBqMaxStalenessAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Legacy BigQuery max_staleness below safe value in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('legacyBqMaxStalenessAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // log-match conditions need a rate limit, and do not support
+    // notificationChannelStrategies; this re-notifies at most every 4
+    // hours while the hourly check keeps failing. autoClose spans two
+    // check runs, so incidents don't churn hourly into the limit of 20
+    // incidents a day per log-based policy.
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
+    },
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        `A legacy Datastream table in **${CLUSTER_BASENAME}** has a \`max_staleness\` below the safe value, perhaps lowered for debugging and not raised again; the incident's log entry names the tables.`,
+        'Restore each with e.g. `ALTER TABLE <dataset>.<table> SET OPTIONS (max_staleness = INTERVAL 4 HOUR);`, see https://github.com/canton-network/splice/issues/2011',
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${legacyMaxStalenessErrorTag(CLUSTER_BASENAME)}"`,
         },
       },
     ],

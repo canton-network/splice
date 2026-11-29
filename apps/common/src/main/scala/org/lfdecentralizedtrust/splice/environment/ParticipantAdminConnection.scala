@@ -3,8 +3,10 @@
 
 package org.lfdecentralizedtrust.splice.environment
 
+import better.files.File
 import cats.data.EitherT
 import cats.implicits.catsSyntaxOptionId
+import org.lfdecentralizedtrust.splice.admin.api.client.commands.ParticipantRepairManagementExtensions
 import com.digitalasset.canton.admin.api.client.commands.{
   GrpcAdminCommand,
   ParticipantAdminCommands,
@@ -20,6 +22,7 @@ import com.digitalasset.canton.admin.participant.v30.{
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.config.{ApiLoggingConfig, ClientConfig}
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.grpc.OutputFileStreamObserver
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.admin.data.{
   ContractImportMode,
@@ -52,9 +55,9 @@ import com.digitalasset.canton.topology.transaction.{
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
 import com.google.protobuf.ByteString
-import io.grpc.{Status, StatusRuntimeException}
 import io.opentelemetry.api.trace.Tracer
 import org.lfdecentralizedtrust.splice.admin.api.client.GrpcClientMetrics
+import org.lfdecentralizedtrust.splice.auth.AuthTokenProvider
 import org.lfdecentralizedtrust.splice.config.Thresholds
 import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection.{
   HasParticipantId,
@@ -66,9 +69,11 @@ import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.{
   TopologySnapshot,
 }
 
+import java.nio.file.{Files, Path}
 import java.time.Instant
-import scala.concurrent.{ExecutionContext, ExecutionContextExecutor, Future}
+import scala.concurrent.{ExecutionContextExecutor, Future}
 import scala.jdk.CollectionConverters.*
+import scala.util.Failure
 
 /** Connection to the subset of the Canton admin API that we rely
   * on in our own applications.
@@ -79,6 +84,7 @@ class ParticipantAdminConnection(
     loggerFactory: NamedLoggerFactory,
     grpcClientMetrics: GrpcClientMetrics,
     retryProvider: RetryProvider,
+    tokenProvider: AuthTokenProvider,
 )(implicit protected val ec: ExecutionContextExecutor, tracer: Tracer)
     extends TopologyAdminConnection(
       config,
@@ -86,6 +92,7 @@ class ParticipantAdminConnection(
       loggerFactory,
       grpcClientMetrics,
       retryProvider,
+      tokenProvider,
     )
     with HasParticipantId
     with ParticipantAdminDarsConnection
@@ -169,16 +176,15 @@ class ParticipantAdminConnection(
     }
   }
 
-  def exportPartyAcs(
+  def exportPartyAcsToFile(
       party: PartyId,
       synchronizerId: SynchronizerId,
       targetParticipantId: ParticipantId,
       activationTime: Instant,
+      file: Path,
   )(implicit
       traceContext: TraceContext
-  ): Future[ByteString] = {
-    val observer = new SeqAccumulatingObserver[ExportPartyAcsResponse]
-
+  ): Future[Unit] =
     for {
       // The current ExportPartyAcs requires us to pass an offset that is right before the topology tx
       // in which the participant started hosing `partyId`.
@@ -190,6 +196,7 @@ class ParticipantAdminConnection(
       _ = logger.info(
         show"Exporting ACS snapshot for party $party from domain $synchronizerId at offset $beforeActivationOffset"
       )
+      observer = new OutputFileStreamObserver[ExportPartyAcsResponse](File(file), _.chunk)
       _ <- runCmd(
         ParticipantAdminCommands.PartyManagement.ExportPartyAcs(
           party,
@@ -199,10 +206,9 @@ class ParticipantAdminConnection(
           waitForActivationTimeout = None, // i.e., default
           observer,
         )
-      )
-      chunks <- observer.resultFuture
-    } yield ByteString.copyFrom(chunks.map(_.chunk).asJava)
-  }
+      ).andThen { case Failure(e) => observer.onError(e) }
+      result <- observer.result
+    } yield result
 
   def downloadAcsSnapshotNonChunked(
       parties: Set[PartyId],
@@ -228,7 +234,7 @@ class ParticipantAdminConnection(
       "import_acs",
       "Imports the acs in the participantl",
       runCmd(
-        ParticipantAdminCommands.ParticipantRepairManagement
+        ParticipantRepairManagementExtensions
           .ImportAcsBytes(
             chunkedAcsBytes,
             IMPORT_ACS_WORKFLOW_ID_PREFIX,
@@ -236,6 +242,8 @@ class ParticipantAdminConnection(
             excludedStakeholders = Set.empty,
             representativePackageIdOverride = RepresentativePackageIdOverride.NoOverride,
             synchronizerId = synchronizerId,
+            // TODO(#7800) Remove when Canton gives us an option to.
+            forceRepairWhenTopologyTransactionAtLedgerEnd = true,
           ),
         timeoutOverride = Some(GrpcAdminCommand.DefaultUnboundedTimeout),
       ).map(_ => ()),
@@ -243,26 +251,28 @@ class ParticipantAdminConnection(
     )
   }
 
-  def importPartyAcs(acsBytes: ByteString, synchronizerId: SynchronizerId, partyId: PartyId)(
-      implicit tc: TraceContext
+  def importPartyAcsFromFile(file: Path, synchronizerId: SynchronizerId, partyId: PartyId)(implicit
+      tc: TraceContext
   ): Future[Unit] = {
     retryProvider.retryForClientCalls(
       "import_party_acs",
-      "Imports the acs in the participant",
-      runCmd(
-        ParticipantAdminCommands.PartyManagement
-          .ImportPartyAcs(
-            acsBytes.newInput(),
-            synchronizerId,
-            IMPORT_ACS_WORKFLOW_ID_PREFIX,
-            contractImportMode = ContractImportMode.Validation,
-            representativePackageIdOverride = RepresentativePackageIdOverride.NoOverride,
-            // according to docs: enables crash-resilient scheduling of the onboarding flag clearance
-            // ...except that only works from protocol version 35+
-            party = Some(partyId),
-          ),
-        timeoutOverride = Some(GrpcAdminCommand.DefaultUnboundedTimeout),
-      ).map(_ => ()),
+      "Imports the acs in the participant", {
+        val inputStream = Files.newInputStream(file)
+        runCmd(
+          ParticipantAdminCommands.PartyManagement
+            .ImportPartyAcs(
+              inputStream,
+              synchronizerId,
+              IMPORT_ACS_WORKFLOW_ID_PREFIX,
+              contractImportMode = ContractImportMode.Validation,
+              representativePackageIdOverride = RepresentativePackageIdOverride.NoOverride,
+              // according to docs: enables crash-resilient scheduling of the onboarding flag clearance
+              // ...except that only works from protocol version 35+
+              party = Some(partyId),
+            ),
+          timeoutOverride = Some(GrpcAdminCommand.DefaultUnboundedTimeout),
+        ).andThen(_ => inputStream.close()).map(_ => ())
+      },
       logger,
     )
   }
@@ -536,50 +546,8 @@ class ParticipantAdminConnection(
 }
 
 object ParticipantAdminConnection {
-  import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand
-  import com.digitalasset.canton.admin.participant.v30.{SynchronizerConnectionConfig as _, *}
-  import com.digitalasset.canton.admin.participant.v30.PackageServiceGrpc.PackageServiceStub
-  import io.grpc.ManagedChannel
 
   final val IMPORT_ACS_WORKFLOW_ID_PREFIX = "canton-network-acs-import"
-
-  // The Canton APIs insist on writing the bytestring to a file so we define
-  // our own variant.
-  final case class LookupDarByteString(
-      mainPackageId: String
-  )(implicit ec: ExecutionContext)
-      extends GrpcAdminCommand[GetDarRequest, Option[GetDarResponse], Option[ByteString]] {
-    override type Svc = PackageServiceStub
-
-    override def createService(channel: ManagedChannel): PackageServiceStub =
-      PackageServiceGrpc.stub(channel)
-
-    override def createRequest(): Either[String, GetDarRequest] =
-      Right(GetDarRequest(mainPackageId))
-
-    override def submitRequest(
-        service: PackageServiceStub,
-        request: GetDarRequest,
-    ): Future[Option[GetDarResponse]] =
-      service.getDar(request).map(Some(_)).recover {
-        case ex: StatusRuntimeException if ex.getStatus.getCode == Status.Code.NOT_FOUND => None
-      }
-
-    override def handleResponse(
-        response: Option[GetDarResponse]
-    ): Either[String, Option[ByteString]] =
-      // For some reason the API does not throw a NOT_FOUND but instead returns
-      // a successful response with data set to an empty bytestring.
-      // To make things extra fun, this is inconsistent. Other APIs on the package service
-      // do return NOT_FOUND.
-      Right(response.map(_.payload))
-
-    // might be a big file to download
-    override def timeoutType
-        : com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand.DefaultUnboundedTimeout.type =
-      GrpcAdminCommand.DefaultUnboundedTimeout
-
-  }
 
   /** Like [[ParticipantAdminConnection]], but document that the scope is only
     * interested in the `getParticipantId` feature.

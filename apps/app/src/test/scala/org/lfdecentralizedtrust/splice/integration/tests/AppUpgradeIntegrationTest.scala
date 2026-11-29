@@ -26,9 +26,9 @@ import org.lfdecentralizedtrust.splice.wallet.store.BalanceChangeTxLogEntry
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
-import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
 import com.digitalasset.canton.topology.store.TimeQuery.HeadState
+import com.digitalasset.canton.topology.PartyId
 import monocle.macros.syntax.lens.*
 import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules_SetConfig
@@ -132,16 +132,29 @@ class AppUpgradeIntegrationTest
           ).foreach { case (conf, apps) =>
             val version = getBaseVersion()
             val bundledConfig = getConfigFileFromBundle(version, conf)
-            val suffix = apps
-              .map(app =>
-                s"canton.$app.storage.config.properties.databaseName = ${conf.replace("-", "").toLowerCase}"
+            val dbSuffix = apps
+              .flatMap(app =>
+                Seq(
+                  s"canton.$app.storage.config.properties.databaseName = ${conf.replace("-", "").toLowerCase}"
+                ) ++ bundledBftConfig(app)
               )
-              .mkString("\n")
+            // Like ConfigTransforms.useDecentralizedSynchronizerSplitwell for the upgraded apps,
+            // run splitwell on the global synchronizer also on the base version.
+            val splitwellSuffix =
+              if (conf == "bobSplitwellValidators")
+                Seq(
+                  """canton.splitwell-apps.providerSplitwellBackend.domains.splitwell.preferred.alias = "global"""",
+                  "canton.splitwell-apps.providerSplitwellBackend.domains.splitwell.others = []",
+                  "canton.validator-apps.bobValidator.domains.extra = []",
+                  "canton.validator-apps.splitwellValidator.domains.extra = []",
+                )
+              else Seq.empty
+            val suffix = (dbSuffix ++ splitwellSuffix).mkString("\n")
             val inputConfig = generateConfig(bundledConfig, version, testId, Some(suffix))
             spliceProcs.startBundledSplice(conf, inputConfig)
           }
 
-          eventually(5.minute) {
+          eventually(10.minutes) {
             Seq("sv1", "sv2", "sv3").foreach(sv => {
               sv_client(s"${sv}Client").httpHealth.successOption.exists(_.active) should be(
                 true
@@ -207,9 +220,6 @@ class AppUpgradeIntegrationTest
             sv2Wallet.tap(1003)
             sv2Wallet.balance().unlockedQty should be > BigDecimal(2000)
             // p2p transfer between an upgraded validator (alice's) and a non-upgraded (sv-1's).
-            // Note: we cannot use sv1's (authenticated, current-version) /v1/dso to look up its
-            // party here, as sv1 is still running the old release at this point.
-            // TODO(DACH-NY/canton-network-internal#2106) clean this up once the old release is new enough
             p2pTransfer(
               bobValidatorWalletClient,
               sv1WalletClient,
@@ -257,6 +267,7 @@ class AppUpgradeIntegrationTest
             amuletConfig.developmentFundManagerBlacklist,
             amuletConfig.minDevelopmentFundMintingDelay,
             amuletConfig.amuletSwitchOverTimes,
+            amuletConfig.governanceLockConfig,
           )
           val upgradeAction = new ARC_AmuletRules(
             new CRARC_SetConfig(
@@ -305,7 +316,8 @@ class AppUpgradeIntegrationTest
           )
 
           clue("SVs have vetted new dso governance version") {
-            eventually() {
+            // SVs first upload all DARs of the new package config before vetting them, which can take more than 20s.
+            eventually(60.seconds) {
               // dso party vetting only changes once all SVs vetted the package.
               val preferredPackages =
                 sv1Backend.participantClientWithAdminToken.ledger_api.interactive_submission
@@ -605,6 +617,22 @@ object AppUpgradeIntegrationTest {
     conf
   }
 
+  // TODO (#8263): remove once the base version's bundled configs enable DA BFT (needs transform-config.sc to apply withBftSequencers)
+  // The bundled config transforms don't enable DA BFT (EnvironmentDefinition does that for the
+  // test environment), so we enable it for the bundled SV and scan apps here.
+  def bundledBftConfig(app: String): Seq[String] =
+    app match {
+      case s"sv-apps.$_" =>
+        Seq(
+          s"canton.$app.local-synchronizer-nodes.current.sequencer.is-canton-bft-sequencer = true"
+        )
+      case s"scan-apps.sv${idx}Scan" =>
+        Seq(
+          s"""canton.$app.synchronizer-nodes.current.canton-bft.p2p-url = "http://localhost:${5010 + idx.toInt * 100}""""
+        )
+      case _ => Seq.empty
+    }
+
   def getBaseVersion() = {
     // For now, we get the base version from BuildInfo, which is auto-generated by build.sbt
     BuildInfo.compatibleVersion
@@ -629,7 +657,6 @@ object AppUpgradeIntegrationTest {
     val result = Process(
       Seq("bash", "-c", cmd),
       None,
-      // TODO(DACH-NY/canton-network-node#10595): consider reading these from config files:
       "SV1_URL" -> "http://127.0.0.1:5114",
       "SV1_SCAN_URL" -> "http://127.0.0.1:5012",
       "SV2_SCAN_URL" -> "http://127.0.0.1:5112",

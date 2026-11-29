@@ -14,10 +14,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AppTransferContext,
   TransferPreapproval,
 }
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.{
-  ExternalPartyAmuletRules,
-  TransferCommandCounter,
-}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.{
   ClosedMiningRound,
   IssuingMiningRound,
@@ -40,6 +37,7 @@ import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
   DsoInfo,
+  DsoInfoV1,
   FactoryChoiceWithDisclosures,
   PackageQualifiedName,
   SpliceUtil,
@@ -89,6 +87,18 @@ abstract class ScanAppReference(
   def getDsoInfo(): DsoInfo = {
     consoleEnvironment.run {
       httpCommand(HttpScanAppClient.GetDsoInfo(List()))
+    }
+  }
+
+  def getDsoInfoV1(): DsoInfoV1 = {
+    consoleEnvironment.run {
+      httpCommand(HttpScanAppClient.GetDsoInfoV1(List()))
+    }
+  }
+
+  def getSvInfo(): HttpScanAppClient.SvInfo = {
+    consoleEnvironment.run {
+      httpCommand(HttpScanAppClient.GetSvInfo(List()))
     }
   }
 
@@ -196,23 +206,6 @@ abstract class ScanAppReference(
       httpCommand(HttpScanAppClient.LookupTransferPreapprovalByParty(party))
     }
 
-  @Help.Summary("Lookup a TransferCommandCounter by the receiver party")
-  def lookupTransferCommandCounterByParty(
-      party: PartyId
-  ): Option[ContractWithState[TransferCommandCounter.ContractId, TransferCommandCounter]] =
-    consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.LookupTransferCommandCounterByParty(party))
-    }
-
-  @Help.Summary("Lookup the status of a TransferCommand")
-  def lookupTransferCommandStatus(
-      sender: PartyId,
-      nonce: Long,
-  ): Option[definitions.LookupTransferCommandStatusResponse] =
-    consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.LookupTransferCommandStatus(sender, nonce))
-    }
-
   @Help.Summary(
     "Get the (cached) amulet config effective now. Note that changes to the config might take some time to propagate due to the client-side caching."
   )
@@ -240,12 +233,19 @@ abstract class ScanAppReference(
   @Help.Summary(
     "List the latest open mining round and all issuing mining rounds."
   )
-  def getOpenAndIssuingMiningRounds(): (
+  def getOpenAndIssuingMiningRounds(
+      cachedOpenRounds: Seq[ContractWithState[OpenMiningRound.ContractId, OpenMiningRound]] = Seq(),
+      cachedIssuingRounds: Seq[
+        ContractWithState[IssuingMiningRound.ContractId, IssuingMiningRound]
+      ] = Seq(),
+  ): (
       Seq[ContractWithState[OpenMiningRound.ContractId, OpenMiningRound]],
       Seq[ContractWithState[IssuingMiningRound.ContractId, IssuingMiningRound]],
   ) = {
     val result = consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.GetSortedOpenAndIssuingMiningRounds(Seq(), Seq()))
+      httpCommand(
+        HttpScanAppClient.GetSortedOpenAndIssuingMiningRounds(cachedOpenRounds, cachedIssuingRounds)
+      )
     }
     (
       result._1.sortBy(_.payload.round.number),
@@ -274,12 +274,14 @@ abstract class ScanAppReference(
       httpCommand(HttpScanAppClient.LookupFeaturedAppRightByContractId(contractId))
     }
 
-  @Help.Summary("Get the Amulet config parameters for a given round")
-  def getAmuletConfigForRound(
-      round: Long
-  ): HttpScanAppClient.AmuletConfig =
+  @Help.Summary(
+    "Get created event blobs for active RewardCouponV2 contracts by contract ID"
+  )
+  def getRewardCouponsV2Disclosures(
+      contractIds: Seq[String]
+  ): Map[String, ByteString] =
     consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.GetAmuletConfigForRound(round))
+      httpCommand(HttpScanAppClient.GetRewardCouponsV2Disclosures(contractIds))
     }
 
   @Help.Summary(
@@ -399,56 +401,6 @@ abstract class ScanAppReference(
       )
     }
 
-  def getAcsSnapshotAt(
-      at: CantonTimestamp,
-      migrationId: Long,
-      recordTimeMatch: Option[definitions.AcsRequest.RecordTimeMatch] = Some(
-        definitions.AcsRequest.RecordTimeMatch.Exact
-      ),
-      after: Option[Long] = None,
-      pageSize: Int = 100,
-      partyIds: Option[Vector[PartyId]] = None,
-      templates: Option[Vector[PackageQualifiedName]] = None,
-  ) =
-    consoleEnvironment.run {
-      httpCommand(
-        HttpScanAppClient.GetAcsSnapshotAt(
-          at.toInstant.atOffset(java.time.ZoneOffset.UTC),
-          migrationId,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds,
-          templates,
-        )
-      )
-    }
-
-  def getAcsSnapshotAtV1(
-      at: CantonTimestamp,
-      migrationId: Long,
-      recordTimeMatch: Option[definitions.AcsRequest.RecordTimeMatch] = Some(
-        definitions.AcsRequest.RecordTimeMatch.Exact
-      ),
-      after: Option[Long] = None,
-      pageSize: Int = 100,
-      partyIds: Option[Vector[PartyId]] = None,
-      templates: Option[Vector[PackageQualifiedName]] = None,
-  ) =
-    consoleEnvironment.run {
-      httpCommand(
-        HttpScanAppClient.GetAcsSnapshotAtV1(
-          at.toInstant.atOffset(java.time.ZoneOffset.UTC),
-          migrationId,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds,
-          templates,
-        )
-      )
-    }
-
   def getAcsSnapshotAtV2(
       at: CantonTimestamp,
       migrationId: Long,
@@ -459,6 +411,9 @@ abstract class ScanAppReference(
       pageSize: Int = 100,
       partyIds: Option[Vector[PartyId]] = None,
       templates: Option[Vector[PackageQualifiedName]] = None,
+      damlValueEncoding: Option[definitions.DamlValueEncoding] = Some(
+        definitions.DamlValueEncoding.LedgerApiJson
+      ),
   ) =
     consoleEnvironment.run {
       httpCommand(
@@ -470,52 +425,34 @@ abstract class ScanAppReference(
           pageSize,
           partyIds,
           templates,
+          damlValueEncoding,
         )
       )
     }
 
-  def getHoldingsStateAt(
+  def getHoldingsStateAtV2(
       at: CantonTimestamp,
       migrationId: Long,
       partyIds: Vector[PartyId],
-      recordTimeMatch: Option[definitions.HoldingsStateRequest.RecordTimeMatch] = Some(
-        definitions.HoldingsStateRequest.RecordTimeMatch.Exact
+      recordTimeMatch: Option[definitions.HoldingsStateRequestV2.RecordTimeMatch] = Some(
+        definitions.HoldingsStateRequestV2.RecordTimeMatch.Exact
       ),
-      after: Option[Long] = None,
+      after: Option[String] = None,
       pageSize: Int = 100,
+      damlValueEncoding: Option[definitions.DamlValueEncoding] = Some(
+        definitions.DamlValueEncoding.LedgerApiJson
+      ),
   ) =
     consoleEnvironment.run {
       httpCommand(
-        HttpScanAppClient.GetHoldingsStateAt(
+        HttpScanAppClient.GetHoldingsStateAtV2(
           at.toInstant.atOffset(java.time.ZoneOffset.UTC),
           migrationId,
           partyIds,
           recordTimeMatch,
           after,
           pageSize,
-        )
-      )
-    }
-
-  def getHoldingsStateAtV1(
-      at: CantonTimestamp,
-      migrationId: Long,
-      partyIds: Vector[PartyId],
-      recordTimeMatch: Option[definitions.HoldingsStateRequest.RecordTimeMatch] = Some(
-        definitions.HoldingsStateRequest.RecordTimeMatch.Exact
-      ),
-      after: Option[Long] = None,
-      pageSize: Int = 100,
-  ) =
-    consoleEnvironment.run {
-      httpCommand(
-        HttpScanAppClient.GetHoldingsStateAtV1(
-          at.toInstant.atOffset(java.time.ZoneOffset.UTC),
-          migrationId,
-          partyIds,
-          recordTimeMatch,
-          after,
-          pageSize,
+          damlValueEncoding,
         )
       )
     }
@@ -625,6 +562,11 @@ abstract class ScanAppReference(
       )
     }
   }
+
+  def getLatestEventRecordTime(): Option[definitions.EventLatestRecordTimeResponse] =
+    consoleEnvironment.run {
+      httpCommand(HttpScanAppClient.GetLatestEventRecordTime())
+    }
 
   def getEventById(
       updateId: String,
@@ -842,6 +784,17 @@ abstract class ScanAppReference(
     latestVoteRequest.payload.trackingCid.toScala.getOrElse(latestVoteRequest.contractId)
   }
 
+  @Help.Summary("List vote requests with the given contract IDs")
+  def listVoteRequestsByTrackingCid(
+      trackingCids: Seq[VoteRequest.ContractId]
+  ): Seq[Contract[VoteRequest.ContractId, VoteRequest]] = {
+    consoleEnvironment.run {
+      httpCommand(
+        HttpScanAppClient.ListVoteRequestsByTrackingCid(trackingCids)
+      )
+    }
+  }
+
   @Help.Summary("Lookup vote request")
   def lookupVoteRequest(
       trackingCid: VoteRequest.ContractId
@@ -870,6 +823,34 @@ abstract class ScanAppReference(
     }
   }
 
+  @Help.Summary("Count vote results")
+  def countVoteRequestResults(filters: VoteResultsFilters): Long =
+    consoleEnvironment.run {
+      httpCommand(
+        HttpScanAppClient.CountVoteRequestResults(filters)
+      )
+    }
+
+  @Help.Summary("List vote results from the votes store (experimental)")
+  def listVoteRequestResultsV1(
+      filters: VoteResultsFilters,
+      pageSize: Int,
+      pageToken: Option[String] = None,
+  ): (Seq[HttpScanAppClient.VoteResultV1], Option[String]) =
+    consoleEnvironment.run {
+      httpCommand(
+        HttpScanAppClient.ListVoteRequestResultsV1(filters, pageSize, pageToken)
+      )
+    }
+
+  @Help.Summary("Count vote results in the votes store (experimental)")
+  def countVoteRequestResultsV1(filters: VoteResultsFilters): Long =
+    consoleEnvironment.run {
+      httpCommand(
+        HttpScanAppClient.CountVoteRequestResultsV1(filters)
+      )
+    }
+
   @Help.Summary(
     "List the BFT sequencers"
   )
@@ -889,29 +870,32 @@ abstract class ScanAppReference(
   }
 
   @Help.Summary("List all objects in bulk storage for an ACS snapshot")
-  def getBulkAcsSnapshot(
-      timestamp: CantonTimestamp
+  def listBulkAcsSnapshotObjects(
+      timestamp: CantonTimestamp,
+      damlValueEncoding: Option[definitions.DamlValueEncoding],
   ): definitions.ListBulkAcsSnapshotObjectsResponse =
     consoleEnvironment.run {
       httpCommand(
-        HttpScanAppClient.GetBulkAcsSnapshot(timestamp)
+        HttpScanAppClient.ListBulkAcsSnapshotObjects(timestamp, damlValueEncoding)
       )
     }
 
   @Help.Summary("List all objects in bulk storage with updates between given timestamps")
-  def getBulkUpdateHistory(
+  def listBulkUpdateHistoryObjects(
       startTimestamp: CantonTimestamp,
       endTimestamp: CantonTimestamp,
       nextPageToken: Option[String],
       limit: Int,
+      damlValueEncoding: Option[definitions.DamlValueEncoding],
   ): definitions.ListBulkUpdateHistoryObjectsResponse =
     consoleEnvironment.run {
       httpCommand(
-        HttpScanAppClient.GetBulkUpdateHistory(
+        HttpScanAppClient.ListBulkUpdateHistoryObjects(
           startTimestamp,
           endTimestamp,
           nextPageToken,
           limit,
+          damlValueEncoding,
         )
       )
     }

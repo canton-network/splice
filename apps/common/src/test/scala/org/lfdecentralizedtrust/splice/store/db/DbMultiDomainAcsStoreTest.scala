@@ -1,6 +1,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
-import com.daml.ledger.javaapi.data.{DamlRecord, Identifier, OffsetCheckpoint}
+import com.daml.ledger.javaapi.data.{DamlRecord, Identifier, OffsetCheckpoint, Transaction}
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.AppRewardCoupon
 import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection.IMPORT_ACS_WORKFLOW_ID_PREFIX
@@ -15,20 +15,24 @@ import org.lfdecentralizedtrust.splice.environment.ledger.api.{
 }
 import org.lfdecentralizedtrust.splice.store.StoreTestBase.testTxLogConfig
 import org.lfdecentralizedtrust.splice.store.{
+  AdditionalIngestionSink,
   HardLimit,
+  IngestionSummary,
   Limit,
   MultiDomainAcsStore,
   MultiDomainAcsStoreTest,
+  PreparedIngestionAction,
   StoreTestBase,
   TestTxLogEntry,
 }
 import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
 import com.digitalasset.canton.concurrent.FutureSupervisor
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.topology.ParticipantId
+import com.digitalasset.canton.topology.{ParticipantId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
@@ -43,6 +47,8 @@ import org.slf4j.event.Level
 import slick.jdbc.JdbcProfile
 
 import java.time.Instant
+import java.util.concurrent.ConcurrentLinkedQueue
+import scala.jdk.CollectionConverters.*
 import scala.concurrent.{Future, Promise}
 import StoreTestBase.*
 import cats.data.NonEmptyList
@@ -60,6 +66,41 @@ class DbMultiDomainAcsStoreTest
   override lazy val profile: JdbcProfile = storage.api.jdbcProfile
 
   "DbMultiDomainAcsStore" should {
+    "track assigns separately from creates in the ingestion summary" in {
+      val summaries = new ConcurrentLinkedQueue[IngestionSummary]()
+      implicit val store: Store = mkStoreWithAcsRowDataF(
+        0,
+        Some(1),
+        0L,
+        ParticipantId("DbMultiDomainAcsStoreTest"),
+        defaultContractFilter,
+        "acs_store_template",
+        Some("txlog_store_template"),
+        Some("interface_views_template"),
+        handleIngestionSummary = summaries.add(_).discard,
+      )
+      val coupon1 = c(1)
+      val coupon2 = c(2)
+      for {
+        _ <- initWithAcs()
+        _ <- d1.create(coupon1)
+        _ <- d1.unassign(coupon1 -> d2, nextReassignmentId, 1)
+        _ <- d1.assign(coupon2 -> d2, nextReassignmentId, 1)
+      } yield {
+        val all = summaries.asScala.toSeq
+        all.flatMap(_.ingestedCreatedEvents.map(_.getContractId)) shouldBe Seq(
+          coupon1.contractId.contractId
+        )
+        all.flatMap(_.ingestedAssignEvents.map(_.getContractId)) shouldBe Seq(
+          coupon2.contractId.contractId
+        )
+        all.flatMap(_.ingestedUnassignEvents.map(_.contractId)) shouldBe Seq(
+          coupon1.contractId.contractId
+        )
+        all.map(_.acsSizeDiff).sum shouldBe 1
+      }
+    }
+
     "allow creating & deleting same contract id in different stores" in {
       val store1 = mkStore(acsId = 1, txLogId = Some(1))
       val store1MigrationId1 = mkStore(acsId = 1, txLogId = Some(1), migrationId = 1L)
@@ -187,7 +228,7 @@ class DbMultiDomainAcsStoreTest
       "refuse to ingest the ACS twice" in {
         val store = mkStore(acsId = 0, txLogId = Some(0))
         for {
-          _ <- store.ingestionSink.initialize()
+          _ <- store.ingestionSink.initialize(mockLedgerConnection())
           _ <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store)
           error <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store).failed
           _ = error.getMessage should include("already ingested")
@@ -198,7 +239,7 @@ class DbMultiDomainAcsStoreTest
         val ingestedOneItem = Promise[Unit]()
         val continueIngesting = Promise[Unit]()
         for {
-          _ <- store.ingestionSink.initialize()
+          _ <- store.ingestionSink.initialize(mockLedgerConnection())
           _ = store.hasFinishedAcsIngestion should be(false)
           ingestionCompletedFuture = store.ingestionSink.ingestAcsStreamInBatches(
             Source
@@ -224,7 +265,7 @@ class DbMultiDomainAcsStoreTest
       "initialize empty stores with equal descriptors" in {
         val store = mkStore(acsId = 0, txLogId = Some(0))
         for {
-          r <- store.ingestionSink.initialize()
+          r <- store.ingestionSink.initialize(mockLedgerConnection())
           _ = r shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = store.acsStoreId shouldBe store.txLogStoreId
           _ = store.hasFinishedAcsIngestion shouldBe false
@@ -233,7 +274,7 @@ class DbMultiDomainAcsStoreTest
       "initialize empty stores with different descriptors" in {
         val store = mkStore(acsId = 0, txLogId = Some(1))
         for {
-          r <- store.ingestionSink.initialize()
+          r <- store.ingestionSink.initialize(mockLedgerConnection())
           _ = r shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = store.acsStoreId should not be store.txLogStoreId
           _ = store.hasFinishedAcsIngestion shouldBe false
@@ -242,7 +283,7 @@ class DbMultiDomainAcsStoreTest
       "initialize empty store without a txlog" in {
         val store = mkStore(acsId = 0, txLogId = None)
         for {
-          r <- store.ingestionSink.initialize()
+          r <- store.ingestionSink.initialize(mockLedgerConnection())
           _ = r shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = assertThrows[RuntimeException](store.txLogStoreId)
           _ = store.hasFinishedAcsIngestion shouldBe false
@@ -252,11 +293,11 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0))
         val store1 = mkStore(acsId = 0, txLogId = Some(0))
         for {
-          r0 <- store0.ingestionSink.initialize()
+          r0 <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ = r0 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = store0.hasFinishedAcsIngestion shouldBe false
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = store1.hasFinishedAcsIngestion shouldBe false
 
@@ -269,12 +310,12 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0))
         val store1 = mkStore(acsId = 0, txLogId = Some(0))
         for {
-          r0 <- store0.ingestionSink.initialize()
+          r0 <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ = r0 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ <- acs(acsOffset = 0L)(store0)
           _ <- store0.hasFinishedAcsIngestion shouldBe true
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.ResumeAtOffset(0L)
           _ <- store1.hasFinishedAcsIngestion shouldBe true
 
@@ -287,11 +328,11 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0))
         val store1 = mkStore(acsId = 0, txLogId = Some(0))
         for {
-          _ <- store0.ingestionSink.initialize()
+          _ <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store0)
           tx <- d1.create(c(2))(store0)
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.ResumeAtOffset(tx.getOffset)
           _ = store1.hasFinishedAcsIngestion shouldBe true
 
@@ -308,12 +349,12 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0), migrationId = 0)
         val store1 = mkStore(acsId = 0, txLogId = Some(0), migrationId = 1)
         for {
-          r0 <- store0.ingestionSink.initialize()
+          r0 <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ = r0 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store0)
           _ <- d1.create(c(2))(store0)
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = store1.hasFinishedAcsIngestion shouldBe false
           _ <- acs()(store1)
@@ -331,12 +372,12 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0))
         val store1 = mkStore(acsId = 1, txLogId = Some(0))
         for {
-          r0 <- store0.ingestionSink.initialize()
+          r0 <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ = r0 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store0)
           tx <- d1.create(c(2))(store0)
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.InitializeAcsAtOffset(tx.getOffset)
           _ = store1.hasFinishedAcsIngestion shouldBe false
           _ <- acs()(store1)
@@ -354,12 +395,12 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0))
         val store1 = mkStore(acsId = 0, txLogId = Some(1))
         for {
-          r0 <- store0.ingestionSink.initialize()
+          r0 <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ = r0 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store0)
           tx <- d1.create(c(2))(store0)
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.ResumeAtOffset(tx.getOffset)
           _ = store1.hasFinishedAcsIngestion shouldBe true
 
@@ -376,12 +417,12 @@ class DbMultiDomainAcsStoreTest
         val store0 = mkStore(acsId = 0, txLogId = Some(0))
         val store1 = mkStore(acsId = 1, txLogId = Some(1))
         for {
-          r0 <- store0.ingestionSink.initialize()
+          r0 <- store0.ingestionSink.initialize(mockLedgerConnection())
           _ = r0 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ <- acs(Seq(StoreTestBase.AcsImportEntry(c(1), d1, 0L)))(store0)
           _ <- d1.create(c(2))(store0)
 
-          r1 <- store1.ingestionSink.initialize()
+          r1 <- store1.ingestionSink.initialize(mockLedgerConnection())
           _ = r1 shouldBe IngestionStart.InitializeAcsAtLatestOffset
           _ = store1.hasFinishedAcsIngestion shouldBe false
           _ <- acs()(store1)
@@ -614,6 +655,76 @@ class DbMultiDomainAcsStoreTest
       } yield succeed
     }
 
+    "lookupGenericContractById decodes a contract without a companion" in {
+      val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = 1L)
+      val coupon1 = c(1)
+      val coupon2 = c(2)
+      for {
+        _ <- initWithAcs()(store)
+        _ <- d1.create(coupon1)(store)
+        _ <- d1.create(coupon2)(store)
+        found <- store.lookupGenericContractById(coupon1.contractId)
+        missing <- store.lookupGenericContractById(c(999).contractId)
+      } yield {
+        found shouldBe Some(coupon1)
+        missing shouldBe None
+      }
+    }
+
+    "only pass transactions on the store's synchronizer to additional ingestion sinks" in {
+      val prepared = new ConcurrentLinkedQueue[Seq[String]]()
+      val committed = new ConcurrentLinkedQueue[Seq[String]]()
+      val sink = new AdditionalIngestionSink {
+        override def prepareBatch(
+            txLogStoreId: TxLogQueries.TxLogStoreId,
+            transactions: NonEmptyList[Transaction],
+        )(implicit tc: TraceContext): Seq[PreparedIngestionAction] = {
+          prepared.add(transactions.toList.map(_.getUpdateId)).discard
+          Seq.empty
+        }
+        override def onTransactionCommitted(transactions: NonEmptyList[Transaction])(implicit
+            tc: TraceContext
+        ): Unit = committed.add(transactions.toList.map(_.getUpdateId)).discard
+      }
+      implicit val store: Store = mkStoreWithAcsRowDataF(
+        0,
+        Some(1),
+        0L,
+        ParticipantId("DbMultiDomainAcsStoreTest"),
+        defaultContractFilter,
+        "acs_store_template",
+        Some("txlog_store_template"),
+        Some("interface_views_template"),
+        additionalIngestionSinks = Seq(sink),
+      )
+      def createTx(coupon: Int, synchronizerId: SynchronizerId, workflowId: String = "") = {
+        val tx = mkCreateTx(
+          nextOffset(),
+          Seq(c(coupon)),
+          defaultEffectiveAt,
+          Seq(dsoParty),
+          synchronizerId,
+          workflowId,
+        )
+        tx -> TreeUpdateOrOffsetCheckpoint.Update(TransactionTreeUpdate(tx), synchronizerId)
+      }
+      for {
+        _ <- initWithAcs()
+        (onD1, onD1Update) = createTx(1, d1)
+        (_, onD2Update) = createTx(2, d2)
+        (_, importedOnD1Update) = createTx(3, d1, workflowId = IMPORT_ACS_WORKFLOW_ID_PREFIX)
+        (onD1Again, onD1AgainUpdate) = createTx(4, d1)
+        // A single batch, so the filter has to drop transactions from within the batch.
+        _ <- store.testIngestionSink.ingestUpdateBatch(
+          NonEmptyList.of(onD1Update, onD2Update, importedOnD1Update, onD1AgainUpdate)
+        )
+      } yield {
+        val expected = Seq(onD1.getUpdateId, onD1Again.getUpdateId)
+        prepared.asScala.toSeq.flatten shouldBe expected
+        committed.asScala.toSeq.flatten shouldBe expected
+      }
+    }
+
     "can ingest large batches" in {
       implicit val store = mkStore()
       // 100 txs of 1000 CreatedEvents each
@@ -747,6 +858,8 @@ class DbMultiDomainAcsStoreTest
       acsTableName: String,
       txLogTableName: Option[String],
       interfaceViewsTableNameOpt: Option[String],
+      handleIngestionSummary: IngestionSummary => Unit = _ => (),
+      additionalIngestionSinks: Seq[AdditionalIngestionSink] = Seq.empty,
   ) = {
     val packageSignatures =
       ResourceTemplateDecoder.loadPackageSignaturesFromResources(
@@ -755,21 +868,26 @@ class DbMultiDomainAcsStoreTest
     implicit val templateJsonDecoder: TemplateJsonDecoder =
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
-    new DbMultiDomainAcsStore(
-      storage,
-      acsTableName,
-      txLogTableName,
-      interfaceViewsTableNameOpt,
-      storeDescriptor(acsId, participantId),
-      txLogId.map(storeDescriptor(_, participantId)),
-      loggerFactory,
-      filter,
-      testTxLogConfig,
-      migrationId,
-      RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
-      IngestionConfig(),
-      defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
-    )
+    DbMultiDomainAcsStore
+      .create(
+        storage,
+        acsTableName,
+        txLogTableName,
+        interfaceViewsTableNameOpt,
+        storeDescriptor(acsId, participantId),
+        txLogId.map(storeDescriptor(_, participantId)),
+        loggerFactory,
+        filter,
+        testTxLogConfig,
+        migrationId,
+        d1,
+        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+        IngestionConfig(),
+        handleIngestionSummary = handleIngestionSummary,
+        defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
+        additionalIngestionSinks = additionalIngestionSinks,
+      )
+      .futureValue
   }
 
   override protected def cleanDb(

@@ -6,15 +6,16 @@ import { useQuery, UseQueryResult } from '@tanstack/react-query';
 import { VoteRequest } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules/module';
 import { ContractId } from '@daml/types';
 
-import { useSvAdminClient } from '../contexts/SvAdminServiceContext';
+import { useGovernanceReadClient } from '../contexts/GovernanceReadClientContext';
 import { useConfigPollInterval } from '../utils';
+import { retryOnRateLimit, retryQuery } from '@canton-network/splice-common-frontend';
 
 export const useVoteRequest = (
   contractId: ContractId<VoteRequest>,
   retry: boolean = true,
   poll: boolean = true
 ): UseQueryResult<Contract<VoteRequest>> => {
-  const { lookupDsoRulesVoteRequest } = useSvAdminClient();
+  const { lookupDsoRulesVoteRequest } = useGovernanceReadClient();
   const pollInterval = useConfigPollInterval();
 
   return useQuery({
@@ -23,7 +24,7 @@ export const useVoteRequest = (
       const request = await lookupDsoRulesVoteRequest(contractId);
       return Contract.decodeOpenAPI(request.dso_rules_vote_request, VoteRequest);
     },
-    retry,
+    retry: retry ? retryQuery : retryOnRateLimit,
     refetchInterval: poll ? pollInterval : PollingStrategy.NONE,
   });
 };

@@ -11,6 +11,11 @@ import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.admin.api.client.data.{
   SequencerConnectionPoolDelays,
   SubmissionRequestAmplification,
+  SubscriptionLivenessLimits,
+  AcsCommitmentLimits,
+  SynchronizerLimits,
+  TopologyLimits,
+  TransactionProtocolLimits,
 }
 import com.digitalasset.canton.config.*
 import com.digitalasset.canton.config.RequireTypes.{
@@ -35,7 +40,7 @@ import org.lfdecentralizedtrust.splice.config.{
   BackupDumpConfig,
   BaseParticipantClientConfig,
   GcpBucketConfig,
-  LedgerApiClientConfig,
+  ClientConfigWithAuth,
   ParticipantBootstrapDumpConfig,
   PeriodicBackupDumpConfig,
   PruningConfig,
@@ -56,6 +61,8 @@ import org.lfdecentralizedtrust.splice.sv.util.SvUtil
 import org.lfdecentralizedtrust.splice.util.{SpliceUtil, SwitchOverTimes}
 
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import scala.jdk.OptionConverters.*
 
 case class ExpectedValidatorOnboardingConfig(
     secret: String,
@@ -127,10 +134,10 @@ object SvOnboardingConfig {
       // dry-run) via a config transform in ConfigTransforms.defaults().
       initialRewardConfig: Option[InitialRewardConfig] = Some(InitialRewardConfig()),
       initialSvOperationsSwitchOverTimes: Option[Map[String, CantonTimestamp]] = Some(
-        Map(
-          SwitchOverTimes.NoFeaturedAppChoiceContext -> CantonTimestamp.MinValue
-        )
+        SwitchOverTimes.defaultSvOperationsSwitchOverTimes
       ),
+      initialProtocolVersion: ProtocolVersion = ProtocolVersion.v37,
+      initialGovernanceLockConfig: Option[InitialGovernanceLockConfig] = None,
   ) extends SvOnboardingConfig
 
   case class JoinWithKey(
@@ -262,6 +269,9 @@ final case class InitialRewardConfig(
     batchSize: Long = 100,
     rewardCouponTimeToLiveMicros: Long = 36L * 60 * 60 * 1000000, // 36 hours
     appRewardCouponThreshold: BigDecimal = BigDecimal("0.5"),
+    extraFeaturedAssetActivityWeight: Option[BigDecimal] = None,
+    maxExtraFeaturedAssetActivityWeightPerAsset: Option[BigDecimal] = None,
+    dsoAppActivityWeight: Option[BigDecimal] = None,
 ) {
   def toRewardConfig: splice.amuletconfig.RewardConfig = {
     def parseVersion(s: String): splice.amuletconfig.RewardVersion = s match {
@@ -271,6 +281,8 @@ final case class InitialRewardConfig(
         splice.amuletconfig.RewardVersion.REWARDVERSION_TRAFFICBASEDAPPREWARDS
       case other => throw new IllegalArgumentException(s"Unknown RewardVersion: $other")
     }
+    def opt(v: Option[BigDecimal]): java.util.Optional[java.math.BigDecimal] =
+      v.map(_.bigDecimal).toJava
     new splice.amuletconfig.RewardConfig(
       parseVersion(mintingVersion),
       dryRunVersion
@@ -281,6 +293,9 @@ final case class InitialRewardConfig(
         rewardCouponTimeToLiveMicros
       ),
       appRewardCouponThreshold.bigDecimal,
+      opt(extraFeaturedAssetActivityWeight),
+      opt(maxExtraFeaturedAssetActivityWeightPerAsset),
+      opt(dsoAppActivityWeight),
     )
   }
 }
@@ -290,6 +305,29 @@ final case class InitialAnsConfig(
     entryLifetime: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofDays(90),
     entryFee: Double = 1.0,
 )
+
+final case class InitialGovernanceLockConfig(
+    minimumLockAmount: Option[NonNegativeNumeric[BigDecimal]] = None,
+    superValidatorLockVestingDuration: Option[NonNegativeFiniteDuration] = None,
+    featuredAppLockVestingDuration: Option[NonNegativeFiniteDuration] = None,
+) {
+  final def toGovernanceLockConfig: splice.amuletconfig.GovernanceLockConfig = {
+    def toRelTime(optDuration: Option[NonNegativeFiniteDuration]) =
+      optDuration
+        .map(duration =>
+          new org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime(
+            TimeUnit.NANOSECONDS.toMicros(duration.duration.toNanos)
+          )
+        )
+        .toJava
+
+    new splice.amuletconfig.GovernanceLockConfig(
+      minimumLockAmount.map(_.value.bigDecimal).toJava,
+      toRelTime(superValidatorLockVestingDuration),
+      toRelTime(featuredAppLockVestingDuration),
+    )
+  }
+}
 
 final case class SynchronizerFeesConfig(
     extraTrafficPrice: NonNegativeNumeric[BigDecimal] =
@@ -333,26 +371,65 @@ final case class BeneficiaryConfig(
 )
 
 final case class SvParticipantClientConfig(
-    override val adminApi: FullClientConfig,
-    override val ledgerApi: LedgerApiClientConfig,
+    override val adminApi: ClientConfigWithAuth,
+    override val ledgerApi: ClientConfigWithAuth,
     sequencerRequestAmplification: SubmissionRequestAmplification =
       SvAppBackendConfig.DefaultParticipantSequencerRequestAmplification,
     sequencerConnectionPoolDelays: SequencerConnectionPoolDelays =
       SequencerConnectionPoolDelays.default,
-) extends BaseParticipantClientConfig(adminApi, ledgerApi)
+    subscriptionLivenessLimits: SubscriptionLivenessLimits = SubscriptionLivenessLimits.default,
+) extends BaseParticipantClientConfig
 
 final case class BftSequencingParameters(
-    pbftViewChangeTimeout: PositiveFiniteDuration,
-    segmentLength: PositiveLong,
-    blacklistLeaderSelectionPolicyConfig: BlacklistLeaderSelectionPolicyConfig,
+    pbftViewChangeTimeout: PositiveFiniteDuration =
+      BftSequencingParameters.default.pbftViewChangeTimeout,
+    segmentLength: PositiveLong = BftSequencingParameters.default.segmentLength,
+    blacklistLeaderSelectionPolicyConfig: BlacklistLeaderSelectionPolicyConfig =
+      BftSequencingParameters.default.blacklistLeaderSelectionPolicyConfig,
+    maxRequestsInBatch: Short = BftSequencingParameters.default.maxRequestsInBatch,
+    maxBatchesPerBlockProposal: Short = BftSequencingParameters.default.maxBatchesPerBlockProposal,
+    pbftViewChangeTimeoutStep: NonNegativeFiniteDuration =
+      BftSequencingParameters.default.pbftViewChangeTimeoutStep,
+    pbftViewChangeTimeoutUpperBound: NonNegativeFiniteDuration =
+      BftSequencingParameters.default.pbftViewChangeTimeoutUpperBound,
+    stricterDetectionOfRequestsPotentiallyChangingOrderingTopology: Boolean =
+      BftSequencingParameters.default.stricterDetectionOfRequestsPotentiallyChangingOrderingTopology,
 ) {
   import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.topology.SequencingParameters
   def toInternal(protocolVersion: ProtocolVersion): SequencingParameters =
     SequencingParameters.create(
-      pbftViewChangeTimeout.toInternal,
-      SequencingParameters.SegmentLength(segmentLength),
-      blacklistLeaderSelectionPolicyConfig,
+      pbftViewChangeTimeout = pbftViewChangeTimeout.toInternal,
+      segmentLength = SequencingParameters.SegmentLength(segmentLength),
+      blacklistLeaderSelectionPolicyConfig = blacklistLeaderSelectionPolicyConfig,
+      maxRequestsInBatch = maxRequestsInBatch,
+      maxBatchesPerBlockProposal = maxBatchesPerBlockProposal,
+      pbftViewChangeTimeoutStep = pbftViewChangeTimeoutStep,
+      pbftViewChangeTimeoutUpperBound = pbftViewChangeTimeoutUpperBound,
+      stricterDetectionOfRequestsPotentiallyChangingOrderingTopology =
+        stricterDetectionOfRequestsPotentiallyChangingOrderingTopology,
     )(protocolVersion)
+}
+
+object BftSequencingParameters {
+  val default =
+    BftSequencingParameters(
+      pbftViewChangeTimeout = PositiveFiniteDuration.ofSeconds(5),
+      // 20 seems to be the sweat spot atm for lowish latency with decent throughput.
+      segmentLength = PositiveNumeric.tryCreate(20),
+      blacklistLeaderSelectionPolicyConfig =
+        SequencingParameters.DefaultLeaderSelectionPolicyConfig.copy(
+          howLongToBlacklist = BlacklistLeaderSelectionPolicyConfig.HowLongToBlacklist.Exponential(
+            initialValue = 1L,
+            // Reduced by 4 to compensate for increased segmentLength.
+            maximumEpochBlacklisted = Some(250L / 4L),
+          )
+        ),
+      maxRequestsInBatch = SequencingParameters.DefaultMaxRequestsInBatch,
+      maxBatchesPerBlockProposal = SequencingParameters.DefaultMaxBatchesPerProposal,
+      pbftViewChangeTimeoutStep = SequencingParameters.DefaultPbftViewChangeTimeoutStep,
+      pbftViewChangeTimeoutUpperBound = SequencingParameters.DefaultPbftViewChangeTimeoutUpperBound,
+      stricterDetectionOfRequestsPotentiallyChangingOrderingTopology = true,
+    )
 }
 
 case class SvAppBackendConfig(
@@ -425,10 +502,15 @@ case class SvAppBackendConfig(
     delegatelessAutomationExpiredAmuletTransferInstructionBatchSize: Int = 100,
     delegatelessAutomationExpiredAmuletAllocationBatchSize: Int = 100,
     delegatelessAutomationExpiredRewardCouponV2BatchSize: Int = 100,
+    delegatelessAutomationExpiredVestingLockBatchSize: Int = 100,
+    delegatelessAutomationExpiredGovernanceLockTransferBatchSize: Int = 100,
+    delegatelessAutomationExpiredGovernanceLockSubstitutionBatchSize: Int = 100,
     delegatelessAutomationUnhideRewardCouponV2SampleSize: Int = 100,
     // As RewardCouponV2 have default TTL of 36h, at max 216 (36*6) should be active
     // So try to unhide all in single batch and avoid race among SVs
     delegatelessAutomationUnhideRewardCouponV2BatchSize: Int = 220,
+    // How many provisional featured app locks to convert per batch
+    delegatelessAutomationProvisionalFeaturedAppLockConversionBatchSize: Int = 50,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
     bftSequencerConnection: Boolean = true,
@@ -461,6 +543,7 @@ case class SvAppBackendConfig(
     unclaimedDevelopmentFundCouponsThreshold: Int = 10,
     svAcsStoreDescriptorUserVersion: Option[Long] = None,
     dsoAcsStoreDescriptorUserVersion: Option[Long] = None,
+    unavailablePartiesStoreDescriptorUserVersion: Option[Long] = None,
     // TODO(#3897) Consider removing this once we're confident in this approach.
     // Safety option in case setting the observers ends up causing issues e.g. overloading validators that now receive larger transactions.
     convertFeaturedAppActivityMarkerObservers: Boolean = true,
@@ -475,27 +558,20 @@ case class SvAppBackendConfig(
       PackageVettingLookupService.CacheConfig(),
     useInternalSequencerApi: Boolean = false,
     ignoredAmuletVersions: Set[String] = Set.empty,
+    // Safety list of parties that must never be marked as unavailable by the automation
+    protectedPartyIds: Set[PartyId] = Set.empty,
+    // Capped exponential backoff used by the persisted unavailable parties store
+    // (used when `enablePersistedUnavailableParties` is set)
+    unavailablePartiesBackoffParameters: UnavailablePartiesBackoffParameters =
+      UnavailablePartiesBackoffParameters(),
     cantonBftSequencingParameters: Option[BftSequencingParameters] = Some(
-      BftSequencingParameters(
-        pbftViewChangeTimeout = PositiveFiniteDuration.ofSeconds(5),
-        // increased from default as epoch changes are synchronization points which can slow things down.
-        segmentLength =
-          PositiveLong.tryCreate(SequencingParameters.DefaultSegmentLength.length.value * 4),
-        blacklistLeaderSelectionPolicyConfig =
-          SequencingParameters.DefaultLeaderSelectionPolicyConfig.copy(
-            howLongToBlacklist =
-              BlacklistLeaderSelectionPolicyConfig.HowLongToBlacklist.Exponential(
-                initialValue = 1L,
-                // Reduced by 4 to compensate for increased segmentLength.
-                maximumEpochBlacklisted = Some(250L / 4L),
-              )
-          ),
-      )
+      BftSequencingParameters.default
     ),
     // Set to false to disable the DB-level exclusive lock that prevents two SV instances
     // from running concurrently against the same database.  Only disable for migration scenarios
     // where intentional overlap is required.
     instanceLockEnabled: Boolean = true,
+    onboardingSnapshots: SvOnboardingSnapshotsConfig,
 ) extends SpliceBackendConfig {
 
   def allIgnoredAmuletVersions: Set[String] =
@@ -541,26 +617,6 @@ object SvAppBackendConfig {
 
 }
 
-case class SvCometBftConfig(
-    enabled: Boolean = false,
-    connectionUri: String = "",
-    // `None` means that we will be abusing the SV participant for generating and storing that key
-    // (which doesn't work if the participant uses an external KMS).
-    governanceKey: Option[CometBftGovernanceKey] = None,
-)
-
-case class CometBftGovernanceKey(
-    // both base64 encoded
-    publicKey: String,
-    privateKey: String,
-)
-object CometBftGovernanceKey {
-  def hideConfidential(config: CometBftGovernanceKey): CometBftGovernanceKey = {
-    val hidden = "****"
-    config.copy(privateKey = hidden)
-  }
-}
-
 // Removes unnecessary data from the Sequencer that is earlier than the configured retention period
 final case class SequencerPruningConfig(
     // this defines how frequent the prune command is being called to the sequencer
@@ -588,7 +644,8 @@ final case class SvSequencerConfig(
     // TODO (#845): consider reading config value from participant instead of configuring here
     sequencerAvailabilityDelay: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(60),
     pruning: Option[SequencerPruningConfig] = None,
-    isCantonBftSequencer: Boolean = false,
+    // TODO (#8263): remove once DA BFT is the only supported sequencer
+    isCantonBftSequencer: Boolean = true,
     cantonBftPruning: Option[PruningConfig] = Some(
       PruningConfig(
         cron = "0 /10 * * * ?", // Run every 10min,
@@ -612,6 +669,7 @@ final case class SvMediatorConfig(
       SvAppBackendConfig.DefaultMediatorSequencerRequestAmplification,
     sequencerConnectionPoolDelays: SequencerConnectionPoolDelays =
       SequencerConnectionPoolDelays.default,
+    subscriptionLivenessLimits: SubscriptionLivenessLimits = SubscriptionLivenessLimits.default,
     pruning: Option[PruningConfig] = Some(
       PruningConfig(
         cron = "0 /10 * * * ?", // Run every 10min,
@@ -634,12 +692,37 @@ final case class SvScanConfig(
 final case class SvSynchronizerNodeConfig(
     sequencer: SvSequencerConfig,
     mediator: SvMediatorConfig,
-    cometBftConfig: Option[SvCometBftConfig] = None,
-    protocolVersion: ProtocolVersion = ProtocolVersion.v35,
     serial: Option[NonNegativeInt],
     // We want to be able to override this for simtime tests
-    topologyChangeDelayDuration: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMillis(250),
+    topologyChangeDelayDuration: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofMillis(250),
+    synchronizerLimits: Option[SynchronizerLimits] = Some(
+      SvSynchronizerNodeConfig.defaultSynchronizerLimits
+    ),
 )
+
+object SvSynchronizerNodeConfig {
+  // Default values as recommended by Canton. Check with the Canton team before changing them.
+  val defaultSynchronizerLimits = SynchronizerLimits(
+    transactionProtocolLimits = TransactionProtocolLimits(
+      maxActAs = PositiveInt.tryCreate(1000),
+      maxEnvelopes = PositiveInt.tryCreate(10_000),
+      maxRecipientsPerBatch = PositiveInt.tryCreate(10_000),
+      maxRecipientsTrees = PositiveInt.tryCreate(10_000),
+      maxRecipientsPerRecipientsTreeLevel = PositiveInt.tryCreate(10_000),
+      maxChildrenPerRecipientsTreeLevel = PositiveInt.tryCreate(10_000),
+      maxRecipientsPerEnvelope = PositiveInt.tryCreate(10_000),
+      maxRecipientsTreeDepth = PositiveInt.tryCreate(100),
+      maxTransactionRootViews = PositiveInt.tryCreate(1_000_000),
+      maxTransactionSubViews = PositiveInt.tryCreate(10_000_000),
+      maxTransactionTreeDepth = PositiveInt.MaxValue,
+      maxSignaturesPerEnvelope = TransactionProtocolLimits.default.maxSignaturesPerEnvelope,
+      maxQuorumSize = TransactionProtocolLimits.default.maxQuorumSize,
+    ),
+    topologyLimits = TopologyLimits.default,
+    acsCommitmentLimits = AcsCommitmentLimits.default,
+  )
+}
 
 final case class SvSynchronizerNodesConfig(
     current: SvSynchronizerNodeConfig,
@@ -676,4 +759,19 @@ final case class AmuletConversionRateFeedConfig(
 final case class RangeConfig(
     min: BigDecimal,
     max: BigDecimal,
+)
+
+final case class UnavailablePartiesBackoffParameters(
+    baseIgnoreDuration: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMinutes(10),
+    // random jitter in [0, baseIgnoreDurationJitter) added to the base duration of newly ignored parties
+    baseIgnoreDurationJitter: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMinutes(2),
+    // 24h: 100k parties with 1 task each leads to 100k / (24*3600s) = 1.15 tasks/s
+    maxIgnoreDuration: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofHours(24),
+)
+
+final case class SvOnboardingSnapshotsConfig(
+    directory: Path,
+    retention: PositiveFiniteDuration = PositiveFiniteDuration.ofHours(24),
+    parallelism: PositiveInt = PositiveInt.one,
+    queueSize: PositiveInt = PositiveInt.tryCreate(4),
 )

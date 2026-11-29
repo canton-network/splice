@@ -3,38 +3,44 @@
 
 package org.lfdecentralizedtrust.splice.scan.store
 
-import com.daml.ledger.javaapi.data.codegen.ContractId
+import com.digitalasset.canton.tracing.TraceContext
+
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.{Member, ParticipantId, PartyId, SynchronizerId}
-import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import io.grpc.Status
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.TransferCommand
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.environment.{PackageIdResolver, RetryProvider}
 import org.lfdecentralizedtrust.splice.scan.config.ScanCacheConfig
 import org.lfdecentralizedtrust.splice.scan.store.db.ScanTables.ScanAcsStoreRowData
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanStore, DbScanStoreMetrics}
-import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractCompanion
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.{AcsInterfaceViewRowData, AcsJdbcTypes}
+import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.{
+  AdditionalIngestionSink,
+  ActiveVotesStore,
   AppStore,
   DsoRulesStore,
-  Limit,
   ExternalPartyConfigStateStore,
+  HistoricalVotesStore,
+  Limit,
   MiningRoundsStore,
   MultiDomainAcsStore,
   TxLogAppStore,
-  UpdateHistory,
-  VotesStore,
 }
-import org.lfdecentralizedtrust.splice.util.{Contract, ContractWithState, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{
+  Contract,
+  ContractWithState,
+  GovernanceLockUtil,
+  TemplateJsonDecoder,
+}
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
@@ -48,12 +54,16 @@ trait ScanStore
     with PackageIdResolver.HasAmuletRules
     with DsoRulesStore
     with MiningRoundsStore
-    with VotesStore
+    with ActiveVotesStore
+    with HistoricalVotesStore
     with ExternalPartyConfigStateStore {
 
   override def dsoPartyId = key.dsoParty
 
   def key: ScanStore.Key
+
+  /** The id of the TxLog store, which is also the id under which the votes are stored by [[db.DbVotesStore]]. */
+  private[splice] def txLogStoreId: TxLogStoreId
 
   protected[store] def domainMigrationId: Long
 
@@ -142,10 +152,6 @@ trait ScanStore
       tc: TraceContext
   ): Future[Option[ContractWithState[splice.ans.AnsRules.ContractId, splice.ans.AnsRules]]]
 
-  def getAmuletConfigForRound(round: Long)(implicit
-      tc: TraceContext
-  ): Future[OpenMiningRoundTxLogEntry]
-
   def getTopValidatorLicenses(limit: Limit)(implicit tc: TraceContext): Future[Seq[
     Contract[
       splice.validatorlicense.ValidatorLicense.ContractId,
@@ -162,15 +168,15 @@ trait ScanStore
     ]
   ]]
 
-  def getTotalPurchasedMemberTraffic(memberId: Member, synchronizerId: SynchronizerId)(implicit
-      tc: TraceContext
+  def getTotalPurchasedMemberTraffic(memberId: StoreMemberId, synchronizerId: SynchronizerId)(
+      implicit tc: TraceContext
   ): Future[Long]
 
   def lookupFeaturedAppRight(providerPartyId: PartyId)(implicit
       tc: TraceContext
   ): Future[Option[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]]
 
-  def listFeaturedAppRightsByProvider(providerPartyId: PartyId)(implicit
+  def listFeaturedAppRightsByProvider(providerPartyId: PartyId, limit: Limit)(implicit
       tc: TraceContext
   ): Future[Seq[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]]
 
@@ -204,31 +210,17 @@ trait ScanStore
     ]]
   ]
 
-  def lookupTransferCommandCounterByParty(
-      partyId: PartyId
-  )(implicit tc: TraceContext): Future[
-    Option[ContractWithState[
-      splice.externalpartyamuletrules.TransferCommandCounter.ContractId,
-      splice.externalpartyamuletrules.TransferCommandCounter,
-    ]]
-  ]
+  /** Lists the active `GovernanceLock`s with the given contract key, largest
+    * amount first.
+    */
+  def listGovernanceLocksByKey(
+      key: splice.governancelock.GovernanceLockKey,
+      limit: Limit,
+  )(implicit tc: TraceContext): Future[Seq[ContractWithState[
+    splice.governancelock.GovernanceLock.ContractId,
+    splice.governancelock.GovernanceLock,
+  ]]]
 
-  def lookupLatestTransferCommandEvents(
-      sender: PartyId,
-      nonce: Long,
-      limit: Int,
-  )(implicit
-      tc: TraceContext
-  ): Future[Map[TransferCommand.ContractId, TransferCommandTxLogEntry]]
-
-  def lookupContractByRecordTime[C, TCId <: ContractId[?], T](
-      companion: C,
-      updateHistory: UpdateHistory,
-      recordTime: CantonTimestamp = CantonTimestamp.MinValue,
-  )(implicit
-      companionClass: ContractCompanion[C, TCId, T],
-      tc: TraceContext,
-  ): Future[Option[Contract[TCId, T]]]
 }
 
 object ScanStore {
@@ -248,6 +240,7 @@ object ScanStore {
       loggerFactory: NamedLoggerFactory,
       retryProvider: RetryProvider,
       migrationId: Long,
+      synchronizerId: SynchronizerId,
       participantId: ParticipantId,
       cacheConfigs: ScanCacheConfig,
       metrics: DbScanStoreMetrics,
@@ -255,30 +248,39 @@ object ScanStore {
       defaultLimit: Limit,
       acsStoreDescriptorUserVersion: Option[Long] = None,
       txLogStoreDescriptorUserVersion: Option[Long] = None,
+      additionalIngestionSinks: Seq[AdditionalIngestionSink] = Seq.empty,
   )(implicit
       ec: ExecutionContext,
       templateJsonDecoder: TemplateJsonDecoder,
       close: CloseContext,
-  ): ScanStore = {
-    new CachingScanStore(
-      loggerFactory,
-      retryProvider,
-      new DbScanStore(
+      tc: TraceContext,
+  ): Future[ScanStore] = {
+    DbScanStore
+      .create(
         key = key,
         storage,
         loggerFactory,
         retryProvider,
         migrationId,
+        synchronizerId,
         participantId,
         ingestionConfig,
         metrics,
         defaultLimit,
         acsStoreDescriptorUserVersion,
         txLogStoreDescriptorUserVersion,
-      ),
-      cacheConfigs,
-      metrics,
-    )
+        additionalIngestionSinks,
+      )
+      .map { dbStore =>
+        new CachingScanStore(
+          loggerFactory,
+          retryProvider,
+          dbStore,
+          cacheConfigs,
+          metrics,
+        )
+
+      }
   }
 
   def contractFilter(
@@ -341,6 +343,9 @@ object ScanStore {
                 Some(PartyId.tryFromProtoPrimitive(contract.payload.provider)),
             )
         },
+        mkFilter(splice.amulet.RewardCouponV2.COMPANION)(co => co.payload.dso == dso) { contract =>
+          ScanAcsStoreRowData(contract)
+        },
         mkFilter(splice.amulet.Amulet.COMPANION)(co => co.payload.dso == dso) { contract =>
           ScanAcsStoreRowData(
             contract = contract,
@@ -380,7 +385,7 @@ object ScanStore {
                 // we ignore cases where the member id is invalid instead of throwing an exception
                 // to avoid killing the entire ingestion pipeline as a result
                 _ => None,
-                Some(_),
+                member => Some(StoreMemberId(member)),
               ),
             memberTrafficDomain =
               Some(SynchronizerId.tryFromString(contract.payload.synchronizerId)),
@@ -454,13 +459,8 @@ object ScanStore {
               Some(Timestamp.assertFromInstant(contract.payload.allocation.settlement.settleBefore)),
           )
         },
-        mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(
-          co => co.payload.allocation.admin == dso,
-          versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) =>
-              pkgVersionSupport
-                .supportsAmuletAllocationV2(Seq(key.dsoParty), now)(tc)
-          },
+        mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(co =>
+          co.payload.allocation.admin == dso
         ) { contract =>
           ScanAcsStoreRowData(
             contract = contract,
@@ -478,13 +478,47 @@ object ScanStore {
               Some(Timestamp.assertFromInstant(contract.payload.transfer.executeBefore)),
           )
         },
-        mkFilter(splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION)(
+        mkFilter(splice.governancelock.GovernanceLock.COMPANION)(
           co => co.payload.dso == dso,
           versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) =>
-              pkgVersionSupport
-                .supports24hSubmissionDelay(Seq(key.dsoParty), Seq(key.dsoParty), now)(tc)
+            (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(key.dsoParty), now)(tc)
           },
+        ) { contract =>
+          val (lockType, lockSubject) =
+            GovernanceLockUtil.governanceLockTypeAndSubject(contract.payload)
+          ScanAcsStoreRowData(
+            contract = contract,
+            contractExpiresAt = GovernanceLockUtil
+              .getVestingLockSpecification(contract.payload)
+              .map(v => Timestamp.assertFromInstant(v.endTime)),
+            governanceLockType = Some(lockType.storeValue),
+            governanceLockSubject = Some(lockSubject),
+          )
+        },
+        mkFilter(splice.governancelock.substitution.GovernanceLockSubstitution.COMPANION)(
+          co => co.payload.target.dso == dso,
+          versionGuard = { case (pkgVersionSupport, now) =>
+            (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(key.dsoParty), now)(tc)
+          },
+        )(contract =>
+          ScanAcsStoreRowData(
+            contract = contract,
+            contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+          )
+        ),
+        mkFilter(splice.governancelock.transfer.GovernanceLockTransfer.COMPANION)(
+          co => co.payload.source.dso == dso,
+          versionGuard = { case (pkgVersionSupport, now) =>
+            (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(key.dsoParty), now)(tc)
+          },
+        )(contract =>
+          ScanAcsStoreRowData(
+            contract = contract,
+            contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+          )
+        ),
+        mkFilter(splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION)(co =>
+          co.payload.dso == dso
         ) { contract =>
           ScanAcsStoreRowData(
             contract = contract

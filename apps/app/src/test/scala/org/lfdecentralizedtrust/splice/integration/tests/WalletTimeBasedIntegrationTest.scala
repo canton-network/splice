@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
+import org.lfdecentralizedtrust.splice.automation.{ScheduledTaskTrigger, TaskNoop}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.wallet.transferpreapproval.TransferPreapprovalProposal
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
@@ -30,6 +31,7 @@ import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import monocle.macros.syntax.lens.*
 
 import java.time.Duration
+import scala.concurrent.duration.DurationInt
 
 class WalletTimeBasedIntegrationTest
     extends IntegrationTest
@@ -66,6 +68,12 @@ class WalletTimeBasedIntegrationTest
           _.focus(_.transferPreapproval.preapprovalLifetime).replace(preapprovalLifetime)
         )(config)
       )
+      .addConfigTransforms((_, config) =>
+        ConfigTransforms.updateAllScanAppConfigs_(
+          // more days than default runway days are advanced
+          _.copy(updateHistoryPartitionRunwayDays = 90)
+        )(config)
+      )
 
   "A wallet" should {
 
@@ -94,7 +102,7 @@ class WalletTimeBasedIntegrationTest
                 }
               },
             )
-            actAndCheck(
+            actAndCheck(timeUntilSuccess = 60.seconds)(
               "Accept subscription request", {
                 aliceWalletClient.acceptSubscriptionRequest(requestId)
               },
@@ -257,6 +265,23 @@ class WalletTimeBasedIntegrationTest
           alicePreapprovals.loneElement
         }
 
+        val renewalTrigger =
+          aliceValidatorBackend.validatorAutomation.trigger[RenewTransferPreapprovalTrigger]
+        val renewalTask = ScheduledTaskTrigger.ReadyTask(
+          getLedgerTime,
+          initial.toAssignedContract.value,
+        )
+
+        clue("An already selected renewal is skipped at the clock-skew boundary") {
+          val safetyWindow = aliceValidatorBackend.config.automation.clockSkewAutomationDelay.asJava
+          val boundary = initial.payload.expiresAt.minus(safetyWindow)
+          advanceTime(Duration.between(getLedgerTime.toInstant, boundary))
+          // Call completeTask directly so the store's expiry filter cannot mask a missing guard.
+          renewalTrigger.completeTask(renewalTask).futureValue shouldBe TaskNoop
+          alicePreapprovals.loneElement.contract.contractId shouldBe initial.contract.contractId
+          alicePreapprovals.loneElement.payload.expiresAt shouldBe initial.payload.expiresAt
+        }
+
         clue("The TransferPreapproval expires without being renewed or archived") {
           advanceTime(preapprovalLifetime.asJava.plusSeconds(1))
           val expired = alicePreapprovals.loneElement
@@ -264,11 +289,17 @@ class WalletTimeBasedIntegrationTest
           expired.payload.expiresAt should be < getLedgerTime.toInstant
         }
 
-        clue("Renewal automation skips the expired TransferPreapproval") {
-          val renewalTrigger =
-            aliceValidatorBackend.validatorAutomation.trigger[RenewTransferPreapprovalTrigger]
-          renewalTrigger.runOnce().futureValue shouldBe false
+        clue("An already selected renewal is skipped after its preapproval expires") {
+          renewalTrigger.completeTask(renewalTask).futureValue shouldBe TaskNoop
           alicePreapprovals.loneElement.contract.contractId shouldBe initial.contract.contractId
+        }
+
+        clue("Renewal automation skips the expired TransferPreapproval") {
+          // Renewing an expired `TransferPreapproval` is blocked in Daml
+          advanceTime(aliceValidatorBackend.config.automation.clockSkewAutomationDelay.asJava)
+          runExpectingNoTask(
+            aliceValidatorBackend.validatorAutomation.trigger[RenewTransferPreapprovalTrigger]
+          )
         }
 
         actAndCheck(

@@ -21,10 +21,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AppTransferContext,
   TransferPreapproval,
 }
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.{
-  ExternalPartyAmuletRules,
-  TransferCommandCounter,
-}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.{
   ClosedMiningRound,
   IssuingMiningRound,
@@ -54,6 +51,7 @@ import org.lfdecentralizedtrust.splice.scan.admin.http.{
   ProtobufJsonScanHttpEncodings,
 }
 import org.lfdecentralizedtrust.splice.store.HistoryBackfilling.SourceMigrationInfo
+import org.lfdecentralizedtrust.splice.store.S3BucketConnection.ObjectKeyAndChecksum
 import org.lfdecentralizedtrust.splice.store.{MultiDomainAcsStore, VoteResultsFilters}
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.UpdateHistoryResponse
 import org.lfdecentralizedtrust.splice.util.{
@@ -63,12 +61,14 @@ import org.lfdecentralizedtrust.splice.util.{
   ContractWithState,
   DomainRecordTimeRange,
   DsoInfo,
+  DsoInfoV1,
   FactoryChoiceWithDisclosures,
   PackageQualifiedName,
   TemplateJsonDecoder,
 }
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.bindings.p2p.grpc.P2PGrpcNetworking.P2PEndpoint
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.BftBlockOrdererConfig.P2PEndpointConfig
 import com.digitalasset.canton.topology.{
@@ -92,6 +92,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
   transferinstructionv2,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
+  DsoRules,
   DsoRules_CloseVoteRequestResult,
   VoteRequest,
 }
@@ -105,6 +106,7 @@ import java.time.Instant
 import scala.concurrent.Future
 import scala.jdk.OptionConverters.*
 import scala.util.Try
+import scala.util.matching.Regex
 
 object HttpScanAppClient {
   import http.ScanClient as ScanClient
@@ -183,6 +185,24 @@ object HttpScanAppClient {
     }
   }
 
+  final case class SvInfo(svUser: String, svParty: PartyId)
+
+  case class GetSvInfo(headers: List[HttpHeader])
+      extends InternalBaseCommand[http.GetSvInfoResponse, SvInfo] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetSvInfoResponse] =
+      client.getSvInfo(headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.GetSvInfoResponse.OK(response) =>
+      Codec.decode(Codec.Party)(response.svPartyId).map(SvInfo(response.svUser, _))
+    }
+  }
+
   case class ListDsoRulesVoteRequests()
       extends InternalBaseCommand[http.ListDsoRulesVoteRequestsResponse, Seq[
         Contract[VoteRequest.ContractId, VoteRequest]
@@ -216,6 +236,22 @@ object HttpScanAppClient {
         decoder: TemplateJsonDecoder
     ) = { case http.GetDsoInfoResponse.OK(response) =>
       DsoInfo.fromHttp(response)
+    }
+  }
+
+  case class GetDsoInfoV1(headers: List[HttpHeader])
+      extends InternalBaseCommand[http.GetDsoInfoV1Response, DsoInfoV1] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetDsoInfoV1Response] =
+      client.getDsoInfoV1(headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.GetDsoInfoV1Response.OK(response) =>
+      DsoInfoV1.fromHttp(response)
     }
   }
 
@@ -525,6 +561,35 @@ object HttpScanAppClient {
     }
   }
 
+  case class GetRewardCouponsV2Disclosures(contractIds: Seq[String])
+      extends InternalBaseCommand[
+        http.GetRewardCouponsV2DisclosuresResponse,
+        Map[String, ByteString],
+      ] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetRewardCouponsV2DisclosuresResponse] =
+      client.getRewardCouponsV2Disclosures(
+        definitions.GetRewardCouponsV2DisclosuresRequest(contractIds.toVector),
+        headers,
+      )
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.GetRewardCouponsV2DisclosuresResponse.OK(response) =>
+      Right(
+        response.createdEventBlobs.view
+          .mapValues(blob => ByteString.copyFrom(Base64.getDecoder.decode(blob)))
+          .toMap
+      )
+    }
+  }
+
   case class ListAnsEntries(
       namePrefix: Option[String],
       pageSize: Int,
@@ -599,112 +664,6 @@ object HttpScanAppClient {
           .leftMap(_.toString)
       case http.LookupTransferPreapprovalByPartyResponse.NotFound(_) =>
         Right(None)
-    }
-  }
-
-  case class LookupTransferCommandCounterByParty(
-      party: PartyId
-  ) extends InternalBaseCommand[http.LookupTransferCommandCounterByPartyResponse, Option[
-        ContractWithState[TransferCommandCounter.ContractId, TransferCommandCounter]
-      ]] {
-
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ) = client.lookupTransferCommandCounterByParty(party.toProtoPrimitive, headers)
-
-    override def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ) = {
-      case http.LookupTransferCommandCounterByPartyResponse.OK(response) =>
-        ContractWithState
-          .fromHttp(TransferCommandCounter.COMPANION)(response.transferCommandCounter)
-          .map(Some(_))
-          .leftMap(_.toString)
-      case http.LookupTransferCommandCounterByPartyResponse.NotFound(_) =>
-        Right(None)
-    }
-  }
-
-  case class LookupTransferCommandStatus(
-      sender: PartyId,
-      nonce: Long,
-  ) extends InternalBaseCommand[http.LookupTransferCommandStatusResponse, Option[
-        definitions.LookupTransferCommandStatusResponse
-      ]] {
-
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ) = client.lookupTransferCommandStatus(Codec.encode(sender), nonce, headers)
-
-    override def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ) = {
-      case http.LookupTransferCommandStatusResponse.OK(ev) =>
-        Right(Some(ev))
-      case http.LookupTransferCommandStatusResponse.NotFound(_) =>
-        Right(None)
-    }
-  }
-
-  final case class RateStep(
-      amount: BigDecimal,
-      rate: BigDecimal,
-  )
-  final case class SteppedRate(
-      initial: BigDecimal,
-      steps: Seq[RateStep],
-  )
-  final case class AmuletConfig(
-      amuletCreateFee: BigDecimal,
-      holdingFee: BigDecimal,
-      lockHolderFee: BigDecimal,
-      transferFee: SteppedRate,
-  )
-  case class GetAmuletConfigForRound(round: Long)
-      extends InternalBaseCommand[http.GetAmuletConfigForRoundResponse, AmuletConfig] {
-
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetAmuletConfigForRoundResponse] =
-      client.getAmuletConfigForRound(round, headers)
-
-    private def decodeStep(step: definitions.RateStep): Either[String, RateStep] =
-      for {
-        amount <- Codec.decode(Codec.BigDecimal)(step.amount)
-        rate <- Codec.decode(Codec.BigDecimal)(step.rate)
-      } yield RateStep(amount, rate)
-
-    private def decodeTransferFeeSteps(
-        tf: Seq[definitions.RateStep]
-    ): Either[String, Seq[RateStep]] =
-      tf.map(decodeStep(_)).sequence
-
-    override def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ) = {
-      case http.GetAmuletConfigForRoundResponse.OK(response) =>
-        for {
-          amuletCreate <- Codec.decode(Codec.BigDecimal)(response.amuletCreateFee)
-          holding <- Codec.decode(Codec.BigDecimal)(response.holdingFee)
-          lockHolder <- Codec.decode(Codec.BigDecimal)(response.lockHolderFee)
-          initial <- Codec.decode(Codec.BigDecimal)(response.transferFee.initial)
-          steps <- decodeTransferFeeSteps(response.transferFee.steps.toSeq)
-        } yield {
-          AmuletConfig(
-            amuletCreateFee = amuletCreate,
-            holdingFee = holding,
-            lockHolderFee = lockHolder,
-            transferFee = SteppedRate(
-              initial = initial,
-              steps = steps,
-            ),
-          )
-        }
-      case http.GetAmuletConfigForRoundResponse.NotFound(err) =>
-        Left(err.error)
     }
   }
 
@@ -806,15 +765,16 @@ object HttpScanAppClient {
           Codec.decode(Codec.SynchronizerId)(domain.domainId).flatMap { synchronizerId =>
             domain.sequencers
               .traverse { s =>
-                Codec.decode(Codec.Sequencer)(s.id).map { sequencerId =>
-                  DsoSequencer(
-                    s.migrationId,
-                    s.synchronizerSerial,
-                    sequencerId,
-                    s.url,
-                    s.svName,
-                    s.availableAfter.toInstant,
-                  )
+                Codec.decode(Codec.Sequencer)(s.id).flatMap { sequencerId =>
+                  s.synchronizerSerial.toRight("No serial provided").map { serial =>
+                    DsoSequencer(
+                      serial,
+                      sequencerId,
+                      s.url,
+                      s.svName,
+                      s.availableAfter.toInstant,
+                    )
+                  }
                 }
               }
               .map { sequencers =>
@@ -828,8 +788,7 @@ object HttpScanAppClient {
   final case class DomainSequencers(synchronizerId: SynchronizerId, sequencers: Seq[DsoSequencer])
 
   final case class DsoSequencer(
-      migrationId: Long,
-      serial: Option[Long],
+      serial: Long,
       id: SequencerId,
       url: String,
       svName: String,
@@ -988,90 +947,6 @@ object HttpScanAppClient {
     }
   }
 
-  case class GetAcsSnapshotAt(
-      at: java.time.OffsetDateTime,
-      migrationId: Long,
-      recordTimeMatch: Option[definitions.AcsRequest.RecordTimeMatch],
-      after: Option[Long] = None,
-      pageSize: Int = 100,
-      partyIds: Option[Vector[PartyId]] = None,
-      templates: Option[Vector[PackageQualifiedName]] = None,
-  ) extends InternalBaseCommand[
-        http.GetAcsSnapshotAtResponse,
-        Option[definitions.AcsResponse],
-      ] {
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetAcsSnapshotAtResponse] =
-      client.getAcsSnapshotAt(
-        definitions.AcsRequest(
-          migrationId,
-          at,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds.map(_.map(_.toProtoPrimitive)),
-          templates.map(_.map(_.toString)),
-        ),
-        headers,
-      )
-
-    override protected def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[http.GetAcsSnapshotAtResponse, Either[
-      String,
-      Option[definitions.AcsResponse],
-    ]] = {
-      case http.GetAcsSnapshotAtResponse.OK(value) =>
-        Right(Some(value))
-      case http.GetAcsSnapshotAtResponse.NotFound(_) =>
-        Right(None)
-    }
-  }
-
-  case class GetAcsSnapshotAtV1(
-      at: java.time.OffsetDateTime,
-      migrationId: Long,
-      recordTimeMatch: Option[definitions.AcsRequest.RecordTimeMatch],
-      after: Option[Long] = None,
-      pageSize: Int = 100,
-      partyIds: Option[Vector[PartyId]] = None,
-      templates: Option[Vector[PackageQualifiedName]] = None,
-  ) extends InternalBaseCommand[
-        http.GetAcsSnapshotAtV1Response,
-        Option[definitions.AcsResponseV1],
-      ] {
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetAcsSnapshotAtV1Response] =
-      client.getAcsSnapshotAtV1(
-        definitions.AcsRequest(
-          migrationId,
-          at,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds.map(_.map(_.toProtoPrimitive)),
-          templates.map(_.map(_.toString)),
-        ),
-        headers,
-      )
-
-    override protected def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[http.GetAcsSnapshotAtV1Response, Either[
-      String,
-      Option[definitions.AcsResponseV1],
-    ]] = {
-      case http.GetAcsSnapshotAtV1Response.OK(value) =>
-        Right(Some(value))
-      case http.GetAcsSnapshotAtV1Response.NotFound(_) =>
-        Right(None)
-    }
-  }
-
   case class GetAcsSnapshotAtV2(
       at: java.time.OffsetDateTime,
       migrationId: Long,
@@ -1080,6 +955,7 @@ object HttpScanAppClient {
       pageSize: Int = 100,
       partyIds: Option[Vector[PartyId]] = None,
       templates: Option[Vector[PackageQualifiedName]] = None,
+      damlValueEncoding: Option[definitions.DamlValueEncoding] = None,
   ) extends InternalBaseCommand[
         http.GetAcsSnapshotAtV2Response,
         Option[definitions.AcsResponseV2],
@@ -1097,6 +973,7 @@ object HttpScanAppClient {
           pageSize,
           partyIds.map(_.map(_.toProtoPrimitive)),
           templates.map(_.map(_.toString)),
+          damlValueEncoding,
         ),
         headers,
       )
@@ -1114,85 +991,46 @@ object HttpScanAppClient {
     }
   }
 
-  case class GetHoldingsStateAt(
+  case class GetHoldingsStateAtV2(
       at: java.time.OffsetDateTime,
       migrationId: Long,
       partyIds: Vector[PartyId],
-      recordTimeMatch: Option[definitions.HoldingsStateRequest.RecordTimeMatch],
-      after: Option[Long] = None,
+      recordTimeMatch: Option[definitions.HoldingsStateRequestV2.RecordTimeMatch],
+      after: Option[String] = None,
       pageSize: Int = 100,
+      damlValueEncoding: Option[definitions.DamlValueEncoding] = None,
   ) extends InternalBaseCommand[
-        http.GetHoldingsStateAtResponse,
-        Option[definitions.AcsResponse],
+        http.GetHoldingsStateAtV2Response,
+        Option[definitions.AcsResponseV2],
       ] {
     override def submitRequest(
         client: ScanClient,
         headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetHoldingsStateAtResponse] =
-      client.getHoldingsStateAt(
-        definitions.HoldingsStateRequest(
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetHoldingsStateAtV2Response] =
+      client.getHoldingsStateAtV2(
+        definitions.HoldingsStateRequestV2(
           migrationId,
           at,
           recordTimeMatch,
           after,
           pageSize,
           partyIds.map(_.toProtoPrimitive),
+          damlValueEncoding,
         ),
         headers,
       )
 
     override protected def handleOk()(implicit
         decoder: TemplateJsonDecoder
-    ): PartialFunction[http.GetHoldingsStateAtResponse, Either[
+    ): PartialFunction[http.GetHoldingsStateAtV2Response, Either[
       String,
-      Option[definitions.AcsResponse],
+      Option[definitions.AcsResponseV2],
     ]] = {
-      case http.GetHoldingsStateAtResponse.OK(value) =>
+      case http.GetHoldingsStateAtV2Response.OK(value) =>
         Right(Some(value))
-      case http.GetHoldingsStateAtResponse.NotFound(_) =>
+      case http.GetHoldingsStateAtV2Response.NotFound(_) =>
         Right(None)
     }
-  }
-
-  case class GetHoldingsStateAtV1(
-      at: java.time.OffsetDateTime,
-      migrationId: Long,
-      partyIds: Vector[PartyId],
-      recordTimeMatch: Option[definitions.HoldingsStateRequest.RecordTimeMatch],
-      after: Option[Long] = None,
-      pageSize: Int = 100,
-  ) extends InternalBaseCommand[
-        http.GetHoldingsStateAtV1Response,
-        Option[definitions.AcsResponseV1],
-      ] {
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetHoldingsStateAtV1Response] =
-      client.getHoldingsStateAtV1(
-        definitions.HoldingsStateRequest(
-          migrationId,
-          at,
-          recordTimeMatch,
-          after,
-          pageSize,
-          partyIds.map(_.toProtoPrimitive),
-        ),
-        headers,
-      )
-
-    override protected def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[http.GetHoldingsStateAtV1Response, Either[
-      String,
-      Option[definitions.AcsResponseV1],
-    ]] = {
-      case http.GetHoldingsStateAtV1Response.OK(value) =>
-        Right(Some(value))
-      case http.GetHoldingsStateAtV1Response.NotFound(_) =>
-        Right(None)
-    }
-
   }
 
   case class GetHoldingsSummaryAt(
@@ -1521,6 +1359,25 @@ object HttpScanAppClient {
     }
   }
 
+  case class GetLatestEventRecordTime()
+      extends InternalBaseCommand[
+        http.GetLatestEventRecordTimeResponse,
+        Option[definitions.EventLatestRecordTimeResponse],
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetLatestEventRecordTimeResponse] =
+      client.getLatestEventRecordTime()
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetLatestEventRecordTimeResponse.OK(response) =>
+        Right(Some(response))
+      case http.GetLatestEventRecordTimeResponse.NotFound(_) =>
+        Right(None)
+    }
+  }
+
   case class GetEventById(
       updateId: String,
       damlValueEncoding: Option[definitions.DamlValueEncoding],
@@ -1684,6 +1541,71 @@ object HttpScanAppClient {
         Right(response)
     }
   }
+
+  case class GetVotesBackfillingStatus(before: CantonTimestamp)
+      extends InternalBaseCommand[
+        http.GetVotesBackfillingStatusResponse,
+        definitions.VotesAvailability,
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetVotesBackfillingStatusResponse] =
+      client.getVotesBackfillingStatus(
+        before.toInstant.atOffset(java.time.ZoneOffset.UTC),
+        headers,
+      )
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetVotesBackfillingStatusResponse.OK(response) =>
+        Right(response.availability)
+    }
+  }
+
+  case class GetVotesBefore(
+      before: DbVotesStore.VotesBackfillCursor,
+      count: Int,
+  ) extends InternalBaseCommand[
+        http.GetVotesBeforeResponse,
+        Seq[DbVotesStore.EncodedPeerVoteResult],
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetVotesBeforeResponse] = {
+      client.getVotesBefore(
+        definitions.GetVotesBeforeRequest(
+          before.recordTime.toInstant.atOffset(java.time.ZoneOffset.UTC),
+          before.eventNumber,
+          count,
+        ),
+        headers,
+      )
+    }
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetVotesBeforeResponse.OK(response) =>
+        Right(response.votes.map(decodeVoteResultForBackfilling))
+    }
+  }
+
+  private def decodeVoteResultForBackfilling(
+      row: definitions.VoteResultForBackfilling
+  ): DbVotesStore.EncodedPeerVoteResult =
+    DbVotesStore.EncodedPeerVoteResult(
+      recordTime = CantonTimestamp.assertFromInstant(row.recordTime.toInstant),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      contractId = row.contractId,
+      choiceResult = row.choiceResult.noSpaces,
+    )
 
   case class GetTransferFactory(choiceArgs: transferinstructionv1.TransferFactory_Transfer)
       extends TokenStandardTransferInstructionBaseCommand[
@@ -2911,7 +2833,7 @@ object HttpScanAppClient {
     ] = {
       case metadata.v1.GetInstrumentResponse.OK(response) =>
         Right(Some(response))
-      case metadata.v1.GetInstrumentResponse.NotFound(response) =>
+      case metadata.v1.GetInstrumentResponse.NotFound(_) =>
         Right(None)
     }
   }
@@ -3148,6 +3070,91 @@ object HttpScanAppClient {
     }
   }
 
+  /** A vote result as served by `/v1/admin/sv/voteresults`. */
+  final case class VoteResultV1(
+      recordTime: CantonTimestamp,
+      synchronizerId: String,
+      updateId: String,
+      eventNumber: Int,
+      dsoRulesContractId: DsoRules.ContractId,
+      voteResult: DsoRules_CloseVoteRequestResult,
+      // TODO(#8080): decode the DsoRules once they are served
+  )
+
+  private def toHttpFilters(filters: VoteResultsFilters): definitions.VoteResultsFiltersV1 =
+    definitions.VoteResultsFiltersV1(
+      actionName = filters.actionName,
+      accepted = filters.accepted,
+      requester = filters.requester,
+      effectiveFrom = filters.effectiveFrom.map(java.time.OffsetDateTime.parse),
+      effectiveTo = filters.effectiveTo.map(java.time.OffsetDateTime.parse),
+    )
+
+  case class ListVoteRequestResultsV1(
+      filters: VoteResultsFilters,
+      pageSize: Int,
+      pageToken: Option[String] = None,
+  ) extends InternalBaseCommand[
+        http.ListVoteRequestResultsV1Response,
+        (Seq[VoteResultV1], Option[String]),
+      ] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListVoteRequestResultsV1Response] =
+      client.listVoteRequestResultsV1(
+        body = definitions.ListVoteResultsRequestV1(
+          filters = Some(toHttpFilters(filters)),
+          pageSize = pageSize,
+          pageToken = pageToken,
+        ),
+        headers = headers,
+      )
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.ListVoteRequestResultsV1Response.OK(response) =>
+      Right(
+        (
+          response.voteResults.map { r =>
+            VoteResultV1(
+              recordTime = CantonTimestamp.assertFromInstant(r.recordTime.toInstant),
+              synchronizerId = r.synchronizerId,
+              updateId = r.updateId,
+              eventNumber = r.eventNumber,
+              dsoRulesContractId = new DsoRules.ContractId(r.dsoRulesContractId),
+              voteResult = decoder.decodeValue(
+                DsoRules_CloseVoteRequestResult.valueDecoder(),
+                DsoRules_CloseVoteRequestResult._packageId,
+                "Splice.DsoRules",
+                "DsoRules_CloseVoteRequestResult",
+              )(r.voteResult),
+            )
+          },
+          response.nextPageToken,
+        )
+      )
+    }
+  }
+
+  case class CountVoteRequestResultsV1(
+      filters: VoteResultsFilters
+  ) extends InternalBaseCommand[http.CountVoteRequestResultsV1Response, Long] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.CountVoteRequestResultsV1Response] =
+      client.countVoteRequestResultsV1(body = toHttpFilters(filters), headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.CountVoteRequestResultsV1Response.OK(response) =>
+      Right(response.count)
+    }
+  }
+
   case class CountVoteRequestResults(
       filters: VoteResultsFilters
   ) extends InternalBaseCommand[
@@ -3321,8 +3328,9 @@ object HttpScanAppClient {
     }
   }
 
-  case class GetBulkAcsSnapshot(
-      atOrBeforeTimestamp: CantonTimestamp
+  case class ListBulkAcsSnapshotObjects(
+      atOrBeforeTimestamp: CantonTimestamp,
+      damlValueEncoding: Option[definitions.DamlValueEncoding],
   ) extends InternalBaseCommand[
         http.ListBulkAcsSnapshotObjectsResponse,
         definitions.ListBulkAcsSnapshotObjectsResponse,
@@ -3333,6 +3341,7 @@ object HttpScanAppClient {
     ): EitherT[Future, Either[Throwable, HttpResponse], ListBulkAcsSnapshotObjectsResponse] =
       client.listBulkAcsSnapshotObjects(
         atOrBeforeTimestamp.toInstant.atOffset(java.time.ZoneOffset.UTC),
+        damlValueEncoding,
         headers,
       )
 
@@ -3352,11 +3361,12 @@ object HttpScanAppClient {
     }
   }
 
-  case class GetBulkUpdateHistory(
+  case class ListBulkUpdateHistoryObjects(
       startRecordTime: CantonTimestamp,
       endRecordTime: CantonTimestamp,
       nextPageToken: Option[String],
       limit: Int,
+      damlValueEncoding: Option[definitions.DamlValueEncoding],
   ) extends InternalBaseCommand[
         http.ListBulkUpdateHistoryObjectsResponse,
         definitions.ListBulkUpdateHistoryObjectsResponse,
@@ -3371,6 +3381,7 @@ object HttpScanAppClient {
           endRecordTime.toInstant.atOffset(java.time.ZoneOffset.UTC),
           nextPageToken,
           limit,
+          damlValueEncoding,
         ),
         headers,
       )
@@ -3399,7 +3410,9 @@ object HttpScanAppClient {
         headers: List[HttpHeader],
     ): EitherT[Future, Either[Throwable, HttpResponse], GetBulkObjectChecksumsResponse] =
       client.getBulkObjectChecksums(
-        definitions.GetBulkObjectChecksumsRequest(objectKeys.toVector),
+        definitions.GetBulkObjectChecksumsRequest(
+          objectKeys.toVector
+        ),
         headers,
       )
 
@@ -3411,6 +3424,81 @@ object HttpScanAppClient {
     ]] = {
       case http.GetBulkObjectChecksumsResponse.OK(response) => Right(response)
       case http.GetBulkObjectChecksumsResponse.NotImplemented(err) => Left(err.error)
+    }
+  }
+
+  object BulkStorageObjects {
+    final case class SnapshotObjects(
+        recordTime: CantonTimestamp,
+        objects: Seq[ObjectKeyAndChecksum],
+    )
+
+    final case class UpdateObjectsPage(
+        objects: Seq[ObjectKeyAndChecksum],
+        nextPageToken: Option[String],
+    )
+
+    private val DownloadUrl: Regex = """.*/api/scan/v0/history/bulk/download/([^/?]+)""".r
+
+    def objectKeyFromDownloadUrl(url: String): Either[String, String] =
+      url match {
+        case DownloadUrl(encodedKey) =>
+          Right(java.net.URLDecoder.decode(encodedKey, java.nio.charset.StandardCharsets.UTF_8))
+        case _ => Left(s"Not a bulk storage download url: $url")
+      }
+
+    def decodeObjectRefs(
+        refs: Seq[definitions.BulkStorageObjectRef]
+    ): Either[String, Seq[ObjectKeyAndChecksum]] =
+      refs.foldLeft[Either[String, Vector[ObjectKeyAndChecksum]]](Right(Vector.empty)) {
+        (acc, ref) =>
+          for {
+            objects <- acc
+            key <- objectKeyFromDownloadUrl(ref.url)
+          } yield objects :+ ObjectKeyAndChecksum(key, ref.digest)
+      }
+
+    def snapshotObjects(
+        response: definitions.ListBulkAcsSnapshotObjectsResponse
+    ): Either[String, SnapshotObjects] =
+      for {
+        recordTime <- CantonTimestamp.fromInstant(response.recordTime.toInstant)
+        objects <- decodeObjectRefs(response.objectRefs)
+      } yield SnapshotObjects(recordTime, objects)
+
+    def updateObjectsPage(
+        response: definitions.ListBulkUpdateHistoryObjectsResponse
+    ): Either[String, UpdateObjectsPage] =
+      decodeObjectRefs(response.objectRefs).map(UpdateObjectsPage(_, response.nextPageToken))
+  }
+
+  case class GetBulkObjectsProgress(
+      recordTime: CantonTimestamp,
+      bucket: definitions.BulkStorageBucket,
+      kind: Option[definitions.BulkObjectKind],
+  ) extends InternalBaseCommand[
+        http.GetBulkObjectsProgressResponse,
+        definitions.GetBulkObjectsProgressResponse,
+      ] {
+    override def submitRequest(
+        client: Client,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetBulkObjectsProgressResponse] =
+      client.getBulkObjectsProgress(
+        recordTime.toInstant.atOffset(java.time.ZoneOffset.UTC),
+        bucket,
+        kind,
+        headers,
+      )
+
+    override protected def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ): PartialFunction[http.GetBulkObjectsProgressResponse, Either[
+      String,
+      definitions.GetBulkObjectsProgressResponse,
+    ]] = {
+      case http.GetBulkObjectsProgressResponse.OK(response) => Right(response)
+      case http.GetBulkObjectsProgressResponse.NotImplemented(err) => Left(err.error)
     }
   }
 

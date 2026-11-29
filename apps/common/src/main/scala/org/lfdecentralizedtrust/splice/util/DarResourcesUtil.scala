@@ -30,20 +30,15 @@ object DarResourcesUtil extends NamedLogging {
   def lookupPackageId(packageId: String): Option[DarResource] =
     pkgIdToDarResource.get(packageId)
 
-  def getDarResources(packageIds: Seq[String]): Seq[DarResource] =
-    packageIds.flatMap(lookupPackageId)
-
   def lookupPackageMetadata(name: PackageName, version: PackageVersion): Option[DarResource] =
     pkgMetadataToDarResource.get((name, version))
 
   def lookupAllPackageVersions(name: PackageName): Seq[DarResource] =
     corePackageResources.view.flatMap(_.all).toSeq.filter(_.metadata.name == name)
 
-  // TODO(canton-network/splice#4049): remove `enableUnsupportedDarsUnvetting` once not needed anymore
   def getRequiredPackageVersions(
       name: PackageName,
       upToRequiredVersion: PackageVersion,
-      enableUnsupportedDarsUnvetting: Boolean,
       latestPackagesOnly: Boolean = false,
       additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]] = Map.empty,
   )(implicit tc: TraceContext): Seq[DarResource] = {
@@ -67,40 +62,41 @@ object DarResourcesUtil extends NamedLogging {
       .filter(_.metadata.name == name)
       .filter(pkg => {
         val version = pkg.metadata.version
-        if (unsupportedVersions.contains(version) && enableUnsupportedDarsUnvetting) {
+        if (unsupportedVersions.contains(version)) {
           false
-        } else if (enableUnsupportedDarsUnvetting) {
-          (!latestPackagesOnly && minimumInitializationVersion <= version && version < upToRequiredVersion) || version == upToRequiredVersion
         } else {
-          (!latestPackagesOnly && version < upToRequiredVersion) || version == upToRequiredVersion
+          (!latestPackagesOnly && minimumInitializationVersion <= version && version < upToRequiredVersion) || version == upToRequiredVersion
         }
       })
-      .distinct
+      // `all` lists the latest DAR a second time under its versioned path
+      .distinctBy(_.identification)
   }
 
   def filterUnsupportedPackageVersions(
       vettedPackageIds: Seq[LfPackageId],
-      enableUnsupportedDarsUnvetting: Boolean,
       latestPackagesOnly: Boolean,
       additionalPackageIdsToUnvet: Map[PackageName, Set[PackageVersion]],
-      packageConfigMap: Map[PackageName, PackageVersion],
+      // current package config followed by those of accepted vote requests not yet effective; a version stays vetted if any of them requires it
+      currentAndPendingPackageConfigs: Seq[Map[PackageName, PackageVersion]],
   )(implicit tc: TraceContext): Seq[DarResource] = {
     val allSupportedVersionsPackageIds =
       corePackageResources
         .flatMap { pkg =>
-          val versionFromAmuletRules = packageConfigMap.getOrElse(
-            pkg.latest.metadata.name,
-            pkg.latest.metadata.version,
-          )
-          getRequiredPackageVersions(
-            pkg.latest.metadata.name,
-            versionFromAmuletRules,
-            enableUnsupportedDarsUnvetting,
-            latestPackagesOnly,
-            additionalPackageIdsToUnvet,
-          )
+          currentAndPendingPackageConfigs.flatMap { packageConfigMap =>
+            val versionFromAmuletRules = packageConfigMap.getOrElse(
+              pkg.latest.metadata.name,
+              pkg.latest.metadata.version,
+            )
+            getRequiredPackageVersions(
+              pkg.latest.metadata.name,
+              versionFromAmuletRules,
+              latestPackagesOnly,
+              additionalPackageIdsToUnvet,
+            )
+          }
         }
         .map(_.packageId)
+        .toSet
     vettedPackageIds
       .filterNot(allSupportedVersionsPackageIds.contains(_))
       .flatMap(pkg => pkgIdToDarResource.get(pkg))

@@ -4,23 +4,23 @@ import cats.data.Chain
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms.updateAllScanAppConfigs_
 import org.lfdecentralizedtrust.splice.config.SpliceConfig
 import org.lfdecentralizedtrust.splice.console.ScanAppBackendReference
-import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.CompactJson
+import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.LedgerApiJson
 import org.lfdecentralizedtrust.splice.http.v0.definitions.{AcsResponseV2, UpdateHistoryItemV2}
 import org.lfdecentralizedtrust.splice.http.v0.definitions.UpdateHistoryItemV2.members
 import org.lfdecentralizedtrust.splice.http.v0.definitions.UpdateHistoryReassignment.Event.members as reassignmentMembers
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTrigger
 import org.lfdecentralizedtrust.splice.util.TriggerTestUtil
-import com.digitalasset.canton.ScalaFuturesWithPatience
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.SuppressingLogger
+import com.digitalasset.canton.scalatest.ScalaFuturesWithPatience
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfigs.scanStorageConfigV1
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingState
 import org.scalatest.{Inspectors, LoneElement}
 import org.scalatest.concurrent.Eventually
 import org.scalatest.matchers.should.Matchers
-import org.scalatest.time.{Millis, Span}
+import org.scalatest.time.{Millis, Minute, Span}
 
 import scala.annotation.tailrec
 import scala.concurrent.duration.*
@@ -53,11 +53,15 @@ class UpdateHistorySanityCheckPlugin(
 
       TriggerTestUtil
         .setTriggersWithin(
-          triggersToPauseAtStart = initializedScans.map(scan =>
+          triggersToPauseAtStart = initializedScans.flatMap { scan =>
             // prevent races with the trigger when taking the forced manual snapshot
-            scan.automation.trigger[AcsSnapshotTrigger]
-          ),
+            val trigger = scan.automation.trigger[AcsSnapshotTrigger]
+            // If the test already paused the trigger, this block will resume it, which we don't want.
+            // Particularly in simtime tests that may cause the trigger to fail after resuming.
+            if (trigger.isPaused) None else Some(trigger)
+          },
           triggersToResumeAtStart = Seq(),
+          pauseTimeout = timeout(Span(1, Minute)),
         ) {
           // This flag should have the same value on all scans
           if (initializedScans.exists(_.config.updateHistoryBackfillEnabled)) {
@@ -66,7 +70,7 @@ class UpdateHistorySanityCheckPlugin(
             val founder = founders.loneElement
             val dsoRules = founder.getDsoInfo().dsoRules.payload
             val (scansInDsoRules, scansNotInDsoRules) = others.partition { otherScan =>
-              val svPartyId = otherScan.getDsoInfo().svParty.toProtoPrimitive
+              val svPartyId = otherScan.getSvInfo().svParty.toProtoPrimitive
               dsoRules.svs.containsKey(svPartyId)
             }
             scansNotInDsoRules.foreach { notInDso =>
@@ -76,7 +80,7 @@ class UpdateHistorySanityCheckPlugin(
               //  - U2: Involves SV
               // founder sees U1, U2 but otherScan only U2
               logger.info(
-                s"The SV party of Scan ${notInDso.name} (partyId=${notInDso.getDsoInfo().svParty}) is not in DsoRules. Ignoring."
+                s"The SV party of Scan ${notInDso.name} (partyId=${notInDso.getSvInfo().svParty}) is not in DsoRules. Ignoring."
               )
             }
             compareHistories(founder, scansInDsoRules)
@@ -94,7 +98,7 @@ class UpdateHistorySanityCheckPlugin(
       after: Option[(Long, String)],
       acc: Chain[UpdateHistoryItemV2],
   ): Chain[UpdateHistoryItemV2] = {
-    val result = scan.getUpdateHistory(10, after, encoding = CompactJson)
+    val result = scan.getUpdateHistory(10, after, encoding = LedgerApiJson)
     val newAcc = acc ++ Chain.fromSeq(result)
     result.lastOption match {
       case None => acc // done

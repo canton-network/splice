@@ -70,38 +70,48 @@
     "permissionedSynchronizer": {
       "type": "boolean",
       "description": "Whether to enable permissioned synchronizer features"
-    }
-  },
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "cometbft": {
-            "properties": {
-              "enabled": {
-                "const": "true"
-              }
-            }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "cometbft": {
-            "type": "object",
-            "required": ["connectionUri"],
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "connectionUri": {
-                "type": "string"
+    },
+    "participantClient": {
+      "type": "object",
+      "description": "Configuration parameters for the participant client.",
+      "properties": {
+        "adminApi": {
+          "type": "object",
+          "properties": {
+            "disableAuth": {
+              "type": "boolean"
+            },
+            "auth": {
+              "type": "object",
+              "properties": {
+                "secretName": {
+                  "type": "string"
+                },
+                "secretOverrides": {
+                  "type": "object",
+                  "properties": {
+                    "audience": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "type": "string"
+                    },
+                    "clientSecret": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }
         }
       }
-    },
+    }
+  },
+  "allOf": [
     {
       "oneOf": [
         {
@@ -284,9 +294,6 @@
               }
             },
             "skipInitialization": {
-                "type": "boolean"
-            },
-            "enableBftSequencer": {
                 "type": "boolean"
             }
           }
@@ -663,24 +670,6 @@
             },
             "pruningInterval": {
               "type": "string"
-            }
-          }
-        },
-        "enableBftSequencer": {
-          "type": "boolean"
-        },
-        "cometBFT": {
-          "type": "object",
-          "required": ["enabled"],
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "connectionUri": {
-              "type": "string"
-            },
-            "externalGovernanceKey": {
-              "type": "boolean"
             }
           }
         }

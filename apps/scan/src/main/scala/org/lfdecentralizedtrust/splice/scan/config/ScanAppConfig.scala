@@ -36,6 +36,15 @@ final case class MediatorVerdictIngestionConfig(
     batchSize: Int = 50
 )
 
+final case class BulkStorageBackfillingConfig(
+    enabled: Boolean = false,
+    pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
+    noPeerWillHoldRetryInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofMinutes(10),
+    downloadParallelism: Int = 1,
+    pageSize: Int = Limit.DefaultMaxPageSize,
+)
+
 final case class BulkStorageConfig(
     /** When new snapshot is not yet available, how long to wait for a new one. */
     snapshotPollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
@@ -48,6 +57,10 @@ final case class BulkStorageConfig(
     staging: Option[S3Config] = None,
     committed: Option[S3Config] = None,
     bftCheckEnabled: Boolean = true,
+    // temporary buffer size for zstd compression, safe to modify locally
+    tmpBufferSize: Int = 1024 * 1024 * 10,
+    // Number of elements to read from the DB at once when reading updates or snapshots for bulk storage. Safe to modify locally.
+    dbReadChunkSize: Int = 100,
     /** When enabled, the app will reset all progress markers thus force recomputing data from genesis.
       * Note that this does not delete any existing data, you usually would want to do that before setting
       * this flag. Also, after restarting the app once with this flag enabled, you'd want to disable it back
@@ -57,12 +70,20 @@ final case class BulkStorageConfig(
       *   this before starting to prune data.
       */
     debugForceStartFromGenesis: Boolean = false,
+    /** When enabled, the app forgets its recorded history start on startup, so it is determined again from the
+      * current data (founding SV, history backfilled from genesis, or the DSO party hosting time). The history start
+      * decides where bulk storage backfilling stops and which times this Scan answers as backfilling. If bulk
+      * storage progress was already built on a wrong history start, also set debugForceStartFromGenesis.
+      * As with that flag, restart once with it enabled and then disable it again.
+      */
+    debugReresolveHistoryStart: Boolean = false,
     /** A list of S3 object keys that this instance should not save to the committed bucket, and instead only
       * delete from staging. To be used only in extreme cases where we decide to accept a BFT disagreement,
       * and have the (minority of) disagreeing instances simply skip the broken objects.
       * Should typically be used in test environments only.
       */
     debugObjectsToNotCommit: Seq[String] = Seq.empty,
+    backfilling: BulkStorageBackfillingConfig = BulkStorageBackfillingConfig(),
 )
 
 /** @param miningRoundsCacheTimeToLiveOverride Intended only for testing!
@@ -81,8 +102,15 @@ case class ScanAppBackendConfig(
     // Max rounding error tolerated wrt actual total of minting allowances
     // and the per-round minting allowance from the CC whitepaper.
     rewardMintingAllowanceTolerance: BigDecimal = BigDecimal(0.1),
+    // Reward-accounting data is retained for this duration and may get pruned afterwards.
+    rewardAccountingRetentionPeriod: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofDays(7),
     miningRoundsCacheTimeToLiveOverride: Option[NonNegativeFiniteDuration] = None,
     enableForcedAcsSnapshots: Boolean = false,
+    // TODO(#8518): remove once no SV config sets it anymore
+    perAcsSnapshotTablesEnabled: Boolean = true,
+    analyzableTimeWindow: AnalyzableTimeWindowConfig = AnalyzableTimeWindowConfig(),
+    pruning: ScanPruningConfig = ScanPruningConfig(),
     // The migration id is normally read from the DB (the highest known migration id in the
     // update history). It only needs to be resolved from a sponsor to bootstrap a node that does
     // not yet have any migration id in its DB (e.g. a freshly joining scan). In that case, the
@@ -95,8 +123,17 @@ case class ScanAppBackendConfig(
     updateHistoryBackfillBatchSize: Int = 100,
     updateHistoryBackfillImportUpdatesEnabled: Boolean = true,
     updateHistoryMaxPageSize: Int = Limit.DefaultMaxPageSize,
+    updateHistoryPartitionRunwayDays: Int = 7,
     txLogBackfillEnabled: Boolean = true,
     txLogBackfillBatchSize: Int = 100,
+    votesStoreBackfillingEnabled: Boolean = true,
+    votesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofSeconds(10),
+    votesStoreBackfillingPageSize: Int = 100,
+    // A scan whose update history starts with the founding transaction of the network copies the votes
+    // from there instead of from its peers, if that is at most this much history to read.
+    votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofDays(30),
     cache: ScanCacheConfig = ScanCacheConfig(),
     acsStoreDescriptorUserVersion: Option[Long] = None,
     txLogStoreDescriptorUserVersion: Option[Long] = None,
@@ -116,12 +153,47 @@ case class ScanAppBackendConfig(
     // where intentional overlap is required.
     instanceLockEnabled: Boolean = true,
 ) extends SpliceBackendConfig
-    with BaseScanAppConfig // TODO(DACH-NY/canton-network-node#736): fork or generalize this trait.
-    {
+    with BaseScanAppConfig {
+  require(
+    updateHistoryPartitionRunwayDays > 0,
+    "updateHistoryPartitionRunwayDays cannot be below 1 day",
+  )
+  require(
+    updateHistoryPartitionRunwayDays < 365,
+    "Large values of updateHistoryPartitionRunwayDays can delay startup or affect performance by having too many tables.",
+  )
   override val nodeTypeName: String = "scan"
 
   override def clientAdminApi: ClientConfig = adminApi.clientConfig
+
+  require(
+    perAcsSnapshotTablesEnabled,
+    "per-acs-snapshot-tables-enabled can no longer be disabled: ACS snapshots are always stored in per-snapshot tables",
+  )
 }
+
+case class AnalyzableTimeWindowConfig(
+    duration: NonNegativeDuration = AnalyzableTimeWindowConfig.UnlimitedAtw
+) {
+  require(
+    duration.duration >= AnalyzableTimeWindowConfig.MinimumAtw.duration,
+    s"The analyzable time window must be at least ${AnalyzableTimeWindowConfig.MinimumAtw}",
+  )
+}
+object AnalyzableTimeWindowConfig {
+  private val MinimumAtw = NonNegativeDuration.tryFromJavaDuration(java.time.Duration.ofDays(7L))
+  val UnlimitedAtw: NonNegativeDuration =
+    NonNegativeDuration.tryFromDuration(scala.concurrent.duration.Duration.Inf)
+
+}
+
+final case class ScanPruningConfig(
+    snapshots: ScanSnapshotPruningConfig = ScanSnapshotPruningConfig()
+)
+
+final case class ScanSnapshotPruningConfig(
+    enabled: Boolean = false
+)
 
 final case class ScanRollForwardLsuConfig(
     upgradeTime: Option[
@@ -165,10 +237,6 @@ final case class ScanCacheConfig(
       ttl = NonNegativeFiniteDuration.ofMinutes(1),
       maxSize = 1000,
     ),
-    amuletConfigForRound: CacheConfig = CacheConfig(
-      ttl = NonNegativeFiniteDuration.ofMinutes(1),
-      maxSize = 1000,
-    ),
     roundOfLatestData: CacheConfig = CacheConfig(
       ttl = NonNegativeFiniteDuration.ofSeconds(30),
       maxSize = 1,
@@ -196,6 +264,10 @@ final case class ScanCacheConfig(
     voteRequests: CacheConfig = CacheConfig(
       ttl = NonNegativeFiniteDuration.ofMinutes(1),
       maxSize = 1000,
+    ),
+    internedStrings: CacheConfig = CacheConfig(
+      ttl = NonNegativeFiniteDuration.ofDays(365L),
+      maxSize = 10000,
     ),
 )
 

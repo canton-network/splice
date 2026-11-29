@@ -1,7 +1,7 @@
 // Linting plugins
-addSbtPlugin("org.wartremover" % "sbt-wartremover" % "3.3.3")
+addSbtPlugin("org.wartremover" % "sbt-wartremover" % "3.5.8")
 addSbtPlugin("org.scalameta" % "sbt-scalafmt" % "2.5.4")
-addSbtPlugin("ch.epfl.scala" % "sbt-scalafix" % "0.14.2")
+addSbtPlugin("ch.epfl.scala" % "sbt-scalafix" % "0.14.6")
 addSbtPlugin("de.heikoseeberger" % "sbt-header" % "5.10.0")
 
 addSbtPlugin("com.thesamet" % "sbt-protoc" % "1.0.7")
@@ -29,8 +29,6 @@ libraryDependencies ++= Seq(
 addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "2.3.1")
 
 addSbtPlugin("dev.guardrail" % "sbt-guardrail" % "1.0.0-M1")
-
-addDependencyTreePlugin
 
 // support for GAR
 addSbtPlugin("org.latestbit" % "sbt-gcs-plugin" % "1.16.1")

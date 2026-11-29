@@ -3,20 +3,20 @@
 
 package com.digitalasset.canton.util.collection
 
-import com.daml.nonempty.{NonEmpty, NonEmptyUtil}
 import com.digitalasset.canton.checked
 import com.digitalasset.canton.config.RequireTypes.PositiveNumeric
 import com.digitalasset.canton.logging.ErrorLoggingContext
 import com.digitalasset.canton.util.ErrorUtil
+import com.digitalasset.nonempty.{NonEmpty, NonEmptyUtil}
 
 import scala.annotation.tailrec
-import scala.collection.{IterableOps, immutable}
+import scala.collection.{IterableOps, View, immutable}
 import scala.concurrent.{ExecutionContext, Future}
 import scala.math.Ordered.orderingToOrdered
 
 object IterableUtil {
 
-  implicit class Ops[+A](private val self: immutable.Iterable[A]) {
+  implicit class Ops[+A](private val self: immutable.Iterable[A]) extends AnyVal {
 
     /** Calculates a cross product of two iterables. Seq(1,2,3) Seq(a,b,c)
       *
@@ -27,6 +27,25 @@ object IterableUtil {
         x <- self
         y <- ys
       } yield (x, y)
+  }
+
+  implicit class IterableOpsOps[A, CC[_], C](
+      private val self: scala.collection.IterableOps[A, CC, C]
+  ) extends AnyVal {
+    def unzip4[A1, A2, A3, A4](implicit
+        asQuadruple: A => (A1, A2, A3, A4)
+    ): (CC[A1], CC[A2], CC[A3], CC[A4]) = {
+      val first: View[A1] = new View.Map[A, A1](self, asQuadruple(_)._1)
+      val second: View[A2] = new View.Map[A, A2](self, asQuadruple(_)._2)
+      val third: View[A3] = new View.Map[A, A3](self, asQuadruple(_)._3)
+      val fourth: View[A4] = new View.Map[A, A4](self, asQuadruple(_)._4)
+      (
+        self.iterableFactory.from(first),
+        self.iterableFactory.from(second),
+        self.iterableFactory.from(third),
+        self.iterableFactory.from(fourth),
+      )
+    }
   }
 
   /** Split an iterable into a lazy Stream of consecutive elements with the same value of
@@ -201,7 +220,7 @@ object IterableUtil {
   def zipAllOption[A, B](xs: Seq[A], ys: Iterable[B]): Seq[(Option[A], Option[B])] =
     xs.map(Some(_)).zipAll(ys.map(Some(_)), None, None)
 
-  def isSorted[A: Ordering](xs: immutable.Iterable[A]): Boolean = {
+  def isSorted[A: Ordering](xs: IterableOnce[A]): Boolean = {
     val iter = xs.iterator
 
     @tailrec def go(prev: A): Boolean =
@@ -213,4 +232,32 @@ object IterableUtil {
 
     if (iter.hasNext) go(iter.next()) else true
   }
+
+  /** Merges two sorted iterables into a single sorted iterables. `order`-equal elements from `xs`
+    * precedes those from `ys`.
+    */
+  def mergeSortedBy[A, B](xs: IterableOnce[A], ys: IterableOnce[A])(
+      by: A => B
+  )(implicit order: Ordering[B]): Iterator[A] =
+    new Iterator[A] {
+      private val iterX: scala.collection.BufferedIterator[A] = xs.iterator.buffered
+      private val iterY: scala.collection.BufferedIterator[A] = ys.iterator.buffered
+      override def hasNext: Boolean = iterX.hasNext || iterY.hasNext
+
+      override def next(): A =
+        if (!iterX.hasNext) iterY.next()
+        else if (!iterY.hasNext) iterX.next()
+        else {
+          // If both iterators are empty, the call to head throws a `NoSuchElement` exception
+          val headX = iterX.head
+          val headY = iterY.head
+          if (order.compare(by(headX), by(headY)) <= 0) iterX.next() else iterY.next()
+        }
+
+      override def knownSize: Int = {
+        val knownX = iterX.knownSize
+        val knownY = iterY.knownSize
+        if (knownX >= 0 && knownY >= 0) knownX + knownY else -1
+      }
+    }
 }

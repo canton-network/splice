@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.environment
 import com.daml.metrics.api.MetricHandle.LabeledMetricsFactory
 import com.daml.metrics.api.MetricsContext
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
+import com.digitalasset.canton.console.ConsoleEnvironmentAccess.*
 import com.digitalasset.canton.console.{
   ConsoleEnvironment,
   ConsoleOutput,
@@ -33,8 +34,7 @@ import scala.concurrent.ExecutionContext
 class SpliceConsoleEnvironment(
     override val environment: SpliceEnvironment,
     val consoleOutput: ConsoleOutput = StandardConsoleOutput,
-) extends ConsoleEnvironment // TODO(DACH-NY/canton-network-node#736): Generalize this.
-    {
+) extends ConsoleEnvironment {
 
   override type Config = SpliceConfig
 

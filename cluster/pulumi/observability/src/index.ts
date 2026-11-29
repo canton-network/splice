@@ -1,10 +1,10 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 import * as k8s from '@pulumi/kubernetes';
-import { ExactNamespace } from '@canton-network/splice-pulumi-common';
+import { enableGcpAlerts, ExactNamespace } from '@canton-network/splice-pulumi-common';
 
-import { clusterIsResetPeriodically, enableAlerts } from './alertings';
-import { monitoringConfig } from './config';
+import { installCloudArmorRejectionsMetrics } from './cloudArmorMetrics';
+import { cloudArmorConfig, monitoringConfig } from './config';
 import {
   getNotificationChannel,
   installCloudSQLMaintenanceUpdateAlerts,
@@ -13,7 +13,11 @@ import {
   installNatAlerts,
   installGcpLoggingAlerts,
   installGcpQuotaAlerts,
+  installLegacyBqMaxStalenessAlert,
   installLoggedSecretsAlerts,
+  installSequencerForkDetectedAlert,
+  installSequencerParticipantRegistrationAlert,
+  installTopologyKeyMonitorAlerts,
 } from './gcpAlerts';
 import { istioMonitoring } from './istio';
 import { configureObservability } from './observability';
@@ -41,10 +45,20 @@ const namespace: ExactNamespace = {
 };
 const observability = configureObservability(namespace);
 istioMonitoring(namespace, [observability]);
-if (enableAlerts && !clusterIsResetPeriodically) {
-  const notificationChannel = getNotificationChannel();
+// Used by the Cloud Armor dashboard and Grafana alerts.
+if (cloudArmorConfig.enabled && cloudArmorConfig.logging.enabled) {
+  installCloudArmorRejectionsMetrics();
+}
+const notificationChannel = getNotificationChannel();
+if (notificationChannel) {
+  // Fire regardless of enableAlerts/clusterIsResetPeriodically: a sequencer fork must never go
+  // unnoticed
+  installSequencerForkDetectedAlert(notificationChannel);
+}
+if (enableGcpAlerts) {
   if (notificationChannel) {
     installGcpLoggingAlerts(notificationChannel);
+    installTopologyKeyMonitorAlerts(notificationChannel);
     installClusterMaintenanceUpdateAlerts(notificationChannel);
     if (monitoringConfig.alerting.alerts.cloudSql.maintenance) {
       installCloudSQLMaintenanceUpdateAlerts(notificationChannel);
@@ -54,6 +68,10 @@ if (enableAlerts && !clusterIsResetPeriodically) {
     }
     installGcpQuotaAlerts(notificationChannel, monitoringConfig.alerting.alerts.gcpQuotas);
     installCloudSqlTxIdUtilizationAlert(notificationChannel);
+    if (monitoringConfig.alerting.alerts.sequencerParticipantRegistration.enabled) {
+      installSequencerParticipantRegistrationAlert(notificationChannel);
+    }
     installNatAlerts(notificationChannel, monitoringConfig.alerting.alerts.natPortUsage);
+    installLegacyBqMaxStalenessAlert(notificationChannel);
   }
 }

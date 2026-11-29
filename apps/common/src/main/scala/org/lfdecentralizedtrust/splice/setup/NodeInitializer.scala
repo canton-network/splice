@@ -4,8 +4,9 @@
 package org.lfdecentralizedtrust.splice.setup
 
 import cats.implicits.showInterpolator
-import com.daml.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.admin.api.client.data.{NodeStatus, WaitingForId}
+import com.digitalasset.canton.crypto.SigningKeyUsageAccess.*
 import com.digitalasset.canton.crypto.{SigningKeyUsage, SigningPublicKey}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.topology.store.{StoredTopologyTransaction, TimeQuery}
@@ -61,6 +62,27 @@ class NodeInitializer(
       logger,
     )
 
+  /** Verifies that the identity Canton created during auto-initialization
+    * uses the identifier this app expects. Guards against an operator
+    * setting the app's identifier without the matching Canton config.
+    */
+  def ensureIdentityMatches(
+      identifierName: String,
+      nodeIdentity: UniqueIdentifier => Member & NodeIdentity,
+  )(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Unit] =
+    withExpectedIdentifier(identifierName, nodeIdentity) {
+      Future.failed(
+        Status.INTERNAL
+          .withDescription(
+            s"${connection.serviceName} reports as initialized but has no identity."
+          )
+          .asRuntimeException()
+      )
+    }
+
   // Note: this method is not idempotent or crash fault tolerant. We accept that it may brick a node if initialization
   // fails, since we can easily recover by resetting the node.
   private def initializeWithNewIdentity(
@@ -69,13 +91,6 @@ class NodeInitializer(
   )(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] = {
     for {
       namespaceKey <- connection.generateKeyPair("namespace", SigningKeyUsage.NamespaceOnly)
-
-      // All nodes need a signing key
-      // TODO(DACH-NY/canton-network-internal#392) consider splitting keys instead of using `All`
-      signingKey <- connection.generateKeyPair("signing", SigningKeyUsage.All)
-
-      // Only participants need an encryption key, but for simplicity every node gets one
-      encryptionKey <- connection.generateEncryptionKeyPair("encryption")
 
       // Construct the fresh node identity from the namespace signing key fingerprint and the name hint.
       // This mirrors the implementation in the Canton auto-init stage, see [[CantonNodeBootstrapX.SetupNodeId.autoCompleteStage()]].
@@ -86,6 +101,28 @@ class NodeInitializer(
       // Setting node identity
       _ = logger.info(s"Triggering node initialization for node with ID $nodeId")
       _ <- connection.initId(nodeId)
+
+      // Sequencers and mediators do not use their authorized store: their identity transactions
+      // and keys are created by generateOnboardingTopologyTransactions when they get onboarded.
+      // Only participants need them in the authorized store.
+      _ <-
+        if (nodeId.code == ParticipantId.Code)
+          addIdentityTransactionsToAuthorizedStore(namespace, namespaceKey, nodeId)
+        else Future.unit
+    } yield {
+      logger.info(s"Finished node initialization for node with ID $nodeId")
+    }
+  }
+
+  private def addIdentityTransactionsToAuthorizedStore(
+      namespace: Namespace,
+      namespaceKey: SigningPublicKey,
+      nodeId: Member,
+  )(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] =
+    for {
+      // TODO(DACH-NY/canton-network-internal#392) consider splitting keys instead of using `All`
+      signingKey <- connection.generateKeyPair("signing", SigningKeyUsage.All)
+      encryptionKey <- connection.generateEncryptionKeyPair("encryption")
 
       // Adding root certificate
       _ <- connection.ensureNamespaceDelegation(
@@ -101,16 +138,29 @@ class NodeInitializer(
         keys = NonEmpty(Seq, signingKey, encryptionKey),
         retryFor = RetryFor.Automation,
       )
-    } yield {
-      logger.info(s"Finished node initialization for node with ID $nodeId")
-    }
-  }
+    } yield ()
 
   def initializeWithNewIdentityIfNeeded(
       identifierName: String,
       nodeIdentity: UniqueIdentifier => Member & NodeIdentity,
   )(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] = {
     logger.info(s"Making sure canton node has an identity")
+    withExpectedIdentifier(identifierName, nodeIdentity) {
+      logger.info(s"Node has no identity, generating a new one")
+      initializeWithNewIdentity(identifierName, nodeIdentity)
+    }
+  }
+
+  /** Reads the node's identity and checks that it carries the expected
+    * identifier. `ifNoIdentity` decides what to do when the node has none:
+    * either initialize it, or fail because Canton should already have.
+    */
+  private def withExpectedIdentifier(
+      identifierName: String,
+      nodeIdentity: UniqueIdentifier => Member & NodeIdentity,
+  )(
+      ifNoIdentity: => Future[Unit]
+  )(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] = {
     val emptyIdDeadline = new AtomicReference[Option[Deadline]](None)
     for {
       // If the node was started concurrently with the app, it might not immediately be responding, so we're
@@ -154,29 +204,18 @@ class NodeInitializer(
         logger,
       )
       _ <- nodeId.uniqueIdentifier match {
+        case Some(id) if id.identifier.unwrap == identifierName =>
+          logger.info(
+            s"Node has identity $id, matching expected identifier $identifierName."
+          )
+          // fixes previously initialized nodes with messed up keys
+          // TODO(#3115): we probably don't need this anymore; consider removing
+          rotateSigningKeyIfSameAsNamespaceKey(id, nodeIdentity)
         case Some(id) =>
-          if (id.identifier.unwrap == identifierName) {
-            logger.info(
-              s"Node has identity $id, matching expected identifier $identifierName."
-            )
-            // fixes previously initialized nodes with messed up keys
-            // TODO(#3115): we probably don't need this anymore; consider removing
-            rotateSigningKeyIfSameAsNamespaceKey(id, nodeIdentity)
-          } else {
-            logger.error(
-              s"Node has identity $id, but identifier $identifierName was expected."
-            )
-            Future.failed(
-              Status.INTERNAL
-                .withDescription(
-                  s"Node has identity $id, but identifier $identifierName was expected."
-                )
-                .asRuntimeException()
-            )
-          }
-        case None =>
-          logger.info(s"Node has no identity, generating a new one")
-          initializeWithNewIdentity(identifierName, nodeIdentity)
+          val msg = s"Node has identity $id, but identifier $identifierName was expected."
+          logger.error(msg)
+          Future.failed(Status.INTERNAL.withDescription(msg).asRuntimeException())
+        case None => ifNoIdentity
       }
     } yield ()
   }

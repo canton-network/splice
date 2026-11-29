@@ -3,12 +3,17 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.environment.SpliceMetrics.MetricsPrefix
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
+import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
+  ConfigurableApp,
+  updateAutomationConfig,
+}
 import org.lfdecentralizedtrust.splice.integration.plugins.toxiproxy.UseToxiproxy
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.util.*
+import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponTrigger
 import org.lfdecentralizedtrust.splice.http.v0.definitions
-import definitions.DamlValueEncoding.members.{CompactJson, ProtobufJson}
+import definitions.DamlValueEncoding.members.{LedgerApiJson, ProtobufJson}
 import definitions.EventHistoryItem
 import definitions.UpdateHistoryItemV2.members.{
   UpdateHistoryReassignment,
@@ -39,6 +44,13 @@ class ScanEventHistoryIntegrationTest
           )
         )(config)
       )
+      .addConfigTransforms((_, config) =>
+        // Faucet claims commit transactions in the background, which would otherwise land
+        // between the pre-tap cursor and the check that no events follow it.
+        updateAutomationConfig(ConfigurableApp.Validator)(
+          _.withPausedTrigger[ReceiveFaucetCouponTrigger]
+        )(config)
+      )
 
   private val toxiproxy = UseToxiproxy(createMediatorProxies = true)
   registerPlugin(toxiproxy)
@@ -48,21 +60,24 @@ class ScanEventHistoryIntegrationTest
   "should provide new events with verdicts" in { implicit env =>
     startAllSync(sv1Backend, sv1ScanBackend, sv1ValidatorBackend)
 
-    val (aliceParty, _) = onboardAliceAndBob()
+    onboardAliceAndBob()
 
-    val cursorBeforeTap = eventuallySucceeds() { latestEventHistoryCursor(sv1ScanBackend) }
+    // Before doing tap, using the cursor should be empty. Take a fresh cursor on every attempt, so
+    // that a background transaction landing in between only costs a retry.
+    val cursorBeforeTap = eventuallySucceeds() {
+      val cursor = latestEventHistoryCursor(sv1ScanBackend)
+      val eventHistoryAfterCursor = sv1ScanBackend.getEventHistory(
+        count = pageLimit,
+        after = Some(cursor),
+        encoding = LedgerApiJson,
+      )
+      eventHistoryAfterCursor shouldBe empty withClue "EventHistory after pre-tap cursor"
+      cursor
+    }
 
     val countBefore = scanVerdictCountMetric()
     val lastRtBefore = scanVerdictLastRecordTimeUsMetric()
     val errorsBefore = scanVerdictErrorsMetric()
-
-    // Before doing tap, using the cursor should be empty
-    val eventHistoryAfterLastCursor = sv1ScanBackend.getEventHistory(
-      count = pageLimit,
-      after = Some(cursorBeforeTap),
-      encoding = CompactJson,
-    )
-    eventHistoryAfterLastCursor shouldBe empty withClue "EventHistory after pre-tap cursor"
 
     aliceWalletClient.tap(1)
 
@@ -88,7 +103,7 @@ class ScanEventHistoryIntegrationTest
     val withCompactEncoding = sv1ScanBackend.getEventHistory(
       count = smallerLimit,
       after = Some(cursorBeforeTap),
-      encoding = CompactJson,
+      encoding = LedgerApiJson,
     )
 
     withCompactEncoding.size shouldBe smallerLimit
@@ -104,7 +119,7 @@ class ScanEventHistoryIntegrationTest
     val txIdsCompact = extractTxUpdateIds(withCompactEncoding).toSet
     val txIdsProtobuf = extractTxUpdateIds(withProtobufEncoding).toSet
 
-    withClue("Mismatch between CompactJson and ProtobufJson update ids") {
+    withClue("Mismatch between LedgerApiJson and ProtobufJson update ids") {
       txIdsProtobuf shouldBe txIdsCompact
     }
   }
@@ -180,7 +195,7 @@ class ScanEventHistoryIntegrationTest
       val historyWhileDown = sv1ScanBackend.getEventHistory(
         count = pageLimit,
         after = Some(cursorBefore),
-        encoding = CompactJson,
+        encoding = LedgerApiJson,
       )
       historyWhileDown shouldBe empty withClue "EventHistory while mediator ingestion down"
     }
@@ -204,7 +219,7 @@ class ScanEventHistoryIntegrationTest
       expectedUpdateIds.foreach { id =>
         val res = sv1ScanBackend.getEventById(
           id,
-          Some(CompactJson),
+          Some(LedgerApiJson),
         )
         res shouldBe None
       }
@@ -220,7 +235,7 @@ class ScanEventHistoryIntegrationTest
       expectedUpdateIds.foreach { id =>
         val eventByIdO = sv1ScanBackend.getEventById(
           id,
-          Some(CompactJson),
+          Some(LedgerApiJson),
         )
         eventByIdO match {
           case Some(eventById) =>
@@ -265,7 +280,7 @@ class ScanEventHistoryIntegrationTest
       sv1ScanBackend
         .getEventById(
           updateIdFromTap,
-          Some(CompactJson),
+          Some(LedgerApiJson),
         )
         .getOrElse(fail("Expected event for valid update id"))
     }
@@ -277,7 +292,7 @@ class ScanEventHistoryIntegrationTest
     val missingId = "does-not-exist-12345"
     val res = sv1ScanBackend.getEventById(
       missingId,
-      Some(CompactJson),
+      Some(LedgerApiJson),
     )
     res shouldBe None
   }
@@ -372,7 +387,7 @@ class ScanEventHistoryIntegrationTest
     val eventHistory = sv1ScanBackend.getEventHistory(
       count = pageLimit,
       after = after,
-      encoding = CompactJson,
+      encoding = LedgerApiJson,
     )
 
     val txItems = eventHistory.collect {

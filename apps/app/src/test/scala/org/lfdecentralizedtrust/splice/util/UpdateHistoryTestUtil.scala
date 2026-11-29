@@ -19,12 +19,12 @@ import org.lfdecentralizedtrust.splice.environment.ledger.api.{
 import com.daml.ledger.javaapi.data.*
 import org.lfdecentralizedtrust.splice.http.v0.definitions
 import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.{
-  CompactJson,
+  LedgerApiJson,
   ProtobufJson,
 }
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.TestCommon
 import org.lfdecentralizedtrust.splice.scan.admin.http.{
-  CompactJsonScanHttpEncodings,
+  LedgerApiJsonScanHttpEncodings,
   ExternalHashInclusionPolicy,
   ProtobufJsonScanHttpEncodings,
   ScanHttpEncodings,
@@ -191,9 +191,8 @@ trait UpdateHistoryTestUtil extends TestCommon {
     // Ensure at least one transaction with external hash is available
     // and that all expected hashes are present in the recorded updates
     val recordedExtTxnHashes = recordedUpdates.collect {
-      case UpdateHistoryResponse(TransactionTreeUpdate(tx), _)
-          if !tx.getExternalTransactionHash.isEmpty =>
-        HexString.toHexString(tx.getExternalTransactionHash)
+      case UpdateHistoryResponse(TransactionTreeUpdate(tx), _) if !tx.getTransactionHash.isEmpty =>
+        HexString.toHexString(tx.getTransactionHash)
     }
 
     recordedExtTxnHashes should not be empty
@@ -214,7 +213,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
             TransactionTreeUpdate(actualTx),
             TransactionTreeUpdate(recordedTx),
           ) =>
-        actualTx.getExternalTransactionHash shouldBe recordedTx.getExternalTransactionHash
+        actualTx.getTransactionHash shouldBe recordedTx.getTransactionHash
 
       case _ =>
         succeed
@@ -274,7 +273,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
     val recordedExtTxnHashes = historyThroughApi.flatMap { update =>
       update.update.update match {
         case TransactionTreeUpdate(tx) =>
-          val hash = tx.getExternalTransactionHash
+          val hash = tx.getTransactionHash
           if (hash.isEmpty) None else Some(HexString.toHexString(hash))
         case _ => None
       }
@@ -310,9 +309,9 @@ trait UpdateHistoryTestUtil extends TestCommon {
             updatesFromHistory.head.update.recordTime.addMicros(-1L).toString,
           )
         ),
-        encoding = CompactJson,
+        encoding = LedgerApiJson,
       )
-      .map(CompactJsonScanHttpEncodings().httpToLapiUpdate)
+      .map(LedgerApiJsonScanHttpEncodings.httpToLapiUpdate)
       .map(_.update)
       .map(dropTrailingNones)
 
@@ -337,8 +336,8 @@ trait UpdateHistoryTestUtil extends TestCommon {
 
     updatesFromScanApi.headOption.foreach(fromHistory => {
       val fromPointwiseLookup =
-        CompactJsonScanHttpEncodings().httpToLapiUpdate(
-          scanClient.getUpdate(fromHistory.update.updateId, encoding = CompactJson)
+        LedgerApiJsonScanHttpEncodings.httpToLapiUpdate(
+          scanClient.getUpdate(fromHistory.update.updateId, encoding = LedgerApiJson)
         )
       dropTrailingNones(fromPointwiseLookup.update) shouldBe fromHistory
     })
@@ -353,15 +352,15 @@ trait UpdateHistoryTestUtil extends TestCommon {
   ): Assertion = {
 
     val treeUpdate =
-      CompactJsonScanHttpEncodings().httpToLapiUpdate(
+      LedgerApiJsonScanHttpEncodings.httpToLapiUpdate(
         scanClient.getUpdate(
           updateId,
-          encoding = CompactJson,
+          encoding = LedgerApiJson,
         )
       )
     val extractedHash = treeUpdate.update.update match {
       case TransactionTreeUpdate(tx) =>
-        Option(tx.getExternalTransactionHash)
+        Option(tx.getTransactionHash)
           .filterNot(_.isEmpty)
           .map(com.digitalasset.canton.util.HexString.toHexString)
       case _ => None
@@ -379,17 +378,17 @@ trait UpdateHistoryTestUtil extends TestCommon {
   ): Assertion = {
 
     val treeUpdate =
-      CompactJsonScanHttpEncodings().httpToLapiUpdate(
+      LedgerApiJsonScanHttpEncodings.httpToLapiUpdate(
         scanClient.getUpdateByHash(
           extTxnHash = extTxnHash,
-          encoding = CompactJson,
+          encoding = LedgerApiJson,
         )
       )
     val (extractedUpdateId, extractedExtTxnHash) = treeUpdate.update.update match {
       case TransactionTreeUpdate(tx) =>
         (
           Some(tx.getUpdateId),
-          Some(tx.getExternalTransactionHash)
+          Some(tx.getTransactionHash)
             .filterNot(_.isEmpty)
             .map(HexString.toHexString),
         )
@@ -468,7 +467,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
       t.getSynchronizerId,
       t.getTraceContext,
       t.getRecordTime,
-      t.getExternalTransactionHash,
+      t.getTransactionHash,
       t.getPaidTrafficCost,
     )
 

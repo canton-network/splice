@@ -4,16 +4,18 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, test } from 'vitest';
 import { SvConfigProvider } from '../../utils';
 import userEvent from '@testing-library/user-event';
-import dayjs from 'dayjs';
-import { dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
 import App from '../../App';
 import { navigateToGovernancePage } from '../helpers';
+import { http, HttpResponse } from 'msw';
 import {
   activeProposalCid,
   closedVoteCid,
+  svPartyId,
+  voteRequests,
   voteResultsAmuletRules,
   voteResultsDsoRules,
 } from '../mocks/constants';
+import { server, svUrl } from '../setup/setup';
 import { CONTRACT_ID_VALIDATION_MESSAGE } from '../../utils/proposalSearch';
 
 type UserEvent = ReturnType<typeof userEvent.setup>;
@@ -79,6 +81,31 @@ describe('Governance Page', () => {
     expect(actions.length).toBe(4);
   });
 
+  test('nav badge counts the vote requests the SV has not voted on', async () => {
+    // The SV has voted on the first request only, so the badge counts the other ones.
+    const [first, ...rest] = voteRequests.dso_rules_vote_requests;
+    const firstWithSvVote = {
+      ...first,
+      payload: {
+        ...(first.payload as object),
+        votes: [['sv', { sv: svPartyId, accept: true, reason: { url: '', body: '' } }]],
+      },
+    };
+    server.use(
+      http.get(`${svUrl}/v0/admin/sv/voterequests`, () =>
+        HttpResponse.json({ dso_rules_vote_requests: [firstWithSvVote, ...rest] })
+      )
+    );
+    render(<GovernanceWithConfig />);
+
+    await waitFor(() =>
+      expect(document.getElementById('nav-badge-governance-count')).toHaveTextContent(
+        String(rest.length)
+      )
+    );
+    expect(rest.length).toBeGreaterThan(0);
+  });
+
   test('should show the correct number of Inflight Proposals', async () => {
     const user = userEvent.setup();
 
@@ -129,7 +156,9 @@ describe('Governance Page', () => {
     await navigateToGovernancePage(user);
 
     const badge = screen.getByTestId('inflight-proposals-section-badge-count');
-    expect(badge).toHaveTextContent('');
+    await waitFor(() =>
+      expect(badge.querySelector('.MuiBadge-badge')).toHaveClass('MuiBadge-invisible')
+    );
   });
 
   test('vote history details show the actual effective time for closed votes without targetEffectiveAt', async () => {
@@ -141,10 +170,8 @@ describe('Governance Page', () => {
 
     // The first DsoRules vote result simulates an old-model accepted vote:
     // no targetEffectiveAt on the request, actual effective time on the outcome.
-    const closedVote = voteResultsDsoRules.dso_rules_vote_results[0];
-    const effectiveAt =
-      closedVote.outcome.tag === 'VRO_Accepted' ? closedVote.outcome.value.effectiveAt : undefined;
-    const expectedEffectiveAt = dayjs(effectiveAt).format(dateTimeFormatISO);
+    // outcome.value.effectiveAt = '2024-10-01T22:10:01.253341Z', rendered at UTC+2 (TZ pinned in vitest.global-setup.ts).
+    const expectedEffectiveAt = '2024-10-02 00:10 (UTC+02:00)';
 
     const rows = screen.getAllByTestId('vote-history-row');
     const targetRow = rows.find(

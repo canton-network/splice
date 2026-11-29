@@ -3,12 +3,14 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
+import cats.data.NonEmptyList
 import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.daml.metrics.api.testing.InMemoryMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.data.CantonTimestamp
+import org.lfdecentralizedtrust.splice.data.CantonTimestampExtensions.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.protocol.LfContractId
@@ -21,10 +23,26 @@ import io.grpc.StatusRuntimeException
 import org.apache.pekko.actor.Cancellable
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
-import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider, SpliceMetrics}
+import com.daml.ledger.javaapi.data.Identifier
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.LockedAmulet
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulettransferinstruction.AmuletTransferInstruction
+import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.holdingv1.InstrumentId
+import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.metadatav1.Metadata
+import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1.Transfer
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{Reason, Vote, VoteRequest}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.validatorlicense.{
+  ValidatorLicense,
+  ValidatorLicenseMetadata,
+}
+import org.lfdecentralizedtrust.splice.environment.{
+  DarResource,
+  DarResources,
+  RetryProvider,
+  SpliceMetrics,
+}
 import org.lfdecentralizedtrust.splice.http.v0.definitions as httpApi
 import org.lfdecentralizedtrust.splice.scan.admin.http.{
-  CompactJsonScanHttpEncodings,
+  LedgerApiJsonScanHttpEncodings,
   ProtobufJsonScanHttpEncodings,
   ScanHttpEncodings,
 }
@@ -45,8 +63,9 @@ import org.lfdecentralizedtrust.splice.store.{
   S3BucketConnection,
   StoreTestBase,
   TimestampWithMigrationId,
+  UpdateHistory,
 }
-import org.lfdecentralizedtrust.splice.util.PackageQualifiedName
+import org.lfdecentralizedtrust.splice.util.{Contract, PackageQualifiedName}
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito
 import org.mockito.invocation.InvocationOnMock
@@ -54,7 +73,9 @@ import org.slf4j.event.Level
 
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
+import scala.collection.immutable.ListMap
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
 import scala.concurrent.duration.*
@@ -71,8 +92,8 @@ class AcsSnapshotBulkStorageWriterFromDbTest
   val bulkStorageTestConfig = ScanStorageConfig(
     dbAcsSnapshotPeriodHours = 3,
     bulkAcsSnapshotPeriodHours = 24,
-    bulkDbReadChunkSize = 1000,
-    bulkZstdFrameSize = 10000L,
+    bulkZstdBlockSize = 4000L,
+    bulkZstdFrameSize = 20000L,
     bulkMaxFileSize = 50000L,
     zstdCompressionLevel = 3,
   )
@@ -117,40 +138,55 @@ class AcsSnapshotBulkStorageWriterFromDbTest
              with a migration plan for how to apply it consistently across SVs. */
           val (encodings, expectedDigests): (ScanHttpEncodings, Seq[String]) =
             encoding match {
-              case ScanStorageConfig.Encoding.CompactJson =>
+              case ScanStorageConfig.Encoding.LedgerApiJson =>
                 (
-                  new CompactJsonScanHttpEncodings(identity, identity),
+                  LedgerApiJsonScanHttpEncodings,
                   Seq(
-                    "n6CV6dF9zpleq66YiXmCG96hw1BBakp1I8JjC5lf5n0=",
-                    "bJDalSmiVKCk9QSc6sAWdahJNZQqVn51WmkFbQI6wkA=",
-                    "noZU+He8HnCM38MujtpEle4NNGwnE7wN8z96V+HTdK0=",
-                    "rwak+Y4JcInTiEa2yUKf8rjO3RD7ay/D2hmQG4BAa54=",
-                    "YM7SNxHrU3xYyNOjgEqowitAvgsiX1f7tq0pCaD/OhQ=",
-                    "Mb3D2ZOVQclMwuYEqLuTKhGqnUHCio6K61FBTXgt5Vs=",
-                    "+5iW2M9Vz5y9sCtEWyrS3m+EUqnD50dXRVIMQAMSgBY=",
+                    "o35FaLTYrQSlqrkjDUbb5Njc+MZy7I8l2ZCDNoAN+as=",
+                    "pU4VHpq4B7mEkVeqq8dYtkx7c2q59oHFmUZKy2ZymgM=",
+                    "Je6fyr9Q0VbAcPupMdJ4i9l7N1VfRqMdaIVIRjP1IEk=",
+                    "2KkRlMIHhccycmKMdioobNXDf9rgFJKLru0OUgpkdWw=",
+                    "rrMB8Zjl+QMoa1MifgIcvJbmeo+Wpy73Qes8WgWKndk=",
+                    "O3D8NcYS6UxbfH9ahLonKLjS8XxMShAjvue7HvK4BUk=",
+                    "ml4eJRZDu8/L+SocfGTR78fr9YrNmnlMZmCju05WwDI=",
+                    "5BsR5nZj9EiabZkKH+X56gSlfFeE3YEZMZN1ImXXeNU=",
+                    "NVjKR3wSk4pcjymL65acvvp9Rhhvx+W7Qsp8Ct/YvuA=",
+                    "ZPiWc4C64H19fO1Wk06zuyAFu6T7mC9nWcinRarDx1w=",
+                    "r2kvpv122uaKVAfCoSxr0vvvQRmRwsNcJZM78dqH2Oo=",
+                    "ruAsbZ1/4M+9Ik9enNWLMiIaLPCRB7BWO6xjqJqlTSg=",
                   ),
                 )
               case ScanStorageConfig.Encoding.ProtobufJson =>
                 (
                   ProtobufJsonScanHttpEncodings,
                   Seq(
-                    "NDdxcBFCRqz5hXHXqJkD9qqzc1C9t0PWZgHq2F9xsUA=",
-                    "hluFPPWS1V2djExfppU+aiPqYx18s/qxZe83nFjthV0=",
-                    "5D3k/XWBw/OhN5wus7XMuesHKhQwlktDFMFcO9lAI5g=",
-                    "sov3P/ekZ1CRQUPYVMcA7tn2yO4EV+XYtlWc5NF2FP0=",
-                    "tYYPDCgkg/s+dbJD9i6kxBHiMIKq2RB/D0+Fc5gzlAI=",
-                    "CjQBhKAQ+KU7it/OCAkyDtKLNHJmWu2nsU4x1TcT+us=",
-                    "ZonY8bJ5NA2b1Y/gOU2eeUF6lVsQqijKWDjP8kKWvhU=",
-                    "G7eAcDOxoCsxpC9Qwo61IZFUFD0sZnqPf3/dolF9nXQ=",
+                    "Q95yH0Uu+C5LZe8FRF6cyPafjrjPpOd9G+MK671c41I=",
+                    "ALq5hDfPJGw0L9DGGC9TxLWNrinCkwZIK82Ij/j4XnY=",
+                    "Oqr/CoMwXQBpv/EN7LMpNYj5mNafl7g2X/tNPLFQBKA=",
+                    "Z27oeKANd3jRKI3KhsXjKH3K0+D2yLldMplDsMs5syg=",
+                    "0k6FOdvZ5YwhTdSqo+MhOjzUgh+g310tejKT9ldXyWk=",
+                    "WTA4JOkq0l4CZZ7IvAJmTgLNo1MZv8gNgaeBZJ83b40=",
+                    "hA2DDFmYO0NiE9ttOEQMwyDP+KDIAS/tN9ygbv6MVkM=",
+                    "AsArKIbUFn/NTLGichdhn+NJT0VsHKOcyxuUH2Z4JJ8=",
+                    "5CICA0sm6z4P66XnGl3ysRB7MGLu4i8nllfrK2liTV4=",
+                    "HLTy9EtFCSxEnGw43IqsnqKijFlpNGw2nTBNFwQK6/Q=",
+                    "MVselLUvB3xCmC8ZOMcs2fB1a39VvkFTX3EtXvxg43g=",
+                    "VWhtLyuY5SZXpc+G7mYyyOM+iJ/8B1v2r5pWH4C23Ps=",
+                    "4ja3jpDqGt+PT5kmlBaExE4O/JfaOcoqXpx6CW4scNg=",
                   ),
                 )
             }
           val objectKeys = s3Objects.contents.asScala
             .map(_.key())
-            .sorted
             .filter(
               encoding.storageKeyRegex("ACS").matches
             )
+            .sortBy { key =>
+              """_(\d+)\.zstd$""".r
+                .findFirstMatchIn(key)
+                .map(_.group(1).toInt)
+                .getOrElse(fail(s"Unexpected object key format: $key"))
+            }
           objectKeys should have length expectedDigests.length.toLong
           objectKeys.foreach(
             _ should startWith(s"2026-01-02T00:00:00Z~2026-01-03T00:00:00Z/ACS_${encoding.key}")
@@ -179,6 +215,10 @@ class AcsSnapshotBulkStorageWriterFromDbTest
               io.circe.parser.decode[httpApi.ActiveContract],
             )
           )
+          allContracts.length shouldBe allContractsFromS3.length
+          allContracts.zip(allContractsFromS3).foreach { case (c1, c2) =>
+            encodings.javaToHttpActiveContract(c1.eventId, c1.recordTime, c1.event) shouldBe c2
+          }
           allContracts.map(c =>
             encodings.javaToHttpActiveContract(c.eventId, c.recordTime, c.event)
           ) should contain theSameElementsInOrderAs allContractsFromS3
@@ -189,7 +229,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
             .map(_.checksum) should contain theSameElementsInOrderAs expectedDigests
         }
 
-        checkEncoding(ScanStorageConfig.Encoding.CompactJson)
+        checkEncoding(ScanStorageConfig.Encoding.LedgerApiJson)
         checkEncoding(ScanStorageConfig.Encoding.ProtobufJson)
       }
     }
@@ -213,6 +253,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         bulkStorageTestConfig,
         appConfig,
         store.store,
+        store.updateHistory,
         s3BucketConnection,
         historyMetrics,
         loggerFactory,
@@ -240,7 +281,8 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         bulkStorageTestConfig,
         s3BucketConnection,
         s3BucketConnection, // we use the same bucket for staging and committed for this test, as we don't run the commit from staging flow
-        loggerFactory,
+        firstOwnSegmentStart = () => Future.successful(None),
+        loggerFactory = loggerFactory,
       )
 
       def assertLatestSnapshotInMetrics(ts: CantonTimestamp) = {
@@ -259,14 +301,24 @@ class AcsSnapshotBulkStorageWriterFromDbTest
       def assertGetObjects(
           queryTs: CantonTimestamp,
           expectedTs: CantonTimestamp,
+          encoding: ScanStorageConfig.Encoding,
           expectedNumObjects: Int,
       ) = {
-        val getObjectsResult =
-          reader.getCommittedObjectsForAcsSnapshotAtOrBefore(queryTs).futureValue
-        getObjectsResult.objects.map(_.key) should contain theSameElementsInOrderAs
+        val getObjectsResult = reader
+          .getCommittedObjectsForAcsSnapshotAtOrBefore(
+            queryTs,
+            NonEmptyList.one(encoding),
+          )
+          .futureValue
+        val objectKeys = getObjectsResult.objects.map(_.key).sortBy { key =>
+          """_(\d+)\.zstd$""".r
+            .findFirstMatchIn(key)
+            .map(_.group(1).toInt)
+            .getOrElse(fail(s"Unexpected object key format: $key"))
+        }
+        objectKeys should contain theSameElementsInOrderAs
           (0 until expectedNumObjects).map(i =>
-            s"$expectedTs~${expectedTs
-                .add(1.days)}/${ScanStorageConfig.Encoding.CompactJson.storageKey("ACS", i)}"
+            s"$expectedTs~${expectedTs.add(1.days)}/${encoding.storageKey("ACS", i)}"
           )
         getObjectsResult.objects.map(_.checksum).foreach {
           // We test elsewhere that computed and persisted checksums are correct, so here we just check that they are present and not empty
@@ -275,7 +327,13 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         succeed
       }
 
-      val ex = reader.getCommittedObjectsForAcsSnapshotAtOrBefore(ts1).failed.futureValue
+      val ex = reader
+        .getCommittedObjectsForAcsSnapshotAtOrBefore(
+          ts1,
+          ScanStorageConfig.Encoding.all,
+        )
+        .failed
+        .futureValue
       ex shouldBe a[StatusRuntimeException]
       ex.asInstanceOf[StatusRuntimeException]
         .getStatus
@@ -292,10 +350,11 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         clue("Initially, a single snapshot is dumped") {
           eventually(4.minutes) {
             val persistedTs1 = progress.readLatestProcessedSnapshotTimestamp.futureValue
-            persistedTs1 shouldBe Some(TimestampWithMigrationId(ts1, 0))
+            persistedTs1 shouldBe Some(ts1)
           }
           assertLatestSnapshotInMetrics(ts1)
-          assertGetObjects(ts1, ts1, 7)
+          assertGetObjects(ts1, ts1, ScanStorageConfig.Encoding.LedgerApiJson, 12)
+          assertGetObjects(ts1, ts1, ScanStorageConfig.Encoding.ProtobufJson, 13)
         }
 
         clue(
@@ -313,7 +372,8 @@ class AcsSnapshotBulkStorageWriterFromDbTest
             },
           )
           assertLatestSnapshotInMetrics(ts1)
-          assertGetObjects(ts2, ts1, 7)
+          assertGetObjects(ts2, ts1, ScanStorageConfig.Encoding.LedgerApiJson, 12)
+          assertGetObjects(ts2, ts1, ScanStorageConfig.Encoding.ProtobufJson, 13)
         }
 
         clue("Add one more snapshot to the store, at the end of the period") {
@@ -321,14 +381,18 @@ class AcsSnapshotBulkStorageWriterFromDbTest
 
           eventually(4.minutes) {
             val persistedTs3 = progress.readLatestProcessedSnapshotTimestamp.futureValue
-            persistedTs3.value shouldBe TimestampWithMigrationId(ts3, 0)
+            persistedTs3.value shouldBe ts3
           }
           assertLatestSnapshotInMetrics(ts3)
-          assertGetObjects(ts3, ts3, 7)
+          assertGetObjects(ts3, ts3, ScanStorageConfig.Encoding.LedgerApiJson, 12)
+          assertGetObjects(ts3, ts3, ScanStorageConfig.Encoding.ProtobufJson, 13)
         }
 
         val ex1 = reader
-          .getCommittedObjectsForAcsSnapshotAtOrBefore(ts1.minus(java.time.Duration.ofDays(1)))
+          .getCommittedObjectsForAcsSnapshotAtOrBefore(
+            ts1.minus(java.time.Duration.ofDays(1)),
+            ScanStorageConfig.Encoding.all,
+          )
           .failed
           .futureValue
         ex1 shouldBe a[StatusRuntimeException]
@@ -340,13 +404,199 @@ class AcsSnapshotBulkStorageWriterFromDbTest
 
       }
     }
+
+    "resume from a persisted record time in the lowest migration with updates after it" in {
+      val persisted = CantonTimestamp.tryFromInstant(Instant.parse("2026-01-02T00:00:00Z"))
+      val updateHistory = mock[UpdateHistory]
+      when(updateHistory.getLowestMigrationForRecordTime(eqTo(persisted))(any[TraceContext]))
+        .thenReturn(Future.successful(Some(1L)))
+      when(updateHistory.domainMigrationId).thenReturn(2L)
+      writerFromDb(mock[AcsSnapshotStore], updateHistory)
+        .positionAt(persisted)
+        .map(position =>
+          withClue("the lowest migration with updates after the persisted record time is 1: ") {
+            position shouldBe TimestampWithMigrationId(persisted, 1L)
+          }
+        )
+    }
+
+    "resume in the current migration when no update follows the persisted record time" in {
+      val persisted = CantonTimestamp.tryFromInstant(Instant.parse("2026-01-02T00:00:00Z"))
+      val updateHistory = mock[UpdateHistory]
+      when(updateHistory.getLowestMigrationForRecordTime(eqTo(persisted))(any[TraceContext]))
+        .thenReturn(Future.successful(None))
+      when(updateHistory.domainMigrationId).thenReturn(2L)
+      writerFromDb(mock[AcsSnapshotStore], updateHistory)
+        .positionAt(persisted)
+        .map(position =>
+          withClue("no update follows the persisted record time, the current migration is 2: ") {
+            position shouldBe TimestampWithMigrationId(persisted, 2L)
+          }
+        )
+    }
+
+    "walk to the next snapshot with the migration of its row, across a migration boundary" in {
+      val lastInOldMigration =
+        TimestampWithMigrationId(
+          CantonTimestamp.tryFromInstant(Instant.parse("2026-01-02T00:00:00Z")),
+          0L,
+        )
+      val firstInNewMigration = lastInOldMigration.timestamp.plus(java.time.Duration.ofDays(1))
+      val store = mock[AcsSnapshotStore]
+      when(store.lookupSnapshotAfter(anyLong, any[CantonTimestamp])(any[TraceContext]))
+        .thenReturn(Future.successful(None))
+      when(
+        store.lookupSnapshotAfter(eqTo(0L), eqTo(lastInOldMigration.timestamp))(any[TraceContext])
+      ).thenReturn(Future.successful(Some(snapshotRow(firstInNewMigration, migrationId = 1L))))
+      val updateHistory = mock[UpdateHistory]
+      when(updateHistory.getLowestMigrationForRecordTime(any[CantonTimestamp])(any[TraceContext]))
+        .thenReturn(
+          Future.failed(
+            new IllegalStateException(
+              "the walk looked the migration up again instead of using the migration of the snapshot row"
+            )
+          )
+        )
+      writerFromDb(store, updateHistory)
+        .getNextSnapshotAfter(lastInOldMigration)
+        .map(next =>
+          withClue(
+            s"the store returns the snapshot at $firstInNewMigration of migration 1 after $lastInOldMigration: "
+          ) {
+            next shouldBe Some(TimestampWithMigrationId(firstInNewMigration, 1L))
+          }
+        )
+    }
   }
+
+  private def writerFromDb(store: AcsSnapshotStore, updateHistory: UpdateHistory) =
+    new AcsSnapshotBulkStorageWriterFromDb(
+      bulkStorageTestConfig,
+      appConfig,
+      store,
+      updateHistory,
+      mock[S3BucketConnection],
+      new HistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
+      loggerFactory,
+    )
+
+  private def snapshotRow(recordTime: CantonTimestamp, migrationId: Long) =
+    AcsSnapshotStore.LegacyAcsSnapshot(
+      snapshotRecordTime = recordTime,
+      migrationId = migrationId,
+      0L,
+      0L,
+      0L,
+      None,
+      None,
+      indexesCreated = true,
+    )
 
   class MockAcsSnapshotStore(val initialSnapshotTimestamp: CantonTimestamp) {
     private var snapshots = Seq(initialSnapshotTimestamp)
     val store = mockAcsSnapshotStore(acsSnapshotSize)
+    val updateHistory = mockUpdateHistory()
 
     def addSnapshot(timestamp: CantonTimestamp) = { snapshots = snapshots :+ timestamp }
+
+    private def mockUpdateHistory(): UpdateHistory = {
+      val updateHistory = mock[UpdateHistory]
+      when(
+        updateHistory.getLowestMigrationForRecordTime(any[CantonTimestamp])(any[TraceContext])
+      ).thenReturn(Future.successful(Some(0L)))
+      updateHistory
+    }
+
+    /** The last contracts of each snapshot. Almost all contracts of a snapshot are amulets, for which
+      * all human-readable encodings of Daml values produce the same JSON. These contracts cover the
+      * cases where the encodings differ or could differ: numeric values that are zero, optional
+      * fields that are null (trailing or followed by other fields), variants, and maps.
+      * All package ids are fixed, such that the digests do not change with new package versions.
+      */
+    private val specialContracts: Seq[String => Contract[?, ?]] = {
+      val alice = mkPartyId("alice")
+      val bob = mkPartyId("bob")
+      val time = Instant.parse("2026-01-01T00:00:00Z")
+      def fixedPackageId(version: DarResource, templateId: Identifier) =
+        new Identifier(version.packageId, templateId.getModuleName, templateId.getEntityName)
+      Seq(
+        // Numeric values that are zero
+        cid =>
+          amulet(
+            alice,
+            BigDecimal(0),
+            0L,
+            BigDecimal(0),
+            contractId = cid,
+            version = DarResources.amulet_0_1_17,
+          ),
+        // A null field followed by other fields (faucetState), and a trailing null field (lastActiveAt)
+        cid =>
+          contract(
+            fixedPackageId(DarResources.amulet_0_1_17, ValidatorLicense.TEMPLATE_ID),
+            new ValidatorLicense.ContractId(cid),
+            new ValidatorLicense(
+              alice.toProtoPrimitive,
+              bob.toProtoPrimitive,
+              dsoParty.toProtoPrimitive,
+              Optional.empty(),
+              Optional.of(new ValidatorLicenseMetadata(time, "0.1.0", "alice@example.com")),
+              Optional.empty(),
+            ),
+          ),
+        // A variant (action), a map with parties as keys (votes), a null field followed by other fields
+        // (trackingCid), and a trailing null field in a nested record (optCastAt)
+        cid =>
+          contract(
+            fixedPackageId(DarResources.dsoGovernance_0_1_29, VoteRequest.TEMPLATE_ID),
+            new VoteRequest.ContractId(cid),
+            new VoteRequest(
+              dsoParty.toProtoPrimitive,
+              alice.toProtoPrimitive,
+              addUser666Action,
+              new Reason("https://www.example.com", ""),
+              time,
+              ListMap(
+                alice.toProtoPrimitive -> new Vote(
+                  alice.toProtoPrimitive,
+                  true,
+                  new Reason("", "yes"),
+                  Optional.empty(),
+                ),
+                bob.toProtoPrimitive -> new Vote(
+                  bob.toProtoPrimitive,
+                  false,
+                  new Reason("", "no"),
+                  Optional.of(time),
+                ),
+              ).asJava,
+              Optional.empty(),
+              Optional.of(time),
+            ),
+          ),
+        // A map with text as keys (meta)
+        cid =>
+          contract(
+            fixedPackageId(DarResources.amulet_0_1_17, AmuletTransferInstruction.TEMPLATE_ID),
+            new AmuletTransferInstruction.ContractId(cid),
+            new AmuletTransferInstruction(
+              new LockedAmulet.ContractId(
+                LfContractId.assertFromString("00" + "f" * 64).coid
+              ),
+              new Transfer(
+                alice.toProtoPrimitive,
+                bob.toProtoPrimitive,
+                numeric(BigDecimal(0)),
+                new InstrumentId(dsoParty.toProtoPrimitive, "Amulet"),
+                time,
+                time.plus(1, ChronoUnit.DAYS),
+                java.util.List.of(),
+                new Metadata(ListMap("key1" -> "value1", "key2" -> "").asJava),
+              ),
+            ),
+          ),
+      )
+    }
 
     def mockAcsSnapshotStore(snapshotSize: Int): AcsSnapshotStore = {
       val store = mock[AcsSnapshotStore]
@@ -369,7 +619,13 @@ class AcsSnapshotBulkStorageWriterFromDbTest
             _: Seq[PartyId],
             _: Seq[PackageQualifiedName],
         ) =>
-          if (snapshots.contains(timestamp)) {
+          if (migration != 0L) {
+            Future.failed(
+              new RuntimeException(
+                s"Snapshot at $timestamp queried in migration $migration, but the store holds all snapshots in migration 0"
+              )
+            )
+          } else if (snapshots.contains(timestamp)) {
             Future {
               val afterAsLong = after match {
                 case Some(
@@ -377,7 +633,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
                         .RowIdQueryAcsSnapshotPaginationToken(value)
                     ) =>
                   value
-                case None => 0L
+                case _ => 0L
               }
               val remaining = snapshotSize - afterAsLong
               val numElems = math.min(limit.limit.toLong, remaining)
@@ -388,18 +644,23 @@ class AcsSnapshotBulkStorageWriterFromDbTest
                   .range(0, numElems)
                   .map(i => {
                     val idx = i + afterAsLong
-                    val amt = amulet(
-                      partyId,
-                      BigDecimal(idx),
-                      0L,
-                      BigDecimal(0.1),
-                      contractId = LfContractId.assertFromString("00" + f"$idx%064x").coid,
-                      version = DarResources.amulet_0_1_17, // ensure packageid determinism
-                    )
+                    val contractId = LfContractId.assertFromString("00" + f"$idx%064x").coid
+                    val contract = specialContracts
+                      .lift((snapshotSize - 1 - idx).toInt)
+                      .fold[Contract[?, ?]](
+                        amulet(
+                          partyId,
+                          BigDecimal(idx),
+                          0L,
+                          BigDecimal(0.1),
+                          contractId = contractId,
+                          version = DarResources.amulet_0_1_17, // ensure packageid determinism
+                        )
+                      )(_(contractId))
                     SpliceCreatedEvent(
                       s"#event_id_$idx:1",
-                      CantonTimestamp.assertFromInstant(amt.createdAt),
-                      toCreatedEvent(amt),
+                      CantonTimestamp.assertFromInstant(contract.createdAt),
+                      toCreatedEvent(contract),
                     )
                   }),
                 if (numElems < remaining)
@@ -436,7 +697,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
               .sorted
               .headOption
               .map(next =>
-                AcsSnapshotStore.AcsSnapshot(
+                AcsSnapshotStore.LegacyAcsSnapshot(
                   // only record time and migration ID are used, everything else is ignored
                   snapshotRecordTime = next,
                   migrationId = 0L,
@@ -445,6 +706,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
                   0L,
                   None,
                   None,
+                  indexesCreated = true,
                 )
               )
           }

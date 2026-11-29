@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
+import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
 import com.daml.ledger.javaapi.data.{DamlRecord, Unit as damlUnit}
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
@@ -15,7 +16,6 @@ import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{Amulet, Amulet_ExpireResult}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
-  AmuletRules,
   AmuletRules_BuyMemberTrafficResult,
   AmuletRules_MintResult,
 }
@@ -40,7 +40,6 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   round as roundCodegen,
 }
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
-import org.lfdecentralizedtrust.splice.history.*
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanStore, DbScanStoreMetrics}
 import org.lfdecentralizedtrust.splice.scan.store.*
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractState.Assigned
@@ -50,20 +49,23 @@ import org.lfdecentralizedtrust.splice.store.*
 import org.lfdecentralizedtrust.splice.util.SpliceUtil.damlDecimal
 import org.lfdecentralizedtrust.splice.util.*
 
+import io.circe.{Json, yaml}
+import java.nio.file.{Files, Paths}
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.math.BigDecimal.javaBigDecimal2bigDecimal
+import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
+import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.IngestionStart.{
   InitializeAcsAtLatestOffset,
   InitializeAcsAtOffset,
-  UpdateHistoryInitAtLatestPrunedOffset,
   ResumeAtOffset,
+  UpdateHistoryInitAtLatestPrunedOffset,
 }
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 
 abstract class ScanStoreTest
     extends StoreTestBase
@@ -72,33 +74,6 @@ abstract class ScanStoreTest
     with AmuletTransferUtil {
 
   "ScanStore" should {
-    "getAmuletConfigForRound" should {
-
-      "return the amulet OpenMiningRoundTxLogEntry for the round" in {
-        val wanted = openMiningRound(dsoParty, round = 2, amuletPrice = 2.0)
-        val unwanted = openMiningRound(dsoParty, round = 3, amuletPrice = 3.0)
-        for {
-          store <- mkStore()
-          _ <- dummyDomain.create(wanted)(store.multiDomainAcsStore)
-          _ <- dummyDomain.create(unwanted)(store.multiDomainAcsStore)
-        } yield {
-          val logEntry = store.getAmuletConfigForRound(round = 2).futureValue
-          logEntry match {
-            case omr: OpenMiningRoundTxLogEntry =>
-              omr.round should be(wanted.payload.round.number)
-            case x =>
-              fail(s"Entry was not an OpenMiningRoundTxLogEntry but a $x")
-          }
-          numeric(logEntry.amuletCreateFee) should be(
-            numeric(
-              wanted.payload.transferConfigUsd.createFee.fee.divide(wanted.payload.amuletPrice)
-            )
-          )
-        }
-      }
-
-    }
-
     "getTotalPurchasedMemberTraffic" should {
 
       "return the sum over all traffic contracts for the member" in {
@@ -118,7 +93,7 @@ abstract class ScanStoreTest
             dummyDomain.create(_)(store.multiDomainAcsStore)
           )
           result <- store.getTotalPurchasedMemberTraffic(
-            goodMember,
+            StoreMemberId(goodMember),
             dummyDomain,
           )
         } yield result shouldBe (1 to 3).sum.toLong
@@ -189,6 +164,209 @@ abstract class ScanStoreTest
             .futureValue should be(expectedResult)
         }
       }
+
+      "return the newest FeaturedAppRight, breaking ties by contract id" in {
+        val t1 = Instant.parse("2024-03-01T10:00:00Z")
+        val t2 = t1.plusSeconds(1)
+        val older = featuredAppRight(userParty(1), validContractId(1)).copy(createdAt = t1)
+        val newerHighCid =
+          featuredAppRight(userParty(1), validContractId(3)).copy(createdAt = t2)
+        val newerLowCid =
+          featuredAppRight(userParty(1), validContractId(2)).copy(createdAt = t2)
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(newerHighCid, older, newerLowCid))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.lookupFeaturedAppRight(userParty(1))
+        } yield result.map(_.contract) shouldBe Some(newerLowCid)
+      }
+    }
+
+    "listFeaturedAppRightsByProvider" should {
+
+      "return the FeaturedAppRights of the wanted provider newest first, up to the limit" in {
+        val base = Instant.parse("2024-03-01T10:00:00Z")
+        val wanted = (1 to 3).map(i =>
+          featuredAppRight(userParty(1)).copy(createdAt = base.plusSeconds(i.toLong))
+        )
+        val unwanted = featuredAppRight(userParty(2)).copy(createdAt = base.plusSeconds(10))
+        val expected = wanted.reverse
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(wanted :+ unwanted)(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          all <- store.listFeaturedAppRightsByProvider(userParty(1), HardLimit.tryCreate(3))
+          page <- store.listFeaturedAppRightsByProvider(userParty(1), PageLimit.tryCreate(2))
+          hard <- loggerFactory.assertLogs(
+            store.listFeaturedAppRightsByProvider(userParty(1), HardLimit.tryCreate(2)),
+            _.warningMessage should include(
+              "Size of the result exceeded the limit in listFeaturedAppRightsByProvider"
+            ).and(include("Result size: 3. Limit: 2")),
+          )
+        } yield {
+          all.map(_.contract) shouldBe expected
+          page.map(_.contract) shouldBe expected.take(2)
+          hard.map(_.contract) shouldBe expected.take(2)
+        }
+      }
+
+      "break ties on creation time by contract id" in {
+        val t1 = Instant.parse("2024-03-01T10:00:00Z")
+        val t2 = t1.plusSeconds(1)
+        val older = featuredAppRight(userParty(1), validContractId(1)).copy(createdAt = t1)
+        val newerHighCid =
+          featuredAppRight(userParty(1), validContractId(3)).copy(createdAt = t2)
+        val newerLowCid =
+          featuredAppRight(userParty(1), validContractId(2)).copy(createdAt = t2)
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(newerHighCid, older, newerLowCid))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          all <- store.listFeaturedAppRightsByProvider(userParty(1), HardLimit.tryCreate(3))
+        } yield all.map(_.contract) shouldBe Seq(newerLowCid, newerHighCid, older)
+      }
+    }
+
+    "RewardCouponV2 ingestion" should {
+
+      "ingest RewardCouponV2 of the DSO and make them retrievable by contract id" in {
+        val coupon1 = rewardCouponV2(round = 1, provider = userParty(1))
+        val coupon2 = rewardCouponV2(round = 2, provider = userParty(2))
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(coupon1)(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(coupon2)(store.multiDomainAcsStore)
+          found <- store.multiDomainAcsStore.lookupContractsById(
+            amuletCodegen.RewardCouponV2.COMPANION
+          )(
+            Seq(
+              coupon1.contractId,
+              coupon2.contractId,
+              new amuletCodegen.RewardCouponV2.ContractId(nextCid()),
+            )
+          )
+        } yield {
+          found.map(_.contract.contractId.contractId) should contain theSameElementsAs Seq(
+            coupon1.contractId.contractId,
+            coupon2.contractId.contractId,
+          )
+        }
+      }
+    }
+
+    testGovernanceLockIngestion(user1, dsoParty, userParty(2), () => mkStore())
+
+    "ingest GovernanceLockTransfers of the DSO and skip those of other parties" in {
+      val wanted = governanceLockTransfer(userParty(1), userParty(2), time(2).toInstant)
+      val unwanted =
+        governanceLockTransfer(userParty(1), userParty(2), time(2).toInstant, dso = userParty(3))
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(Seq(wanted, unwanted))(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+        result <- store.multiDomainAcsStore.listContracts(
+          splice.governancelock.transfer.GovernanceLockTransfer.COMPANION
+        )
+      } yield {
+        result.map(_.contractId) shouldBe Seq(wanted.contractId)
+      }
+    }
+
+    "listGovernanceLocksByKey" should {
+      val owner = userParty(1)
+      val sv1 = new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+      val vestingEndTime = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.MICROS)
+
+      def keyOf(
+          lock: Contract[?, splice.governancelock.GovernanceLock]
+      ): splice.governancelock.GovernanceLockKey =
+        new splice.governancelock.GovernanceLockKey(
+          lock.payload.dso,
+          lock.payload.owner,
+          lock.payload.specification,
+        )
+
+      def listByKey(store: ScanStore, key: splice.governancelock.GovernanceLockKey, limit: Int) =
+        store
+          .listGovernanceLocksByKey(key, PageLimit.tryCreate(limit))
+          .futureValue
+          .map(_.contract.contractId)
+
+      "return exactly the locks with the key, largest amount first" in {
+        val smallFull = governanceLock(owner, amount = BigDecimal(10), kind = sv1)
+        val largeFull = governanceLock(owner, amount = BigDecimal(40), kind = sv1)
+        val vesting =
+          governanceLock(owner, BigDecimal(20), kind = sv1, vestingEndTime = Some(vestingEndTime))
+        val vestingLaterEndTime = governanceLock(
+          owner,
+          BigDecimal(20),
+          kind = sv1,
+          vestingEndTime = Some(vestingEndTime.plusSeconds(1)),
+        )
+        val faLock = governanceLock(
+          owner,
+          BigDecimal(20),
+          kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+            userParty(2).toProtoPrimitive
+          ),
+        )
+        val others = Seq(
+          governanceLock(userParty(3), BigDecimal(20), kind = sv1),
+          governanceLock(
+            owner,
+            BigDecimal(20),
+            kind = new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner(
+              "sv2"
+            ),
+          ),
+          governanceLock(
+            owner,
+            BigDecimal(20),
+            kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
+              userParty(2).toProtoPrimitive
+            ),
+          ),
+          governanceLock(
+            owner,
+            BigDecimal(20),
+            kind = sv1,
+            vestingEndTime = Some(vestingEndTime),
+            vestingPeriod = new RelTime(2_000_000),
+          ),
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(smallFull, largeFull, vesting, vestingLaterEndTime, faLock) ++
+              others
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        } yield {
+          listByKey(store, keyOf(smallFull), 10) shouldBe
+            Seq(largeFull.contractId, smallFull.contractId)
+          listByKey(store, keyOf(vesting), 10) shouldBe Seq(vesting.contractId)
+          listByKey(store, keyOf(vestingLaterEndTime), 10) shouldBe
+            Seq(vestingLaterEndTime.contractId)
+          listByKey(store, keyOf(faLock), 10) shouldBe Seq(faLock.contractId)
+        }
+      }
+
+      "return at most limit locks, the largest ones" in {
+        val locks = Seq(10, 30, 20).map(amount =>
+          governanceLock(owner, amount = BigDecimal(amount), kind = sv1)
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(locks)(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+        } yield {
+          listByKey(store, keyOf(locks(0)), 2) shouldBe Seq(locks(1), locks(2)).map(_.contractId)
+        }
+      }
     }
 
     "lookupTransferPreapprovalByParty" should {
@@ -219,22 +397,6 @@ abstract class ScanStoreTest
         } yield {
           store.lookupTransferPreapprovalByParty(userParty(1)).futureValue should be(expectedResult)
         }
-      }
-    }
-
-    "lookupTransferCommandCounterByParty" should {
-      "return the TransferCommandCounter for the specified party if available" in {
-        val counter = transferCommandCounter(userParty(1), 0L)
-        for {
-          store <- mkStore()
-          r <- store.lookupTransferCommandCounterByParty(userParty(1))
-          _ = r shouldBe None
-          _ <- dummyDomain.create(counter)(store.multiDomainAcsStore)
-          r <- store.lookupTransferCommandCounterByParty(userParty(1))
-          _ = r.map(_.contract) shouldBe Some(counter)
-          r <- store.lookupTransferCommandCounterByParty(userParty(2))
-          _ = r shouldBe None
-        } yield succeed
       }
     }
 
@@ -607,530 +769,6 @@ abstract class ScanStoreTest
         }
       }
     }
-
-    "lookupLatestTransferCommandEvent" should {
-      def createTransferCommand(
-          store: ScanStore,
-          externalPartyRules: Contract[
-            splice.externalpartyamuletrules.ExternalPartyAmuletRules.ContractId,
-            splice.externalpartyamuletrules.ExternalPartyAmuletRules,
-          ],
-          transferCmd: Contract[
-            splice.externalpartyamuletrules.TransferCommand.ContractId,
-            splice.externalpartyamuletrules.TransferCommand,
-          ],
-      ) = {
-        dummyDomain.exercise(
-          externalPartyRules,
-          interfaceId = Some(
-            splice.externalpartyamuletrules.ExternalPartyAmuletRules.TEMPLATE_ID_WITH_PACKAGE_ID
-          ),
-          ExternalPartyAmuletRules_CreateTransferCommand.choice.name,
-          new splice.externalpartyamuletrules.ExternalPartyAmuletRules_CreateTransferCommand(
-            transferCmd.payload.sender,
-            transferCmd.payload.receiver,
-            transferCmd.payload.delegate,
-            transferCmd.payload.amount,
-            transferCmd.payload.expiresAt,
-            transferCmd.payload.nonce,
-            transferCmd.payload.description,
-            Optional.of(dsoParty.toProtoPrimitive),
-          ).toValue,
-          new splice.externalpartyamuletrules.ExternalPartyAmuletRules_CreateTransferCommandResult(
-            transferCmd.contractId
-          ).toValue,
-          nextOffset(),
-        )(
-          store.multiDomainAcsStore
-        )
-      }
-
-      "transitions from Created to Sent" in {
-        for {
-          store <- mkStore()
-          transferCmd = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          counter = transferCommandCounter(
-            userParty(1),
-            0L,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map.empty
-          rules = amuletRules()
-          externalPartyRules = externalPartyAmuletRules()
-
-          tx <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-              )
-          )
-          tx <- dummyDomain.exercise(
-            transferCmd,
-            interfaceId =
-              Some(splice.externalpartyamuletrules.TransferCommand.TEMPLATE_ID_WITH_PACKAGE_ID),
-            TransferCommand_Send.choice.name,
-            new splice.externalpartyamuletrules.TransferCommand_Send(
-              mkPaymentTransferContext(rules.contractId),
-              Seq.empty.asJava,
-              None.toJava,
-              counter.contractId,
-            ).toValue,
-            new splice.externalpartyamuletrules.TransferCommand_SendResult(
-              new splice.externalpartyamuletrules.transfercommandresult.TransferCommandResultSuccess(
-                mkTransferResult(
-                  round = 0,
-                  inputAppRewardAmount = 0,
-                  inputAmuletAmount = 42.0,
-                  inputValidatorRewardAmount = 0,
-                  inputSvRewardAmount = 0,
-                  balanceChanges = Map(
-                    user1.toProtoPrimitive -> new splice.amuletrules.BalanceChange(
-                      BigDecimal(42.0).bigDecimal,
-                      holdingFee.bigDecimal,
-                    )
-                  ),
-                  amuletPrice = 0.0005,
-                )
-              ),
-              transferCmd.payload.sender,
-              transferCmd.payload.nonce,
-            ).toValue,
-            nextOffset(),
-          )(
-            store.multiDomainAcsStore
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Sent(TransferCommandSent()),
-              )
-          )
-        } yield succeed
-      }
-
-      "transitions from Created to Failed" in {
-        for {
-          store <- mkStore()
-          transferCmd = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          counter = transferCommandCounter(
-            userParty(1),
-            0L,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map.empty
-          rules = amuletRules()
-          externalPartyRules = externalPartyAmuletRules()
-          tx <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-              )
-          )
-          tx <- dummyDomain.exercise(
-            transferCmd,
-            interfaceId =
-              Some(splice.externalpartyamuletrules.TransferCommand.TEMPLATE_ID_WITH_PACKAGE_ID),
-            TransferCommand_Send.choice.name,
-            new splice.externalpartyamuletrules.TransferCommand_Send(
-              mkPaymentTransferContext(rules.contractId),
-              Seq.empty.asJava,
-              None.toJava,
-              counter.contractId,
-            ).toValue,
-            new splice.externalpartyamuletrules.TransferCommand_SendResult(
-              new splice.externalpartyamuletrules.transfercommandresult.TransferCommandResultFailure(
-                new splice.amuletrules.invalidtransferreason.ITR_Other("cool reason")
-              ),
-              transferCmd.payload.sender,
-              transferCmd.payload.nonce,
-            ).toValue,
-            nextOffset(),
-          )(
-            store.multiDomainAcsStore
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Failed(
-                  TransferCommandFailed("ITR_Other(cool reason)")
-                ),
-              )
-          )
-        } yield succeed
-      }
-      "transitions from Created to Withdrawn" in {
-        for {
-          store <- mkStore()
-          transferCmd = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          counter = transferCommandCounter(
-            userParty(1),
-            0L,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map.empty
-          rules = amuletRules()
-          externalPartyRules = externalPartyAmuletRules()
-          tx <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-              )
-          )
-          tx <- dummyDomain.exercise(
-            transferCmd,
-            interfaceId =
-              Some(splice.externalpartyamuletrules.TransferCommand.TEMPLATE_ID_WITH_PACKAGE_ID),
-            TransferCommand_Withdraw.choice.name,
-            new splice.externalpartyamuletrules.TransferCommand_Withdraw(
-            ).toValue,
-            new splice.externalpartyamuletrules.TransferCommand_WithdrawResult(
-              transferCmd.payload.sender,
-              transferCmd.payload.nonce,
-            ).toValue,
-            nextOffset(),
-          )(
-            store.multiDomainAcsStore
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Withdrawn(TransferCommandWithdrawn()),
-              )
-          )
-        } yield succeed
-      }
-
-      "transitions from Created to Expired" in {
-        for {
-          store <- mkStore()
-          transferCmd = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          counter = transferCommandCounter(
-            userParty(1),
-            0L,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map.empty
-          rules = amuletRules()
-          externalPartyRules = externalPartyAmuletRules()
-          tx <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-              )
-          )
-          tx <- dummyDomain.exercise(
-            transferCmd,
-            interfaceId =
-              Some(splice.externalpartyamuletrules.TransferCommand.TEMPLATE_ID_WITH_PACKAGE_ID),
-            TransferCommand_Expire.choice.name,
-            new splice.externalpartyamuletrules.TransferCommand_Expire(
-              dsoParty.toProtoPrimitive
-            ).toValue,
-            new splice.externalpartyamuletrules.TransferCommand_ExpireResult(
-              transferCmd.payload.sender,
-              transferCmd.payload.nonce,
-            ).toValue,
-            nextOffset(),
-          )(
-            store.multiDomainAcsStore
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd.contractId ->
-              TransferCommandTxLogEntry(
-                EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, 0),
-                PartyId.tryFromProtoPrimitive(transferCmd.payload.sender),
-                transferCmd.payload.nonce,
-                transferCmd.contractId.contractId,
-                TransferCommandTxLogEntry.Status.Expired(TransferCommandExpired()),
-              )
-          )
-        } yield succeed
-      }
-
-      "filters by sender and nonce" in {
-        for {
-          store <- mkStore()
-          transferCmd1 = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          // different nonce, same sender
-          transferCmd2 = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            1L,
-          )
-          // same nonce, different sender
-          transferCmd3 = transferCommand(
-            userParty(2),
-            userParty(1),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          // same nonce, same sender, conflicts with transferCmd1
-          transferCmd4 = transferCommand(
-            userParty(1),
-            userParty(2),
-            userParty(3),
-            42.0,
-            Instant.EPOCH,
-            0L,
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map.empty
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 1L, 10)
-          _ = result shouldBe Map.empty
-          result <- store.lookupLatestTransferCommandEvents(userParty(2), 0L, 10)
-          _ = result shouldBe Map.empty
-          rules = amuletRules()
-          externalPartyRules = externalPartyAmuletRules()
-          tx1 <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd1,
-          )
-          transferCmd1Status =
-            TransferCommandTxLogEntry(
-              EventId.prefixedFromUpdateIdAndNodeId(tx1.getUpdateId, 0),
-              PartyId.tryFromProtoPrimitive(transferCmd1.payload.sender),
-              transferCmd1.payload.nonce,
-              transferCmd1.contractId.contractId,
-              TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-            )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(transferCmd1.contractId -> transferCmd1Status)
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 1L, 10)
-          _ = result shouldBe Map.empty
-          result <- store.lookupLatestTransferCommandEvents(userParty(2), 0L, 10)
-          _ = result shouldBe Map.empty
-          tx2 <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd2,
-          )
-          tx3 <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd3,
-          )
-          tx4 <- createTransferCommand(
-            store,
-            externalPartyRules,
-            transferCmd4,
-          )
-          transferCmd2Status = TransferCommandTxLogEntry(
-            EventId.prefixedFromUpdateIdAndNodeId(tx2.getUpdateId, 0),
-            PartyId.tryFromProtoPrimitive(transferCmd2.payload.sender),
-            transferCmd2.payload.nonce,
-            transferCmd2.contractId.contractId,
-            TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-          )
-          transferCmd3Status = TransferCommandTxLogEntry(
-            EventId.prefixedFromUpdateIdAndNodeId(tx3.getUpdateId, 0),
-            PartyId.tryFromProtoPrimitive(transferCmd3.payload.sender),
-            transferCmd3.payload.nonce,
-            transferCmd3.contractId.contractId,
-            TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-          )
-          transferCmd4Status = TransferCommandTxLogEntry(
-            EventId.prefixedFromUpdateIdAndNodeId(tx4.getUpdateId, 0),
-            PartyId.tryFromProtoPrimitive(transferCmd4.payload.sender),
-            transferCmd4.payload.nonce,
-            transferCmd4.contractId.contractId,
-            TransferCommandTxLogEntry.Status.Created(TransferCommandCreated()),
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 10)
-          _ = result shouldBe Map(
-            transferCmd1.contractId -> transferCmd1Status,
-            transferCmd4.contractId -> transferCmd4Status,
-          )
-          resultLimit <- store.lookupLatestTransferCommandEvents(userParty(1), 0L, 1)
-          _ = resultLimit shouldBe Map(
-            transferCmd1.contractId -> transferCmd1Status
-          )
-          result <- store.lookupLatestTransferCommandEvents(userParty(1), 1L, 10)
-          _ = result shouldBe Map(transferCmd2.contractId -> transferCmd2Status)
-          result <- store.lookupLatestTransferCommandEvents(userParty(2), 0L, 10)
-          _ = result shouldBe Map(transferCmd3.contractId -> transferCmd3Status)
-        } yield succeed
-      }
-    }
-
-    "lookupContractByRecordTime" should {
-
-      "find the DsoRules contract at a given time" in {
-        val now = CantonTimestamp.now()
-        val firstDsoRules = dsoRules(dsoParty, epoch = 1)
-        val secondDsoRules = dsoRules(dsoParty, epoch = 2)
-        val thirdDsoRules = dsoRules(dsoParty, epoch = 3)
-        val recordTimeFirst = now.plusSeconds(1).toInstant
-        val recordTimeSecond = now.plusSeconds(5).toInstant
-        val recordTimeThird = now.plusSeconds(9).toInstant
-        for {
-          store <- mkStore()
-          updateHistory <- mkUpdateHistory(domainMigrationId)
-          _ <- updateHistory.ingestionSink.initialize()
-          first <- dummyDomain.create(
-            firstDsoRules,
-            recordTime = recordTimeFirst,
-          )(
-            updateHistory
-          )
-          firstRecordTime = CantonTimestamp.fromInstant(first.getRecordTime).getOrElse(now)
-          _ <- dummyDomain.create(
-            secondDsoRules,
-            recordTime = recordTimeSecond,
-          )(updateHistory)
-          _ <- dummyDomain.create(
-            thirdDsoRules,
-            recordTime = recordTimeThird,
-          )(updateHistory)
-          result <- store.lookupContractByRecordTime(
-            DsoRules.COMPANION,
-            updateHistory,
-            firstRecordTime.plusSeconds(1),
-          )
-        } yield {
-          result.value should not be firstDsoRules
-          result.value shouldBe secondDsoRules
-          result.value should not be thirdDsoRules
-        }
-      }
-
-      "find the AmuletRules contract at a given time" in {
-        val now = CantonTimestamp.now()
-        val firstAmuletRules = amuletRules(10)
-        val secondAmuletRules = amuletRules(20)
-        val thirdAmuletRules = amuletRules(30)
-        val recordTimeFirst = now.plusSeconds(1).toInstant
-        val recordTimeSecond = now.plusSeconds(5).toInstant
-        val recordTimeThird = now.plusSeconds(9).toInstant
-        for {
-          store <- mkStore()
-          updateHistory <- mkUpdateHistory(domainMigrationId)
-          _ <- updateHistory.ingestionSink.initialize()
-          first <- dummyDomain.create(
-            firstAmuletRules,
-            recordTime = recordTimeFirst,
-          )(
-            updateHistory
-          )
-          firstRecordTime = CantonTimestamp.fromInstant(first.getRecordTime).getOrElse(now)
-          _ <- dummyDomain.create(
-            secondAmuletRules,
-            recordTime = recordTimeSecond,
-          )(
-            updateHistory
-          )
-          _ <- dummyDomain.create(
-            thirdAmuletRules,
-            recordTime = recordTimeThird,
-          )(updateHistory)
-          result <- store.lookupContractByRecordTime(
-            AmuletRules.COMPANION,
-            updateHistory,
-            firstRecordTime.plusSeconds(1),
-          )
-        } yield {
-          result.value should not be firstAmuletRules
-          result.value shouldBe secondAmuletRules
-          result.value should not be thirdAmuletRules
-        }
-      }
-    }
   }
   def mkVoteRequests(): Vector[Contract[VoteRequest.ContractId, VoteRequest]] = {
     val voteRequestContract1 = voteRequest(
@@ -1258,7 +896,9 @@ abstract class ScanStoreTest
   ): Future[ScanStore]
 
   protected def mkUpdateHistory(
-      migrationId: Long
+      migrationId: Long,
+      timeStart: CantonTimestamp,
+      partitionRunwayDays: Int = 7,
   ): Future[UpdateHistory]
 
   private lazy val user1 = userParty(1)
@@ -1682,36 +1322,34 @@ class DbScanStoreTest
     implicit val templateJsonDecoder: TemplateJsonDecoder =
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
-    val store = new DbScanStore(
-      key = ScanStore.Key(dsoParty),
-      storage,
-      loggerFactory,
-      RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
-      domainMigrationId,
-      participantId = mkParticipantId("ScanStoreTest"),
-      IngestionConfig(),
-      new DbScanStoreMetrics(new NoOpMetricsFactory(), loggerFactory, timeouts),
-      defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
-      acsStoreDescriptorUserVersion,
-      txLogStoreDescriptorUserVersion,
-    )(parallelExecutionContext, implicitly, implicitly)
-
     for {
-      initializeResult <- store.multiDomainAcsStore.testIngestionSink.initialize()
+      store <- DbScanStore.create(
+        key = ScanStore.Key(dsoParty),
+        storage,
+        loggerFactory,
+        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+        domainMigrationId,
+        synchronizerId = dummyDomain,
+        participantId = mkParticipantId("ScanStoreTest"),
+        IngestionConfig(),
+        new DbScanStoreMetrics(new NoOpMetricsFactory(), loggerFactory, timeouts),
+        defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
+        acsStoreDescriptorUserVersion,
+        txLogStoreDescriptorUserVersion,
+      )(parallelExecutionContext, implicitly, implicitly, implicitly)
+      initializeResult <- store.multiDomainAcsStore.testIngestionSink.initialize(
+        mockLedgerConnection()
+      )
       _ <- initializeResult match {
         case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset => Future.unit
         case InitializeAcsAtLatestOffset =>
           store.multiDomainAcsStore.testIngestionSink.ingestAcs(
             nextOffset(),
             Seq.empty,
-            Seq.empty,
-            Seq.empty,
           )
         case InitializeAcsAtOffset(_) =>
           store.multiDomainAcsStore.testIngestionSink.ingestAcs(
             nextOffset(),
-            Seq.empty,
-            Seq.empty,
             Seq.empty,
           )
       }
@@ -1722,21 +1360,39 @@ class DbScanStoreTest
   }
 
   override def mkUpdateHistory(
-      migrationId: Long
+      migrationId: Long,
+      timeStart: CantonTimestamp,
+      partitionRunwayDays: Int = 7,
   ): Future[UpdateHistory] = {
-    val updateHistory = new UpdateHistory(
-      storage.underlying, // not under test
-      migrationId,
-      "update_history_scan_store_test",
-      mkParticipantId("whatever"),
-      dsoParty,
-      BackfillingRequirement.BackfillingNotRequired,
-      loggerFactory,
-      enableissue12777Workaround = true,
-      enableImportUpdateBackfill = true,
-      HistoryMetrics(NoOpMetricsFactory, migrationId),
-    )
-    updateHistory.ingestionSink.initialize().map(_ => updateHistory)
+    for {
+      kvStore <- ScanKeyValueStore(
+        dsoParty,
+        mkParticipantId("whatever"),
+        storage.underlying,
+        loggerFactory,
+      )
+      updateHistory <- UpdateHistory.create(
+        storage.underlying, // not under test
+        migrationId,
+        "update_history_scan_store_test",
+        StoreMemberId(mkParticipantId("whatever")),
+        dsoParty,
+        BackfillingRequirement.BackfillingNotRequired,
+        internedStringStore(storage),
+        kvStore,
+        analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
+        loggerFactory,
+        enableImportUpdateBackfill = true,
+        HistoryMetrics(NoOpMetricsFactory, migrationId),
+        clock,
+      )
+      _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())
+      _ <- UpdateHistoryTestBase.createUpdateHistoryPartitions(
+        updateHistory,
+        timeStart,
+        partitionRunwayDays,
+      )
+    } yield updateHistory
   }
 
   override protected def cleanDb(
@@ -1745,6 +1401,57 @@ class DbScanStoreTest
     for {
       _ <- resetAllAppTables(storage)
     } yield ()
+
+  "bigquery-replicated-tables.yaml" should {
+
+    // Datastream adds a new Postgres column to staging, but the hourly
+    // appends copy only the listed columns to production. Listed
+    // columns that Postgres has dropped are allowed.
+    "list every column of the tables replicated to BigQuery" in {
+      val file = Paths.get(
+        sys.env("SPLICE_ROOT"),
+        "cluster/pulumi/common-sv/src/bigquery-replicated-tables.yaml",
+      )
+      val tables = yaml.parser
+        .parse(Files.readString(file))
+        .flatMap(_.as[Map[String, Json]])
+        .fold(e => fail(s"$file: $e"), identity)
+      // a column is a name or an object with a name and a since
+      val listedColumns = tables.view.mapValues { table =>
+        table.hcursor
+          .downField("columns")
+          .as[Seq[Json]]
+          .fold(e => fail(s"$file: $e"), identity)
+          .map(column =>
+            column.asString
+              .orElse(column.hcursor.downField("name").as[String].toOption)
+              .getOrElse(fail(s"$file: not a column: $column"))
+          )
+          .toSet
+      }.toMap
+      for {
+        dbColumns <- MonadUtil.sequentialTraverse(listedColumns.keys.toSeq.sorted) { table =>
+          storage
+            .query(
+              sql"""
+                select column_name
+                from information_schema.columns
+                where table_schema = current_schema and table_name = $table
+              """.as[String],
+              "bigQueryReplicatedTables.columns",
+            )
+            .failOnShutdownToAbortException("bigQueryReplicatedTables.columns")
+            .map(table -> _.toSet)
+        }
+      } yield {
+        forEvery(dbColumns) { case (table, columns) =>
+          columns should not be empty withClue s"$table in scan's database"
+          listedColumns(table) should contain allElementsOf columns withClue
+            s"$table's columns in $file"
+        }
+      }
+    }
+  }
 
   "getTopValidatorLicenses" should {
 
@@ -1813,10 +1520,14 @@ class DbScanStoreTest
         result <- store.getValidatorLicenseByValidator(
           Vector(alice, bob)
         )
+        withDuplicates <- store.getValidatorLicenseByValidator(
+          Vector(alice, bob, alice, alice)
+        )
       } yield {
         result should contain(aliceValidatorLicense)
         result should contain(bobValidatorLicense)
         result should not contain charlesValidatorLicense
+        withDuplicates should contain theSameElementsAs result
       }
     }
   }

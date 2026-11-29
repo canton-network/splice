@@ -20,7 +20,7 @@ HMAC256 JWT Validator is NOT recommended for production environments
 
 # Using an access token for a user that has not yet been allocated produces the following warning.
 # Users are allocated by the validator app, and all apps are starting concurrently.
-PERMISSION_DENIED.*Could not resolve is_deactivated status for user
+(PERMISSION_DENIED|UNAUTHENTICATED).*Could not resolve is_deactivated status for user
 
 # Using multiple auth configs for the long-running Canton instances produces the following warning
 # when authenticating using an auth config that is not the first in the list.
@@ -48,7 +48,7 @@ NoSuchFileException deleting temporal file.*selenium-manager
 # Trying to start a BiDi connection to Firefox repeatedly might fail some attempts with an 405 method not allowed
 Invalid Status code=405 text=Method Not Allowed","logger_name":"o.o.s.remote.http.WebSocket"
 
-# TODO(DACH-NY/canton-network-node#7696) revisit after migration of tests to vitest
+# TODO(canton-network/splice#8539) revisit after migration of tests to vitest
 Trying to re-register template.*
 
 .*GrpcClientError: UNAUTHENTICATED/.*Request: Tap(13.37)
@@ -88,20 +88,12 @@ ForkJoinIdlenessExecutorService.*shutdown did not complete gracefully in allotte
 
 Consensus not reached.*BftScanConnection:BftScanConnectionTest.*
 Consensus not reached.*BftScanConnection:ConfigurationProvidedBftScanConnectionIntegrationTest.*
-# TODO (#6502): under TBAR the reward-accounting BFT reads emit two related
-# WARNs during bootstrap — "Consensus not reached." when the retry loop
-# gives up (no peer can converge to Ok) and "The following Scan URLs
-# disagreed with consensus" when a minority disagrees with the reached
-# consensus. Both are scoped to the two triggers that call these reads so
-# real BFT problems elsewhere still surface. Removed once #6392's two-phase
-# probe lands.
-Consensus not reached.*BftScanConnection:.*"span-name":"(SummarizingMiningRoundTrigger|CalculateRewardsTrigger)"
-The following Scan URLs disagreed with consensus.*BftScanConnection:.*"span-name":"(SummarizingMiningRoundTrigger|CalculateRewardsTrigger)"
+All scans have responded with 'never'.*BftCallExecutorTest:BftCallExecutorTest.*
 
 # internal selenium error. Potentially intermittent
 Exception managing firefox: error sending request for url .* http2 error: stream error received: refused stream before processing any application
 
-# TODO(DACH-NY/canton-network-node#18150) - remove this
+# TODO(canton-network/splice#8539) - remove this
 Vetted state contains multiple entries
 
 # TODO(#645) Remove conversion from future with shutdown to future
@@ -110,8 +102,9 @@ Splice unsafe shutdown future
 # Scan UI calls round-based endpoints that emit this error, even if we're only interested in the transaction log
 .*No data has been made available yet.*
 
-# SV UI polls cometbft status endpoint even when there's no cometBFT (we have this in the full network docker compose test)
-.*CometBFT is not configured for this app.*
+
+# The portfolio UI warns about the plain-HTTP validator URL used by the docker compose deployment
+Using a non-TLS validator endpoint\. This is acceptable only in trusted environments
 
 Failed to connect to scan of Digital-Asset-Eng-3.*AppUpgradeIntegrationTest
 
@@ -144,8 +137,7 @@ Previous channel ManagedChannelImpl.* was garbage collected without being shut d
 # but it doesn't offer a clean way of doing that. Lowering log level also doesn't seem sensible,
 # as we don't want to miss non-shutdown warnings in production.
 Restarting stream due to failure.*Channel shutdown(Now)? invoked
-# TODO(#564) - check what's happening here during shutdown
-Timeout 10 seconds expired, but readers are still active. Shutting down forcibly.*LsuIntegrationTest
+Timeout 10 seconds expired, but readers are still active. Shutting down forcibly
 
 # Warnings in s3Mock log (which we redirect to our logs), that we don't care about
 \[s3Mock\].*Ignoring option --illegal-access=warn
@@ -156,11 +148,12 @@ Not publishing sequencer successor as we are past upgrade time.*LsuNodeInitializ
 Skipping processing of.*TOPOLOGY_INVALID_SYNCHRONIZER.*ReconcileSequencingParametersTrigger:LsuIntegrationTest
 The operation 'update sequencing parameters' failed with a non-retryable error.*TOPOLOGY_INVALID_SYNCHRONIZER.*ParticipantAdminConnection:LsuIntegrationTest
 The operation 'processTaskWithRetry' failed with a non-retryable error.*TOPOLOGY_INVALID_SYNCHRONIZER.*ReconcileSequencingParametersTrigger:LsuIntegrationTest
+# Scans probe the configured successor BFT sequencers before the test starts them
+Failed to get status of BFT sequencer with p2p url.*(RollForwardLsu.*|Lsu)IntegrationTest
 
 # Roll forward tests
 Failed to connect to scan of FAILED Seed URL.*RollForwardLsu.*IntegrationTest
 Found roll forward config.*but available sequencers.*is less than the trust threshold in the configuration.*RollForwardLsuIntegrationTest
-Failed to get status of BFT sequencer with p2p url*RollForwardLsu.*IntegrationTest
 
 # slow future supervision, ignore logs as we want them just for debugging
 Supervised futures for the following trace IDs have not completed
@@ -178,3 +171,14 @@ api/sv/v0/onboard/validator \(POST\) resulted in a timeout
 # The same warning is emitted by both the FlywayExecutor and the ClassPathScanner loggers.
 # a single pattern matching the message (the unloadable sbt tests jar) covers both.
 Skipping unloadable jar file: file:.*-tests\.jar
+
+Connection for .* with psid .* is no longer active \(status: .*\), skipping update of the connection config
+
+# Onboarding multiple users in tests may lead to repeated STALE_STREAM_AUTHORIZATION and
+# ingestion restarts. This can result in long delays in signalWhenIngested.
+# See https://github.com/DACH-NY/cn-test-failures/issues/10095.
+signalWhenIngested.* has not completed after .* milliseconds
+
+# The BFT bootstrap test adds a dummy 5th SV with an unreachable scan URL (http://localhost:1)
+# to raise f from 0 to 1. All BFT peers attempt to connect to this URL and log warnings.
+Failed to connect to scan of.*NonZeroRoundBootstrapBftTimeBasedIntegrationTest

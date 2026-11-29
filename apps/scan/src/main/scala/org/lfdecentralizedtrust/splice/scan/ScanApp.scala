@@ -76,13 +76,28 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanRewardsReferenceStore,
   ScanStore,
 }
+import org.lfdecentralizedtrust.splice.PekkoRetryingService
 import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorage
+import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
+import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
+  BftPeerVotesSource,
+  UpdateHistoryVotesSource,
+  VotesStoreBackfilling,
+}
+import org.lfdecentralizedtrust.splice.scan.store.historystart.{
+  KvHistoryStartStore,
+  ParticipantHistoryStartSources,
+  ScanHistoryReadiness,
+  ScanHistoryStart,
+}
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbAppActivityRecordStore,
   DbScanAppRewardsStore,
   DbScanVerdictStore,
+  DbVotesStore,
 }
-import org.lfdecentralizedtrust.splice.store.db.DbAppStore
+import org.lfdecentralizedtrust.splice.store.db.{DbAppStore, InternedStringStore}
+import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.{
   ChoiceContextContractFetcher,
   PageLimit,
@@ -90,12 +105,12 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
 }
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
-import org.lfdecentralizedtrust.splice.util.HasHealth
+import org.lfdecentralizedtrust.splice.util.{HasHealth, ValueJsonCodecTranscode}
 
-import scala.concurrent.{ExecutionContextExecutor, Future}
+import scala.concurrent.{ExecutionContextExecutor, Future, blocking}
 import cats.implicits.*
-
 import org.apache.pekko.stream.Materializer
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 
 /** Class representing a Scan app instance.
   *
@@ -110,7 +125,7 @@ class ScanApp(
     val loggerFactory: NamedLoggerFactory,
     tracerProvider: TracerProvider,
     futureSupervisor: FutureSupervisor,
-    nodeMetrics: ScanAppMetrics,
+    scanAppMetrics: ScanAppMetrics,
     adminRoutes: AdminRoutes,
 )(implicit
     ac: ActorSystem,
@@ -124,7 +139,7 @@ class ScanApp(
       loggerFactory,
       tracerProvider,
       futureSupervisor,
-      nodeMetrics,
+      scanAppMetrics,
     ) {
 
   override def packagesForJsonDecoding =
@@ -141,13 +156,13 @@ class ScanApp(
         syncConfig.sequencer,
         amuletAppParameters.loggingConfig.api,
         loggerFactory,
-        nodeMetrics.grpcClientMetrics,
+        scanAppMetrics.grpcClientMetrics,
         retryProvider,
       ),
       new SequencerTrafficClient(
         syncConfig.sequencer,
         retryProvider,
-        nodeMetrics.grpcClientMetrics,
+        scanAppMetrics.grpcClientMetrics,
         loggerFactory,
       ),
     )
@@ -173,11 +188,17 @@ class ScanApp(
             syncConfig.sequencer,
             amuletAppParameters.loggingConfig.api,
             loggerFactory,
-            nodeMetrics.grpcClientMetrics,
+            scanAppMetrics.grpcClientMetrics,
             retryProvider,
           ) -> bftConfig
         }
       }
+    }
+    // Reading the Daml-LF packages takes a few seconds, so it is started right away, in parallel with
+    // the other init steps. Requests using the ledger_api_json encoding would otherwise block on it.
+    // Scan only starts serving requests once initialization has finished.
+    val packagesLoaded = appInitStep("Load Daml-LF packages for ledger_api_json encoding") {
+      Future(blocking(ValueJsonCodecTranscode.initialize()))
     }
     for {
       dsoParty <- appInitStep("Get DSO party from user metadata") {
@@ -187,13 +208,7 @@ class ScanApp(
         appInitConnection.getInitialRoundFromUserMetadata(config.svUser)
       }
       _ = logger.debug(s"Started with initial round $initialRound")
-      participantAdminConnection = new ParticipantAdminConnection(
-        config.participantClient.adminApi,
-        amuletAppParameters.loggingConfig.api,
-        loggerFactory,
-        nodeMetrics.grpcClientMetrics,
-        retryProvider,
-      )
+      participantAdminConnection = createParticipantAdminConnection()
       participantId <- appInitStep("Get participant id") {
         participantAdminConnection.getParticipantId()
       }
@@ -203,31 +218,103 @@ class ScanApp(
       domainMigrationId <- appInitStep("Resolving domain migration id") {
         resolveDomainMigrationId()
       }
-      store = ScanStore(
+      synchronizerId <-
+        retryProvider.getValueWithRetries(
+          RetryFor.WaitingOnInitDependency,
+          "synchronizer id",
+          "synchronizer id from participant",
+          participantAdminConnection.getSynchronizerId(config.globalSynchronizerAlias),
+          logger,
+        )
+      kvStore <- ScanKeyValueStore(dsoParty, participantId, storage, loggerFactory)
+      store <- ScanStore(
         key = ScanStore.Key(dsoParty = dsoParty),
         storage,
         loggerFactory,
         retryProvider,
         domainMigrationId,
+        synchronizerId,
         participantId,
         config.cache,
-        nodeMetrics.dbScanStore,
+        scanAppMetrics.dbScanStore,
         config.automation.ingestion,
         config.parameters.defaultLimit,
         config.acsStoreDescriptorUserVersion,
         config.txLogStoreDescriptorUserVersion,
+        additionalIngestionSinks = Seq(new DbVotesStore.IngestionSink(kvStore, loggerFactory)),
       )
-      updateHistory = new UpdateHistory(
+      internedStringStore <- InternedStringStore.createAndWarmupCache(
+        storage,
+        config.cache.internedStrings.maxSize,
+        config.cache.internedStrings.ttl.underlying,
+        loggerFactory,
+        retryProvider.metricsFactory,
+      )
+      kvProvider = new ScanKeyValueProvider(kvStore, loggerFactory)
+      updateHistory <- UpdateHistory.create(
         storage,
         domainMigrationId,
         store.storeName,
-        participantId,
+        StoreMemberId(participantId),
         store.acsContractFilter.ingestionFilter.primaryParty,
         BackfillingRequirement.NeedsBackfilling,
+        internedStringStore,
+        kvStore,
+        config.analyzableTimeWindow.duration,
         loggerFactory,
-        enableissue12777Workaround = true,
         enableImportUpdateBackfill = config.updateHistoryBackfillImportUpdatesEnabled,
-        nodeMetrics.dbScanStore.history,
+        scanAppMetrics.dbScanStore.history,
+        clock,
+        partitionRunwayDays = config.updateHistoryPartitionRunwayDays,
+      )
+      automationConfig = ScanApp.withoutHistoryBackfillingAfterCutover(config, updateHistory)
+      _ = updateHistory.lastLegacyRecordTime.foreach(_ =>
+        logger.info(
+          "Update history backfilling is off: this SV has update history from before the cutover to partitioned tables"
+        )
+      )
+      historicalVotesStore = DbVotesStore(
+        TxLogStoreId.unwrap(store.txLogStoreId),
+        storage,
+        kvStore,
+        loggerFactory,
+      )
+      votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
+        new BftPeerVotesSource(
+          new PeerBftScanConnection(
+            store,
+            svName,
+            ledgerClient,
+            config.automation,
+            amuletAppParameters.upgradesConfig,
+            new WallClock(retryProvider.timeouts, loggerFactory),
+            retryProvider,
+            loggerFactory,
+          )
+        )
+      }
+      votesStoreBackfilling = votesPeerSource.map { peers =>
+        new VotesStoreBackfilling(
+          config.votesStoreBackfillingPollingInterval,
+          config.votesStoreBackfillingPageSize,
+          config.votesStoreBackfillingMaxLocalHistory,
+          new UpdateHistoryVotesSource(
+            updateHistory,
+            store.key.dsoParty,
+            domainMigrationId,
+            loggerFactory,
+          ),
+          peers,
+          historicalVotesStore,
+          loggerFactory,
+        )
+      }
+      votesStoreBackfillingService = votesStoreBackfilling.map(
+        _.asPekkoRetryingService(
+          config.automation,
+          new WallClock(retryProvider.timeouts, loggerFactory),
+          retryProvider,
+        )
       )
       acsSnapshotStore = AcsSnapshotStore(
         storage,
@@ -252,8 +339,24 @@ class ScanApp(
         retryProvider,
         loggerFactory,
       )
-      kvStore <- ScanKeyValueStore(dsoParty, participantId, storage, loggerFactory)
-      kvProvider = new ScanKeyValueProvider(kvStore, loggerFactory)
+      historyStart = new ScanHistoryStart(
+        new KvHistoryStartStore(kvProvider),
+        new ParticipantHistoryStartSources(
+          config.isFirstSv,
+          config.updateHistoryBackfillEnabled && config.updateHistoryBackfillImportUpdatesEnabled,
+          updateHistory,
+          domainMigrationId,
+          participantAdminConnection,
+          config.globalSynchronizerAlias,
+          participantId,
+          dsoParty,
+        ),
+        loggerFactory,
+      )
+      _ <-
+        if (config.bulkStorage.debugReresolveHistoryStart) historyStart.forgetRecorded()
+        else Future.unit
+      historyReadiness = new ScanHistoryReadiness(updateHistory, historyStart)
       bulkStorage <- (config.bulkStorage.staging, config.bulkStorage.committed).tupled.traverse(_ =>
         appInitStep("Initialize bulk storage") {
           BulkStorage(
@@ -263,6 +366,8 @@ class ScanApp(
             updateHistory,
             currentMigrationId = domainMigrationId,
             kvProvider,
+            historyStart,
+            historyReadiness,
             retryProvider.metricsFactory,
             config.automation,
             backoffClock = new WallClock(retryProvider.timeouts, loggerFactory),
@@ -293,21 +398,13 @@ class ScanApp(
         config.rewardMintingAllowanceTolerance,
         loggerFactory,
       )
-      synchronizerId <-
-        retryProvider.getValueWithRetries(
-          RetryFor.WaitingOnInitDependency,
-          "synchronizer id",
-          "synchronizer id from participant",
-          participantAdminConnection.getSynchronizerId(config.globalSynchronizerAlias),
-          logger,
-        )
       packageVersionSupport = PackageVersionSupport.createPackageVersionSupport(
         synchronizerId,
         appInitConnection,
         loggerFactory,
       )
       automation = new ScanAutomationService(
-        config,
+        automationConfig,
         clock,
         ledgerClient,
         retryProvider,
@@ -322,7 +419,10 @@ class ScanApp(
         svName,
         amuletAppParameters.upgradesConfig,
         packageVersionSupport,
+        historyReadiness,
+        kvStore,
       )
+      _ = automation.registerHistoryStartTrigger(historyStart)
       scanVerdictStore = DbScanVerdictStore(
         storage,
         updateHistory,
@@ -355,23 +455,23 @@ class ScanApp(
         dsoParty,
         config.spliceInstanceNames.nameServiceNameAcronym.toLowerCase(),
       )
-      rewardsReferenceStore = {
-        val rewardsStore = ScanRewardsReferenceStore(
-          key = ScanRewardsReferenceStore.Key(
-            dsoParty = dsoParty,
-            synchronizerId = synchronizerId,
-          ),
-          storage,
-          loggerFactory,
-          retryProvider,
-          domainMigrationId,
-          participantId,
-          config.automation.ingestion,
-          config.parameters.defaultLimit,
-        )
-        automation.registerRewardsReferenceStoreIngestion(rewardsStore)
-        automation.registerRewardComputationTrigger(rewardsStore)
-        rewardsStore
+      rewardsReferenceStore <- ScanRewardsReferenceStore(
+        key = ScanRewardsReferenceStore.Key(
+          dsoParty = dsoParty,
+          synchronizerId = synchronizerId,
+        ),
+        storage,
+        loggerFactory,
+        retryProvider,
+        domainMigrationId,
+        participantId,
+        config.automation.ingestion,
+        config.parameters.defaultLimit,
+      )
+      _ = {
+        automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
+        automation.registerRewardComputationTrigger(rewardsReferenceStore)
+        automation.registerPruneRewardAccountingTrigger(rewardsReferenceStore, scanVerdictStore)
       }
       verdictAutomation = new ScanVerdictAutomationService(
         config,
@@ -379,13 +479,14 @@ class ScanApp(
         clock,
         retryProvider,
         loggerFactory,
-        nodeMetrics.grpcClientMetrics,
+        scanAppMetrics.grpcClientMetrics,
         scanVerdictStore,
         domainMigrationId,
         synchronizerId,
-        nodeMetrics.verdictIngestion,
+        scanAppMetrics.verdictIngestion,
         rewardsReferenceStore,
       )
+      _ <- packagesLoaded
       scanHandler = new HttpScanHandler(
         serviceUserPrimaryParty,
         config.svUser,
@@ -398,10 +499,14 @@ class ScanApp(
         appActivityRecordStore,
         acsSnapshotStore,
         scanEventStore,
+        store, // TODO(#7728): switch to DbVotesStore once backfilling is ready
+        historicalVotesStore,
         bulkStorage.map(_.reader),
+        scanAppMetrics.httpApi,
         dsoAnsResolver,
         config.miningRoundsCacheTimeToLiveOverride,
         config.enableForcedAcsSnapshots,
+        config.perAcsSnapshotTablesEnabled,
         clock,
         loggerFactory,
         packageVersionSupport,
@@ -453,7 +558,7 @@ class ScanApp(
       )
       httpRateLimiter = new HttpRateLimiter(
         config.parameters.rateLimiting,
-        nodeMetrics.openTelemetryMetricsFactory,
+        scanAppMetrics.openTelemetryMetricsFactory,
         loggerFactory.getTracedLogger(classOf[HttpRateLimiter]),
       )
       route = cors(
@@ -462,7 +567,7 @@ class ScanApp(
         withTraceContext { traceContext =>
           {
             def buildRouteForOperation(operation: String, httpService: String) = {
-              nodeMetrics.httpServerMetrics
+              scanAppMetrics.httpServerMetrics
                 .withMetrics(httpService)(operation)
                 .tflatMap(_ =>
                   // rate limit after the metrics to capture the result in the http metrics
@@ -539,6 +644,10 @@ class ScanApp(
         store,
         automation,
         bulkStorage,
+        historicalVotesStore,
+        votesStoreBackfillingService,
+        votesPeerSource,
+        historyStart,
         verdictAutomation,
         scanEventStore,
         rewardsReferenceStore,
@@ -606,6 +715,19 @@ class ScanApp(
 
 object ScanApp {
 
+  def withoutHistoryBackfillingAfterCutover(
+      config: ScanAppBackendConfig,
+      updateHistory: UpdateHistory,
+  ): ScanAppBackendConfig =
+    updateHistory.lastLegacyRecordTime
+      .map(_ =>
+        config.copy(
+          updateHistoryBackfillEnabled = false,
+          updateHistoryBackfillImportUpdatesEnabled = false,
+        )
+      )
+      .getOrElse(config)
+
   case class State(
       participantAdminConnection: ParticipantAdminConnection,
       synchronizerNodes: LocalSynchronizerNodes[ScanSynchronizerNode],
@@ -613,6 +735,10 @@ object ScanApp {
       store: ScanStore,
       automation: ScanAutomationService,
       bulkStorage: Option[BulkStorage],
+      votesStore: DbVotesStore,
+      votesStoreBackfillingService: Option[PekkoRetryingService[VotesStoreBackfilling.Step]],
+      votesPeerSource: Option[BftPeerVotesSource],
+      historyStart: ScanHistoryStart,
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
       rewardsReferenceStore: ScanRewardsReferenceStore,
@@ -632,6 +758,8 @@ object ScanApp {
         bftSequencersAdminConnections ++
           cleanups ++
           bulkStorage.toList ++
+          votesStoreBackfillingService.toList ++
+          votesPeerSource.toList ++
           Seq(
             automation,
             verdictAutomation,

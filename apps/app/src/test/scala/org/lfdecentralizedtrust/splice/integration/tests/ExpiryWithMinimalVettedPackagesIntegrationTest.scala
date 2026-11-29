@@ -3,17 +3,18 @@
 
 package org.lfdecentralizedtrust.splice.integration.tests
 
+import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.logging.SuppressionRule
-import com.digitalasset.canton.topology.transaction.ParticipantPermission
 import com.digitalasset.canton.topology.{ForceFlag, ForceFlags, PartyId}
 import com.digitalasset.daml.lf.data.Ref.{PackageId, PackageName, PackageVersion}
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
   AppRewardCoupon,
   FeaturedAppActivityMarker,
+  RewardCouponV2,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.TransferPreapproval
 import org.lfdecentralizedtrust.splice.codegen.java.splice.ans.{AnsEntry, AnsEntryContext}
@@ -30,8 +31,10 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   IntegrationTestWithIsolatedEnvironment,
   SpliceTestConsoleEnvironment,
 }
+import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.store.db.DbMultiDomainAcsStore
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.*
+import org.lfdecentralizedtrust.splice.sv.config.SvOnboardingConfig.InitialPackageConfig
 import org.lfdecentralizedtrust.splice.util.*
 import org.lfdecentralizedtrust.splice.validator.automation.ValidatorPackageVettingTrigger
 import org.lfdecentralizedtrust.splice.wallet.automation.SubscriptionReadyForPaymentTrigger
@@ -64,6 +67,8 @@ abstract class ExpiryWithMinimalVettedPackagesIntegrationTestBase
     DarResourcesUtil.supportedPackageVersions
       .filterNot(DarResourcesUtil.minimalPackageVersions.contains(_))
   )
+
+  protected val enablePersistedUnavailableParties: Boolean
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -118,6 +123,31 @@ abstract class ExpiryWithMinimalVettedPackagesIntegrationTestBase
           _.copy(ignoredAmuletVersions = ignoredAmuletVersions)
         )(c)
       )
+      .addConfigTransforms((_, c) =>
+        ConfigTransforms.updateAllSvAppConfigs_(conf =>
+          conf.copy(parameters =
+            conf.parameters.copy(enabledFeatures =
+              conf.parameters.enabledFeatures
+                .copy(enablePersistedUnavailableParties = enablePersistedUnavailableParties)
+            )
+          )
+        )(c)
+      )
+      .addConfigTransforms((_, config) =>
+        ConfigTransforms.updateAllSvAppFoundDsoConfigs_(
+          // Use a version that supports downgrading ExternalPartyConfigState
+          _.copy(initialPackageConfig =
+            InitialPackageConfig(
+              amuletVersion = "0.1.24",
+              amuletNameServiceVersion = "0.1.25",
+              dsoGovernanceVersion = "0.1.30",
+              validatorLifecycleVersion = "0.1.9",
+              walletVersion = "0.1.25",
+              walletPaymentsVersion = "0.1.24",
+            )
+          )
+        )(config)
+      )
 
   protected val danglingSubscriptionCid = new Subscription.ContractId("00" * 33 + "01")
   protected val danglingSubscriptionRequestCid =
@@ -154,43 +184,11 @@ abstract class ExpiryWithMinimalVettedPackagesIntegrationTestBase
     }
 
     val aliceUserId = aliceWalletClient.config.ledgerApiUser
-    val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-    val sv1ParticipantId = sv1Backend.participantClientWithAdminToken.id
-    val aliceParticipantId = aliceValidatorBackend.participantClient.id
-    val sv1Participant = sv1Backend.participantClientWithAdminToken
-    val aliceParticipant = aliceValidatorBackend.participantClient
-
-    clue("Wait for alice's PartyToParticipant mapping to be visible on sv1") {
-      eventually() {
-        sv1Participant.topology.party_to_participant_mappings
-          .list(synchronizerId, filterParty = aliceParty.toProtoPrimitive) should not be empty
-      }
-    }
-
-    // Multi-host alice on sv1Participant to be able to create bare Amulet and LockedAmulet contracts
-    actAndCheck(
-      "Multi-host alice on sv1Participant (alice keeps her old host)",
-      eventuallySucceeds() {
-        aliceParticipant.topology.party_to_participant_mappings.propose_delta(
-          party = aliceParty,
-          adds = Seq((sv1ParticipantId, ParticipantPermission.Submission)),
-          store = synchronizerId,
-        )
-        sv1Participant.topology.party_to_participant_mappings.propose_delta(
-          party = aliceParty,
-          adds = Seq((sv1ParticipantId, ParticipantPermission.Submission)),
-          store = synchronizerId,
-        )
-      },
-    )(
-      "alice is fully authorized on both participants",
-      _ => {
-        val hosts = sv1Participant.topology.party_to_participant_mappings
-          .list(synchronizerId, filterParty = aliceParty.toProtoPrimitive)
-          .flatMap(_.item.participants)
-        hosts.exists(h => h.participantId == sv1ParticipantId && !h.onboarding) shouldBe true
-        hosts.exists(h => h.participantId == aliceParticipantId && !h.onboarding) shouldBe true
-      },
+    val aliceParty = onboardWalletUserHostedAlsoOn(
+      aliceWalletClient,
+      aliceValidatorBackend,
+      sv1Backend.participantClientWithAdminToken,
+      synchronizerId,
     )
 
     val numAmulets = 2
@@ -232,13 +230,15 @@ abstract class ExpiryWithMinimalVettedPackagesIntegrationTestBase
   }
 }
 
-/** Tests that expiry triggers fall back to V1 choices when alice's validator
-  * has only vetted minimal package versions (not splice-amulet 0.1.17+).
+/** Check that TAPS succeeds in expiring dust amulets when alice's validator
+  * has only vetted the minimal package versions, while the DSO uses newer ones.
   */
-class AmuletExpiryV1FallbackIntegrationTest
+class AmuletExpiryWithMinimalVettedPackagesIntegrationTest
     extends ExpiryWithMinimalVettedPackagesIntegrationTestBase {
 
-  "Amulet expiry falls back to V1 choices when alice's validator has not vetted splice-amulet 0.1.17" in {
+  override protected val enablePersistedUnavailableParties: Boolean = true
+
+  "Amulet expiry works when alice's validator has only vetted the minimal package versions" in {
     implicit env =>
       setupAliceWithDustAmulets()
       actAndCheck(timeUntilSuccess = 60.seconds)(
@@ -252,7 +252,7 @@ class AmuletExpiryV1FallbackIntegrationTest
           }
         },
       )(
-        "Dust amulets are expired via V1 choices",
+        "Dust amulets are expired",
         _ => {
           aliceWalletClient.list().amulets shouldBe empty withClue "dust amulets"
           aliceWalletClient.list().lockedAmulets shouldBe empty withClue "dust lockedAmulets"
@@ -267,9 +267,11 @@ class AmuletExpiryV1FallbackIntegrationTest
 class ExpiryWithIgnoredAmuletVersionIntegrationTest
     extends ExpiryWithMinimalVettedPackagesIntegrationTestBase {
 
-  // Amulet version 0.1.19 is just below the minimumInitialization version.
+  override protected val enablePersistedUnavailableParties: Boolean = false
+
+  // Alice's validator only vets the minimumInitialization version, which is thus her preferred version.
   override val ignoredAmuletVersions: Set[String] = Set(
-    DarResources.amulet_0_1_19.metadata.version.toString
+    DarResources.amulet.minimumInitialization.metadata.version.toString
   )
 
   private val entryName = "alice.unverified.ans"
@@ -359,7 +361,9 @@ class ExpiryWithIgnoredAmuletVersionIntegrationTest
       )(
         s"All dust contracts remain because alice's preferred version is in ignoredAmuletVersions",
         _ => {
-          sv1Backend.dsoDelegateBasedAutomation.unavailablePartiesStore.getAll should
+          sv1Backend.dsoDelegateBasedAutomation.unavailablePartiesStore
+            .listParties()(TraceContext.empty)
+            .futureValue should
             contain(alice)
 
           aliceWalletClient.list().amulets should have length 2L withClue "amulets"
@@ -395,14 +399,18 @@ class ExpiryWithIgnoredAmuletVersionIntegrationTest
 }
 
 /** Tests that expiry triggers ignore parties whose participant has no vetted amulet.
-  * Only Amulet contracts are covered in this test, as the ignore logic is shared across expiry triggers.
+  * Amulets are covered as a representative of the triggers based on `BatchedMultiDomainExpiredContractTrigger`;
+  * reward coupons are covered separately as `ExpireRewardCouponsTrigger` has its own batching logic.
+  * `UnhideRewardCouponV2Trigger` is covered as well: it skips such providers without marking them as unavailable.
   */
 class ExpiryWithNoVettedAmuletVersionIntegrationTest
     extends ExpiryWithMinimalVettedPackagesIntegrationTestBase {
 
-  "Amulet expiry ignores parties with no vetted amulet version" in { implicit env =>
-    val alice = setupAliceWithDustAmulets()
+  override protected val enablePersistedUnavailableParties: Boolean = true
 
+  private def unvetAllAmuletVersionsOnAlice()(implicit
+      env: SpliceTestConsoleEnvironment
+  ): scala.Unit =
     clue("Alice unvets every amulet version") {
       aliceValidatorBackend.validatorAutomation
         .trigger[ValidatorPackageVettingTrigger]
@@ -423,6 +431,16 @@ class ExpiryWithNoVettedAmuletVersionIntegrationTest
       }
     }
 
+  private def ignoredParties()(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation.unavailablePartiesStore
+      .listParties()(TraceContext.empty)
+      .futureValue
+
+  "Amulet expiry ignores parties with no vetted amulet version" in { implicit env =>
+    val alice = setupAliceWithDustAmulets()
+
+    unvetAllAmuletVersionsOnAlice()
+
     actAndCheck(timeUntilSuccess = 60.seconds)(
       "Advance 4 rounds and resume the amulet expiry trigger", {
         (1 to 4).foreach(_ => advanceRoundsByOneTickViaAutomation())
@@ -435,11 +453,103 @@ class ExpiryWithNoVettedAmuletVersionIntegrationTest
     )(
       "Alice is ignored and her dust amulets are not expired",
       _ => {
-        val ignored = sv1Backend.dsoDelegateBasedAutomation.unavailablePartiesStore.getAll
+        val ignored = ignoredParties()
         ignored should contain(alice)
         ignored should not contain dsoParty
         aliceWalletClient.list().amulets should have length 2L withClue "dust amulets"
       },
     )
+  }
+
+  "Reward coupon expiry ignores parties with no vetted amulet version" in { implicit env =>
+    val alice = setupAliceWithDustAmulets()
+    val aliceId = alice.toProtoPrimitive
+    val dsoId = dsoParty.toProtoPrimitive
+
+    advanceRoundsByOneTickViaAutomation()
+    advanceRoundsByOneTickViaAutomation()
+    val (openRounds, _) = sv1ScanBackend.getOpenAndIssuingMiningRounds()
+    val currentRound = openRounds.toList.headOption.value.payload.round
+
+    // created before unvetting, as alice's participant must vet the package to be an informee
+    clue("Create an app reward coupon for alice") {
+      createAsDso()(
+        new AppRewardCoupon(
+          dsoId,
+          aliceId,
+          false,
+          BigDecimal(10.0).bigDecimal,
+          currentRound,
+          java.util.Optional.empty(),
+        ).create
+      )
+    }
+
+    unvetAllAmuletVersionsOnAlice()
+
+    actAndCheck(timeUntilSuccess = 60.seconds)(
+      "Advance 4 rounds and resume the reward coupon expiry trigger", {
+        (1 to 4).foreach(_ => advanceRoundsByOneTickViaAutomation())
+        env.svs.local.foreach(
+          _.dsoDelegateBasedAutomation.trigger[ExpireRewardCouponsTrigger].resume()
+        )
+      },
+    )(
+      "Alice is ignored and her reward coupon is not expired",
+      _ => {
+        val ignored = ignoredParties()
+        ignored should contain(alice)
+        ignored should not contain dsoParty
+        dsoAcs.filterJava(AppRewardCoupon.COMPANION)(
+          dsoParty,
+          _.data.provider == aliceId,
+        ) should have size 1L withClue "app reward coupon"
+      },
+    )
+  }
+
+  "Unhiding reward coupons skips providers with no vetted amulet version" in { implicit env =>
+    val alice = setupAliceWithDustAmulets()
+    val aliceId = alice.toProtoPrimitive
+
+    advanceRoundsByOneTickViaAutomation()
+    val (openRounds, _) = sv1ScanBackend.getOpenAndIssuingMiningRounds()
+    val currentRound = openRounds.toList.headOption.value.payload.round
+
+    unvetAllAmuletVersionsOnAlice()
+
+    actAndCheck(
+      "Create a reward coupon for alice that is hidden from her",
+      // alice is no informee of the hidden coupon, so it can be created while she is unvetted
+      createAsDso()(
+        new RewardCouponV2(
+          dsoParty.toProtoPrimitive,
+          aliceId,
+          currentRound,
+          BigDecimal(10.0).bigDecimal,
+          env.environment.clock.now.toInstant.plus(Duration.ofHours(1)),
+          false,
+          java.util.Optional.empty(),
+        ).create
+      ),
+    )(
+      "sv1's store lists alice as a provider of hidden coupons",
+      _ =>
+        sv1Backend.appState.dsoStore
+          .listNonObserverRewardCouponsV2ProvidersSample(PageLimit.tryCreate(10))
+          .futureValue should contain(alice),
+    )
+
+    clue("UnhideRewardCouponV2Trigger has no task for alice and her reward coupon stays hidden") {
+      runExpectingNoTask(
+        sv1Backend.dsoDelegateBasedAutomation
+          .trigger[UnhideRewardCouponV2Trigger]
+      )
+      dsoAcs.filterJava(RewardCouponV2.COMPANION)(
+        dsoParty,
+        c => c.data.provider == aliceId && !c.data.providerIsObserver,
+      ) should have size 1L withClue "hidden reward coupon"
+      ignoredParties() should not contain alice
+    }
   }
 }

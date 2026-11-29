@@ -10,14 +10,17 @@ import {
 import { replaceEqualDeep } from '@canton-network/splice-common-frontend-utils';
 import { ThemeProvider } from '@mui/material';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { Toaster } from 'sonner';
-import { expect } from 'vitest';
+import { expect, onTestFinished } from 'vitest';
+import App from '../App';
 import { SvAdminClientProvider } from '../contexts/SvAdminServiceContext';
+import { SvAppGovernanceReadClientProvider } from '../contexts/GovernanceReadClientContext';
 import { SvAppVotesHooksProvider } from '../contexts/SvAppVotesHooksContext';
-import { SvConfigProvider, useSvConfig } from '../utils';
+import { requireOperatorConfig, SvConfigProvider, useSvConfig } from '../utils';
 import { UserEvent } from '@testing-library/user-event';
+import { scanUrl } from './setup/setup';
 
 const testQueryClient = new QueryClient({
   defaultOptions: {
@@ -32,17 +35,18 @@ const testQueryClient = new QueryClient({
 
 const WrapperProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const config = useSvConfig();
+  const { auth, testAuth, services } = requireOperatorConfig(config);
   const navigate = useNavigate();
 
   return (
     <ThemeProvider theme={theme}>
-      <AuthProvider authConf={config.auth} redirect={(path: string) => navigate(path)}>
+      <AuthProvider authConf={auth} redirect={(path: string) => navigate(path)}>
         <QueryClientProvider client={testQueryClient}>
-          <UserProvider authConf={config.auth} testAuthConf={config.testAuth}>
-            <SvClientProvider url={config.services.sv.url}>
+          <UserProvider authConf={auth} testAuthConf={testAuth}>
+            <SvClientProvider url={services.sv.url}>
               <SvAppVotesHooksProvider>
-                <SvAdminClientProvider url={config.services.sv.url}>
-                  {children}
+                <SvAdminClientProvider url={services.sv.url}>
+                  <SvAppGovernanceReadClientProvider>{children}</SvAppGovernanceReadClientProvider>
                 </SvAdminClientProvider>
               </SvAppVotesHooksProvider>
             </SvClientProvider>
@@ -67,47 +71,29 @@ export const Wrapper: React.FC<{
   );
 };
 
-// Strong type for syntax hints
-type ActionName =
-  | 'SRARC_OffboardSv'
-  | 'SRARC_GrantFeaturedAppRight'
-  | 'SRARC_RevokeFeaturedAppRight'
-  | 'SRARC_SetConfig'
-  | 'CRARC_SetConfig'
-  | 'SRARC_UpdateSvRewardWeight'
-  | 'SRARC_CreateUnallocatedUnclaimedActivityRecord'
-  | (string & {});
-
-export async function changeAction(actionName: ActionName = 'SRARC_SetConfig'): Promise<void> {
-  const dropdown = screen.getByTestId('display-actions');
-  expect(dropdown).toBeDefined();
-  fireEvent.change(dropdown, { target: { value: actionName } });
-
-  const actionChangeDialog = screen.getByTestId('action-change-dialog');
-  expect(actionChangeDialog).toBeDefined();
-  const actionChangeDialogProceed = screen.getByTestId('action-change-dialog-proceed');
-  expect(actionChangeDialogProceed).toBeDefined();
-  fireEvent.click(actionChangeDialogProceed);
-
-  switch (actionName) {
-    case 'SRARC_SetConfig':
-      await waitFor(() => expect(screen.getByTestId('set-dso-rules-config-header')).toBeDefined());
-      break;
-    case 'CRARC_SetConfig':
-      await waitFor(() =>
-        expect(screen.getByTestId('set-amulet-rules-config-header')).toBeDefined()
-      );
-      break;
-  }
-}
-
 export async function navigateToGovernancePage(user: UserEvent): Promise<void> {
   expect(await screen.findByTestId('navlink-governance')).toBeInTheDocument();
   await user.click(screen.getByTestId('navlink-governance'));
 }
 
-export async function navigateToLegacyGovernancePage(): Promise<void> {
-  window.history.pushState({}, '', '/governance-old');
-  window.dispatchEvent(new PopStateEvent('popstate'));
-  expect(await screen.findByText('Vote Requests')).toBeDefined();
-}
+export const renderDappApp: (initialPath?: string) => void = (initialPath = '/') => {
+  // Mutate in place: the common config reader captures the window.splice_config object at module
+  // load, so assigning a new object would not be seen by SvConfigProvider.
+  const config = window.splice_config as typeof window.splice_config & { dappMode?: unknown };
+  const hadDappMode = 'dappMode' in config;
+  const previousDappMode = config.dappMode;
+  config.dappMode = { enabled: true, scanUrl };
+  onTestFinished(() => {
+    if (hadDappMode) {
+      config.dappMode = previousDappMode;
+    } else {
+      delete config.dappMode;
+    }
+  });
+  window.history.pushState({}, '', initialPath);
+  render(
+    <SvConfigProvider>
+      <App />
+    </SvConfigProvider>
+  );
+};
