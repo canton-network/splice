@@ -150,7 +150,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
   implicit protected[canton] lazy val executionContext: ExecutionContext =
     consoleEnvironment.environment.executionContext
 
-  implicit val consoleEnvironment: ConsoleEnvironment
+  implicit protected val consoleEnvironment: ConsoleEnvironment
 
   protected val name: String
 
@@ -177,7 +177,6 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           )
         ),
         verbose = true,
-        filtersByContractId = Seq.empty,
       )
     )
 
@@ -188,7 +187,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
       optTimeout: Option[config.NonNegativeDuration],
   ): Tx
 
-  def timeouts: ConsoleCommandTimeout = consoleEnvironment.commandTimeouts
+  private def timeouts: ConsoleCommandTimeout = consoleEnvironment.commandTimeouts
 
   protected def defaultLimit: PositiveInt =
     consoleEnvironment.environment.config.parameters.console.defaultLimit
@@ -305,7 +304,6 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                 .toMap,
               filtersForAnyParty = None,
               verbose = verbose,
-              filtersByContractId = Seq.empty,
             )
           ),
           transactionShape = transactionShape,
@@ -402,7 +400,6 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                   filtersByParty = Map.empty,
                   filtersForAnyParty = Some(filters),
                   verbose = verbose,
-                  filtersByContractId = Seq.empty,
                 )
               )
             else
@@ -411,7 +408,6 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
                   filtersByParty = partyIds.map(_.toLf -> filters).toMap,
                   filtersForAnyParty = None,
                   verbose = verbose,
-                  filtersByContractId = Seq.empty,
                 )
               ),
           includeTransactions = None,
@@ -690,7 +686,6 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
           filtersByParty = parties.map(_.toLf -> Filters(Nil)).toMap,
           filtersForAnyParty = Option.when(parties.isEmpty)(Filters(Nil)),
           verbose = false,
-          filtersByContractId = Seq.empty,
         )
         val updateFormat = UpdateFormat(
           includeTransactions = Some(
@@ -4086,7 +4081,7 @@ trait BaseLedgerApiAdministration extends NoTracing with StreamingCommandHelper 
 trait LedgerApiAdministration extends BaseLedgerApiAdministration {
   this: LedgerApiCommandRunner & AdminCommandRunner & NamedLogging & FeatureFlagFilter =>
 
-  implicit val consoleEnvironment: ConsoleEnvironment
+  implicit protected val consoleEnvironment: ConsoleEnvironment
   protected val name: String
 
   import com.digitalasset.canton.util.ShowUtil.*
@@ -4108,7 +4103,6 @@ trait LedgerApiAdministration extends BaseLedgerApiAdministration {
         .toMap,
       filtersForAnyParty = None,
       verbose = false,
-      filtersByContractId = Seq.empty,
     )
     UpdateFormat(
       includeTransactions =

@@ -37,7 +37,7 @@ import com.digitalasset.canton.synchronizer.sequencer.{SequencerPruningStatus, S
 import com.digitalasset.canton.time.NonNegativeFiniteDuration
 import com.digitalasset.canton.topology.MediatorGroup.MediatorGroupIndex
 import com.digitalasset.canton.topology.{Member, SequencerId, SynchronizerId}
-import com.digitalasset.canton.util.GrpcStreamingUtils
+import com.digitalasset.canton.util.{EitherUtil, GrpcStreamingUtils}
 import com.digitalasset.canton.version.{ProtoVersion, ProtocolVersion, ReleaseVersion}
 import com.google.protobuf.ByteString
 import io.grpc.Context.CancellableContext
@@ -360,8 +360,16 @@ object SequencerAdminCommands {
   private def checkSspCompatibility(
       serverVersion: Option[ReleaseVersion]
   ): Either[String, Unit] =
-    // Stubbed in splice
-    Either.unit
+    serverVersion
+      .toRight("Server version is not known")
+      .flatMap { sv =>
+        import scala.math.Ordered.orderingToOrdered
+        EitherUtil.condUnit(
+          // sv >= ReleaseVersion(3, 6, 0) does not work with pre-releases: 3.6.0-SNAPSHOT < 3.6.0 :-/
+          sv.majorMinor >= (3, 6),
+          s"Server version $sv does not support protocol version 36",
+        )
+      }
 
   final case class InitializeFromLsuPredecessor(
       topologySnapshotStream: InputStream,
