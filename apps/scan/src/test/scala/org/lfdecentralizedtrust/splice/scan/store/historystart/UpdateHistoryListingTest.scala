@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.store.historystart
 
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.{BaseTest, HasExecutionContext}
+import org.lfdecentralizedtrust.splice.data.CantonTimestampExtensions.*
 import org.lfdecentralizedtrust.splice.scan.store.historystart.UpdateHistoryListing.*
 import org.lfdecentralizedtrust.splice.store.TimestampWithMigrationId
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingState
