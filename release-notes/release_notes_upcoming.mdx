@@ -21,8 +21,7 @@
       during that time.
 
     - `AmuletRules_ConvertFeaturedAppActivityMarkers` skips groups of markers whose amount rounds to zero,
-      and `ProcessRewardsV2_ProcessBatch` skips minting allowances with a non-positive amount,
-      instead of aborting the whole batch.
+      and `ProcessRewardsV2_ProcessBatch` skips minting allowances with a non-positive amount.
     - The `AmuletConfig` validation now requires a strictly positive holding fee
       and a `RewardConfig.batchSize` larger than one.
 
