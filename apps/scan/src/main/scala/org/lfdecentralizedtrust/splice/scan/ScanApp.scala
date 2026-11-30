@@ -426,6 +426,7 @@ class ScanApp(
       _ = bulkStorage
         .filter(_ => config.pruning.updateHistory.enabled)
         .foreach(bulk => automation.registerPruneUpdateHistoryTrigger(bulk.reader))
+      _ = automation.registerVotesStoreTranscodeTrigger(historicalVotesStore)
       scanVerdictStore = DbScanVerdictStore(
         storage,
         updateHistory,

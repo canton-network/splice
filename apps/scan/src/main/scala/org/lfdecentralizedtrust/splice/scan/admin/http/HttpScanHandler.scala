@@ -2149,23 +2149,30 @@ class HttpScanHandler(
     )
 
   /** Unlike `/v0/admin/sv/voteresults`, which serves the txlog, the endpoints served from the votes
-    * store return nothing until it holds every vote result since the start of the network.
+    * store return nothing until it holds every vote result since the start of the network,
+    * and all of them are in the same JSON format (see [[DbVotesStore.ChoiceResultFormat]]).
     */
   private def confirmVotesBackfillingIsCompleteThen[T](
       body: => Future[T]
-  )(implicit tc: TraceContext): Future[T] =
-    votesStore.isBackfillingComplete().flatMap {
-      case true => body
-      case false =>
-        Future.failed(
-          Status.UNAVAILABLE
-            .withDescription(
-              "This scan instance has not yet replicated all vote results. " +
-                "Wait until replication is complete, or connect to a different scan instance."
-            )
-            .asRuntimeException()
-        )
-    }
+  )(implicit tc: TraceContext): Future[T] = {
+    def unavailable(reason: String) =
+      Future.failed(
+        Status.UNAVAILABLE
+          .withDescription(
+            s"This scan instance has not yet $reason. " +
+              "Wait until it is done, or connect to a different scan instance."
+          )
+          .asRuntimeException()
+      )
+    for {
+      backfilled <- votesStore.isBackfillingComplete()
+      transcoded <- votesStore.isTranscodingComplete()
+      result <-
+        if (!backfilled) unavailable("replicated all vote results")
+        else if (!transcoded) unavailable("converted all vote results to the current format")
+        else body
+    } yield result
+  }
 
   override def listVoteRequestResultsV1(
       respond: ScanResource.ListVoteRequestResultsV1Response.type

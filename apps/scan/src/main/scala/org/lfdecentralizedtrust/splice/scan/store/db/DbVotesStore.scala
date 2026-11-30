@@ -109,6 +109,85 @@ class DbVotesStore private (
       logger.info("DbVotesStore backfilling is complete")
     }
 
+  /** Whether all rows are in [[ChoiceResultFormat.Transcode]] (or failed to convert), see [[VotesStoreTranscodeTrigger]].
+    * Rows written by this app version are always in that format, so once this is true, it stays true.
+    */
+  def isTranscodingComplete()(implicit tc: TraceContext): Future[Boolean] =
+    kvStore
+      .readValueAndLogOnDecodingFailure[Boolean](transcodingCompleteKey(storeId))
+      .value
+      .map(_.getOrElse(false))
+
+  def markTranscodingComplete()(implicit tc: TraceContext): Future[Unit] =
+    kvStore.setValue(transcodingCompleteKey(storeId), true).map { _ =>
+      logger.info("DbVotesStore: all vote results are in the JSON of the JSON Ledger API")
+    }
+
+  /** Up to `limit` rows in [[ChoiceResultFormat.Codegen]], to be converted by [[transcodeResults]]. */
+  def listCodegenFormatResults(limit: Int)(implicit
+      tc: TraceContext
+  ): Future[Seq[CodegenFormatResult]] =
+    storage.query(
+      // No index supports this query: the table has one row per closed vote request,
+      // so it stays small (thousands of rows) and is scanned and sorted in-memory.
+      sql"""select record_time, event_number, choice_result
+            from #$table
+            where store_id = $storeId
+              and choice_result_format = ${ChoiceResultFormat.Codegen.dbValue}
+            order by record_time, event_number
+            limit $limit"""
+        .as[(Long, Int, String)]
+        .map(_.map { case (recordTime, eventNumber, json) =>
+          CodegenFormatResult(CantonTimestamp.assertFromLong(recordTime), eventNumber, json)
+        }),
+      "DbVotesStore.listCodegenFormatResults",
+    )
+
+  /** Converts the given rows to [[ChoiceResultFormat.Transcode]], in one transaction.
+    * A row that cannot be converted keeps its JSON, and is marked as [[ChoiceResultFormat.TranscodingFailed]].
+    * Only updates rows that are still in [[ChoiceResultFormat.Codegen]], so it can run concurrently with
+    * anything else that writes the table. Returns the number of rows that were converted, and that failed.
+    */
+  def transcodeResults(rows: Seq[CodegenFormatResult])(implicit
+      tc: TraceContext
+  ): Future[(Int, Int)] = {
+    import profile.api.jdbcActionExtensionMethods
+    val converted = rows.map(row => row -> transcodeChoiceResult(row.choiceResult))
+    converted.foreach {
+      case (row, Left(err)) =>
+        logger.error(
+          s"Failed to convert the vote result at record time ${row.recordTime} with event number ${row.eventNumber} " +
+            s"to the JSON of the JSON Ledger API, keeping it as it is: $err"
+        )
+      case _ => ()
+    }
+    def update(row: CodegenFormatResult, set: SQLActionBuilder) =
+      (sql"update #$table set " ++ set ++
+        sql""" where store_id = $storeId
+                and record_time = ${row.recordTime.toMicros}
+                and event_number = ${row.eventNumber}
+                and choice_result_format = ${ChoiceResultFormat.Codegen.dbValue}""").toActionBuilder.asUpdate
+    storage
+      .queryAndUpdate(
+        DBIO
+          .sequence(converted.map {
+            case (row, Right(json)) =>
+              update(
+                row,
+                sql"choice_result = ${String256M.tryCreate(json)}::jsonb, choice_result_format = ${ChoiceResultFormat.Transcode.dbValue}",
+              )
+            case (row, Left(_)) =>
+              update(
+                row,
+                sql"choice_result_format = ${ChoiceResultFormat.TranscodingFailed.dbValue}",
+              )
+          })
+          .transactionally,
+        "DbVotesStore.transcodeResults",
+      )
+      .map(_ => (converted.count(_._2.isRight), converted.count(_._2.isLeft)))
+  }
+
   /** Inserts vote results backfilled from a peer scan's `votes_store_results`, and persists
     * `cursor` in the same transaction, so that backfilling never inserts the same page twice.
     */
@@ -375,6 +454,15 @@ object DbVotesStore {
     s"votes_store_backfill_cursor_$storeId"
   def backfillCompleteKey(storeId: Int): String =
     s"votes_store_backfill_complete_$storeId"
+  def transcodingCompleteKey(storeId: Int): String =
+    s"votes_store_transcoding_complete_$storeId"
+
+  /** A row in [[ChoiceResultFormat.Codegen]]. */
+  final case class CodegenFormatResult(
+      recordTime: CantonTimestamp,
+      eventNumber: Int,
+      choiceResult: String,
+  )
 
   /** Where [[VotesStoreBackfilling]] should resume: everything at `(recordTime, eventNumber)` or
     * later is already in `votes_store_results`; backfilling continues strictly before it.

@@ -95,12 +95,15 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
   private def handler(
       backfillingComplete: Boolean,
       rows: Seq[DbVotesStore.ServedVoteResult] = Seq.empty,
+      transcodingComplete: Boolean = true,
   ): (HttpScanHandler, DbVotesStore) = {
     val scanStore = mock[ScanStore]
     val storeWithIngestion = mock[AppStoreWithIngestion[ScanStore]]
     when(storeWithIngestion.store).thenReturn(scanStore)
 
     val votesStore = mock[DbVotesStore]
+    when(votesStore.isTranscodingComplete()(any[TraceContext]))
+      .thenReturn(Future.successful(transcodingComplete))
     when(votesStore.isBackfillingComplete()(any[TraceContext]))
       .thenReturn(Future.successful(backfillingComplete))
     when(
@@ -163,6 +166,32 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
   }
 
   "listVoteRequestResultsV1" should {
+
+    "fail with UNAVAILABLE until the votes store has converted all vote results" in {
+      val (h, votesStore) = handler(
+        backfillingComplete = true,
+        Seq(storedVoteResult(Some("00dso"))),
+        transcodingComplete = false,
+      )
+      assertGrpcError(
+        h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+          tc
+        ),
+        Status.Code.UNAVAILABLE,
+      )
+      assertGrpcError(
+        h.countVoteRequestResultsV1(ScanResource.CountVoteRequestResultsV1Response)(
+          definitions.VoteResultsFiltersV1()
+        )(tc),
+        Status.Code.UNAVAILABLE,
+      )
+      verify(votesStore, never)
+        .listVoteResults(
+          any[DbVotesStore.Filters],
+          any[Limit],
+          any[Option[DbVotesStore.VoteResultsPageToken]],
+        )(any[TraceContext])
+    }
 
     "fail with UNAVAILABLE while the votes store is backfilling" in {
       val (h, votesStore) =

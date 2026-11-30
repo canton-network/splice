@@ -50,7 +50,9 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   VoteRequestOutcome as VRO,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.ClosedMiningRound
-import org.lfdecentralizedtrust.splice.config.IngestionConfig
+import org.lfdecentralizedtrust.splice.automation.{TriggerContext, TriggerEnabledSynchronization}
+import org.lfdecentralizedtrust.splice.config.{AutomationConfig, IngestionConfig}
+import org.lfdecentralizedtrust.splice.scan.automation.VotesStoreTranscodeTrigger
 import org.lfdecentralizedtrust.splice.environment.ledger.api.{
   TransactionTreeUpdate,
   TreeUpdateOrOffsetCheckpoint,
@@ -702,6 +704,55 @@ class DbVotesStoreTest
           otherVotesStore.storeId should not be stores.votesStore.storeId
           otherCursor shouldBe empty
           otherComplete shouldBe false
+        }
+      }
+    }
+
+    "VotesStoreTranscodeTrigger" should {
+      "convert the rows in the JSON of the codegen, and not look for them again once done" in {
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, txLogVoteFixtures)
+          expected <- listAllRows(stores.votesStore)
+          // The migration from the txlog copies the JSON of the codegen
+          _ <- clearVotesStore(stores)
+          _ <- markHistoriesComplete(stores)
+          _ <- runTxLogMigration()
+          copied <- listAllRows(stores.votesStore)
+          broken = copied.headOption.getOrElse(fail("No rows"))
+          _ <- setChoiceResult(stores.votesStore, broken, "{}")
+          trigger = transcodeTrigger(stores.votesStore)
+          rounds <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            runUntilDone(trigger),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("keeping it as it is")
+              ),
+          )
+          actual <- listAllRows(stores.votesStore)
+          complete <- stores.votesStore.isTranscodingComplete()
+          // A restarted trigger relies on the flag and does not look for rows to convert again.
+          // Nothing writes the old format anymore, so a row is set back to it to check this.
+          _ <- setFormat(stores.votesStore, actual.lastOption.getOrElse(fail("No rows")), 0)
+          afterRestart <- transcodeTrigger(stores.votesStore).performWorkIfAvailable()
+        } yield {
+          all(
+            copied.map(_.choiceResultFormat)
+          ) shouldBe DbVotesStore.ChoiceResultFormat.Codegen.dbValue
+          // In batches of 2, followed by marking the conversion as complete
+          rounds shouldBe (copied.size + 1) / 2 + 1
+          complete shouldBe true
+          // The row that cannot be converted keeps its JSON
+          actual.find(_.updateId == broken.updateId) shouldBe Some(
+            broken.copy(
+              choiceResult = "{}",
+              choiceResultFormat = DbVotesStore.ChoiceResultFormat.TranscodingFailed.dbValue,
+            )
+          )
+          // All others are now exactly as the ingestion of this app version writes them
+          actual.filterNot(_.updateId == broken.updateId).map(_.normalized) shouldBe
+            expected.filterNot(_.updateId == broken.updateId).map(_.normalized)
+          afterRestart shouldBe false
         }
       }
     }
@@ -1459,6 +1510,52 @@ class DbVotesStoreTest
   /** Runs the migration script as is, to check it against the data written by the ingestion.
     * Flyway runs a script once, so this bypasses [[DbStorageIdempotency]], which runs all writes twice.
     */
+  private def transcodeTrigger(votesStore: DbVotesStore) = new VotesStoreTranscodeTrigger(
+    votesStore,
+    batchSize = 2,
+    TriggerContext(
+      AutomationConfig(),
+      clock,
+      clock,
+      TriggerEnabledSynchronization.Noop,
+      RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+      loggerFactory,
+      NoOpMetricsFactory,
+    ),
+  )
+
+  /** Runs the trigger until it has no more work, returns how often it did some. */
+  private def runUntilDone(trigger: VotesStoreTranscodeTrigger): Future[Int] = {
+    def go(rounds: Int): Future[Int] =
+      if (rounds > 100) fail("The trigger does not finish")
+      else
+        trigger.performWorkIfAvailable().flatMap {
+          case true => go(rounds + 1)
+          case false => Future.successful(rounds)
+        }
+    go(0)
+  }
+
+  private def setChoiceResult(votesStore: DbVotesStore, row: VoteRow, json: String): Future[Unit] =
+    futureUnlessShutdownToFuture(
+      storage.update(
+        sqlu"""update votes_store_results set choice_result = $json::jsonb
+                 where store_id = ${votesStore.storeId} and record_time = ${row.recordTime}
+                   and event_number = ${row.eventNumber}""",
+        "test.setChoiceResult",
+      )
+    ).map(_ => ())
+
+  private def setFormat(votesStore: DbVotesStore, row: VoteRow, format: Int): Future[Unit] =
+    futureUnlessShutdownToFuture(
+      storage.update(
+        sqlu"""update votes_store_results set choice_result_format = $format
+                 where store_id = ${votesStore.storeId} and record_time = ${row.recordTime}
+                   and event_number = ${row.eventNumber}""",
+        "test.setFormat",
+      )
+    ).map(_ => ())
+
   private def runTxLogMigration(): Future[Unit] = {
     val script = scala.io.Source
       .fromResource("db/migration/canton-network/postgres/stable/V084__votes_store_from_txlog.sql")
