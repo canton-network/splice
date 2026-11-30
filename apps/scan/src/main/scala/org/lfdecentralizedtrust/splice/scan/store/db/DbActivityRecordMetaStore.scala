@@ -97,18 +97,89 @@ object DbActivityRecordMetaStore {
     case None if !isFirstSv => RoundIngestionStatus.CannotProvide
     case None => RoundIngestionStatus.Undetermined
   }
+
+  /** Four raw `(earliest_ingested, last_archived)` values — app side and
+    * extra side — read in one SQL. Derived accessors apply the merged
+    * completeness rule to the four values in pure Scala; SQL's
+    * `NULL`-eating `least`/`greatest` and per-side-then-combine ordering
+    * both give wrong answers for this rule.
+    */
+  final case class CombinedMeta(
+      appEarliestIngested: Option[Long],
+      appLastArchived: Option[Long],
+      extraEarliestIngested: Option[Long],
+      extraLastArchived: Option[Long],
+  ) {
+
+    def earliestIngested: Option[Long] = (appEarliestIngested, extraEarliestIngested) match {
+      case (Some(a), Some(e)) => Some(math.max(a, e))
+      case _ => None
+    }
+
+    def lastArchived: Option[Long] = (appLastArchived, extraLastArchived) match {
+      case (Some(a), Some(e)) => Some(math.min(a, e))
+      case _ => None
+    }
+
+    /** `earliestIngested + 1`, provided the merged `lastArchived` has
+      * reached at least that round. First ingested round can be partial.
+      */
+    def earliestComplete: Option[Long] =
+      for {
+        ingested <- earliestIngested
+        archived <- lastArchived
+        complete = ingested + 1
+        if archived >= complete
+      } yield complete
+
+    /** Merged `lastArchived`, gated by the same non-empty-range check as
+      * `earliestComplete` so the two agree on whether any complete round
+      * exists at all.
+      */
+    def latestComplete: Option[Long] =
+      for {
+        ingested <- earliestIngested
+        archived <- lastArchived
+        complete = ingested + 1
+        if archived >= complete
+      } yield archived
+
+    /** `CannotProvide` if either side would answer `CannotProvide` on
+      * its own (via `ingestionStatusFor`); otherwise `Undetermined`.
+      * Combining per-side answers (rather than collapsing to a single
+      * `ingestionStatusFor(earliestIngested, round)`) preserves the
+      * definitive `CannotProvide` from one side when the other has no
+      * meta yet.
+      */
+    def ingestionStatus(isFirstSv: Boolean, round: Long): RoundIngestionStatus = {
+      val appStatus = ingestionStatusFor(isFirstSv, appEarliestIngested, round)
+      val extraStatus = ingestionStatusFor(isFirstSv, extraEarliestIngested, round)
+      if (
+        appStatus == RoundIngestionStatus.CannotProvide ||
+        extraStatus == RoundIngestionStatus.CannotProvide
+      ) RoundIngestionStatus.CannotProvide
+      else RoundIngestionStatus.Undetermined
+    }
+  }
+
+  object CombinedMeta {
+    val Empty: CombinedMeta = CombinedMeta(None, None, None, None)
+  }
 }
 
 /** The concrete row stores (`DbAppActivityRecordStore`,
   * `DbExtraActivityRecordStore`) do not touch their meta tables; they
   * consume the per-side meta helpers here.
   *
-  * Combine semantics:
-  *   - `earliestRoundWithCompleteAppActivity`: max of the two sides —
-  *     completeness from genesis requires both to have reached the round.
+  * Combine semantics (see `CombinedMeta` for the pure form):
+  *   - `earliestRoundWithCompleteAppActivity`: `max(app.earliest_ingested,
+  *     extra.earliest_ingested) + 1`, gated on
+  *     `min(app.last_archived, extra.last_archived)` having reached it.
   *     None if either side is None.
-  *   - `latestRoundWithCompleteAppActivity`: min — the merged frontier is
-  *     bounded by whichever side is slower. None if either side is None.
+  *   - `latestRoundWithCompleteAppActivity`:
+  *     `min(app.last_archived, extra.last_archived)`, gated on the same
+  *     non-empty-range check as `earliestRoundWithCompleteAppActivity`.
+  *     None if either side is None.
   *   - `ingestionStatusForRound`: `CannotProvide` if either side is
   *     `CannotProvide` (caller should delegate to BFT); else `Undetermined`.
   *   - `startedIngestingAt`: the earlier of the two start times when both
@@ -184,104 +255,53 @@ class DbActivityRecordMetaStore(
   override def earliestRoundWithCompleteAppActivity()(implicit
       tc: TraceContext
   ): Future[Option[Long]] =
-    earliestCompleteRoundsPair().map {
-      case (Some(a), Some(e)) => Some(math.max(a, e))
-      case _ => None
-    }
+    combinedMeta().map(_.earliestComplete)
 
   override def latestRoundWithCompleteAppActivity()(implicit
       tc: TraceContext
   ): Future[Option[Long]] =
-    latestCompleteRoundsPair().map {
-      case (Some(a), Some(e)) => Some(math.min(a, e))
-      case _ => None
-    }
+    combinedMeta().map(_.latestComplete)
 
   override def ingestionStatusForRound(roundNumber: Long)(implicit
       tc: TraceContext
   ): Future[RoundIngestionStatus] =
-    earliestIngestedRoundsPair().map { case (appE, extraE) =>
-      (
-        ingestionStatusFor(isFirstSv, appE, roundNumber),
-        ingestionStatusFor(isFirstSv, extraE, roundNumber),
-      ) match {
-        case (RoundIngestionStatus.CannotProvide, _) => RoundIngestionStatus.CannotProvide
-        case (_, RoundIngestionStatus.CannotProvide) => RoundIngestionStatus.CannotProvide
-        case _ => RoundIngestionStatus.Undetermined
-      }
-    }
+    combinedMeta().map(_.ingestionStatus(isFirstSv, roundNumber))
 
-  // ============ Pair-returning meta readers (app, extra) ============
+  // ============ Combined meta reader ============
 
-  private[store] def earliestIngestedRoundsPair()(implicit
-      tc: TraceContext
-  ): Future[(Option[Long], Option[Long])] = {
-    val codeVersion = ingestionVersions.code
-    val userVersion = ingestionVersions.user
-    runQuerySingle(
-      sql"""select
-              (select earliest_ingested_round
-               from #${Tables.appActivityRecordMeta}
-               where history_id = $historyId
-                 and activity_ingestion_code_version = $codeVersion
-                 and activity_ingestion_user_version = $userVersion
-               limit 1),
-              (select earliest_ingested_round
-               from #${Tables.extraActivityRecordMeta}
-               where store_id = $extraStoreId
-               limit 1)
-         """.as[(Option[Long], Option[Long])].headOption,
-      "activityRecordMeta.earliestIngestedRoundsPair",
-    ).map(_.getOrElse((None, None)))
-  }
-
-  /** First ingested round may be partial, so earliest complete = `earliest_ingested_round + 1`,
-    * conditioned on it having been archived.
+  /** Read all four `(earliest_ingested, last_archived)` values in one SQL
+    * so both sides share a per-statement snapshot. Splitting into separate
+    * queries can give the two sides different meta states.
     */
-  private[store] def earliestCompleteRoundsPair()(implicit
+  private[store] def combinedMeta()(implicit
       tc: TraceContext
-  ): Future[(Option[Long], Option[Long])] = {
+  ): Future[CombinedMeta] = {
     val codeVersion = ingestionVersions.code
     val userVersion = ingestionVersions.user
     runQuerySingle(
-      sql"""select
-              (select earliest_ingested_round + 1
-               from #${Tables.appActivityRecordMeta}
-               where history_id = $historyId
-                 and activity_ingestion_code_version = $codeVersion
-                 and activity_ingestion_user_version = $userVersion
-                 and last_archived_round >= earliest_ingested_round + 1
-               limit 1),
-              (select earliest_ingested_round + 1
-               from #${Tables.extraActivityRecordMeta}
-               where store_id = $extraStoreId
-                 and last_archived_round >= earliest_ingested_round + 1
-               limit 1)
-         """.as[(Option[Long], Option[Long])].headOption,
-      "activityRecordMeta.earliestCompleteRoundsPair",
-    ).map(_.getOrElse((None, None)))
-  }
-
-  private[store] def latestCompleteRoundsPair()(implicit
-      tc: TraceContext
-  ): Future[(Option[Long], Option[Long])] = {
-    val codeVersion = ingestionVersions.code
-    val userVersion = ingestionVersions.user
-    runQuerySingle(
-      sql"""select
-              (select last_archived_round
-               from #${Tables.appActivityRecordMeta}
-               where history_id = $historyId
-                 and activity_ingestion_code_version = $codeVersion
-                 and activity_ingestion_user_version = $userVersion
-               limit 1),
-              (select last_archived_round
-               from #${Tables.extraActivityRecordMeta}
-               where store_id = $extraStoreId
-               limit 1)
-         """.as[(Option[Long], Option[Long])].headOption,
-      "activityRecordMeta.latestCompleteRoundsPair",
-    ).map(_.getOrElse((None, None)))
+      sql"""with app_meta as (
+              select earliest_ingested_round, last_archived_round
+              from #${Tables.appActivityRecordMeta}
+              where history_id = $historyId
+                and activity_ingestion_code_version = $codeVersion
+                and activity_ingestion_user_version = $userVersion
+            ), extra_meta as (
+              select earliest_ingested_round, last_archived_round
+              from #${Tables.extraActivityRecordMeta}
+              where store_id = $extraStoreId
+            )
+            select
+              (select earliest_ingested_round from app_meta),
+              (select last_archived_round   from app_meta),
+              (select earliest_ingested_round from extra_meta),
+              (select last_archived_round   from extra_meta)
+         """.as[(Option[Long], Option[Long], Option[Long], Option[Long])].headOption,
+      "activityRecordMeta.combinedMeta",
+    ).map(
+      _.map { case (appEi, appLa, extraEi, extraLa) =>
+        CombinedMeta(appEi, appLa, extraEi, extraLa)
+      }.getOrElse(CombinedMeta.Empty)
+    )
   }
 
   // ============ App-side meta ============
@@ -312,8 +332,30 @@ class DbActivityRecordMetaStore(
        """.asUpdate
   }
 
+  /** Seed the app-side meta row under the store's configured
+    * `ingestionVersions`. Tests that need to seed under a different
+    * `(code, user)` (e.g. to exercise version-handling branches) should
+    * call `insertStaleAppActivityRecordMetaForTesting` instead.
+    */
   @VisibleForTesting
   def insertAppActivityRecordMetaForTesting(
+      startedIngestingAt: Long,
+      earliestIngestedRound: Long,
+      lastArchivedRound: Option[Long],
+  )(implicit tc: TraceContext): Future[Unit] =
+    insertStaleAppActivityRecordMetaForTesting(
+      ingestionVersions.code,
+      ingestionVersions.user,
+      startedIngestingAt,
+      earliestIngestedRound,
+      lastArchivedRound,
+    )
+
+  /** Seed an app-side meta row under an arbitrary `(code, user)` —
+    * only for tests that intentionally exercise version-mismatch paths.
+    */
+  @VisibleForTesting
+  def insertStaleAppActivityRecordMetaForTesting(
       codeVersion: Int,
       userVersion: Int,
       startedIngestingAt: Long,
@@ -449,7 +491,8 @@ class DbActivityRecordMetaStore(
 
   /** Cache-when-non-None helper for `started_ingesting_at`: once `lookup`
     * observes a Some, the cached value is returned without further lookups
-    * (the column is monotonic-set-once).
+    * (the column is monotonic-set-once). Cache is instance-scoped; never
+    * reuse a store across a DB reset.
     */
   private def cachedStartedIngestingAt(
       cache: AtomicReference[Option[Long]],
