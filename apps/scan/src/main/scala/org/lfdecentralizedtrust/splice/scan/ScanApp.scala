@@ -89,6 +89,8 @@ import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   ParticipantHistoryStartSources,
   ScanHistoryReadiness,
   ScanHistoryStart,
+  ScanUpdateHistoryListingSources,
+  UpdateHistoryListing,
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbAppActivityRecordStore,
@@ -495,6 +497,7 @@ class ScanApp(
         syncService,
         automation,
         updateHistory,
+        new UpdateHistoryListing(new ScanUpdateHistoryListingSources(updateHistory, historyStart)),
         appRewardsStore,
         appActivityRecordStore,
         acsSnapshotStore,

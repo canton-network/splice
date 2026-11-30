@@ -29,7 +29,7 @@ import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import com.github.blemale.scaffeine.{Cache, Scaffeine}
 import com.google.protobuf.ByteString
-import io.grpc.Status
+import io.grpc.{Status, StatusRuntimeException}
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.admin.http.HttpErrorHandler
@@ -135,6 +135,7 @@ import org.lfdecentralizedtrust.splice.store.{
 import org.lfdecentralizedtrust.splice.store.S3BucketConnection.ObjectKeyAndChecksum
 import org.lfdecentralizedtrust.splice.store.TreeUpdateWithMigrationId
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingState
+import org.lfdecentralizedtrust.splice.scan.store.historystart.UpdateHistoryListing
 import org.lfdecentralizedtrust.splice.scan.store.db.DbAppActivityRecordStore.AppAndAssetActivityRecordT
 
 import scala.collection.immutable.SortedMap
@@ -172,6 +173,7 @@ class HttpScanHandler(
     synchronizerNodeService: SynchronizerNodeService[ScanSynchronizerNode],
     protected val storeWithIngestion: AppStoreWithIngestion[ScanStore],
     updateHistory: UpdateHistory,
+    updateHistoryListing: UpdateHistoryListing,
     appRewardsStore: DbScanAppRewardsStore,
     appActivityStore: AppActivityStore,
     snapshotStore: AcsSnapshotStore,
@@ -742,7 +744,7 @@ class HttpScanHandler(
         after.afterMigrationId,
       )
     }
-    confirmBackfillingIsCompleteThen(updateHistory) {
+    confirmListingAvailableThen(afterO) {
       for {
         txs <-
           if (includeImportUpdates)
@@ -1034,26 +1036,48 @@ class HttpScanHandler(
     updateHistory
       .getBackfillingState()
       .flatMap {
-        case BackfillingState.NotInitialized =>
-          Future.failed(
-            Status.UNAVAILABLE
-              .withDescription(
-                "This scan instance has not yet loaded its updates history. Wait a short time and retry."
-              )
-              .asRuntimeException()
-          )
-        case BackfillingState.InProgress(_, _) =>
-          Future.failed(
-            Status.UNAVAILABLE
-              .withDescription(
-                "This scan instance has not yet replicated all data. This process can take an extended period of time to complete. " +
-                  "Wait until replication is complete, or connect to a different scan instance."
-              )
-              .asRuntimeException()
-          )
         case BackfillingState.Complete => body
+        case incomplete => Future.failed(backfillingIncomplete(incomplete))
       }
   }
+
+  private def confirmListingAvailableThen[T](
+      after: Option[TimestampWithMigrationId]
+  )(body: => Future[T])(implicit tc: TraceContext): Future[T] =
+    updateHistoryListing.availability(after).flatMap {
+      case UpdateHistoryListing.Available => body
+      case UpdateHistoryListing.Incomplete(state) => Future.failed(backfillingIncomplete(state))
+      case UpdateHistoryListing.NothingIngestedSince(start) =>
+        Future.failed(
+          unavailable(
+            s"This scan instance has not ingested any update since its history start at $start. Wait a short time and retry."
+          )
+        )
+      case availableFrom: UpdateHistoryListing.AvailableFrom =>
+        Future.failed(
+          unavailable(
+            s"This scan instance holds the update history from record time ${availableFrom.firstUpdate.timestamp} " +
+              s"in migration ${availableFrom.firstUpdate.migrationId} on. Request updates after a record time of at least " +
+              s"${availableFrom.earliestAfter.timestamp} in that migration, or connect to a different scan instance for earlier updates."
+          )
+        )
+    }
+
+  private def backfillingIncomplete(state: BackfillingState): StatusRuntimeException =
+    state match {
+      case BackfillingState.InProgress(_, _) =>
+        unavailable(
+          "This scan instance has not yet replicated all data. This process can take an extended period of time to complete. " +
+            "Wait until replication is complete, or connect to a different scan instance."
+        )
+      case BackfillingState.NotInitialized | BackfillingState.Complete =>
+        unavailable(
+          "This scan instance has not yet loaded its updates history. Wait a short time and retry."
+        )
+    }
+
+  private def unavailable(description: String): StatusRuntimeException =
+    Status.UNAVAILABLE.withDescription(description).asRuntimeException()
 
   override def listAnsEntries(
       respond: ScanResource.ListAnsEntriesResponse.type

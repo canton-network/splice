@@ -3,6 +3,10 @@
 
 package org.lfdecentralizedtrust.splice.scan.admin.http
 
+import org.lfdecentralizedtrust.splice.scan.store.historystart.{
+  FakeUpdateHistoryListingSources,
+  UpdateHistoryListing,
+}
 import com.digitalasset.canton.BaseTest
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.NamedLoggerFactory
@@ -128,6 +132,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
       synchronizerNodeService = mock[SynchronizerNodeService[ScanSynchronizerNode]],
       storeWithIngestion = storeWithIngestion,
       updateHistory = mock[UpdateHistory],
+      updateHistoryListing = new UpdateHistoryListing(new FakeUpdateHistoryListingSources()),
       appRewardsStore = mock[DbScanAppRewardsStore],
       appActivityStore = mock[AppActivityStore],
       snapshotStore = mock[AcsSnapshotStore],
