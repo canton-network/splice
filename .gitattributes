@@ -1,2 +1,5 @@
 *.daml linguist-language=Haskell
 apps/common/src/main/scala/org/lfdecentralizedtrust/splice/environment/DarResources.scala linguist-generated=true
+# The checked-in API docs of the frozen Daml packages, see `sbt damlFrozenDocsUpdate`
+daml/*/docs/*.rst linguist-generated=true
+token-standard/*/docs/*.rst linguist-generated=true
