@@ -283,11 +283,24 @@ class ScanVerdictIngestionService(
               records = computed.flatMap { case (summary, _, recordO, _) =>
                 recordO.map(summary.sequencingTime -> _)
               }
-              firstActiveRoundO = computed.flatMap(_._4).minOption
-              lastArchivedRoundO <- recordTimes.maxOption match {
-                case Some(maxRecordTime) =>
-                  appActivityComputation.lookupLatestArchivedOpenMiningRound(maxRecordTime)
-                case None => Future.successful(None)
+              activeRounds = computed.flatMap(_._4)
+              firstActiveRoundO = activeRounds.minOption
+
+              // In case we have an active round associated with maxRecordTime
+              // Then we must have observed the `maxActiveRound - 1` round's
+              // archival in ScanRewardsReferenceStore
+              lastArchivedRoundO <- activeRounds.maxOption match {
+                case Some(maxActiveRound) => Future.successful(Some(maxActiveRound - 1))
+                case None =>
+                  // During the ScanRewardsReferenceStore bootstrap, even after
+                  // observing the first archival of an OpenMiningRound we might not associate
+                  // an active round to maxRecordTime, if it exist before openAt time of ingestion start.
+                  // In this case do a lookup of archived round without considering openAt time.
+                  recordTimes.maxOption match {
+                    case Some(maxRecordTime) =>
+                      appActivityComputation.lookupLatestArchivedOpenMiningRound(maxRecordTime)
+                    case None => Future.successful(None)
+                  }
               }
             } yield (records, firstActiveRoundO, lastArchivedRoundO)
           }
