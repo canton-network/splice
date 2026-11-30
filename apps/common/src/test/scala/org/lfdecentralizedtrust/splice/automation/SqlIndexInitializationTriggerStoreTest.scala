@@ -53,6 +53,8 @@ class SqlIndexInitializationTriggerStoreTest
     "user_wallet_txlog_store_sid_tidh",
     "dso_acs_store_sid_mid_glt_glsh",
     "scan_acs_store_sid_mid_glt_glsh",
+    "scan_acs_store_sid_mid_pn_tid_rsi",
+    "dso_acs_store_sid_mid_pn_tid_mtd",
   )
 
   // Indexes that the default actions drop, or replace by the indexes on a hash of the value above.
@@ -71,8 +73,6 @@ class SqlIndexInitializationTriggerStoreTest
     "scan_acs_store_sid_mid_glt_gls",
     "user_wallet_acs_store_sid_mid_glt_gls",
     "external_party_wallet_acs_store_sid_mid_glt_gls",
-    "scan_acs_store_sid_mid_pn_tid_rsi",
-    "dso_acs_store_sid_mid_pn_tid_mtd",
   )
 
   "SqlIndexInitializationTrigger" should {
