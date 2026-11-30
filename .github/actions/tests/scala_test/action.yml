@@ -146,6 +146,14 @@ runs:
         cmd: ./scripts/postgres.sh external wait
         additional_nix_args: "--keep POSTGRES_HOST --keep POSTGRES_PORT --keep POSTGRES_USER --keep POSTGRES_PASSWORD"
 
+    - name: Start Postgres sampler
+      uses: ./.github/actions/nix/run
+      with:
+        cmd: |
+          mkdir -p log
+          setsid nohup .github/actions/scripts/postgres-sampler.sh "$PWD/log/postgres-sampler.tsv" 1 > /dev/null 2>&1 < /dev/null &
+          echo "Postgres sampler started, writing log/postgres-sampler.tsv"
+
     # Starting canton before setting up SBT, to gain a bit of time doing both in parallel
     - name: Start Canton
       uses: ./.github/actions/nix/run
