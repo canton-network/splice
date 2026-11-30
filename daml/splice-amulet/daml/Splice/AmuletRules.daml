@@ -988,15 +988,19 @@ template AmuletRules
             markerCids <- forA (optionalToList configUsd.featuredAppActivityMarkerAmount) $ \amountUsd -> do
               let amountAmulet = amountUsd / round.amuletPrice
               if amountAmulet > 0.0
-                then
-                  forA (Map.toList groupedMarkers) $ \((provider, beneficiary), weight) ->
-                    create AppRewardCoupon with
-                      dso
-                      provider
-                      beneficiary = Some beneficiary
-                      featured = True
-                      round = round.round
-                      amount = amountAmulet * weight
+                then do
+                  let coupons = do
+                        ((provider, beneficiary), weight) <- Map.toList groupedMarkers
+                        let amount = amountAmulet * weight
+                        guard (amount > 0.0)
+                        pure AppRewardCoupon with
+                          dso
+                          provider
+                          beneficiary = Some beneficiary
+                          featured = True
+                          round = round.round
+                          amount
+                  forA coupons create
                 else pure []
             pure AmuletRules_ConvertFeaturedAppActivityMarkersResult with appRewardCouponCids = concat markerCids
 

@@ -2,8 +2,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Upper bounds on the length of `Text` values that the Splice apps store.
---
--- No values longer than these limits occurred on MainNet or DevNet when they were introduced in November 2026.
 module Splice.TextLimits
 (
   maxIdentifierLength,
