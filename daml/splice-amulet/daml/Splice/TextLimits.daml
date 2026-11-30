@@ -3,7 +3,7 @@
 
 -- | Upper bounds on the length of `Text` values that the Splice apps store.
 --
--- The limits are chosen with ample headroom over the longest values that the Splice apps produce.
+-- No values longer than these limits occurred on MainNet or DevNet when they were introduced in November 2026.
 module Splice.TextLimits
 (
   maxIdentifierLength,

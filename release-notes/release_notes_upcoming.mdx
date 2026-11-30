@@ -116,6 +116,10 @@
         | Account id | n/a | `Account.id` | 255 (SHOULD) |
 
         **Apps** that create settlement requests MUST keep settlement ids and transfer leg ids within these limits.
+        On MainNet in the week of 2026-11-23, no ids exceeded them, but V1 transfer leg ids reached 240 characters:
+        one app embeds both party ids in them, which exceeds 255 characters once the two party name hints together
+        exceed 58 characters. Apps that embed party ids in these ids should switch to a bounded format.
+        See the [usage analysis](https://github.com/canton-network/splice/pull/8644#discussion_r4740944410) for details.
         **Registries** SHOULD limit account ids to 255 characters.
         Canton Coin rejects settlement ids and transfer leg ids longer than 255 characters
         in its `AllocationFactory_Allocate` (V1 and V2), and it only supports the empty account id.
@@ -126,8 +130,10 @@
 
       - Security hardening: add extra assertions to the `WalletAppInstall` choices.
 
-      - Bound the length of `Text` values that the Splice apps Daml code uses
-        to limits far above the lengths seen in practice:
+      - Bound the length of `Text` values that the Splice apps Daml code uses.
+        No value on MainNet or DevNet in the week of 2026-11-23 exceeded these limits.
+        Apart from the transfer leg ids described above, the longest value that occurred had 149 of 255 characters.
+        Some of the limited values, e.g., the `trackingId` and the SV onboarding values, did not occur in that week.
 
         | Where | Value | Maximum length (characters) |
         |---|---|---|
