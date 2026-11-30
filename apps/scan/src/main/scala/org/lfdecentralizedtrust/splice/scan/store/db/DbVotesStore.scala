@@ -527,7 +527,7 @@ object DbVotesStore {
         val firstRecordTime = CantonTimestamp.assertFromInstant(transactions.head.getRecordTime)
         (SetFirstIngestedRecordTime(
           kvStore,
-          storeId,
+          firstIngestedRecordTimeKey(storeId),
           firstRecordTime,
         ): PreparedIngestionAction) +: actions
       }
@@ -814,26 +814,6 @@ object DbVotesStore {
           "that is being backfilled, this app might be too old",
         cause,
       )
-
-  /** Records the record time of the first transaction that the ingestion has seen, unless it is already set.
-    * Runs in the same SQL transaction as the ingestion of the votes, so the value is recorded if and only if
-    * the votes of the batch are.
-    */
-  final case class SetFirstIngestedRecordTime(
-      kvStore: DbKeyValueStore,
-      storeId: Int,
-      recordTime: CantonTimestamp,
-  ) extends PreparedIngestionAction {
-    import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
-
-    override def action =
-      kvStore.setValueIfNotExistsAction(firstIngestedRecordTimeKey(storeId), recordTime)
-    override def pretty: Pretty[this.type] = {
-      prettyOfClass(
-        param("recordTime", _.recordTime)
-      )
-    }
-  }
 
   final case class InsertVoteResult(
       storeId: Int,
