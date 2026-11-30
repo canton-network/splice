@@ -20,6 +20,9 @@
       On SV nodes with a large DSO store, the rebuild can take several minutes and adds read and index-write load on the database
       during that time.
 
+    - The `AmuletConfig` validation now requires a strictly positive holding fee
+      and a `RewardConfig.batchSize` larger than one.
+
   - Scan App
 
     - SVs can enable bulk storage: Scan exports its update history and daily ACS snapshots to S3-compatible object
