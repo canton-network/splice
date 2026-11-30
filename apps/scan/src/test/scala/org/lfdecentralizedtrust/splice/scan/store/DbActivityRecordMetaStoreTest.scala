@@ -11,7 +11,6 @@ import com.daml.metrics.api.noop.NoOpMetricsFactory
 import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
 import org.lfdecentralizedtrust.splice.scan.store.ActivityRecordMetaStore.RoundIngestionStatus
 import org.lfdecentralizedtrust.splice.scan.store.db.DbActivityRecordMetaStore
-import org.lfdecentralizedtrust.splice.scan.store.{ScanExtraActivityRecordStore, ScanKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreTestBase, UpdateHistory}
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, SplicePostgresTest}
@@ -43,35 +42,79 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
-    "bound earliestRoundWithCompleteAppActivity by max of the two sides" in {
+    "return None for earliestRoundWithCompleteAppActivity when the merged last_archived is below the merged earliest_complete" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
-        // Seed both meta rows and advance last_archived_round past
-        // earliest_ingested_round + 1 for both. App-side earliest-complete: 5.
-        // Extra-side earliest-complete: 7.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, Some(5L))
+        metaStore <- newStores()
+        // Worked example: merged earliest_ingested = max(4,6) = 6, merged
+        // last_archived = min(5,7) = 5. Earliest complete would be 7, but
+        // 5 < 7, so there is no complete merged round yet.
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 6L, Some(7L))
-        combined <- metaStore.earliestRoundWithCompleteAppActivity()
-      } yield {
-        combined shouldBe Some(7L)
-      }
-    }
-
-    "return None for earliestRoundWithCompleteAppActivity when only one side has reached completeness" in {
-      for {
-        metaStore <- newStores(initialRound = 5L)
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, Some(5L))
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe None
       }
     }
 
-    "bound latestRoundWithCompleteAppActivity by min of the two sides" in {
+    "return None for earliestRoundWithCompleteAppActivity on the per-side-then-combine divergence case" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
-        // App-side latest-complete: 10. Extra-side latest-complete: 8.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, Some(10L))
+        metaStore <- newStores()
+        // Pin the invariant: per-side earliest_complete values are 4 (app,
+        // via 3+1 with la=4) and 5 (extra, via 4+1 with la=5). A buggy
+        // per-side-then-max combine would return Some(5), but round 5 is
+        // not complete on the app side (its last_archived is 4). The
+        // correct merged answer is None: merged earliest_ingested = 4,
+        // merged last_archived = 4, 4 < 4+1.
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 3L, Some(4L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(5L))
+        combined <- metaStore.earliestRoundWithCompleteAppActivity()
+      } yield {
+        combined shouldBe None
+      }
+    }
+
+    "return the merged earliest complete when both sides have archived past it" in {
+      for {
+        metaStore <- newStores()
+        // Merged earliest_ingested = max(3,4) = 4; merged last_archived =
+        // min(10,12) = 10; earliest_complete = 5 and 10 >= 5.
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 3L, Some(10L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(12L))
+        combined <- metaStore.earliestRoundWithCompleteAppActivity()
+      } yield {
+        combined shouldBe Some(5L)
+      }
+    }
+
+    "return the boundary round for earliestRoundWithCompleteAppActivity when merged last_archived equals merged earliest_complete" in {
+      for {
+        metaStore <- newStores()
+        // Merged earliest_ingested = max(4,4) = 4; merged last_archived =
+        // min(5,5) = 5; earliest_complete = 5 and 5 >= 5.
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(5L))
+        combined <- metaStore.earliestRoundWithCompleteAppActivity()
+      } yield {
+        combined shouldBe Some(5L)
+      }
+    }
+
+    "return None for earliestRoundWithCompleteAppActivity when only one side has reached completeness" in {
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
+        combined <- metaStore.earliestRoundWithCompleteAppActivity()
+      } yield {
+        combined shouldBe None
+      }
+    }
+
+    "return the merged last_archived for latestRoundWithCompleteAppActivity" in {
+      for {
+        metaStore <- newStores()
+        // Merged earliest_ingested = max(4,4) = 4; merged last_archived =
+        // min(10,8) = 8; 8 >= 5 so the latest complete round is 8.
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(10L))
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(8L))
         combined <- metaStore.latestRoundWithCompleteAppActivity()
       } yield {
@@ -79,10 +122,23 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
+    "return None for latestRoundWithCompleteAppActivity when the merged range is empty" in {
+      for {
+        metaStore <- newStores()
+        // Same inputs as the C1 worked example: merged last_archived = 5 is
+        // below merged earliest_complete = 7, so no complete merged round.
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 6L, Some(7L))
+        combined <- metaStore.latestRoundWithCompleteAppActivity()
+      } yield {
+        combined shouldBe None
+      }
+    }
+
     "return None for latestRoundWithCompleteAppActivity when only one side has a last_archived_round" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, Some(10L))
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(10L))
         // Extra-side meta present, but no last_archived_round yet.
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, None)
         combined <- metaStore.latestRoundWithCompleteAppActivity()
@@ -93,11 +149,11 @@ class DbActivityRecordMetaStoreTest
 
     "report CannotProvide for ingestionStatusForRound when either side does" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
+        metaStore <- newStores()
         // Both meta rows present with earliest_ingested_round = 4, so
         // each side alone reports CannotProvide for round 4 and
         // Undetermined for round 20. The combined result must agree.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, None)
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, None)
         atEarliest <- metaStore.ingestionStatusForRound(4L)
         beyond <- metaStore.ingestionStatusForRound(20L)
@@ -109,12 +165,12 @@ class DbActivityRecordMetaStoreTest
 
     "report CannotProvide for ingestionStatusForRound when the extra side is behind" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
+        metaStore <- newStores()
         // App-side earliest-ingested 4 (so round 20 looks Undetermined
         // on the app side alone). Extra-side earliest-ingested 25 (round
         // 20 is BELOW it → CannotProvide on the extra side). The combined
         // response must adopt extra's CannotProvide.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, None)
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 25L, None)
         combined <- metaStore.ingestionStatusForRound(20L)
       } yield {
@@ -124,8 +180,8 @@ class DbActivityRecordMetaStoreTest
 
     "report Undetermined for ingestionStatusForRound when neither side places the round below its earliest ingested" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 100L, 4L, None)
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, None)
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, None)
         combined <- metaStore.ingestionStatusForRound(20L)
       } yield {
@@ -135,8 +191,8 @@ class DbActivityRecordMetaStoreTest
 
     "take the min of startedIngestingAt when both sides have a value" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 1000L, 4L, None)
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 4L, None)
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(500L, 4L, None)
         combined <- metaStore.startedIngestingAt
       } yield {
@@ -146,8 +202,8 @@ class DbActivityRecordMetaStoreTest
 
     "fall back to the single non-None startedIngestingAt when only one side has a meta row" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 1000L, 4L, None)
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 4L, None)
         combined <- metaStore.startedIngestingAt
       } yield {
         combined shouldBe Some(1000L)
@@ -160,7 +216,7 @@ class DbActivityRecordMetaStoreTest
       val startedAt = 123456L
       val earliestRound = 6L
       for {
-        metaStore <- newStores(initialRound = 7L)
+        metaStore <- newStores()
         result <- runEnsureExtraMeta(metaStore, (startedAt, earliestRound))
         loaded <- metaStore.lookupExtraActivityRecordMeta()
       } yield {
@@ -174,7 +230,7 @@ class DbActivityRecordMetaStoreTest
 
     "round-trip a seeded extra-side meta row via insertExtraActivityRecordMetaForTesting + lookup" in {
       for {
-        metaStore <- newStores(initialRound = 5L)
+        metaStore <- newStores()
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(999L, 4L, Some(10L))
         loaded <- metaStore.lookupExtraActivityRecordMeta()
       } yield {
@@ -187,7 +243,7 @@ class DbActivityRecordMetaStoreTest
 
     "advance last_archived_round via bumpExtraLastArchivedRoundForTesting" in {
       for {
-        metaStore <- newStores(initialRound = 7L)
+        metaStore <- newStores()
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(100L, 6L, None)
         reloadedBefore <- metaStore.lookupExtraActivityRecordMeta()
         _ <- metaStore.bumpExtraLastArchivedRoundForTesting(round = 12L)
@@ -199,196 +255,187 @@ class DbActivityRecordMetaStoreTest
     }
   }
 
-  // ============ Per-side meta semantics ============
-  // Each test runs twice (once per side) to pin that the pair-returning
-  // readers project each side correctly.
+  // ============ combinedMeta() DB reader ============
+  // Pin that the four values are projected from the right rows:
+  // history_id + code/user version on the app side, store_id on the extra
+  // side. Combinator semantics are covered by the pure CombinedMeta block
+  // below, so this block only exercises the WHERE clauses.
 
-  private sealed trait SideFixture {
-    def insertMeta(
-        codeVersion: Int,
-        userVersion: Int,
-        startedIngestingAt: Long,
-        earliestIngestedRound: Long,
-        lastArchivedRound: Option[Long],
-    ): Future[Unit]
-    def pickResult[A](pair: (Option[A], Option[A])): Option[A]
-  }
-
-  private val sides: Seq[(String, DbActivityRecordMetaStore => SideFixture)] = Seq(
-    "app" -> { (metaStore: DbActivityRecordMetaStore) =>
-      new SideFixture {
-        def insertMeta(
-            codeVersion: Int,
-            userVersion: Int,
-            startedIngestingAt: Long,
-            earliestIngestedRound: Long,
-            lastArchivedRound: Option[Long],
-        ): Future[Unit] =
-          metaStore.insertAppActivityRecordMetaForTesting(
-            codeVersion,
-            userVersion,
-            startedIngestingAt,
-            earliestIngestedRound,
-            lastArchivedRound,
-          )
-        def pickResult[A](pair: (Option[A], Option[A])): Option[A] = pair._1
-      }
-    },
-    "extra" -> { (metaStore: DbActivityRecordMetaStore) =>
-      new SideFixture {
-        // Extra meta has no code/user version columns; args are ignored.
-        def insertMeta(
-            codeVersion: Int,
-            userVersion: Int,
-            startedIngestingAt: Long,
-            earliestIngestedRound: Long,
-            lastArchivedRound: Option[Long],
-        ): Future[Unit] = {
-          val _ = (codeVersion, userVersion)
-          metaStore.insertExtraActivityRecordMetaForTesting(
-            startedIngestingAt,
-            earliestIngestedRound,
-            lastArchivedRound,
-          )
-        }
-        def pickResult[A](pair: (Option[A], Option[A])): Option[A] = pair._2
-      }
-    },
-  )
-
-  "earliestRoundWithCompleteAppActivity on either side" should {
-    sides.foreach { case (sideName, pickSide) =>
-      s"[$sideName] return None when no meta record exists" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          result <- metaStore.earliestCompleteRoundsPair().map(side.pickResult)
-        } yield result shouldBe None
-      }
-
-      s"[$sideName] return None when last_archived_round is not set" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          _ <- side.insertMeta(1, 0, 1000L, 0L, None)
-          result <- metaStore.earliestCompleteRoundsPair().map(side.pickResult)
-        } yield result shouldBe None
-      }
-
-      s"[$sideName] return None while only the first ingested round has been archived" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          _ <- side.insertMeta(1, 0, 1000L, 42L, Some(42L))
-          result <- metaStore.earliestCompleteRoundsPair().map(side.pickResult)
-        } yield result shouldBe None
-      }
-
-      s"[$sideName] return the second ingested round once it has been archived" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          _ <- side.insertMeta(1, 0, 1000L, 42L, Some(43L))
-          result <- metaStore.earliestCompleteRoundsPair().map(side.pickResult)
-        } yield result.value shouldBe 43L
-      }
-
-      s"[$sideName] only consider the meta row from own history_id" in {
-        for {
-          metaStore1 <- newStores()
-          metaStore2 <- newStores()
-          side1 = pickSide(metaStore1)
-          side2 = pickSide(metaStore2)
-          _ <- side2.insertMeta(1, 0, 1000L, 10L, Some(11L))
-          _ <- side1.insertMeta(1, 0, 3000L, 50L, None)
-          result <- metaStore1.earliestCompleteRoundsPair().map(side1.pickResult)
-        } yield result shouldBe None
-      }
-    }
-
-    // App-side-only: extra meta has no code/user version, so there's
-    // only ever one row per store.
-    "[app] use current meta row when multiple meta rows exist" in {
+  "combinedMeta()" should {
+    "return all four None when neither side has a meta row" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(0, 0, 1000L, 10L, Some(15L))
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 2000L, 20L, Some(25L))
-        result <- metaStore.earliestCompleteRoundsPair().map(_._1)
-      } yield result.value shouldBe 21L
-    }
-  }
-
-  "earliestIngestedRoundsPair on either side" should {
-    sides.foreach { case (sideName, pickSide) =>
-      s"[$sideName] return None when no meta record exists" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          result <- metaStore.earliestIngestedRoundsPair().map(side.pickResult)
-        } yield result shouldBe None
-      }
-
-      s"[$sideName] return the earliest ingested round even when last_archived_round is not set" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          _ <- side.insertMeta(1, 0, 1000L, 42L, None)
-          result <- metaStore.earliestIngestedRoundsPair().map(side.pickResult)
-        } yield result.value shouldBe 42L
-      }
-
-      s"[$sideName] only consider the meta row from own history_id" in {
-        for {
-          metaStore1 <- newStores()
-          metaStore2 <- newStores()
-          side1 = pickSide(metaStore1)
-          side2 = pickSide(metaStore2)
-          _ <- side2.insertMeta(1, 0, 1000L, 10L, Some(11L))
-          result <- metaStore1.earliestIngestedRoundsPair().map(side1.pickResult)
-        } yield result shouldBe None
+        combined <- metaStore.combinedMeta()
+      } yield {
+        combined shouldBe DbActivityRecordMetaStore.CombinedMeta.Empty
       }
     }
 
-    // App-side-only: extra meta has no code/user version.
-    "[app] use the current version's meta row when multiple meta rows exist" in {
+    "project the app-side values when only the app meta row is present" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(0, 0, 1000L, 10L, Some(15L))
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1, 0, 2000L, 20L, None)
-        result <- metaStore.earliestIngestedRoundsPair().map(_._1)
-      } yield result.value shouldBe 20L
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 42L, Some(50L))
+        combined <- metaStore.combinedMeta()
+      } yield {
+        combined.appEarliestIngested shouldBe Some(42L)
+        combined.appLastArchived shouldBe Some(50L)
+        combined.extraEarliestIngested shouldBe None
+        combined.extraLastArchived shouldBe None
+      }
+    }
+
+    "project the extra-side values when only the extra meta row is present" in {
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(2000L, 7L, Some(9L))
+        combined <- metaStore.combinedMeta()
+      } yield {
+        combined.appEarliestIngested shouldBe None
+        combined.appLastArchived shouldBe None
+        combined.extraEarliestIngested shouldBe Some(7L)
+        combined.extraLastArchived shouldBe Some(9L)
+      }
+    }
+
+    "project both sides when both meta rows are present" in {
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 4L, Some(6L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(2000L, 5L, Some(7L))
+        combined <- metaStore.combinedMeta()
+      } yield {
+        combined.appEarliestIngested shouldBe Some(4L)
+        combined.appLastArchived shouldBe Some(6L)
+        combined.extraEarliestIngested shouldBe Some(5L)
+        combined.extraLastArchived shouldBe Some(7L)
+      }
+    }
+
+    "ignore app meta rows from another history_id" in {
+      for {
+        metaStore1 <- newStores()
+        metaStore2 <- newStores()
+        _ <- metaStore2.insertAppActivityRecordMetaForTesting(1000L, 10L, Some(11L))
+        combined <- metaStore1.combinedMeta()
+      } yield {
+        combined.appEarliestIngested shouldBe None
+        combined.appLastArchived shouldBe None
+      }
+    }
+
+    "use the current code/user version's app meta row when multiple exist" in {
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertStaleAppActivityRecordMetaForTesting(0, 0, 1000L, 10L, Some(15L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(2000L, 20L, Some(25L))
+        combined <- metaStore.combinedMeta()
+      } yield {
+        combined.appEarliestIngested shouldBe Some(20L)
+        combined.appLastArchived shouldBe Some(25L)
+      }
+    }
+
+    "ignore extra meta rows from another store_id" in {
+      for {
+        metaStore1 <- newStores()
+        metaStore2 <- newStores()
+        _ <- metaStore2.insertExtraActivityRecordMetaForTesting(1000L, 10L, Some(11L))
+        combined <- metaStore1.combinedMeta()
+      } yield {
+        combined.extraEarliestIngested shouldBe None
+        combined.extraLastArchived shouldBe None
+      }
     }
   }
 
-  "latestRoundWithCompleteAppActivity on either side" should {
-    sides.foreach { case (sideName, pickSide) =>
-      s"[$sideName] return None when no meta row exists" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          result <- metaStore.latestCompleteRoundsPair().map(side.pickResult)
-        } yield result shouldBe None
-      }
+  // ============ CombinedMeta pure combinator ============
+  // Pin the merge rules on the pure value class without DB setup, so the
+  // per-side-then-max shape cannot be reintroduced silently.
 
-      s"[$sideName] return None when last_archived_round is not set" in {
-        for {
-          metaStore <- newStores()
-          side = pickSide(metaStore)
-          _ <- side.insertMeta(1, 0, 1000L, 42L, None)
-          result <- metaStore.latestCompleteRoundsPair().map(side.pickResult)
-        } yield result shouldBe None
-      }
+  "CombinedMeta" should {
+    import DbActivityRecordMetaStore.CombinedMeta
 
-      s"[$sideName] only consider the meta row from own history_id" in {
-        for {
-          metaStore1 <- newStores()
-          metaStore2 <- newStores()
-          side1 = pickSide(metaStore1)
-          side2 = pickSide(metaStore2)
-          _ <- side2.insertMeta(1, 0, 1000L, 10L, Some(11L))
-          result <- metaStore1.latestCompleteRoundsPair().map(side1.pickResult)
-        } yield result shouldBe None
-      }
+    "propagate None through earliestIngested when either side is None" in {
+      CombinedMeta(None, None, Some(4L), Some(5L)).earliestIngested shouldBe None
+      CombinedMeta(Some(4L), Some(5L), None, None).earliestIngested shouldBe None
+    }
+
+    "take the max of the two earliest_ingested values when both are present" in {
+      CombinedMeta(Some(4L), None, Some(6L), None).earliestIngested shouldBe Some(6L)
+      CombinedMeta(Some(7L), None, Some(3L), None).earliestIngested shouldBe Some(7L)
+    }
+
+    "propagate None through lastArchived when either side is None" in {
+      CombinedMeta(Some(4L), Some(10L), Some(5L), None).lastArchived shouldBe None
+      CombinedMeta(Some(4L), None, Some(5L), Some(12L)).lastArchived shouldBe None
+    }
+
+    "take the min of the two last_archived values when both are present" in {
+      CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).lastArchived shouldBe Some(5L)
+      CombinedMeta(Some(4L), Some(12L), Some(6L), Some(8L)).lastArchived shouldBe Some(8L)
+    }
+
+    "return None for earliestComplete when the merged last_archived is below merged earliest_complete" in {
+      // Reviewer's worked example: merged ei=6, merged la=5, complete=7.
+      CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).earliestComplete shouldBe None
+    }
+
+    "return the merged earliest_complete when the merged last_archived has reached it" in {
+      // Merged ei=4, merged la=10, complete=5, 10 >= 5.
+      CombinedMeta(Some(3L), Some(10L), Some(4L), Some(12L)).earliestComplete shouldBe Some(5L)
+    }
+
+    "treat merged last_archived == merged earliest_complete as the boundary" in {
+      // Merged ei=4, merged la=5, complete=5, 5 >= 5.
+      CombinedMeta(Some(4L), Some(5L), Some(4L), Some(5L)).earliestComplete shouldBe Some(5L)
+    }
+
+    "return the merged last_archived for latestComplete when the merged range is non-empty" in {
+      CombinedMeta(Some(3L), Some(10L), Some(4L), Some(12L)).latestComplete shouldBe Some(10L)
+    }
+
+    "return None for latestComplete when the merged range is empty" in {
+      CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).latestComplete shouldBe None
+    }
+
+    "propagate None through earliestComplete / latestComplete when either side is None" in {
+      CombinedMeta(None, None, Some(4L), Some(5L)).earliestComplete shouldBe None
+      CombinedMeta(None, None, Some(4L), Some(5L)).latestComplete shouldBe None
+      CombinedMeta(Some(4L), Some(5L), None, None).earliestComplete shouldBe None
+      CombinedMeta(Some(4L), Some(5L), None, None).latestComplete shouldBe None
+    }
+
+    "report CannotProvide for ingestionStatus when either side places the round below its earliest_ingested" in {
+      val meta = CombinedMeta(Some(4L), None, Some(25L), None)
+      meta.ingestionStatus(
+        isFirstSv = false,
+        round = 20L,
+      ) shouldBe RoundIngestionStatus.CannotProvide
+      meta.ingestionStatus(
+        isFirstSv = true,
+        round = 20L,
+      ) shouldBe RoundIngestionStatus.CannotProvide
+    }
+
+    "report CannotProvide for ingestionStatus on a late-joining Scan when a side has no meta" in {
+      val meta = CombinedMeta(Some(4L), None, None, None)
+      meta.ingestionStatus(
+        isFirstSv = false,
+        round = 20L,
+      ) shouldBe RoundIngestionStatus.CannotProvide
+    }
+
+    "report Undetermined for ingestionStatus when every side is either beyond its earliest or absent on firstSV" in {
+      val both = CombinedMeta(Some(4L), None, Some(4L), None)
+      both.ingestionStatus(
+        isFirstSv = false,
+        round = 20L,
+      ) shouldBe RoundIngestionStatus.Undetermined
+      val oneAbsent = CombinedMeta(Some(4L), None, None, None)
+      oneAbsent.ingestionStatus(
+        isFirstSv = true,
+        round = 20L,
+      ) shouldBe RoundIngestionStatus.Undetermined
     }
   }
 
@@ -398,9 +445,7 @@ class DbActivityRecordMetaStoreTest
       versions: DbActivityRecordMetaStore.IngestionVersions =
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
       isFirstSv: Boolean = false,
-      initialRound: Long = 0L,
   ): Future[DbActivityRecordMetaStore] = {
-    val _ = initialRound
     val n = storeCounter.getAndIncrement()
     val participantId = mkParticipantId(s"activity-meta-test-$n")
     for {
