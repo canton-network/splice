@@ -5,7 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 
 import cats.data.NonEmptyList
 import cats.syntax.either.*
-import com.daml.ledger.javaapi.data.{ExercisedEvent, Transaction}
+import com.daml.ledger.javaapi.data.{ExercisedEvent, Transaction, Value as JavaValue}
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
@@ -25,6 +25,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequir
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.voterequestoutcome.VRO_Expired
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   ActionRequiringConfirmation,
+  DsoRules,
   DsoRules_CloseVoteRequestResult,
   Reason,
   VoteRequest,
@@ -36,7 +37,7 @@ import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesBackfill
 import org.lfdecentralizedtrust.splice.store.events.DsoRulesCloseVoteRequest
 import org.lfdecentralizedtrust.splice.store.*
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
-import org.lfdecentralizedtrust.splice.util.Trees
+import org.lfdecentralizedtrust.splice.util.{Trees, ValueJsonCodecTranscode}
 import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile}
@@ -278,6 +279,49 @@ object DbVotesStore {
   )(implicit ec: ExecutionContext, cc: CloseContext): DbVotesStore =
     new DbVotesStore(storage, storeId, kvStore, loggerFactory)
 
+  /** The format of `choice_result`, see V089__votes_store_choice_result_format.sql. */
+  sealed abstract class ChoiceResultFormat(val dbValue: Int) extends Product with Serializable
+  object ChoiceResultFormat {
+
+    /** The compact JSON of the Java codegen. Whether trailing optional fields without a value
+      * are included depends on the version of the app that wrote it.
+      */
+    case object Codegen extends ChoiceResultFormat(0)
+
+    /** The JSON of the JSON Ledger API, without trailing optional fields that have no value
+      * ([[ValueJsonCodecTranscode]]). The same for all app versions, so all SVs store the same JSON.
+      */
+    case object Transcode extends ChoiceResultFormat(1)
+
+    /** Like [[Codegen]], for a result that could not be converted to [[Transcode]]. */
+    case object TranscodingFailed extends ChoiceResultFormat(2)
+  }
+
+  /** Encodes a vote result in [[ChoiceResultFormat.Transcode]].
+    *
+    * Uses the identifier of the DsoRules of this app, not the one of the event: the result is converted
+    * with the types of the latest bundled version of the package anyway, and the package of an old event
+    * might not be bundled with the app.
+    */
+  def encodeChoiceResult(result: JavaValue): Either[String, String] =
+    ValueJsonCodecTranscode.serializeChoiceResult(
+      DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID,
+      None,
+      DsoRules.CHOICE_DsoRules_CloseVoteRequest.name,
+      result,
+    )
+
+  /** Converts the JSON of a vote result in any [[ChoiceResultFormat]] to [[ChoiceResultFormat.Transcode]]. */
+  def transcodeChoiceResult(json: String): Either[String, String] =
+    ValueJsonCodecTranscode
+      .deserializeChoiceResult(
+        DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID,
+        None,
+        DsoRules.CHOICE_DsoRules_CloseVoteRequest.name,
+        json,
+      )
+      .flatMap(encodeChoiceResult)
+
   /** Ingests the votes together with the ACS and the TxLog of the ACS store, using the id of
     * its TxLog store as the store id. Unlike the ACS, the TxLog store is not reset when the ACS is
     * (see `DbMultiDomainAcsStore.ingestionSink.initialize`), so ingested votes are never lost
@@ -476,10 +520,14 @@ object DbVotesStore {
       eventNumber: Int,
       contractId: String,
       result: DsoRules_CloseVoteRequestResult,
+      // The result in ChoiceResultFormat.Transcode
+      choiceResult: String,
   ) {
     def toInsert(storeId: Int): InsertVoteResult =
       DbVotesStore.toInsert(
         result,
+        choiceResult,
+        ChoiceResultFormat.Transcode,
         contractId,
         storeId,
         recordTime.toMicros,
@@ -506,13 +554,23 @@ object DbVotesStore {
       * a newer Daml model. Unlike for ingestion, which would block the whole ACS store, this does not
       * store a placeholder: the peer has the actual vote, and a placeholder would lose it for good.
       * Backfilling stops until the app is updated.
+      *
+      * The peer may serve the result in any [[ChoiceResultFormat]], depending on its app version.
+      * It is converted to [[ChoiceResultFormat.Transcode]], so the stored JSON does not depend on the peer.
       */
     def decode: PeerVoteResult =
-      Try(DsoRules_CloseVoteRequestResult.fromJson(choiceResult)) match {
-        case Success(result) =>
-          PeerVoteResult(recordTime, synchronizerId, updateId, eventNumber, contractId, result)
-        case Failure(e) => throw new UndecodablePeerVoteResult(updateId, recordTime, e)
-      }
+      (for {
+        transcoded <- transcodeChoiceResult(choiceResult).leftMap(new IllegalArgumentException(_))
+        result <- Try(DsoRules_CloseVoteRequestResult.fromJson(transcoded)).toEither
+      } yield PeerVoteResult(
+        recordTime,
+        synchronizerId,
+        updateId,
+        eventNumber,
+        contractId,
+        result,
+        transcoded,
+      )).valueOr(e => throw new UndecodablePeerVoteResult(updateId, recordTime, e))
   }
 
   /** The vote results in a transaction of the local update history, for backfilling them from there.
@@ -538,6 +596,7 @@ object DbVotesStore {
                 mapping(nodeId).intValue,
                 exercised.getContractId,
                 node.result.value,
+                tryEncodeChoiceResult(exercised),
               )
             )
           case _ => None
@@ -593,6 +652,7 @@ object DbVotesStore {
       voteCompletedAt: Option[Long],
       voteEffectiveAt: Option[Long],
       choiceResult: String256M,
+      choiceResultFormat: ChoiceResultFormat,
       error: Option[String] = None,
   ) extends PreparedIngestionAction {
     override def action = {
@@ -611,6 +671,7 @@ object DbVotesStore {
           vote_completed_at,
           vote_effective_at,
           choice_result,
+          choice_result_format,
           error
         ) values (
           $storeId,
@@ -626,6 +687,7 @@ object DbVotesStore {
           ${voteCompletedAt},
           ${voteEffectiveAt},
           ${choiceResult}::jsonb,
+          ${choiceResultFormat.dbValue},
           ${error}
         )
         on conflict do nothing
@@ -657,6 +719,8 @@ object DbVotesStore {
                 Some(
                   toInsert(
                     node.result.value,
+                    tryEncodeChoiceResult(exercised),
+                    ChoiceResultFormat.Transcode,
                     exercised.getContractId,
                     storeId,
                     recordTime,
@@ -676,9 +740,17 @@ object DbVotesStore {
                     "Ingesting a placeholder instead.",
                   e,
                 )
+                val placeholder = placeholderResult(recordTime)
+                val (placeholderJson, placeholderFormat) =
+                  encodeChoiceResult(placeholder.toValue).fold(
+                    _ => (placeholder.toJson, ChoiceResultFormat.TranscodingFailed),
+                    (_, ChoiceResultFormat.Transcode),
+                  )
                 Some(
                   toInsert(
-                    placeholderResult(recordTime),
+                    placeholder,
+                    placeholderJson,
+                    placeholderFormat,
                     exercised.getContractId,
                     storeId,
                     recordTime,
@@ -695,8 +767,16 @@ object DbVotesStore {
       .sortBy(_.eventNumber)
   }
 
+  /** Throws if the result cannot be encoded, like the codegen does if it cannot be decoded. */
+  private def tryEncodeChoiceResult(exercised: ExercisedEvent): String =
+    encodeChoiceResult(exercised.getExerciseResult).valueOr(err =>
+      throw new IllegalArgumentException(s"Failed to encode the vote result: $err")
+    )
+
   private def toInsert(
       result: DsoRules_CloseVoteRequestResult,
+      choiceResult: String,
+      choiceResultFormat: ChoiceResultFormat,
       contractId: String,
       storeId: Int,
       recordTime: Long,
@@ -719,7 +799,8 @@ object DbVotesStore {
         String2066.tryCreate(result.request.trackingCid.toScala.fold("")(_.contractId)),
       voteCompletedAt = Some(toMicros(result.completedAt)),
       voteEffectiveAt = outcome.effectiveAt.map(toMicros),
-      choiceResult = String256M.tryCreate(result.toJson),
+      choiceResult = String256M.tryCreate(choiceResult),
+      choiceResultFormat = choiceResultFormat,
     )
   }
 

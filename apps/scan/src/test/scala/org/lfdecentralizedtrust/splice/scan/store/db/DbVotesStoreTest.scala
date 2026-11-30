@@ -21,6 +21,7 @@ import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
+import cats.syntax.either.*
 import io.grpc.{Status, StatusRuntimeException}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules_MiningRound_Archive
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.{
@@ -28,7 +29,10 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequir
   ARC_DsoRules,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.amuletrules_actionrequiringconfirmation.CRARC_MiningRound_Archive
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_UpdateSvRewardWeight
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.{
+  SRARC_CreateUnallocatedUnclaimedActivityRecord,
+  SRARC_UpdateSvRewardWeight,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.voterequestoutcome.{
   VRO_Accepted,
   VRO_Expired,
@@ -38,6 +42,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   ActionRequiringConfirmation,
   DsoRules,
   DsoRules_CloseVoteRequestResult,
+  DsoRules_CreateUnallocatedUnclaimedActivityRecord,
   DsoRules_UpdateSvRewardWeight,
   Reason,
   Vote,
@@ -70,8 +75,7 @@ import org.lfdecentralizedtrust.splice.store.{
   StoreTestBase,
   VoteResultsFilters,
 }
-import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
-import com.digitalasset.canton.daml.lf.value.json.ApiCodecCompressed
+import org.lfdecentralizedtrust.splice.util.{ResourceTemplateDecoder, TemplateJsonDecoder}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.slf4j.event.Level
 import slick.dbio.DBIO
@@ -296,24 +300,76 @@ class DbVotesStoreTest
         }
       }
 
-      // /v1/admin/sv/voteresults serves the stored JSON, /v0/admin/sv/voteresults re-encodes the decoded result
-      "store the JSON in the same format as /v0/admin/sv/voteresults encodes it" in {
+    }
+
+    "choice_result" should {
+      // As the Ledger API serves them: numerics with the scale of their type, which is 10 here.
+      // The codegen writes zero with this scale as "0E-10", and small numbers like this one as "1.000E-7".
+      lazy val numericResults = Seq("0.0000000000", "0.0000001000").map(amount =>
+        voteResult(
+          requester = userParty(1),
+          action = unclaimedActivityRecordAction(new java.math.BigDecimal(amount)),
+          completedAt = base.plusSeconds(10),
+          outcome = expired,
+        )
+      )
+      lazy val fixtures = numericResults.zipWithIndex.map { case (result, i) =>
+        VoteFixture(base.plus(30, ChronoUnit.DAYS).plusSeconds(i.toLong), Seq(result))
+      }
+
+      "be the JSON of the JSON Ledger API, independent of the app version" in {
         for {
           stores <- mkStores()
-          _ <- ingestAll(stores, voteFixtures)
-          page <- stores.votesStore.listVoteResults(DbVotesStore.Filters(), PageLimit.Max, None)
+          _ <- ingestAll(stores, fixtures ++ voteFixtures)
+          rows <- listAllRows(stores.votesStore)
         } yield {
-          page.resultsInPage should have size voteFixtures.flatMap(_.votes).size.toLong
-          forAll(page.resultsInPage) { row =>
-            val v0Encoding = ApiCodecCompressed
-              .apiValueToJsValue(
-                Contract.javaValueToLfValue(
-                  DsoRules_CloseVoteRequestResult.fromJson(row.choiceResult).toValue
-                )
-              )
-              .compactPrint
-            io.circe.parser.parse(row.choiceResult) shouldBe io.circe.parser.parse(v0Encoding)
+          val expected = (fixtures ++ voteFixtures).flatMap(_.votes)
+          rows should have size expected.size.toLong
+          all(
+            rows.map(_.choiceResultFormat)
+          ) shouldBe DbVotesStore.ChoiceResultFormat.Transcode.dbValue
+          val stored = rows.map(row => parse(row.choiceResult))
+          stored should contain theSameElementsAs expected.map(result =>
+            parse(DbVotesStore.encodeChoiceResult(result.toValue).valueOr(fail(_)))
+          )
+          forAll(expected) { result =>
+            val transcoded = parse(DbVotesStore.encodeChoiceResult(result.toValue).valueOr(fail(_)))
+            // The JSON that older app versions stored: with trailing null fields, or without the fields that
+            // their Daml model did not have yet (here: the last optional field of VoteRequest)
+            val codegenJson = result.toJson
+            val olderCodegenJson = parse(codegenJson).hcursor
+              .downField("request")
+              .downField("targetEffectiveAt")
+              .delete
+              .top
+              .getOrElse(fail("Missing request.targetEffectiveAt"))
+              .noSpaces
+            clue("Transcoding the JSON of older app versions gives the same JSON") {
+              parse(
+                DbVotesStore.transcodeChoiceResult(codegenJson).valueOr(fail(_))
+              ) shouldBe transcoded
+              parse(
+                DbVotesStore.transcodeChoiceResult(olderCodegenJson).valueOr(fail(_))
+              ) shouldBe transcoded
+            }
+            clue("The readers decode it to the same result") {
+              DsoRules_CloseVoteRequestResult.fromJson(transcoded.noSpaces) shouldBe result
+              templateJsonDecoder.decodeValue(
+                DsoRules_CloseVoteRequestResult.valueDecoder(),
+                DsoRules_CloseVoteRequestResult._packageId,
+                "Splice.DsoRules",
+                "DsoRules_CloseVoteRequestResult",
+              )(transcoded) shouldBe result
+            }
           }
+          // The numerics are written like the Ledger API writes them
+          val numericsJson = stored.map(_.noSpaces).mkString
+          numericsJson should include("\"amount\":\"0.0000000000\"")
+          numericsJson should include("\"amount\":\"0.0000001000\"")
+          numericsJson should not include "E-"
+          // Trailing optional fields without a value are omitted
+          numericsJson should not include "\"targetEffectiveAt\":null"
+          numericsJson should not include "\"optCastAt\":null"
         }
       }
     }
@@ -669,7 +725,11 @@ class DbVotesStoreTest
           expected should have size txLogVoteFixtures.flatMap(_.votes).size.toLong
           // The contract ids, which are not in the txlog, are found in the update history
           all(expected.map(_.contractId)) shouldBe Some(dsoRulesCid)
-          actual shouldBe expected
+          // The migration copies the JSON of the txlog, which VotesStoreTranscodeTrigger converts later
+          all(
+            actual.map(_.choiceResultFormat)
+          ) shouldBe DbVotesStore.ChoiceResultFormat.Codegen.dbValue
+          actual.map(_.transcoded) shouldBe expected.map(_.normalized)
           expectedFirstIngested should not be empty
           // Where live ingestion started is not up to the migration
           firstIngested shouldBe expectedFirstIngested
@@ -859,7 +919,7 @@ class DbVotesStoreTest
           all.map(_.votesStore.storeId).distinct should have size 3
           expectedRows.map(_.size) shouldBe Seq(2, txLogVoteFixtures.size - 2, 1)
           // Each store gets exactly its own votes, and the txlog of the reset ACS store is not affected
-          actualRows shouldBe expectedRows
+          actualRows.map(_.map(_.transcoded)) shouldBe expectedRows.map(_.map(_.normalized))
           completes shouldBe Seq(true, true, true)
           // The keys are in the key value store of the participant of the txlog store, once per txlog store
           completeKeys.toSet shouldBe Set(
@@ -914,6 +974,36 @@ class DbVotesStoreTest
     }
 
     "backfilling from peers" should {
+      "store the results of peers that have not been upgraded yet in the JSON of the JSON Ledger API" in {
+        val cursor = DbVotesStore.VotesBackfillCursor(CantonTimestamp.MinValue, 0)
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, voteFixtures)
+          expected <- listAllRows(stores.votesStore)
+          served <- stores.votesStore.listBackfillPage(
+            DbVotesStore.VotesBackfillCursor(CantonTimestamp.MaxValue, 0),
+            PageLimit.Max,
+          )
+          // As served by a peer whose rows are still in the JSON of the codegen
+          legacy = served.map(row =>
+            DbVotesStore.EncodedPeerVoteResult(
+              row.recordTime,
+              row.synchronizerId,
+              row.updateId,
+              row.eventNumber,
+              row.contractId.getOrElse(fail(s"No contract id for ${row.updateId}")),
+              DsoRules_CloseVoteRequestResult.fromJson(row.choiceResult).toJson,
+            )
+          )
+          fresh <- mkFreshVotesStore()
+          _ <- fresh.insertPeerVoteResults(legacy.map(_.decode), cursor)
+          actual <- listAllRows(fresh)
+        } yield {
+          legacy.map(_.choiceResult) should not be served.map(_.choiceResult)
+          actual.map(_.normalized) shouldBe expected.map(_.normalized)
+        }
+      }
+
       "page backwards by (record_time, event_number) and insert the same results" in {
         val cursor = DbVotesStore.VotesBackfillCursor(CantonTimestamp.MinValue, 0)
         for {
@@ -1013,6 +1103,26 @@ class DbVotesStoreTest
       new DsoRules_UpdateSvRewardWeight(sv.toProtoPrimitive, weight)
     )
   )
+
+  private def unclaimedActivityRecordAction(amount: java.math.BigDecimal) = new ARC_DsoRules(
+    new SRARC_CreateUnallocatedUnclaimedActivityRecord(
+      new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
+        sv.toProtoPrimitive,
+        amount,
+        "reason",
+        base.plusSeconds(3600),
+      )
+    )
+  )
+
+  private def parse(json: String): io.circe.Json =
+    io.circe.parser.parse(json).valueOr(e => fail(e.getMessage))
+
+  private lazy val templateJsonDecoder: TemplateJsonDecoder =
+    new ResourceTemplateDecoder(
+      ResourceTemplateDecoder.loadPackageSignaturesFromResources(DarResources.dsoGovernance.all),
+      loggerFactory,
+    )
 
   private lazy val archiveRoundAction = new ARC_AmuletRules(
     new CRARC_MiningRound_Archive(
@@ -1166,8 +1276,23 @@ class DbVotesStoreTest
       voteCompletedAt: Option[Long],
       voteEffectiveAt: Option[Long],
       choiceResult: String,
+      choiceResultFormat: Int,
       error: Option[String],
-  )
+  ) {
+
+    /** The row with its JSON parsed and printed in a canonical way, to compare it regardless of the formatting. */
+    def normalized: VoteRow =
+      copy(choiceResult =
+        io.circe.parser.parse(choiceResult).valueOr(e => fail(e.getMessage)).noSpacesSortKeys
+      )
+
+    /** The row as VotesStoreTranscodeTrigger rewrites it. */
+    def transcoded: VoteRow =
+      copy(
+        choiceResult = DbVotesStore.transcodeChoiceResult(choiceResult).valueOr(fail(_)),
+        choiceResultFormat = DbVotesStore.ChoiceResultFormat.Transcode.dbValue,
+      ).normalized
+  }
 
   implicit private val getResultVoteRow: GetResult[VoteRow] = GetResult { r =>
     VoteRow(
@@ -1183,6 +1308,7 @@ class DbVotesStoreTest
       r.<<?[Long],
       r.<<?[Long],
       r.<<[String],
+      r.<<[Int],
       r.<<?[String],
     )
   }
@@ -1193,7 +1319,7 @@ class DbVotesStoreTest
       storage.query(
         sql"""select record_time, synchronizer_id, update_id, event_number, contract_id, vote_action_name,
                      vote_requester_name, vote_accepted, vote_tracking_cid, vote_completed_at,
-                     vote_effective_at, choice_result, error
+                     vote_effective_at, choice_result, choice_result_format, error
               from votes_store_results
               where store_id = ${votesStore.storeId}
               order by record_time, event_number""".as[VoteRow],
