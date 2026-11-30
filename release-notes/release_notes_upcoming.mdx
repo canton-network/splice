@@ -24,6 +24,10 @@
       and `ProcessRewardsV2_ProcessBatch` skips minting allowances with a non-positive amount.
     - The `AmuletConfig` validation now requires a strictly positive holding fee
       and a `RewardConfig.batchSize` larger than one.
+    - `splice-util-featured-app-proxies` 1.2.6 and `splice-util-token-standard-wallet` 1.1.3 contain no functional changes.
+      They document that `DelegateProxy`, `WalletUserProxy` and `MergeDelegation` exercise interface contracts
+      chosen by another party with the authority of the provider or owner, and thus rely on the confirming participants
+      of that party not vetting packages with wrong implementations of these interfaces.
 
   - Scan App
 
