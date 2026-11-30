@@ -120,6 +120,9 @@ class ScanVerdictIngestionService(
     esf: ExecutionSequencerFactory,
 ) extends RetryingService(config.automation, backoffClock, "verdict ingestion") {
 
+  private val maxBatchSize: Int = math.max(1, config.mediatorVerdictIngestion.batchSize)
+  ingestionMetrics.maxBatchSize.updateValue(maxBatchSize)(MetricsContext.Empty)
+
   private lazy val currentMediatorClient =
     new MediatorVerdictsClient(
       config.synchronizerNodes.current.mediator,
@@ -419,7 +422,7 @@ class ScanVerdictIngestionService(
       source: Source[v30.Verdict, Mat]
   )(implicit tc: TraceContext): Source[Seq[v30.Verdict], Mat] =
     source
-      .batch(math.max(1, config.mediatorVerdictIngestion.batchSize.toLong), Vector(_))(_ :+ _)
+      .batch(maxBatchSize.toLong, Vector(_))(_ :+ _)
       // TODO(DACH-NY/cn-test-failures#8281): Remove once we have figured out why we're getting duplicate data.
       .map(batch => {
         ScanVerdictIngestionService.logDuplicateUpdateIds(batch, logger)
