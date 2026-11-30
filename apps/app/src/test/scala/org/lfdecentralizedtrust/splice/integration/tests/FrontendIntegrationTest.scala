@@ -441,7 +441,7 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
       try attempt()
       catch {
         case NonFatal(e) if retryable(e) && startedInTime && System.nanoTime() - deadline >= 0 =>
-          throw new DeadlinePassedDuringAttempt(e)
+          throw DeadlinePassedDuringAttempt(e)
       }
     }
 
