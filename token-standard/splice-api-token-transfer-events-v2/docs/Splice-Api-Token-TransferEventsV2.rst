@@ -110,6 +110,8 @@ Data Types
          - Metadata
          - Additional metadata about the event log, used for extensibility\.
 
+  **instance** Serializable `EventLogView <type-splice-api-token-transfereventsv2-eventlogview-52356_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `EventLogView <type-splice-api-token-transfereventsv2-eventlogview-52356_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `EventLogView <type-splice-api-token-transfereventsv2-eventlogview-52356_>`_
@@ -138,6 +140,8 @@ Data Types
   `EventLog_HoldingsChangeResult <constr-splice-api-token-transfereventsv2-eventlogholdingschangeresult-32585_>`_
 
     (no fields)
+
+  **instance** Serializable `EventLog_HoldingsChangeResult <type-splice-api-token-transfereventsv2-eventlogholdingschangeresult-2898_>`_
 
   **instance** HasMethod `EventLog <type-splice-api-token-transfereventsv2-eventlog-71599_>`_ \"eventLog\_holdingsChangeImpl\" (`ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `EventLog <type-splice-api-token-transfereventsv2-eventlog-71599_>`_ \-\> `EventLog_HoldingsChange <type-splice-api-token-transfereventsv2-eventlogholdingschange-79855_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `EventLog_HoldingsChangeResult <type-splice-api-token-transfereventsv2-eventlogholdingschangeresult-2898_>`_)
 
@@ -186,6 +190,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata about the transfer leg, used for extensibility\.
+
+  **instance** Serializable `TransferLegSide <type-splice-api-token-transfereventsv2-transferlegside-2800_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferLegSide <type-splice-api-token-transfereventsv2-transferlegside-2800_>`_
 
@@ -238,6 +244,8 @@ Data Types
   `ReceiverSide <constr-splice-api-token-transfereventsv2-receiverside-40022_>`_
 
     The inbound direction, i\.e\., the receipt of assets\.
+
+  **instance** Serializable `TransferSide <type-splice-api-token-transfereventsv2-transferside-32397_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferSide <type-splice-api-token-transfereventsv2-transferside-32397_>`_
 

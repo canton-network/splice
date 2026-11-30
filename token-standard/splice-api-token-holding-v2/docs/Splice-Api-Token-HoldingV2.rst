@@ -63,6 +63,8 @@ Data Types
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - Account number or similar\. Use the empty string (\"\") as the default account identifier\.
 
+  **instance** Serializable `Account <type-splice-api-token-holdingv2-account-52093_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `Account <type-splice-api-token-holdingv2-account-52093_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `Account <type-splice-api-token-holdingv2-account-52093_>`_
@@ -118,6 +120,8 @@ Data Types
          - Metadata
          - Metadata\.
 
+  **instance** Serializable `HoldingView <type-splice-api-token-holdingv2-holdingview-66978_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `HoldingView <type-splice-api-token-holdingv2-holdingview-66978_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `HoldingView <type-splice-api-token-holdingv2-holdingview-66978_>`_
@@ -170,6 +174,8 @@ Data Types
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - The identifier used for the instrument by the instrument admin\.  This identifier MUST be unique and unambiguous per instrument admin\.
 
+  **instance** Serializable `InstrumentId <type-splice-api-token-holdingv2-instrumentid-91751_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `InstrumentId <type-splice-api-token-holdingv2-instrumentid-91751_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `InstrumentId <type-splice-api-token-holdingv2-instrumentid-91751_>`_
@@ -217,6 +223,8 @@ Data Types
        * - context
          - `Optional <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-prelude-optional-37153>`_ `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - Short, human\-readable description of the context of the lock\. Used by wallets to enable users to understand the reason for the lock\.  Note that the visibility of the content in this field might be wider than the visibility of the contracts in the context\. You should thus carefully decide what information is safe to put in the lock context\.
+
+  **instance** Serializable `Lock <type-splice-api-token-holdingv2-lock-18966_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `Lock <type-splice-api-token-holdingv2-lock-18966_>`_
 

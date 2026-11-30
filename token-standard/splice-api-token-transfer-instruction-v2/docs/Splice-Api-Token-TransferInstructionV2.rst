@@ -247,6 +247,8 @@ Data Types
          - Metadata
          - Metadata\.
 
+  **instance** Serializable `Transfer <type-splice-api-token-transferinstructionv2-transfer-64952_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `Transfer <type-splice-api-token-transferinstructionv2-transfer-64952_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `Transfer <type-splice-api-token-transferinstructionv2-transfer-64952_>`_
@@ -315,6 +317,8 @@ Data Types
          - Metadata
          - Additional metadata specific to the transfer factory, used for extensibility\.
 
+  **instance** Serializable `TransferFactoryView <type-splice-api-token-transferinstructionv2-transferfactoryview-8084_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferFactoryView <type-splice-api-token-transferinstructionv2-transferfactoryview-8084_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `TransferFactoryView <type-splice-api-token-transferinstructionv2-transferfactoryview-8084_>`_
@@ -380,6 +384,8 @@ Data Types
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - Identifier of the action\. Namespaced analogously to metadata keys\.
 
+  **instance** Serializable `TransferInstructionAction <type-splice-api-token-transferinstructionv2-transferinstructionaction-41433_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferInstructionAction <type-splice-api-token-transferinstructionv2-transferinstructionaction-41433_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `TransferInstructionAction <type-splice-api-token-transferinstructionv2-transferinstructionaction-41433_>`_
@@ -420,6 +426,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the transfer instruction, used for extensibility; e\.g\., fees charged\.
+
+  **instance** Serializable `TransferInstructionResult <type-splice-api-token-transferinstructionv2-transferinstructionresult-97952_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferInstructionResult <type-splice-api-token-transferinstructionv2-transferinstructionresult-97952_>`_
 
@@ -525,6 +533,8 @@ Data Types
     Use this result to communicate that the transfer did not succeed and all holdings (minus fees)
     have been returned to the sender\.
 
+  **instance** Serializable `TransferInstructionResult_Output <type-splice-api-token-transferinstructionv2-transferinstructionresultoutput-2217_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferInstructionResult_Output <type-splice-api-token-transferinstructionv2-transferinstructionresultoutput-2217_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `TransferInstructionResult_Output <type-splice-api-token-transferinstructionv2-transferinstructionresultoutput-2217_>`_
@@ -573,6 +583,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the transfer instruction, used for extensibility; e\.g\., more detailed status information\.
+
+  **instance** Serializable `TransferInstructionView <type-splice-api-token-transferinstructionv2-transferinstructionview-64402_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferInstructionView <type-splice-api-token-transferinstructionv2-transferinstructionview-64402_>`_
 

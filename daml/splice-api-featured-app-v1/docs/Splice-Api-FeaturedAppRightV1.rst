@@ -1,3 +1,8 @@
+..
+   Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+..
+   SPDX-License-Identifier: Apache-2.0
+
 .. _module-splice-api-featuredapprightv1-64680:
 
 Splice.Api.FeaturedAppRightV1
@@ -64,7 +69,7 @@ Interfaces
          - \[`AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_\]
          - The set of beneficiaries and weights that define how the rewards should be split up between the beneficiary parties\.  Implementations SHOULD check that the weights are positive and add up to 1\.0\. Implementations MAY also impose a limit on the maximum number of beneficiaries\.
 
-  + **Method featuredAppRight\_CreateActivityMarkerImpl \:** `ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
+  + **Method featuredAppRight\_CreateActivityMarkerImpl \:** `ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
 
 Data Types
 ----------
@@ -87,29 +92,29 @@ Data Types
          - Type
          - Description
        * - beneficiary
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The party that is granted the right to mint the weighted amount of reward for this activity\.
        * - weight
-         - `Decimal <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
+         - `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
          - A weight between 0\.0 and 1\.0 that defines how much of the reward this beneficiary can mint\.
 
-  **instance** `Eq <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_
+  **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_
 
-  **instance** `Ord <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_
+  **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_
 
-  **instance** `Show <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_
+  **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"beneficiaries\" `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \[`AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_\]
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"beneficiaries\" `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \[`AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_\]
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"beneficiary\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"beneficiary\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"weight\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Decimal <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"weight\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"beneficiaries\" `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \[`AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_\]
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"beneficiaries\" `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \[`AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_\]
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"beneficiary\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"beneficiary\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"weight\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Decimal <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"weight\" `AppRewardBeneficiary <type-splice-api-featuredapprightv1-apprewardbeneficiary-32645_>`_ `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
 
 .. _type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352:
 
@@ -127,41 +132,41 @@ Data Types
          - Type
          - Description
        * - dso
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The DSO party\.
        * - provider
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The featured app provider\.
        * - beneficiary
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The party that is granted the right to mint the weighted amount of reward for this activity\.
        * - weight
-         - `Decimal <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
+         - `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
          - A weight between 0\.0 and 1\.0 that defines how much of the reward this beneficiary can mint\.
 
-  **instance** `Eq <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
+  **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
 
-  **instance** `Show <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
+  **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
 
-  **instance** `HasFromAnyView <https://docs.daml.com/daml/stdlib/DA-Internal-Interface-AnyView.html#class-da-internal-interface-anyview-hasfromanyview-30108>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
+  **instance** `HasFromAnyView <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Internal-Interface-AnyView.html#class-da-internal-interface-anyview-hasfromanyview-30108>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
 
-  **instance** `HasInterfaceView <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-interface-hasinterfaceview-4492>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
+  **instance** `HasInterfaceView <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-interface-hasinterfaceview-4492>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_ `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"beneficiary\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"beneficiary\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"dso\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"dso\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"provider\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"provider\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"weight\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Decimal <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"weight\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"beneficiary\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"beneficiary\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"dso\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"dso\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"provider\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"provider\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"weight\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Decimal <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"weight\" `FeaturedAppActivityMarkerView <type-splice-api-featuredapprightv1-featuredappactivitymarkerview-84352_>`_ `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
 
 .. _type-splice-api-featuredapprightv1-featuredapprightview-50078:
 
@@ -179,27 +184,27 @@ Data Types
          - Type
          - Description
        * - dso
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The DSO party\.
        * - provider
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The featured app provider\.
 
-  **instance** `Eq <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
+  **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
 
-  **instance** `Show <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
+  **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
 
-  **instance** `HasFromAnyView <https://docs.daml.com/daml/stdlib/DA-Internal-Interface-AnyView.html#class-da-internal-interface-anyview-hasfromanyview-30108>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
+  **instance** `HasFromAnyView <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Internal-Interface-AnyView.html#class-da-internal-interface-anyview-hasfromanyview-30108>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
 
-  **instance** `HasInterfaceView <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-interface-hasinterfaceview-4492>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
+  **instance** `HasInterfaceView <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-interface-hasinterfaceview-4492>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"dso\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"dso\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"provider\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"provider\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"dso\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"dso\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"provider\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"provider\" `FeaturedAppRightView <type-splice-api-featuredapprightv1-featuredapprightview-50078_>`_ `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
 
 .. _type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383:
 
@@ -219,22 +224,22 @@ Data Types
          - Type
          - Description
        * - activityMarkerCids
-         - \[`ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_\]
+         - \[`ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_\]
          - The set of activity markers created by the choice\.
 
-  **instance** HasMethod `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \"featuredAppRight\_CreateActivityMarkerImpl\" (`ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_)
+  **instance** HasMethod `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \"featuredAppRight\_CreateActivityMarkerImpl\" (`ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_)
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"activityMarkerCids\" `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_ \[`ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_\]
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"activityMarkerCids\" `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_ \[`ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_\]
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"activityMarkerCids\" `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_ \[`ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_\]
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"activityMarkerCids\" `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_ \[`ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppActivityMarker <type-splice-api-featuredapprightv1-featuredappactivitymarker-46407_>`_\]
 
-  **instance** `HasExercise <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-template-functions-hasexercise-70422>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
+  **instance** `HasExercise <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-template-functions-hasexercise-70422>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
 
-  **instance** `HasExerciseGuarded <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-template-functions-hasexerciseguarded-97843>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
+  **instance** `HasExerciseGuarded <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-template-functions-hasexerciseguarded-97843>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
 
-  **instance** `HasFromAnyChoice <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-template-functions-hasfromanychoice-81184>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
+  **instance** `HasFromAnyChoice <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-template-functions-hasfromanychoice-81184>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
 
-  **instance** `HasToAnyChoice <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-template-functions-hastoanychoice-82571>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
+  **instance** `HasToAnyChoice <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-template-functions-hastoanychoice-82571>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
 
 Functions
 ---------
@@ -242,4 +247,4 @@ Functions
 .. _function-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerimpl-71588:
 
 `featuredAppRight_CreateActivityMarkerImpl <function-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerimpl-71588_>`_
-  \: `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_
+  \: `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `FeaturedAppRight <type-splice-api-featuredapprightv1-featuredappright-34177_>`_ \-\> `FeaturedAppRight_CreateActivityMarker <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarker-36646_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ `FeaturedAppRight_CreateActivityMarkerResult <type-splice-api-featuredapprightv1-featuredapprightcreateactivitymarkerresult-54383_>`_

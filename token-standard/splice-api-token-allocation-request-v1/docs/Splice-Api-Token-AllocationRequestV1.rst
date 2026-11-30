@@ -46,7 +46,7 @@ Interfaces
          - Type
          - Description
        * - actor
-         - `Party <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
+         - `Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_
          - The party rejecting the allocation request\.
        * - extraArgs
          - ExtraArgs
@@ -84,9 +84,9 @@ Interfaces
 
     (no fields)
 
-  + **Method allocationRequest\_RejectImpl \:** `ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Reject <type-splice-api-token-allocationrequestv1-allocationrequestreject-89381_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
+  + **Method allocationRequest\_RejectImpl \:** `ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Reject <type-splice-api-token-allocationrequestv1-allocationrequestreject-89381_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
 
-  + **Method allocationRequest\_WithdrawImpl \:** `ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Withdraw <type-splice-api-token-allocationrequestv1-allocationrequestwithdraw-15628_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
+  + **Method allocationRequest\_WithdrawImpl \:** `ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Withdraw <type-splice-api-token-allocationrequestv1-allocationrequestwithdraw-15628_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
 
 Data Types
 ----------
@@ -116,31 +116,33 @@ Data Types
          - SettlementInfo
          - Settlement for which the assets are requested to be allocated\.
        * - transferLegs
-         - `TextMap <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg
+         - `TextMap <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg
          - Transfer legs that are requested to be allocated for the execution of the settlement keyed by their identifier\.  This may or may not be a complete list of transfer legs that are part of the settlement, depending on the confidentiality requirements of the app\.
        * - meta
          - Metadata
          - Additional metadata specific to the allocation request, used for extensibility\.
 
-  **instance** `Eq <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
+  **instance** Serializable `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
 
-  **instance** `Show <https://docs.daml.com/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
+  **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
 
-  **instance** `HasFromAnyView <https://docs.daml.com/daml/stdlib/DA-Internal-Interface-AnyView.html#class-da-internal-interface-anyview-hasfromanyview-30108>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
+  **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
 
-  **instance** `HasInterfaceView <https://docs.daml.com/daml/stdlib/Prelude.html#class-da-internal-interface-hasinterfaceview-4492>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
+  **instance** `HasFromAnyView <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Internal-Interface-AnyView.html#class-da-internal-interface-anyview-hasfromanyview-30108>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"meta\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ Metadata
+  **instance** `HasInterfaceView <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-da-internal-interface-hasinterfaceview-4492>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"settlement\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ SettlementInfo
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"meta\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ Metadata
 
-  **instance** `GetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"transferLegs\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ (`TextMap <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg)
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"settlement\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ SettlementInfo
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"meta\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ Metadata
+  **instance** `GetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-getfield-53979>`_ \"transferLegs\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ (`TextMap <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg)
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"settlement\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ SettlementInfo
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"meta\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ Metadata
 
-  **instance** `SetField <https://docs.daml.com/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"transferLegs\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ (`TextMap <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg)
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"settlement\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ SettlementInfo
+
+  **instance** `SetField <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/DA-Record.html#class-da-internal-record-setfield-4311>`_ \"transferLegs\" `AllocationRequestView <type-splice-api-token-allocationrequestv1-allocationrequestview-51417_>`_ (`TextMap <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg)
 
 Functions
 ---------
@@ -148,9 +150,9 @@ Functions
 .. _function-splice-api-token-allocationrequestv1-allocationrequestrejectimpl-48931:
 
 `allocationRequest_RejectImpl <function-splice-api-token-allocationrequestv1-allocationrequestrejectimpl-48931_>`_
-  \: `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Reject <type-splice-api-token-allocationrequestv1-allocationrequestreject-89381_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
+  \: `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Reject <type-splice-api-token-allocationrequestv1-allocationrequestreject-89381_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
 
 .. _function-splice-api-token-allocationrequestv1-allocationrequestwithdrawimpl-31866:
 
 `allocationRequest_WithdrawImpl <function-splice-api-token-allocationrequestv1-allocationrequestwithdrawimpl-31866_>`_
-  \: `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `ContractId <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Withdraw <type-splice-api-token-allocationrequestv1-allocationrequestwithdraw-15628_>`_ \-\> `Update <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata
+  \: `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `AllocationRequest <type-splice-api-token-allocationrequestv1-allocationrequest-90278_>`_ \-\> `AllocationRequest_Withdraw <type-splice-api-token-allocationrequestv1-allocationrequestwithdraw-15628_>`_ \-\> `Update <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-update-68072>`_ ChoiceExecutionMetadata

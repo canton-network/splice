@@ -90,6 +90,8 @@ Data Types
          - `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_
          - Percentage (specified as a number between 0\.0 and 1\.0) of the reward minting allowance to assign to this beneficiary \.
 
+  **instance** Serializable `RewardBeneficiary <type-splice-api-rewardassignmentv1-rewardbeneficiary-10184_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `RewardBeneficiary <type-splice-api-rewardassignmentv1-rewardbeneficiary-10184_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `RewardBeneficiary <type-splice-api-rewardassignmentv1-rewardbeneficiary-10184_>`_
@@ -147,6 +149,8 @@ Data Types
          - Metadata
          - Metadata associated with this coupon\. Provided for extensibility\.
 
+  **instance** Serializable `RewardCouponView <type-splice-api-rewardassignmentv1-rewardcouponview-77665_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `RewardCouponView <type-splice-api-rewardassignmentv1-rewardcouponview-77665_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `RewardCouponView <type-splice-api-rewardassignmentv1-rewardcouponview-77665_>`_
@@ -201,6 +205,8 @@ Data Types
        * - newBeneficiariesCouponCids
          - \[(`Party <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-party-57932>`_, \[`ContractId <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-contractid-95282>`_ `RewardCoupon <type-splice-api-rewardassignmentv1-rewardcoupon-91850_>`_\])\]
          - The coupons created for the newly assigned beneficiaries\.
+
+  **instance** Serializable `RewardCoupon_AssignBeneficiariesResult <type-splice-api-rewardassignmentv1-rewardcouponassignbeneficiariesresult-6056_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `RewardCoupon_AssignBeneficiariesResult <type-splice-api-rewardassignmentv1-rewardcouponassignbeneficiariesresult-6056_>`_
 

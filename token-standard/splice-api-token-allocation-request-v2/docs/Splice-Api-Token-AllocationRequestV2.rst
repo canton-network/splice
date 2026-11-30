@@ -183,6 +183,8 @@ Data Types
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - Identifier of the action\. Namespaced analogously to metadata keys\.
 
+  **instance** Serializable `AllocationRequestAction <type-splice-api-token-allocationrequestv2-allocationrequestaction-94189_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequestAction <type-splice-api-token-allocationrequestv2-allocationrequestaction-94189_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `AllocationRequestAction <type-splice-api-token-allocationrequestv2-allocationrequestaction-94189_>`_
@@ -235,6 +237,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the allocation request, used for extensibility\.
+
+  **instance** Serializable `AllocationRequestView <type-splice-api-token-allocationrequestv2-allocationrequestview-55010_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequestView <type-splice-api-token-allocationrequestv2-allocationrequestview-55010_>`_
 
@@ -293,6 +297,8 @@ Data Types
          - Metadata
          - Additional metadata specific to the result of accepting the allocation request, used for extensibility\.
 
+  **instance** Serializable `AllocationRequest_AcceptResult <type-splice-api-token-allocationrequestv2-allocationrequestacceptresult-50636_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequest_AcceptResult <type-splice-api-token-allocationrequestv2-allocationrequestacceptresult-50636_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationRequest_AcceptResult <type-splice-api-token-allocationrequestv2-allocationrequestacceptresult-50636_>`_
@@ -332,6 +338,8 @@ Data Types
          - Metadata
          - Additional metadata specific to the result of rejecting the allocation request, used for extensibility\.
 
+  **instance** Serializable `AllocationRequest_RejectResult <type-splice-api-token-allocationrequestv2-allocationrequestrejectresult-42801_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequest_RejectResult <type-splice-api-token-allocationrequestv2-allocationrequestrejectresult-42801_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationRequest_RejectResult <type-splice-api-token-allocationrequestv2-allocationrequestrejectresult-42801_>`_
@@ -370,6 +378,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the result of withdrawing the allocation request, used for extensibility\.
+
+  **instance** Serializable `AllocationRequest_WithdrawResult <type-splice-api-token-allocationrequestv2-allocationrequestwithdrawresult-84796_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationRequest_WithdrawResult <type-splice-api-token-allocationrequestv2-allocationrequestwithdrawresult-84796_>`_
 

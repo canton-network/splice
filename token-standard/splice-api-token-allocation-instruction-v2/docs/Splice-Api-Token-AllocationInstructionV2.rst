@@ -199,6 +199,8 @@ Data Types
          - Metadata
          - Additional metadata specific to the allocation factory, used for extensibility\.
 
+  **instance** Serializable `AllocationFactoryView <type-splice-api-token-allocationinstructionv2-allocationfactoryview-38300_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationFactoryView <type-splice-api-token-allocationinstructionv2-allocationfactoryview-38300_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationFactoryView <type-splice-api-token-allocationinstructionv2-allocationfactoryview-38300_>`_
@@ -259,6 +261,8 @@ Data Types
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - Identifier of the action\. Namespaced analogously to metadata keys\.
 
+  **instance** Serializable `AllocationInstructionAction <type-splice-api-token-allocationinstructionv2-allocationinstructionaction-91665_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationInstructionAction <type-splice-api-token-allocationinstructionv2-allocationinstructionaction-91665_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `AllocationInstructionAction <type-splice-api-token-allocationinstructionv2-allocationinstructionaction-91665_>`_
@@ -299,6 +303,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the allocation instruction, used for extensibility; e\.g\., fees charged\.
+
+  **instance** Serializable `AllocationInstructionResult <type-splice-api-token-allocationinstructionv2-allocationinstructionresult-99488_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationInstructionResult <type-splice-api-token-allocationinstructionv2-allocationinstructionresult-99488_>`_
 
@@ -393,6 +399,8 @@ Data Types
     Use this result to communicate that the creation of the allocation did not succeed and
     all holdings reserved for funding the allocation have been released\.
 
+  **instance** Serializable `AllocationInstructionResult_Output <type-splice-api-token-allocationinstructionv2-allocationinstructionresultoutput-56921_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationInstructionResult_Output <type-splice-api-token-allocationinstructionv2-allocationinstructionresultoutput-56921_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationInstructionResult_Output <type-splice-api-token-allocationinstructionv2-allocationinstructionresultoutput-56921_>`_
@@ -450,6 +458,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the allocation instruction, used for extensibility; e\.g\., more detailed status information\.
+
+  **instance** Serializable `AllocationInstructionView <type-splice-api-token-allocationinstructionv2-allocationinstructionview-35894_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationInstructionView <type-splice-api-token-allocationinstructionv2-allocationinstructionview-35894_>`_
 

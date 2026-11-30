@@ -294,6 +294,8 @@ Data Types
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
          - Identifier of the action\. Namespaced analogously to metadata keys\.
 
+  **instance** Serializable `AllocationAction <type-splice-api-token-allocationv2-allocationaction-86361_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationAction <type-splice-api-token-allocationv2-allocationaction-86361_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `AllocationAction <type-splice-api-token-allocationv2-allocationaction-86361_>`_
@@ -334,6 +336,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the settlement, used for extensibility\.
+
+  **instance** Serializable `AllocationResult <type-splice-api-token-allocationv2-allocationresult-19648_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationResult <type-splice-api-token-allocationv2-allocationresult-19648_>`_
 
@@ -437,6 +441,8 @@ Data Types
 
     The result of the ``Allocation_Withdraw`` choice when fully authorized\.
 
+  **instance** Serializable `AllocationResult_Output <type-splice-api-token-allocationv2-allocationresultoutput-24769_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationResult_Output <type-splice-api-token-allocationv2-allocationresultoutput-24769_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationResult_Output <type-splice-api-token-allocationv2-allocationresultoutput-24769_>`_
@@ -492,6 +498,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata for the allocation specification, which can be used to store information about an allocation used in iterated settlement\.
+
+  **instance** Serializable `AllocationSpecification <type-splice-api-token-allocationv2-allocationspecification-21899_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationSpecification <type-splice-api-token-allocationv2-allocationspecification-21899_>`_
 
@@ -574,6 +582,8 @@ Data Types
          - Metadata
          - Additional metadata specific to the allocation, used for extensibility\.
 
+  **instance** Serializable `AllocationView <type-splice-api-token-allocationv2-allocationview-63318_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `AllocationView <type-splice-api-token-allocationv2-allocationview-63318_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `AllocationView <type-splice-api-token-allocationv2-allocationview-63318_>`_
@@ -645,6 +655,8 @@ Data Types
          - `Optional <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-prelude-optional-37153>`_ (`TextMap <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ `Decimal <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-decimal-18135>`_)
          - The funding to reserve for the next settlement iteration\.  This MUST NOT be set unless iterated settlement was enabled by the allocation's authorizer\.
 
+  **instance** Serializable `FinalizedAllocation <type-splice-api-token-allocationv2-finalizedallocation-95818_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `FinalizedAllocation <type-splice-api-token-allocationv2-finalizedallocation-95818_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `FinalizedAllocation <type-splice-api-token-allocationv2-finalizedallocation-95818_>`_
@@ -688,6 +700,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata specific to the settlement factory, used for extensibility\.
+
+  **instance** Serializable `SettlementFactoryView <type-splice-api-token-allocationv2-settlementfactoryview-93858_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `SettlementFactoryView <type-splice-api-token-allocationv2-settlementfactoryview-93858_>`_
 
@@ -739,6 +753,8 @@ Data Types
          - Metadata
          - Additional metadata specific to the batch settlement, used for extensibility\.
 
+  **instance** Serializable `SettlementFactory_SettleBatchResult <type-splice-api-token-allocationv2-settlementfactorysettlebatchresult-32414_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `SettlementFactory_SettleBatchResult <type-splice-api-token-allocationv2-settlementfactorysettlebatchresult-32414_>`_
 
   **instance** `Show <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-show-show-65360>`_ `SettlementFactory_SettleBatchResult <type-splice-api-token-allocationv2-settlementfactorysettlebatchresult-32414_>`_
@@ -771,7 +787,9 @@ Data Types
   The ``executors`` MUST ensure that the triple of ``(id, cid, meta)`` is unique
   across settlements\.
 
-  Wallets MUST copy the ``SettlementInfo`` verbatim from the settlement request when creating an allocation, including the order of the ``executors`` and all ``meta`` entries\. Registries MAY require an exact match to settle the allocation\.
+  Wallets MUST copy the ``SettlementInfo`` verbatim from the settlement request
+  when creating an allocation, including the order of the ``executors`` and all
+  ``meta`` entries\. Registries MAY require an exact match to settle the allocation\.
 
   .. _constr-splice-api-token-allocationv2-settlementinfo-44883:
 
@@ -796,6 +814,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata to identify the settlement, used for extensibility\.
+
+  **instance** Serializable `SettlementInfo <type-splice-api-token-allocationv2-settlementinfo-44234_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `SettlementInfo <type-splice-api-token-allocationv2-settlementinfo-44234_>`_
 
@@ -861,6 +881,8 @@ Data Types
        * - meta
          - Metadata
          - Additional metadata about the transfer leg, used for extensibility\.
+
+  **instance** Serializable `TransferLeg <type-splice-api-token-allocationv2-transferleg-34001_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferLeg <type-splice-api-token-allocationv2-transferleg-34001_>`_
 
@@ -932,6 +954,8 @@ Data Types
          - Metadata
          - Additional metadata about the transfer leg, used for extensibility\.
 
+  **instance** Serializable `TransferLegSide <type-splice-api-token-allocationv2-transferlegside-31020_>`_
+
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferLegSide <type-splice-api-token-allocationv2-transferlegside-31020_>`_
 
   **instance** `Ord <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-ord-6395>`_ `TransferLegSide <type-splice-api-token-allocationv2-transferlegside-31020_>`_
@@ -991,6 +1015,8 @@ Data Types
   `ReceiverSide <constr-splice-api-token-allocationv2-receiverside-26774_>`_
 
     The inbound direction, i\.e\., the receipt of assets\.
+
+  **instance** Serializable `TransferSide <type-splice-api-token-allocationv2-transferside-67513_>`_
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `TransferSide <type-splice-api-token-allocationv2-transferside-67513_>`_
 
