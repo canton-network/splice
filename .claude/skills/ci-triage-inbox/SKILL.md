@@ -69,8 +69,7 @@ do not assign them; assign the internal owner or reviewer of that test or produc
 who approved and the person who merged the PR (`gh pr view <n> --json reviews,mergedBy,author`), the `CODEOWNERS`
 entry of the files, or else the internal people who most recently changed or reviewed the same files or the same
 area. Name the external PR and the reason next to the internal login.
-Prefer people active on the code recently over
-the original author of old code; skip bots and release-merge commits. If no owner can be found after this search,
+Skip bots and release-merge commits. If no owner can be found after this search,
 leave the issue unassigned: it then goes to the fix agent (Triaged without assignee). Never guess a login. Duplicates
 are not assigned; the parent is.
 
