@@ -108,7 +108,7 @@ class SqlIndexInitializer(
         Step.Execute(action)
 
       case (IndexAction.Drop(indexName), IndexStatus.Invalid) =>
-        logger.warn(s"Index $indexName should be dropped and is invalid, dropping.")
+        logger.info(s"Index $indexName should be dropped and is invalid, dropping.")
         Step.Execute(action)
     }
 }
