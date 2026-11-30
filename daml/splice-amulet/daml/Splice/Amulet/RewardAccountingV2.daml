@@ -100,8 +100,7 @@ template ProcessRewardsV2 with
               now <- getTime
               let expiresAt = now `addRelTime` rewardCouponTimeToLive
               forA_ mintingAllowances $ \MintingAllowance{..} ->
-                -- Skip non-positive allowances, as creating a RewardCouponV2 for them would fail
-                -- and thereby abort the processing of the whole batch.
+                -- defense in depth: should not happen for threshold > 0.0
                 when (amount > 0.0) $ void $ create RewardCouponV2 with
                   dso
                   round

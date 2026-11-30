@@ -164,12 +164,14 @@ testFeaturedAppActivityMarkersZeroAmount = do
     provider = provider1
     beneficiary = provider1
     weight = 1.0
-  -- 0.25 * 0.0000000001 rounds to zero
+  let tinyWeight = 0.0000000001
+  -- the amount for this weight rounds to zero
+  (defaultFeaturedAppActivityMarkerAmount / amuletPrice) * tinyWeight === 0.0
   marker2 <- submit dso $ createCmd FeaturedAppActivityMarker with
     dso
     provider = provider2
     beneficiary = provider2
-    weight = 0.0000000001
+    weight = tinyWeight
 
   [(dsoRulesCid, _)] <- query @DsoRules dso
   [(amuletRulesCid, _)] <- query @AmuletRules dso
