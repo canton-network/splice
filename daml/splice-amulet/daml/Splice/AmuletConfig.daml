@@ -194,7 +194,6 @@ validTransferConfig TransferConfig
     transferFee.initialRate == 0.0 &&
     -- TODO(#4424) Enforce `null transferFee.steps`
     all (\(_step, rate) -> rate == 0.0) transferFee.steps &&
-    -- defense in depth: amulets must be charged a holding fee so that they eventually expire
     holdingFee.rate > 0.0 &&
     extraFeaturedAppRewardAmount >= 0.0 &&
     maxNumInputs >= 1 &&
