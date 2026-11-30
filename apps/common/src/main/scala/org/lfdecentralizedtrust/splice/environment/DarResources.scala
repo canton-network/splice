@@ -1585,7 +1585,7 @@ object DarResources {
     )
     lazy val utilTokenStandardWallet_1_1_3 = DarResource(
       "splice-util-token-standard-wallet-1.1.3.dar",
-      "759dc87659c9a39aec2e3011cb62de17a1f5bfd12727c3b9e45357792ac7f2bd",
+      "55a0876ada7a3a4c8f526f7dd1573f5c592c43bc1919333916019aff78d2ef75",
       PackageMetadata(
         PackageName.assertFromString("splice-util-token-standard-wallet"),
         PackageVersion.assertFromString("1.1.3"),
@@ -1643,7 +1643,7 @@ object DarResources {
     )
     lazy val utilTokenStandardWallet_current = DarResource(
       "splice-util-token-standard-wallet-current.dar",
-      "759dc87659c9a39aec2e3011cb62de17a1f5bfd12727c3b9e45357792ac7f2bd",
+      "55a0876ada7a3a4c8f526f7dd1573f5c592c43bc1919333916019aff78d2ef75",
       PackageMetadata(
         PackageName.assertFromString("splice-util-token-standard-wallet"),
         PackageVersion.assertFromString("1.1.3"),
@@ -7199,7 +7199,7 @@ object DarResources {
   )
   lazy val wallet_0_1_27 = DarResource(
     "splice-wallet-0.1.27.dar",
-    "f07d758710f54bdb191fc06e3f75018967befbac370212dae4221bccb36a711d",
+    "930638ac778ef75dad774f1247855a86b6871273b4d46cfa8d258c68e435910c",
     PackageMetadata(
       PackageName.assertFromString("splice-wallet"),
       PackageVersion.assertFromString("0.1.27"),
@@ -7224,7 +7224,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "759dc87659c9a39aec2e3011cb62de17a1f5bfd12727c3b9e45357792ac7f2bd",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -7246,6 +7245,7 @@ object DarResources {
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
+      "55a0876ada7a3a4c8f526f7dd1573f5c592c43bc1919333916019aff78d2ef75",
       "051a3b0563a6fa4df4cb34448081e48b061e555aa1a265abf6ae8f3f4cafe439",
       "c280cc3ef501d237efa7b1120ca3ad2d196e089ad596b666bed59a85f3c9a074",
       "22ffcbab726e64e179deebd895307fad94efbae3f72b07677e24038d0fbf4467",
@@ -7266,7 +7266,7 @@ object DarResources {
   )
   lazy val wallet_current = DarResource(
     "splice-wallet-current.dar",
-    "f07d758710f54bdb191fc06e3f75018967befbac370212dae4221bccb36a711d",
+    "930638ac778ef75dad774f1247855a86b6871273b4d46cfa8d258c68e435910c",
     PackageMetadata(
       PackageName.assertFromString("splice-wallet"),
       PackageVersion.assertFromString("0.1.27"),
@@ -7291,7 +7291,6 @@ object DarResources {
       "718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b",
       "5c1097a9bad0af4bcfe6d3fb0fe55112d3d11f18eae57ddfb14c20836fee226c",
       "52854220dc199884704958df38befd5492d78384a032fd7558c38f00e3d778a2",
-      "759dc87659c9a39aec2e3011cb62de17a1f5bfd12727c3b9e45357792ac7f2bd",
       "d095a2ccf6dd36b2415adc4fa676f9191ba63cd39828dc5207b36892ec350cbc",
       "27c6c2faa0d777e914edb81dd66262c75f5c4ee7b8d8fb0e75497d091d63c1a4",
       "6fe848530b2404017c4a12874c956ad7d5c8a419ee9b040f96b5c13172d2e193",
@@ -7313,6 +7312,7 @@ object DarResources {
       "7cff38e34bd192d498d5a7606aa3b893e35b0f632d582b273f66dab90f2f14ef",
       "86d888f34152dae8729900966b44abcb466b9c111699678de58032de601d2b04",
       "6da1f43a10a179524e840e7288b47bda213339b0552d92e87ae811e52f59fc0e",
+      "55a0876ada7a3a4c8f526f7dd1573f5c592c43bc1919333916019aff78d2ef75",
       "051a3b0563a6fa4df4cb34448081e48b061e555aa1a265abf6ae8f3f4cafe439",
       "c280cc3ef501d237efa7b1120ca3ad2d196e089ad596b666bed59a85f3c9a074",
       "22ffcbab726e64e179deebd895307fad94efbae3f72b07677e24038d0fbf4467",
