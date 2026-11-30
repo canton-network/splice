@@ -96,6 +96,7 @@ import org.lfdecentralizedtrust.tokenstandard.transferinstruction.v1.Resource as
 import org.lfdecentralizedtrust.tokenstandard.transferinstruction.v2.Resource as TokenStandardTransferInstructionV2Resource
 
 import scala.concurrent.{ExecutionContextExecutor, Future}
+import scala.util.control.NonFatal
 
 /** Class representing a Validator app instance. */
 class ValidatorApp(
@@ -258,11 +259,22 @@ class ValidatorApp(
                 _ <-
                   MonadUtil.sequentialTraverse_(Seq(globalSynchronizerId) ++ extraSynchronizerIds) {
                     synchronizerId =>
-                      packageVetting.vetCurrentPackages(
-                        synchronizerId,
-                        amuletRules,
-                        config.additionalPackagesToUnvet,
-                      )
+                      packageVetting
+                        .vetCurrentPackages(
+                          synchronizerId,
+                          amuletRules,
+                          config.additionalPackagesToUnvet,
+                          RetryFor.ClientCalls,
+                        )
+                        .recover {
+                          // Don't fail the startup, the ValidatorPackageVettingTrigger vets the packages on the global synchronizer later.
+                          case NonFatal(e)
+                              if !config.failOnStartupVettingFailure && !retryProvider.isClosing =>
+                            logger.warn(
+                              s"Failed to vet packages on $synchronizerId during startup, continuing",
+                              e,
+                            )
+                        }
                   }
               } yield ()
             }

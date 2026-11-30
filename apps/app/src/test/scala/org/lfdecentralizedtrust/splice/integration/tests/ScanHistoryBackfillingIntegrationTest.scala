@@ -23,10 +23,7 @@ import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   HistoryStart,
   ParticipantHistoryStartSources,
 }
-import org.lfdecentralizedtrust.splice.scan.automation.{
-  DeleteCorruptAcsSnapshotTrigger,
-  ScanHistoryBackfillingTrigger,
-}
+import org.lfdecentralizedtrust.splice.scan.automation.ScanHistoryBackfillingTrigger
 import org.lfdecentralizedtrust.splice.store.{
   PageLimit,
   TreeUpdateWithMigrationId,
@@ -35,6 +32,7 @@ import org.lfdecentralizedtrust.splice.store.{
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.AdvanceOpenMiningRoundTrigger
 import org.lfdecentralizedtrust.splice.util.{
   EventId,
+  VoteRequestResultsV1TestUtil,
   TriggerTestUtil,
   UpdateHistoryTestUtil,
   WalletTestUtil,
@@ -62,7 +60,8 @@ class ScanHistoryBackfillingIntegrationTest
     with WalletTestUtil
     with HasActorSystem
     with HasExecutionContext
-    with TriggerTestUtil {
+    with TriggerTestUtil
+    with VoteRequestResultsV1TestUtil {
 
   override protected def runEventHistorySanityCheck: Boolean = false
 
@@ -80,7 +79,6 @@ class ScanHistoryBackfillingIntegrationTest
         updateAutomationConfig(ConfigurableApp.Scan)(
           _.withPausedTrigger[ScanHistoryBackfillingTrigger]
             .withPausedTrigger[TxLogBackfillingTrigger[TxLogEntry]]
-            .withPausedTrigger[DeleteCorruptAcsSnapshotTrigger]
         )(config)
       )
       .addConfigTransform((_, config) =>
@@ -316,6 +314,11 @@ class ScanHistoryBackfillingIntegrationTest
         .futureValue should be(TxLogBackfillingState.NotInitialized)
       listVotesStoreResults(sv2ScanBackend) should have size (1)
       listVotesStoreResults(sv2ScanBackend) shouldBe listVotesStoreResults(sv1ScanBackend)
+      // The v1 endpoint serves the votes as soon as the votes store is backfilled, even though SV2 has
+      // backfilled neither its update history nor its txlog yet (unlike v0, which serves the incomplete txlog)
+      val sv1VoteResults = listAllVoteRequestResultsV1(sv1ScanBackend, VoteResultsFilters())
+      sv1VoteResults.map(_.voteResult) shouldBe listVotesStoreResults(sv1ScanBackend)
+      listAllVoteRequestResultsV1(sv2ScanBackend, VoteResultsFilters()) shouldBe sv1VoteResults
     }
 
     clue(s"First few items in SV1s history do not exist in SV2s history") {
@@ -368,28 +371,6 @@ class ScanHistoryBackfillingIntegrationTest
               )
           )
         )
-      }
-    }
-
-    clue(
-      "Backfilling triggers state. All idle while waiting for corrupt snapshots to be deleted."
-    ) {
-      sv1BackfillTrigger.retrieveTasks().futureValue should be(empty)
-      sv2BackfillTrigger.retrieveTasks().futureValue should be(empty)
-      sv1ScanTxLogBackfillTrigger.retrieveTasks().futureValue should be(empty)
-      sv2ScanTxLogBackfillTrigger.retrieveTasks().futureValue should be(empty)
-    }
-
-    clue(
-      "Run the trigger that deletes corrupt snapshots until the history is marked as free of them"
-    ) {
-      // Without corrupt snapshots, the trigger marks the history when retrieving its tasks and
-      // returns no task, so there is no task outcome to wait for.
-      runTasksUntil(sv1DeleteSnapshotsTrigger) {
-        sv1ScanBackend.appState.automation.updateHistory.corruptAcsSnapshotsDeleted shouldBe true
-      }
-      runTasksUntil(sv2DeleteSnapshotsTrigger) {
-        sv2ScanBackend.appState.automation.updateHistory.corruptAcsSnapshotsDeleted shouldBe true
       }
     }
 
@@ -639,6 +620,10 @@ class ScanHistoryBackfillingIntegrationTest
       }
     }
 
+    clue("The votes store serves the same vote results as the txlog on both scans") {
+      checkVoteRequestResultsV1(Seq(sv1ScanBackend, sv2ScanBackend)) should have size (1)
+    }
+
   }
 
   private def listVotesStoreResults(backend: ScanAppBackendReference) =
@@ -660,10 +645,6 @@ class ScanHistoryBackfillingIntegrationTest
     sv1ScanBackend.automation.trigger[TxLogBackfillingTrigger[TxLogEntry]]
   private def sv2ScanTxLogBackfillTrigger(implicit env: SpliceTestConsoleEnvironment) =
     sv2ScanBackend.automation.trigger[TxLogBackfillingTrigger[TxLogEntry]]
-  private def sv1DeleteSnapshotsTrigger(implicit env: SpliceTestConsoleEnvironment) =
-    sv1ScanBackend.automation.trigger[DeleteCorruptAcsSnapshotTrigger]
-  private def sv2DeleteSnapshotsTrigger(implicit env: SpliceTestConsoleEnvironment) =
-    sv2ScanBackend.automation.trigger[DeleteCorruptAcsSnapshotTrigger]
 
   private def allUpdatesFromScanBackend(scanBackend: ScanAppBackendReference) = {
     // Need to use the store directly, as the HTTP endpoint refuses to return data unless it's completely backfilled

@@ -24,7 +24,8 @@ const legacyDatasetId = 'mock_scan';
 async function installBigQuery(
   enableLegacyDatastream: boolean,
   enableStagProdDatastream: boolean,
-  flywayMigrationToWaitFor: FlywayMigrationToWaitFor
+  flywayMigrationToWaitFor: FlywayMigrationToWaitFor,
+  legacyMinSafeStalenessSeconds: number = 4 * 3600
 ): Promise<pulumi.Resource[]> {
   // imported here so the environment above is in place when the config modules load
   const { configureScanBigQuery } = await import('./bigQuery');
@@ -38,6 +39,7 @@ async function installBigQuery(
         enableStagProdDatastream,
         legacyDesiredState: 'RUNNING',
         stagProdDesiredState: 'RUNNING',
+        legacyMinSafeStalenessSeconds,
         retentionPeriodSeconds: 7 * 24 * 3600,
         flywayMigrationToWaitFor,
       } satisfies ScanBigQueryConfig,
@@ -123,6 +125,7 @@ describe('configureScanBigQuery', () => {
     'V074__string_interning.sql',
     'V077__verdict_add_round_number.sql',
     'V082__tbar_v1_1_asset_activity_columns.sql',
+    'V085__partition_update_history.sql',
   ] as const)('both publication and slot commands wait for %s', async migration => {
     const resources = await installBigQuery(true, true, migration);
     const commands = resources.filter(command.local.Command.isInstance);
@@ -201,7 +204,12 @@ describe('configureScanBigQuery', () => {
     }
     const appends = [...bodies].filter(([routineId]) => routineId.startsWith('sp_append_'));
     expect(appends).toHaveLength(6);
-    const checking = new Set(['scan_verdict_store', 'app_activity_record_store']);
+    const checking = new Set([
+      'update_history_creates',
+      'update_history_exercises',
+      'scan_verdict_store',
+      'app_activity_record_store',
+    ]);
     for (const [routineId, body] of appends) {
       const tableName = routineId.replace('sp_append_', '');
       expect(body).not.toContain('{{');
@@ -271,10 +279,15 @@ describe('configureScanBigQuery', () => {
         .split('\n')
         .map(call => /^ {2}CALL `[\w.-]+\.sp_fix_prod_schema_(\w+)`\(\);$/.exec(call)?.[1])
         .filter(tableName => tableName)
-    ).toEqual(['scan_verdict_store', 'app_activity_record_store']);
+    ).toEqual([
+      'update_history_creates',
+      'update_history_exercises',
+      'scan_verdict_store',
+      'app_activity_record_store',
+    ]);
     // each CALL in its own block, so that a failing one doesn't skip
     // the others
-    expect(fixQuery.match(/EXCEPTION WHEN ERROR THEN/g)).toHaveLength(2);
+    expect(fixQuery.match(/EXCEPTION WHEN ERROR THEN/g)).toHaveLength(4);
     expect(fixQuery).toContain("RAISE USING MESSAGE = ARRAY_TO_STRING(failed, '; ');");
     const [, appendSchedule] = queries.get('mock_scan_verdict_store Hourly Append Pipeline')!;
     expect(fixSchedule).not.toBe(appendSchedule);
@@ -343,6 +356,51 @@ describe('configureScanBigQuery', () => {
     expect(sql).toContain('TIMESTAMP_MILLIS(staging.datastream_metadata.source_timestamp)');
   });
 
+  test.each([true, false])(
+    'enabling the legacy Datastream (%s) installs its max_staleness check',
+    async enableLegacyDatastream => {
+      const resources = await installBigQuery(
+        enableLegacyDatastream,
+        true,
+        'V074__string_interning.sql',
+        3600
+      );
+      const checks: string[] = [];
+      for (const config of resources.filter(gcp.bigquery.DataTransferConfig.isInstance)) {
+        if ((await outputValue(config.displayName)).includes('max_staleness')) {
+          checks.push((await outputValue(config.params)).query);
+        }
+      }
+      expect(checks).toHaveLength(enableLegacyDatastream ? 1 : 0);
+      if (enableLegacyDatastream) {
+        const [query] = checks;
+        // the tables the legacy Datastream writes, by Datastream's naming
+        const tableList = /WHERE t\.table_name IN \(([^)]*)\)/.exec(query)?.[1];
+        expect(tableList?.split(', ')).toEqual(
+          [
+            'update_history_creates',
+            'update_history_exercises',
+            'scan_verdict_store',
+            'scan_verdict_transaction_view_store',
+            'app_activity_record_store',
+            'interned_strings',
+          ].map(tableName => `'scan_sv_1_${tableName}'`)
+        );
+        expect(query).toContain('FROM `da-cn-devnet.mock_scan.INFORMATION_SCHEMA.TABLES` t');
+        expect(query).toContain('MAKE_INTERVAL(second => 3600)');
+        const { legacyMaxStalenessErrorTag } = await import('./bigQueryAlerts');
+        expect(query).toContain(
+          `RAISE USING MESSAGE = CONCAT('${legacyMaxStalenessErrorTag('mock')}: max_staleness below 3600s on '`
+        );
+      }
+    }
+  );
+
+  test('both Datastreams share one scheduled query IAM member', async () => {
+    const resources = await installBigQuery(true, true, 'V074__string_interning.sql');
+    expect(resources.filter(gcp.projects.IAMMember.isInstance)).toHaveLength(1);
+  });
+
   test('neither Datastream backfills automatically', async () => {
     const resources = await installBigQuery(true, true, 'V074__string_interning.sql');
     const streams = resources.filter(gcp.datastream.Stream.isInstance);
@@ -355,7 +413,7 @@ describe('configureScanBigQuery', () => {
 });
 
 describe('flywayMigrationToWaitFor', () => {
-  test('waits for V068 by default and allows V074, V077 and V082', async () => {
+  test('waits for V068 by default and allows V074, V077, V082 and V085', async () => {
     const { FlywayMigrationToWaitForSchema } = await import('./bigQueryFlywayMigration');
     expect(FlywayMigrationToWaitForSchema.parse(undefined)).toBe(
       'V068__app_activity_record_meta.sql'
@@ -364,6 +422,7 @@ describe('flywayMigrationToWaitFor', () => {
       'V074__string_interning.sql',
       'V077__verdict_add_round_number.sql',
       'V082__tbar_v1_1_asset_activity_columns.sql',
+      'V085__partition_update_history.sql',
     ] as const) {
       expect(FlywayMigrationToWaitForSchema.parse(migration)).toBe(migration);
     }
@@ -429,7 +488,12 @@ describe('replicatedTablesFor', () => {
     const migrating = Object.entries(replicatedTablesFor('V074__string_interning.sql'))
       .filter(([, table]) => table.migratesSchema)
       .map(([tableName]) => tableName);
-    expect(migrating).toEqual(['scan_verdict_store', 'app_activity_record_store']);
+    expect(migrating).toEqual([
+      'update_history_creates',
+      'update_history_exercises',
+      'scan_verdict_store',
+      'app_activity_record_store',
+    ]);
   });
 
   // Production tables keep the columns they were created with, and

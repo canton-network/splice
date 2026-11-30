@@ -70,7 +70,8 @@ import org.lfdecentralizedtrust.splice.store.{
   StoreTestBase,
   VoteResultsFilters,
 }
-import org.lfdecentralizedtrust.splice.util.{ResourceTemplateDecoder, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
+import com.digitalasset.canton.daml.lf.value.json.ApiCodecCompressed
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.slf4j.event.Level
 import slick.dbio.DBIO
@@ -208,6 +209,111 @@ class DbVotesStoreTest
         } yield {
           contractIds should have size voteFixtures.flatMap(_.votes).size.toLong
           all(contractIds.map(_._2)) shouldBe Some(dsoRulesCid)
+        }
+      }
+    }
+
+    "listVoteResults" should {
+      "return the same vote results as listVoteRequestResults, with the data that identifies them" in {
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, voteFixtures)
+          page <- stores.votesStore.listVoteResults(DbVotesStore.Filters(), PageLimit.Max, None)
+          resultsPage <- stores.votesStore.listVoteRequestResults(
+            VoteResultsFilters(),
+            PageLimit.Max,
+            None,
+          )
+          rows <- listAllRows(stores.votesStore)
+        } yield {
+          page.resultsInPage should have size voteFixtures.flatMap(_.votes).size.toLong
+          page.resultsInPage.map(r =>
+            DsoRules_CloseVoteRequestResult.fromJson(r.choiceResult)
+          ) shouldBe resultsPage.resultsInPage
+          page.nextPageToken.map(token => (token.recordTime, token.eventNumber)) shouldBe
+            page.resultsInPage.lastOption.map(r => (r.recordTime, r.eventNumber))
+          page.resultsInPage.map(r =>
+            (
+              r.recordTime,
+              r.synchronizerId,
+              r.updateId,
+              r.eventNumber,
+              r.contractId,
+              r.choiceResult,
+            )
+          ) should contain theSameElementsAs rows.map(r =>
+            (
+              CantonTimestamp.ofEpochMicro(r.recordTime),
+              r.synchronizerId,
+              r.updateId,
+              r.eventNumber,
+              r.contractId,
+              r.choiceResult,
+            )
+          )
+        }
+      }
+
+      "page in the same order as listVoteRequestResults" in {
+        def go(
+            votesStore: DbVotesStore,
+            after: Option[DbVotesStore.VoteResultsPageToken],
+            acc: Seq[DbVotesStore.ServedVoteResult],
+        ): Future[Seq[DbVotesStore.ServedVoteResult]] =
+          votesStore
+            .listVoteResults(DbVotesStore.Filters(), PageLimit.tryCreate(2), after)
+            .flatMap { page =>
+              if (page.resultsInPage.isEmpty) Future.successful(acc)
+              else go(votesStore, page.nextPageToken, acc ++ page.resultsInPage)
+            }
+        for {
+          stores <- mkStores()
+          // Ingested in the opposite order of the record times
+          _ <- ingestAll(stores, voteFixtures.reverse)
+          v0Pages <- listAllPages(stores.votesStore, VoteResultsFilters(), pageSize = 2)
+          paged <- go(stores.votesStore, None, Seq.empty)
+        } yield {
+          v0Pages.flatten should have size voteFixtures.flatMap(_.votes).size.toLong
+          paged.map(r => DsoRules_CloseVoteRequestResult.fromJson(r.choiceResult)) shouldBe
+            v0Pages.flatten
+        }
+      }
+
+      "round trip the page token, and reject invalid ones" in {
+        val token = DbVotesStore.VoteResultsPageToken(
+          CantonTimestamp.assertFromLong(3L),
+          CantonTimestamp.assertFromLong(2L),
+          1,
+        )
+        DbVotesStore.VoteResultsPageToken.tryDecodeFromBase64(token.encodeToBase64) shouldBe token
+        forAll(
+          Seq("not base64!", "e30=", java.util.Base64.getEncoder.encodeToString("42".getBytes))
+        ) { invalid =>
+          inside(scala.util.Try(DbVotesStore.VoteResultsPageToken.tryDecodeFromBase64(invalid))) {
+            case scala.util.Failure(e: StatusRuntimeException) =>
+              e.getStatus.getCode shouldBe Status.Code.INVALID_ARGUMENT
+          }
+        }
+      }
+
+      // /v1/admin/sv/voteresults serves the stored JSON, /v0/admin/sv/voteresults re-encodes the decoded result
+      "store the JSON in the same format as /v0/admin/sv/voteresults encodes it" in {
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, voteFixtures)
+          page <- stores.votesStore.listVoteResults(DbVotesStore.Filters(), PageLimit.Max, None)
+        } yield {
+          page.resultsInPage should have size voteFixtures.flatMap(_.votes).size.toLong
+          forAll(page.resultsInPage) { row =>
+            val v0Encoding = ApiCodecCompressed
+              .apiValueToJsValue(
+                Contract.javaValueToLfValue(
+                  DsoRules_CloseVoteRequestResult.fromJson(row.choiceResult).toValue
+                )
+              )
+              .compactPrint
+            io.circe.parser.parse(row.choiceResult) shouldBe io.circe.parser.parse(v0Encoding)
+          }
         }
       }
     }
@@ -601,8 +707,8 @@ class DbVotesStoreTest
           // The update history misses the exercise of one vote
           removed <- futureUnlessShutdownToFuture(
             storage.underlying.queryAndUpdate(
-              sqlu"""delete from update_history_exercises
-                     where row_id = (select min(row_id) from update_history_exercises
+              sqlu"""delete from update_history_exercises_legacy
+                     where row_id = (select min(row_id) from update_history_exercises_legacy
                                      where choice = 'DsoRules_CloseVoteRequest')""",
               "test.removeExercise",
             )
@@ -650,9 +756,9 @@ class DbVotesStoreTest
                 storage.underlying.queryAndUpdate(
                   DBIO
                     .seq(
-                      sqlu"""delete from update_history_exercises
+                      sqlu"""delete from update_history_exercises_legacy
                              where record_time >= ${firstIngested.toMicros}""",
-                      sqlu"""delete from update_history_transactions
+                      sqlu"""delete from update_history_transactions_legacy
                              where record_time >= ${firstIngested.toMicros}""",
                     )
                     .map(_ => ()),
@@ -1139,9 +1245,9 @@ class DbVotesStoreTest
               sqlu"""insert into update_history_last_ingested_offsets (history_id, migration_id)
                      values ($historyId, $domainMigrationId)
                      on conflict do nothing""",
-              sqlu"""delete from update_history_transactions
+              sqlu"""delete from update_history_transactions_legacy
                      where history_id = $historyId and update_id = 'last-ingested'""",
-              sqlu"""insert into update_history_transactions
+              sqlu"""insert into update_history_transactions_legacy
                        (history_id, update_id, record_time, participant_offset, domain_id, migration_id,
                         effective_at, root_event_ids)
                      values ($historyId, 'last-ingested', ${ingestedUpTo.toMicros}, 'last-ingested',
@@ -1180,7 +1286,7 @@ class DbVotesStoreTest
       storage.underlying.queryAndUpdate(
         DBIO
           .seq(
-            sqlu"""insert into update_history_transactions
+            sqlu"""insert into update_history_transactions_legacy
                      (history_id, update_id, record_time, participant_offset, domain_id, migration_id,
                       effective_at, root_event_ids)
                    select $historyId, substring(t.event_id from '^#?(.*):[0-9]+$$'), t.record_time,
@@ -1188,7 +1294,7 @@ class DbVotesStoreTest
                    from scan_txlog_store t
                    where t.store_id = $storeId and t.entry_type = 'vot'
                    on conflict do nothing""",
-            sqlu"""insert into update_history_exercises
+            sqlu"""insert into update_history_exercises_legacy
                      (history_id, event_id, update_row_id, child_event_ids, choice, package_name,
                       template_id_package_id, template_id_module_name, template_id_entity_name, contract_id,
                       consuming, argument, result, acting_parties, record_time, update_id, domain_id, migration_id)
@@ -1197,7 +1303,7 @@ class DbVotesStoreTest
                           $dsoRulesCid, false, '{}'::jsonb, '{}'::jsonb, array[]::text[],
                           u.record_time, u.update_id, u.domain_id, u.migration_id
                    from scan_txlog_store t
-                            join update_history_transactions u
+                            join update_history_transactions_legacy u
                                  on u.history_id = $historyId
                                      and u.migration_id = t.migration_id
                                      and u.domain_id = t.domain_id
@@ -1231,8 +1337,9 @@ class DbVotesStoreTest
     val script = scala.io.Source
       .fromResource("db/migration/canton-network/postgres/stable/V084__votes_store_from_txlog.sql")
       .mkString
+    val migration = onLegacyUpdateHistory(script)
     futureUnlessShutdownToFuture(
-      storage.underlying.queryAndUpdate(sqlu"#$script".map(_ => ()), "test.runTxLogMigration")
+      storage.underlying.queryAndUpdate(sqlu"#$migration".map(_ => ()), "test.runTxLogMigration")
     )
   }
 
@@ -1374,24 +1481,24 @@ class DbVotesStoreTest
       storage.underlying.queryAndUpdate(
         DBIO
           .seq(
-            sqlu"""insert into update_history_transactions
+            sqlu"""insert into update_history_transactions_legacy
                    (history_id, update_id, record_time, participant_offset, domain_id, migration_id,
                     effective_at, root_event_ids)
                  select $historyId, v.update_id, v.record_time, '0', v.synchronizer_id, $domainMigrationId,
                         v.record_time, array['#0']
                  from votes_store_results v
                  where v.update_id = $updateId
-                   and not exists (select 1 from update_history_transactions t
+                   and not exists (select 1 from update_history_transactions_legacy t
                                    where t.history_id = $historyId and t.update_id = $updateId)
                  limit 1""",
-            sqlu"""insert into update_history_exercises
+            sqlu"""insert into update_history_exercises_legacy
                    (history_id, event_id, update_row_id, child_event_ids, choice, package_name, template_id_package_id,
                     template_id_module_name, template_id_entity_name, contract_id, consuming, argument, result, acting_parties,
                     record_time, update_id, domain_id, migration_id)
                  select $historyId, '#' || $updateId || ':' || $nodeId, t.row_id, array[]::text[], $choice, 'splice-dso-governance', 'pkg',
                         'Splice.DsoRules', 'DsoRules', $contractId, false, '{}'::jsonb, '{}'::jsonb, array[]::text[],
                         t.record_time, t.update_id, t.domain_id, t.migration_id
-                 from update_history_transactions t
+                 from update_history_transactions_legacy t
                  where t.history_id = $historyId and t.update_id = $updateId""",
           )
           .map(_ => ()),
@@ -1407,11 +1514,16 @@ class DbVotesStoreTest
     val script = scala.io.Source
       .fromResource("db/migration/canton-network/postgres/stable/V081__votes_store_contract_id.sql")
       .mkString
-    val update = script.substring(script.indexOf("update votes_store_results"))
+    val update = onLegacyUpdateHistory(
+      script.substring(script.indexOf("update votes_store_results"))
+    )
     futureUnlessShutdownToFuture(
       storage.underlying.queryAndUpdate(sqlu"#$update".map(_ => ()), "test.runMigration")
     )
   }
+
+  private def onLegacyUpdateHistory(script: String): String =
+    script.replaceAll("\\b(update_history_(transactions|exercises))\\b", "$1_legacy")
 
   private case class Stores(
       scanStore: ScanStore,
@@ -1543,7 +1655,9 @@ class DbVotesStoreTest
         kvStore,
         loggerFactory,
       )
-      initializeResult <- scanStore.multiDomainAcsStore.testIngestionSink.initialize()
+      initializeResult <- scanStore.multiDomainAcsStore.testIngestionSink.initialize(
+        mockLedgerConnection()
+      )
       _ <- initializeResult match {
         case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset => Future.unit
         case InitializeAcsAtLatestOffset | InitializeAcsAtOffset(_) =>

@@ -239,7 +239,11 @@ class AcsSnapshotStore(
               .headOption
           _ <- tableNames match {
             case Some((createsTableName, stakeholdersTableName)) =>
+              // Give up if a long-running reader still holds the table, instead of blocking
+              // (and queueing every other query on it); the trigger retries on its next run.
+              // `set local` is scoped to this transaction.
               DBIO.seq(
+                sqlu"set local lock_timeout = '5s'",
                 AdvisoryLocks.withDdlLock(sqlu"drop table if exists #$createsTableName"),
                 AdvisoryLocks.withDdlLock(sqlu"drop table if exists #$stakeholdersTableName"),
               )
@@ -503,7 +507,8 @@ class AcsSnapshotStore(
                  contract_key,
                  record_time
               from snapshot
-              join update_history_creates creates on creates.row_id = snapshot.create_id
+              -- legacy snapshots only refer to legacy creates
+              join update_history_creates_legacy creates on creates.row_id = snapshot.create_id
               order by snapshot.row_id
             """).toActionBuilder
             .as[(Long, SelectFromCreateEvents)],
@@ -726,7 +731,8 @@ class AcsSnapshotStore(
           """ ++ table.copyFromUpdateHistorySourceColumns(dsoParty) ++ sql""",
           $snapshotId
         from acs_snapshot_data d
-        join update_history_creates c on d.create_id=c.row_id
+        -- legacy snapshots only refer to legacy creates
+        join update_history_creates_legacy c on d.create_id=c.row_id
         where
           d.row_id between ${initializeFrom.firstRowId} and ${initializeFrom.lastRowId}
           -- The source table `acs_snapshot_data` contains one row per stakeholder for each contract,
@@ -793,7 +799,8 @@ class AcsSnapshotStore(
           select
             """ ++ table.copyFromUpdateHistorySourceColumns(dsoParty) ++ sql""",
             $snapshotId
-          from update_history_creates c
+          -- import updates only exist in legacy
+          from update_history_creates_legacy c
           where history_id = $historyId
             and migration_id = ${migrationId}
             and record_time = ${CantonTimestamp.MinValue}
@@ -854,16 +861,12 @@ class AcsSnapshotStore(
       snapshot: IncrementalAcsSnapshot,
       nextSnapshotTargetRecordTime: CantonTimestamp,
   )(implicit tc: TraceContext): DBIO[AcsSnapshotStore.SaveIncrementalAcsSnapshotInsertedRows] = {
-    val createsTableName =
-      s"acs_snapshot_creates_v1_${historyId}_${snapshot.targetRecordTime.toEpochMilli}"
+    val createsTableName = AcsSnapshotDDL.createsTableName(historyId, snapshot.targetRecordTime)
     val stakeholdersTableName =
-      s"acs_snapshot_stakeholders_v1_${historyId}_${snapshot.targetRecordTime.toEpochMilli}"
+      AcsSnapshotDDL.stakeholdersTableName(historyId, snapshot.targetRecordTime)
 
     for {
-      _ <-
-        sqlu"create table #$createsTableName (like acs_snapshot_creates_v1_template including all)"
-      _ <-
-        sqlu"create table #$stakeholdersTableName (like acs_snapshot_stakeholders_v1_template including all)"
+      _ <- AcsSnapshotDDL.createTablesAction(createsTableName, stakeholdersTableName)
       // `snapshot_id= ?` will match all rows in production, so a direct table scan will be used
       copiedCreateRows <- (sql"""
         insert into #$createsTableName (contract_id, create_arguments, event_id, record_time, template_id_package_id, contract_key, created_at, signatories, observers, unlocked_amulet_balance, locked_amulet_balance)
@@ -1082,9 +1085,17 @@ class AcsSnapshotStore(
     logger.debug(
       s"Updating incremental snapshot ${snapshot.snapshotId} from ${snapshot.recordTime} to $targetRecordTime"
     )
+    def historyTablesToQuery(table: String) =
+      updateHistory.historyTablesToQuery(
+        table,
+        atOrAfter = Some(snapshot.recordTime.immediateSuccessor),
+        before = Some(targetRecordTime.immediateSuccessor),
+      )
     val statement = for {
-      insertedRows <-
-        (sql"""
+      // Legacy table is inserted first, so chronological order is preserved
+      insertedRows <- DBIO
+        .sequence(historyTablesToQuery("update_history_creates").map { creates =>
+          (sql"""
           insert into #${table.tableName} (
             """ ++ table.copyFromUpdateHistoryTargetColumns ++ sql""",
             snapshot_id
@@ -1092,17 +1103,20 @@ class AcsSnapshotStore(
           select
             """ ++ table.copyFromUpdateHistorySourceColumns(dsoParty) ++ sql""",
             ${snapshot.snapshotId}
-          from update_history_creates c
+          from #$creates c
           where history_id = $historyId
             and migration_id = ${snapshot.migrationId}
             and record_time > ${snapshot.recordTime}
             and record_time <= $targetRecordTime
-        """).toActionBuilder.asUpdate
-      deletedRows <-
-        sql"""
+          """).toActionBuilder.asUpdate
+        })
+        .map(_.sum)
+      deletedRows <- DBIO
+        .sequence(historyTablesToQuery("update_history_exercises").map { exercises =>
+          sql"""
           delete
           from #${table.tableName} as s
-          using update_history_exercises as e
+          using #$exercises as e
           where s.snapshot_id = ${snapshot.snapshotId}
             and s.contract_id = e.contract_id
             and e.history_id = $historyId
@@ -1110,7 +1124,9 @@ class AcsSnapshotStore(
             and e.record_time > ${snapshot.recordTime}
             and e.record_time <= $targetRecordTime
             and e.consuming
-        """.as[Int].head
+          """.as[Int].head
+        })
+        .map(_.sum)
       _ <- sqlu"""
           update acs_incremental_snapshot
           set record_time = $targetRecordTime
@@ -1542,7 +1558,25 @@ object AcsSnapshotStore {
       stakeholderRows: Int,
   )
 
+  /** The tables and indexes of v1 ACS snapshots, which are created at runtime for each snapshot.
+    * `DbSchemaSnapshotTest` creates an example snapshot with these, so changes to them show up in the schema snapshots.
+    */
   object AcsSnapshotDDL {
+    def createsTableName(historyId: Long, snapshotRecordTime: CantonTimestamp): String =
+      s"acs_snapshot_creates_v1_${historyId}_${snapshotRecordTime.toEpochMilli}"
+
+    def stakeholdersTableName(historyId: Long, snapshotRecordTime: CantonTimestamp): String =
+      s"acs_snapshot_stakeholders_v1_${historyId}_${snapshotRecordTime.toEpochMilli}"
+
+    def createTablesAction(
+        createsTableName: String,
+        stakeholdersTableName: String,
+    ): DBIOAction[Unit, NoStream, Effect.All] =
+      DBIO.seq(
+        sql"create table #$createsTableName (like acs_snapshot_creates_v1_template including all)".asUpdate,
+        sql"create table #$stakeholdersTableName (like acs_snapshot_stakeholders_v1_template including all)".asUpdate,
+      )
+
     def stakeholderIndexName(historyId: Long, snapshotRecordTime: CantonTimestamp) =
       s"acs_snapshot_stakeholders_${historyId}_${snapshotRecordTime.toEpochMilli}_s_ca_ci"
 

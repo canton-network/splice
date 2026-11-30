@@ -67,6 +67,12 @@ class WalletTimeBasedIntegrationTest
           _.focus(_.transferPreapproval.preapprovalLifetime).replace(preapprovalLifetime)
         )(config)
       )
+      .addConfigTransforms((_, config) =>
+        ConfigTransforms.updateAllScanAppConfigs_(
+          // more days than default runway days are advanced
+          _.copy(updateHistoryPartitionRunwayDays = 90)
+        )(config)
+      )
 
   "A wallet" should {
 
@@ -263,6 +269,14 @@ class WalletTimeBasedIntegrationTest
           val expired = alicePreapprovals.loneElement
           expired.contract.contractId shouldBe initial.contract.contractId
           expired.payload.expiresAt should be < getLedgerTime.toInstant
+        }
+
+        clue("Renewal automation skips the expired TransferPreapproval") {
+          // Renewing an expired `TransferPreapproval` is blocked in Daml
+          advanceTime(aliceValidatorBackend.config.automation.clockSkewAutomationDelay.asJava)
+          runExpectingNoTask(
+            aliceValidatorBackend.validatorAutomation.trigger[RenewTransferPreapprovalTrigger]
+          )
         }
 
         actAndCheck(
