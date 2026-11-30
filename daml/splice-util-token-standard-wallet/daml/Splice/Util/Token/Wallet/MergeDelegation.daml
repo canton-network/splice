@@ -55,6 +55,11 @@ template MergeDelegation
   where
     signatory owner, operator
 
+    -- | Merge the owner's holdings using a self-transfer, optionally combined with an extra transfer from the operator.
+    --
+    -- Note that this choice exercises 'TransferFactory' and 'FeaturedAppRight' interface contracts chosen by the operator
+    -- with the owner's authority. It thus relies on the confirming participants of the owner
+    -- not vetting packages with wrong implementations of these interfaces.
     nonconsuming choice MergeDelegation_Merge : MergeDelegation_MergeResult
       with
         optMergeTransfer : Optional TransferCall
