@@ -57,7 +57,7 @@ not an owner.
 For old code, the owner is who owns the behaviour that fails: the author of the mechanism who is still active, or the
 person who made the latest decision about it (on its tracker, its design issue). Who last edited a nearby line or the
 list the fix extends is not the owner by that alone; recency only breaks a tie between people who own the behaviour
-(11780: the breaker's author, who decided its tracker, not the author of a later one-entry ignore).
+(e.g. DACH-NY/cn-test-failures#11780: the breaker's author, who decided its tracker, not the author of a later one-entry ignore).
 An owner is a critical decision: when the reviewer changes it, or the main thread wants to change it after the triage,
 it is a contested owner. Present the candidates with their evidence and let the user choose; do not pick one alone. Name the evidence next to every suggested login (the PR or commit) and the case it falls under.
 Assign only members of the canton-network team: `gh api orgs/DACH-NY/teams/canton-network/memberships/<login> -q .state`
