@@ -35,7 +35,10 @@ import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.admin.http.HttpErrorHandler
 import org.lfdecentralizedtrust.splice.codegen.java.splice.{amulet, ans as ansCodegen}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules_CloseVoteRequestResult
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
+  DsoRules_CloseVoteRequestResult,
+  VoteRequest,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.SynchronizerNodeConfig
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.svstate.SvNodeState
 import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
@@ -2308,6 +2311,43 @@ class HttpScanHandler(
     this
       .lookupDsoRulesVoteRequest(voteRequestContractId)
       .map(ScanResource.LookupDsoRulesVoteRequestResponse.OK)
+  }
+
+  override def listVoteRequestsV1(
+      respond: ScanResource.ListVoteRequestsV1Response.type
+  )()(extracted: TraceContext): Future[ScanResource.ListVoteRequestsV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.listVoteRequestsV1") { _ => _ =>
+      activeVotesStore
+        .listVoteRequests()
+        .map(voteRequests =>
+          ScanResource.ListVoteRequestsV1Response.OK(
+            definitions.ListVoteRequestsResponseV1(voteRequests.map(_.toHttp).toVector)
+          )
+        )
+    }
+  }
+
+  override def lookupVoteRequestV1(
+      respond: ScanResource.LookupVoteRequestV1Response.type
+  )(trackingCid: String)(
+      extracted: TraceContext
+  ): Future[ScanResource.LookupVoteRequestV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.lookupVoteRequestV1") { _ => _ =>
+      activeVotesStore
+        .lookupVoteRequest(new VoteRequest.ContractId(trackingCid))
+        .map {
+          case Some(voteRequest) =>
+            ScanResource.LookupVoteRequestV1Response.OK(
+              definitions.LookupVoteRequestResponseV1(voteRequest.toHttp)
+            )
+          case None =>
+            ScanResource.LookupVoteRequestV1Response.NotFound(
+              ErrorResponse(s"No open vote request found for tracking id: $trackingCid")
+            )
+        }
+    }
   }
 
   override def getMigrationInfo(respond: ScanResource.GetMigrationInfoResponse.type)(

@@ -26,6 +26,9 @@
       storage. It is optional for now. See [SV Bulk Storage](https://docs.canton.network/global-synchronizer/production-operations/sv-bulk-storage)
       for the buckets, credentials and Helm values, and the commented `bulkStorage` section in the example `scan-values.yaml`.
 
+    - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
+      with their created event blobs.
+
   - SV App
 
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
