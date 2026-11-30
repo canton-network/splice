@@ -32,7 +32,7 @@ One per item or group; an action may be several commands.
 Before a hand-over script is given to the user, run `.claude/skills/ci-triage/scripts/lint_hand_over.py <script>`: it
 checks that every issue with a root-cause comment is retitled while its title still starts with `GHA Run` or `Pipeline`,
 that the comment file exists and ends with the hidden marker, and that the status is set (or the issue closed). Fix
-what it reports. Write the script to `/home/agent/ci-<ref>.sh` (one file per issue or group, named after the ref),
+what it reports. Write the script to `~/ci-<ref>.sh` (one file per issue or group, named after the ref),
 never to a shared `ci.sh`: other sessions in the same sandbox overwrite it.
 
 Assignee: always look for the owner of every issue that goes to Triaged, and suggest all of them when there are
