@@ -105,18 +105,18 @@
         copy `SettlementInfo` and the transfer leg sides verbatim from the settlement request.
         Registries MAY require an exact match.
 
-      - Token standard, identifier lengths: the token standard V1 and V2 APIs now state that the following
-        identifiers MUST be at most 255 characters long, so that apps and registries agree on their maximum length:
+      - Token standard, identifier lengths: settlement ids and transfer leg ids are now at most 255 characters long,
+        so that wallets can display them to users without having to handle arbitrarily long values.
+        The token standard V1 and V2 APIs state the following limits:
 
-        - the settlement id: `SettlementInfo.id` in V2, `SettlementInfo.settlementRef.id` in V1
-        - transfer leg ids: `transferLegId` of `AllocationSpecification` in V1, of `TransferLeg`
-          and `TransferLegSide` in V2, and of the transfer leg sides reported via
-          `EventLog_HoldingsChange` of the V2 `EventLog` interface, as well as the keys of
-          `AllocationRequestView.transferLegs` in V1
+        | Identifier | Token standard V1 | Token standard V2 | Maximum length (characters) |
+        | :--- | :--- | :--- | :--- |
+        | Settlement id | `SettlementInfo.settlementRef.id` | `SettlementInfo.id` | 255 (MUST) |
+        | Transfer leg id | `AllocationSpecification.transferLegId`, keys of `AllocationRequestView.transferLegs` | `transferLegId` of `TransferLeg` and `TransferLegSide`, including the transfer leg sides reported in `EventLog_HoldingsChange` | 255 (MUST) |
+        | Account id | n/a | `Account.id` | 255 (SHOULD) |
 
-        They also recommend that registries limit the length of the account id `Account.id` in V2
-        to 255 characters (SHOULD).
-
+        **Apps** that create settlement requests MUST keep settlement ids and transfer leg ids within these limits.
+        **Registries** SHOULD limit account ids to 255 characters.
         Canton Coin rejects settlement ids and transfer leg ids longer than 255 characters
         in its `AllocationFactory_Allocate` (V1 and V2), and it only supports the empty account id.
 
@@ -131,6 +131,7 @@
 
         | Where | Value | Maximum length (characters) |
         |---|---|---|
+        | `AllocationFactory_Allocate` of Canton Coin (V1 and V2) | settlement id and transfer leg ids, see the token standard identifier lengths above | 255 |
         | `AnsRules_RequestEntry` | `name` | 255 |
         | `DsoRules_StartSvOnboarding` | `candidateName` | 255 |
         | `DsoRules_StartSvOnboarding` | `token` (JWT characters only) | 1900 |
