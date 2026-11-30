@@ -92,6 +92,7 @@ import org.lfdecentralizedtrust.splice.scan.store.historystart.{
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbAppActivityRecordStore,
+  DbDsoRulesStore,
   DbScanAppRewardsStore,
   DbScanVerdictStore,
   DbVotesStore,
@@ -246,7 +247,8 @@ class ScanApp(
             kvStore,
             scanAppMetrics.votesStoreConversion,
             loggerFactory,
-          )
+          ),
+          new DbDsoRulesStore.IngestionSink(kvStore, loggerFactory),
         ),
       )
       internedStringStore <- InternedStringStore.createAndWarmupCache(
@@ -294,6 +296,12 @@ class ScanApp(
         storage,
         kvStore,
         scanAppMetrics.votesStoreConversion,
+        loggerFactory,
+      )
+      dsoRulesStore = DbDsoRulesStore(
+        TxLogStoreId.unwrap(store.txLogStoreId),
+        storage,
+        kvStore,
         loggerFactory,
       )
       votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
@@ -669,6 +677,7 @@ class ScanApp(
         historicalVotesStore,
         votesStoreBackfillingService,
         votesPeerSource,
+        dsoRulesStore,
         historyStart,
         verdictAutomation,
         scanEventStore,
@@ -770,6 +779,7 @@ object ScanApp {
       votesStore: DbVotesStore,
       votesStoreBackfillingService: Option[PekkoRetryingService[VotesStoreBackfilling.Step]],
       votesPeerSource: Option[BftPeerVotesSource],
+      dsoRulesStore: DbDsoRulesStore,
       historyStart: ScanHistoryStart,
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
