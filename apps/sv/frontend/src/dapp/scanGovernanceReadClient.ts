@@ -39,6 +39,20 @@ export const scanGovernanceReadClient = (scan: openapi.ScanApi): GovernanceReadC
   lookupFeaturedAppRightByContractId: contractId =>
     scan.lookupFeaturedAppRightByContractId(contractId),
   listAmuletPriceVotes: () => scan.listAmuletPriceVotes(),
+  // Unlike the SV app, Scan fails this request while the network has no mining rounds at all, so
+  // the page then shows an error instead of an empty table.
+  listOpenMiningRounds: async () => {
+    const { open_mining_rounds } = await scan.getOpenAndIssuingMiningRounds({
+      cached_open_mining_round_contract_ids: [],
+      cached_issuing_round_contract_ids: [],
+    });
+    // Nothing is reported as cached, so every entry carries its contract.
+    return {
+      open_mining_rounds: Object.values(open_mining_rounds).flatMap(round =>
+        round.contract ? [round.contract] : []
+      ),
+    };
+  },
   featureSupport: () => scan.featureSupport(),
   // TODO(#8296): add the viewer's SV identity (sv_user, sv_party_id): the SV the wallet user
   // chose from their delegations. Until then there is no viewer and no "you" in the UI.

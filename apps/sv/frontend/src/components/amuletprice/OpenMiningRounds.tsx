@@ -20,7 +20,7 @@ import {
 } from '@mui/material';
 
 import { useOpenMiningRounds } from '../../hooks/useOpenMiningRounds';
-import { useOperatorConfig, useSvConfig } from '../../utils';
+import { useDappModeConfig, useOperatorConfig, useSvConfig } from '../../utils';
 
 const OpenMiningRounds: React.FC = () => {
   const config = useSvConfig();
@@ -101,7 +101,7 @@ const OpenMiningRoundRow: React.FC<OpenMiningRoundRowProps> = ({
   );
 };
 
-const OpenMiningRoundsWithContexts: React.FC = () => {
+const OperatorOpenMiningRounds: React.FC = () => {
   const config = useOperatorConfig();
   return (
     <SvClientProvider url={config.services.sv.url}>
@@ -109,5 +109,8 @@ const OpenMiningRoundsWithContexts: React.FC = () => {
     </SvClientProvider>
   );
 };
+
+const OpenMiningRoundsWithContexts: React.FC = () =>
+  useDappModeConfig() ? <OpenMiningRounds /> : <OperatorOpenMiningRounds />;
 
 export default OpenMiningRoundsWithContexts;

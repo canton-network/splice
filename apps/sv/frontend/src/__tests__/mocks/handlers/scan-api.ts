@@ -4,6 +4,7 @@ import { dsoInfoHandler } from '@canton-network/splice-common-test-handlers';
 import { http, HttpHandler, HttpResponse } from 'msw';
 import {
   FeatureSupportResponse,
+  GetOpenAndIssuingMiningRoundsResponse,
   ListAmuletPriceVotesResponse,
   ListDsoRulesVoteRequestsResponse,
   ListVoteRequestByTrackingCidResponse,
@@ -12,6 +13,7 @@ import {
   PreviousSvRewardWeightResponse,
 } from '@canton-network/scan-openapi';
 
+import { amuletPriceVotes, openAndIssuingMiningRounds } from '../amulet-price';
 import { voteRequest, voteRequests } from '../constants';
 import { voteResultsHandlers } from './vote-results';
 
@@ -47,7 +49,11 @@ export const buildScanMock = (scanUrl: string): HttpHandler[] => [
   }),
 
   http.get(`${scanUrl}/v0/amulet-price/votes`, () => {
-    return HttpResponse.json<ListAmuletPriceVotesResponse>({ amulet_price_votes: [] });
+    return HttpResponse.json<ListAmuletPriceVotesResponse>(amuletPriceVotes);
+  }),
+
+  http.post(`${scanUrl}/v0/open-and-issuing-mining-rounds`, () => {
+    return HttpResponse.json<GetOpenAndIssuingMiningRoundsResponse>(openAndIssuingMiningRounds);
   }),
 
   http.get(`${scanUrl}/v0/featured-apps/by-contract-id/:contractId`, () => {

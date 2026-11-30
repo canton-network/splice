@@ -13,19 +13,23 @@ describe('SV UI in dApp mode', () => {
     expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
     expect(screen.queryByText('Log In')).not.toBeInTheDocument();
   });
-  test('navigation shows only Governance and no logout', async () => {
+  test('navigation shows no Validators page and no logout', async () => {
     renderDappApp('/');
     await screen.findByTestId('governance-page-header-title');
     const nav = screen.getByRole('navigation');
-    expect(within(nav).getByText('Governance')).toBeInTheDocument();
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map(link => link.textContent)
+    ).toEqual(['Governance', 'Global Synchronizer Information', 'Teluma Price']);
     expect(within(nav).queryByText('Validators')).not.toBeInTheDocument();
-    expect(within(nav).queryByText('Global Synchronizer Information')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /log ?out/i })).not.toBeInTheDocument();
   });
-  test('redirects operator pages to governance', async () => {
+  test('redirects the validator onboarding page to governance', async () => {
     renderDappApp('/validator-onboarding');
     expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/governance/proposals');
+    expect(screen.queryByText('Validator Onboarding Secrets')).not.toBeInTheDocument();
   });
   test('hides Initiate Proposal', async () => {
     renderDappApp('/');

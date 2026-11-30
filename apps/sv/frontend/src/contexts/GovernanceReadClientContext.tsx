@@ -20,6 +20,7 @@ export type GovernanceReadClient = Pick<
   | 'getPreviousSvRewardWeight'
   | 'lookupFeaturedAppRightByContractId'
   | 'listAmuletPriceVotes'
+  | 'listOpenMiningRounds'
   | 'featureSupport'
 > & { getDsoInfo: () => Promise<GovernanceDsoInfoResponse> };
 
@@ -62,6 +63,7 @@ export const SvAppGovernanceReadClientProvider: React.FC<React.PropsWithChildren
       getPreviousSvRewardWeight: svAdminClient.getPreviousSvRewardWeight,
       lookupFeaturedAppRightByContractId: svAdminClient.lookupFeaturedAppRightByContractId,
       listAmuletPriceVotes: svAdminClient.listAmuletPriceVotes,
+      listOpenMiningRounds: svAdminClient.listOpenMiningRounds,
       featureSupport: svAdminClient.featureSupport,
       getDsoInfo: svClient.getDsoInfo,
     }),

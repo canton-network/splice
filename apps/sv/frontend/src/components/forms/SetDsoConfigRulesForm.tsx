@@ -18,6 +18,7 @@ import { useDsoInfos } from '../../contexts/SvContext';
 import { useListDsoRulesVoteRequests } from '../../hooks';
 import { useAppForm } from '../../hooks/form';
 import { useProposalMutation } from '../../hooks/useProposalMutation';
+import { useDappModeConfig } from '../../utils';
 import { buildDsoConfigChanges } from '../../utils/buildDsoConfigChanges';
 import { buildDsoRulesConfigFromChanges } from '../../utils/buildDsoRulesConfigFromChanges';
 import {
@@ -75,6 +76,9 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
   const dsoInfoQuery = useDsoInfos();
   const dsoProposalsQuery = useListDsoRulesVoteRequests();
   const votesHooks = useVotesHooks();
+  // The DSO rules configuration concerns node operations: in dApp mode the voter party sees it
+  // but cannot propose changes to it, see #8302.
+  const isReadOnly = useDappModeConfig() !== undefined;
   const pendingConfigFields = useMemo(
     () => buildPendingConfigFields(dsoProposalsQuery.data),
     [dsoProposalsQuery.data]
@@ -252,7 +256,9 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
   });
 
   // passing the config twice here because we initially have no changes
-  const dsoConfigChanges = buildDsoConfigChanges(dsoConfig, dsoConfig, true);
+  const dsoConfigChanges = buildDsoConfigChanges(dsoConfig, dsoConfig, true).map(change =>
+    isReadOnly ? { ...change, disabled: true } : change
+  );
 
   const effectiveDateString = form.state.values.common.effectiveDate.effectiveDate;
   const effectivity = effectiveDateString ? dayjs(effectiveDateString).toDate() : undefined;
@@ -317,6 +323,12 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
         />
       ) : (
         <>
+          {isReadOnly && (
+            <Alert severity="info" variant="outlined" data-testid="dso-config-read-only-info">
+              The DSO rules configuration can only be changed by the node operator.
+            </Alert>
+          )}
+
           {pendingConfigFields.length > 0 && (
             <Alert severity="info" color="warning" variant="outlined">
               Some fields are disabled for editing due to pending votes.
@@ -368,6 +380,7 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
               title="SV operations switch-over times"
               effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
               currentEntries={defaultValues.switchOverTimes.entries}
+              readOnly={isReadOnly}
             />
 
             <JsonDiffAccordion variant="form">{jsonDiffContent}</JsonDiffAccordion>
