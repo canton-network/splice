@@ -271,7 +271,7 @@ data DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult = DsoRules_ExecuteUnc
     optUnclaimedRewardCid : Optional (ContractId UnclaimedReward)
   deriving (Serializable)
 
-data DsoRules_ExpireUnclaimedRewardsBurnInstructionResult = DsoRules_ExpireUnclaimedRewardsBurnInstructionResult
+data DsoRules_ExpireUnclaimedRewardsBurnInstructionResult = DsoRules_ExpireUnclaimedRewardsBurnInstructionResult {}
   deriving (Serializable)
 
 data DsoRules_OnboardValidatorResult = DsoRules_OnboardValidatorResult with
