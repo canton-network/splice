@@ -159,7 +159,7 @@ class DbUnavailablePartiesStoreTest
       }
 
       "not rewrite rows that are already permanent" in {
-        val permanentSeconds = 100L * 365 * 24 * 3600
+        val permanentSeconds = Long.MaxValue.nanos.toMicros / oneSecond
         for {
           store <- mkStore()
           _ <- store.syncConfiguredPartiesAt(Seq(userParty(1)), atSeconds(0))
