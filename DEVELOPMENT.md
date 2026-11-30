@@ -428,7 +428,7 @@ are thus:
    and commit the generated API docs in the `docs/` subdirectory of the package.
    Rerun it whenever you change the package's doc comments, which do not affect its package id;
    CI checks that the docs are up to date. Make sure though to only change
-   docs in a way that's compatible with the actually built API package.
+   docs in a way that's compatible with the frozen, checked-in API package.
 
 
 # Troubleshooting
