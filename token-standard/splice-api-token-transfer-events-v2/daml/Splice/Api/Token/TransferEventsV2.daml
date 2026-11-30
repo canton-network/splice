@@ -26,7 +26,7 @@ data TransferSide
 data TransferLegSide = TransferLegSide with
     transferLegId : Text
       -- ^ An identifier for the transfer leg intended to correlate the sender
-      -- and receiver sides. Registries SHOULD limit its length to 255 characters.
+      -- and receiver sides. MUST be at most 255 characters long.
     side : TransferSide
       -- ^ The side of the transfer that this leg refers to.
     otherside : Account

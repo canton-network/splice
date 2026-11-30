@@ -105,17 +105,20 @@
         copy `SettlementInfo` and the transfer leg sides verbatim from the settlement request.
         Registries MAY require an exact match.
 
-      - Token standard, identifier lengths: the token standard V1 and V2 APIs now recommend that registries
-        limit the length of the following identifiers to 255 characters (SHOULD):
+      - Token standard, identifier lengths: the token standard V1 and V2 APIs now state that the following
+        identifiers MUST be at most 255 characters long, so that apps and registries agree on their maximum length:
 
         - the settlement id: `SettlementInfo.id` in V2, `SettlementInfo.settlementRef.id` in V1
-        - transfer leg ids: `transferLegId` of `AllocationSpecification` in V1, and of `TransferLeg`
-          and `TransferLegSide` in V2, including the transfer leg sides reported via
-          `EventLog_HoldingsChange` of the V2 `EventLog` interface
-        - the account id: `Account.id` in V2
+        - transfer leg ids: `transferLegId` of `AllocationSpecification` in V1, of `TransferLeg`
+          and `TransferLegSide` in V2, and of the transfer leg sides reported via
+          `EventLog_HoldingsChange` of the V2 `EventLog` interface, as well as the keys of
+          `AllocationRequestView.transferLegs` in V1
 
-        Canton Coin enforces this limit: its `AllocationFactory_Allocate` (V1 and V2) rejects settlement ids
-        and transfer leg ids longer than 255 characters, and it only supports the empty account id.
+        They also recommend that registries limit the length of the account id `Account.id` in V2
+        to 255 characters (SHOULD).
+
+        Canton Coin rejects settlement ids and transfer leg ids longer than 255 characters
+        in its `AllocationFactory_Allocate` (V1 and V2), and it only supports the empty account id.
 
       - `DsoRules_SetSynchronizerNodeConfig` now takes the node states of all other SVs and rejects a config
         that newly claims a sequencer or mediator id that another SV already claims for the same synchronizer.
@@ -123,8 +126,8 @@
 
       - Security hardening: add extra assertions to the `WalletAppInstall` choices.
 
-      - Bound the length of `Text` values that the Splice apps store and index, using the limits in the new
-        `Splice.TextLimits` module of `splice-amulet`. The limits are far above the values that the Splice apps produce.
+      - Bound the length of `Text` values that the Splice apps Daml code uses
+        to limits far above the lengths seen in practice:
 
         | Where | Value | Maximum length (characters) |
         |---|---|---|

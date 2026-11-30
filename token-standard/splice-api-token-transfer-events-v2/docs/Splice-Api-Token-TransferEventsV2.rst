@@ -170,7 +170,7 @@ Data Types
          - Description
        * - transferLegId
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - An identifier for the transfer leg intended to correlate the sender and receiver sides\. Registries SHOULD limit its length to 255 characters\.
+         - An identifier for the transfer leg intended to correlate the sender and receiver sides\. MUST be at most 255 characters long\.
        * - side
          - `TransferSide <type-splice-api-token-transfereventsv2-transferside-32397_>`_
          - The side of the transfer that this leg refers to\.

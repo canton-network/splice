@@ -45,7 +45,7 @@ data SettlementInfo = SettlementInfo
       -- ^ The parties that are responsible for executing the settlement and
       -- guarantee atomic settlement across asset admins.
     id : Text
-      -- ^ Textual identifier of the settlement. Registries SHOULD limit its length to 255 characters.
+      -- ^ Textual identifier of the settlement. MUST be at most 255 characters long.
     cid : Optional AnyContractId
       -- ^ Optional contract-id based identifier of the settlement.
       --
@@ -61,7 +61,7 @@ data SettlementInfo = SettlementInfo
 data TransferLeg = TransferLeg with
     transferLegId : Text
       -- ^ An identifier for the transfer leg, unique among the legs settled together.
-      -- Registries SHOULD limit its length to 255 characters.
+      -- MUST be at most 255 characters long.
     sender : Account
       -- ^ The sender of the transfer.
     receiver : Account
@@ -85,7 +85,7 @@ data TransferSide
 -- | A side of a transfer leg, which is what allocations authorize.
 data TransferLegSide = TransferLegSide with
     transferLegId : Text
-      -- ^ An identifier for the transfer leg. Registries SHOULD limit its length to 255 characters.
+      -- ^ An identifier for the transfer leg. MUST be at most 255 characters long.
     side : TransferSide
       -- ^ The side of the transfer that this leg refers to.
     otherside : Account
