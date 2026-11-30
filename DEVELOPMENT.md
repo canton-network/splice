@@ -425,15 +425,17 @@ are thus:
    excluded from compilation, so that e.g. a Daml compiler version bump would not
    introduce new Dar versions. To do so:
 
-    a. Generate the docs (`docs/gen-daml-docs.sh`) and commit the `.rst` files into
-       the `docs/` subdirectory of the package. The generated `.rst` files do not
-       include a license header, so prepend the standard `.rst` copyright header to
-       each or `headerCheck` will fail.
+    a. In `build.sbt`, exclude your package from compilation by setting `Compile / damlPrebuiltDar`
+       to the committed dar (typically under daml/dars), and add it to `frozenDarsFilter`.
 
-    b. In `build.sbt`, exclude your package from compilation by setting `Compile / damlPrebuiltDar`
-       to the committed dar (typically under daml/dars).
+    b. Add your package to NON_COMPILED_DAML_PROJECTS in `docs/gen-daml-docs.sh`.
 
-    c. Add your package to NON_COMPILED_DAML_PROJECTS in `gen-daml-docs.sh`
+    c. Run `sbt damlFrozenDocsUpdate` and commit the generated `.rst` files in the
+       `docs/` subdirectory of the package.
+
+   The doc comments of a frozen package can still be improved, as they do not affect its package id.
+   Run `sbt damlFrozenDocsUpdate` after changing them and commit the updated `.rst` files;
+   CI checks that they are up to date.
 
 
 # Troubleshooting

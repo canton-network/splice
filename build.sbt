@@ -60,6 +60,31 @@ Seq(Compile, Test).flatMap { c =>
 
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
+// The released Daml API packages that use a prebuilt dar instead of compiling their sources.
+// Their API docs are checked in, see `damlFrozenDocsUpdate`.
+lazy val frozenDarsFilter = ScopeFilter(
+  inProjects(
+    `splice-featured-app-api-v1-daml`,
+    `splice-featured-app-api-v2-daml`,
+    `splice-api-reward-assignment-v1-daml`,
+    `splice-api-token-burn-mint-v1-daml`,
+    `splice-api-token-metadata-v1-daml`,
+    `splice-api-token-holding-v1-daml`,
+    `splice-api-token-holding-v2-daml`,
+    `splice-api-token-transfer-events-v2-daml`,
+    `splice-api-token-transfer-instruction-v1-daml`,
+    `splice-api-token-transfer-instruction-v2-daml`,
+    `splice-api-token-allocation-v1-daml`,
+    `splice-api-token-allocation-v2-daml`,
+    `splice-api-token-allocation-request-v1-daml`,
+    `splice-api-token-allocation-request-v2-daml`,
+    `splice-api-token-allocation-instruction-v1-daml`,
+    `splice-api-token-allocation-instruction-v2-daml`,
+  ),
+  inConfigurations(Compile),
+  inTasks(damlBuild),
+)
+
 /*
  * Root project
  */
@@ -173,6 +198,16 @@ lazy val root: Project = (project in file("."))
         (`build-tools-dar-lock-checker` / Compile / run)
           .toTask(" check" + damlDarsLockCheckerFileArg.value)
       }.value,
+    damlFrozenDocsUpdate := {
+      // `dpm docs` needs the dars of the data-dependencies, which are all frozen packages themselves
+      damlBuild.all(frozenDarsFilter).value
+      runCommand(
+        Seq("./gen-daml-docs.sh", "--update-frozen"),
+        streams.value.log,
+        None,
+        Some(baseDirectory.value / "docs"),
+      )
+    },
     damlBumpPackageVersionsMutate := Def.inputTaskDyn {
       import sbt.complete.DefaultParsers.*
       val ref: Option[String] = (Space ~> StringBasic).?.parsed
@@ -187,6 +222,8 @@ lazy val root: Project = (project in file("."))
 
 val damlDarsLockFileCheck = taskKey[Unit]("Check the daml/dars.lock file")
 val damlDarsLockFileUpdate = taskKey[Unit]("Update the daml/dars.lock file")
+val damlFrozenDocsUpdate =
+  taskKey[Unit]("Regenerate the checked-in API docs of the frozen Daml packages from their sources")
 val damlBumpPackageVersionsMutate =
   inputKey[Unit](
     "Edit daml.yaml and apps/package.json based on comparison with the latest release line " +

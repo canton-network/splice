@@ -58,6 +58,8 @@ Refer to [the main README on migrations](apps/common/src/main/resources/db/migra
 
 If you make intentional changes in Daml code, run `sbt damlDarsLockFileUpdate` and commit the updated `dars.lock` file along with your dar changes.
 
+The released API packages listed in `frozenDarsFilter` in `build.sbt` use prebuilt dars and have their API docs checked in under `docs/` in the package. If you change their doc comments, run `sbt damlFrozenDocsUpdate` and commit the updated `.rst` files; CI checks that they are up to date.
+
 ### Backwards-compatible Daml changes
 
 All Daml changes must be backwards-compatible; see "Future Proofing" in the [Daml Style Guide](DAML_STYLE.md#future-proofing).

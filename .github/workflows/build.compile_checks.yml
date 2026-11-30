@@ -72,12 +72,12 @@ jobs:
       - name: Checks that need the build
         uses: ./.github/actions/sbt/execute_sbt_command
         with:
-          cmd: "lintCompiledJvm${{ steps.changes.outputs.npm_lint }}${{ steps.changes.outputs.test_config == 'true' && ' updateTestConfigForParallelRuns' || '' }}${{ steps.dar_resources_checked.outputs.cache-hit != 'true' && ' updateDarResources' || '' }}"
+          cmd: "lintCompiledJvm${{ steps.changes.outputs.npm_lint }}${{ steps.changes.outputs.test_config == 'true' && ' updateTestConfigForParallelRuns' || '' }}${{ steps.dar_resources_checked.outputs.cache-hit != 'true' && ' updateDarResources' || '' }}${{ steps.changes.outputs.docs == 'true' && ' damlFrozenDocsUpdate' || '' }}"
 
-      - name: Verify no changes in SBT test files
+      - name: Verify no changes in generated files
         uses: ./.github/actions/nix/run
         with:
-          cmd: git add . && git diff --staged --exit-code test*.log '**/DarResources.scala'
+          cmd: git add . && git diff --staged --exit-code test*.log '**/DarResources.scala' 'daml/*/docs/*.rst' 'token-standard/*/docs/*.rst'
 
       - name: Mark DarResources as checked for these inputs
         if: steps.dar_resources_checked.outputs.cache-hit != 'true' && github.event_name == 'push'
