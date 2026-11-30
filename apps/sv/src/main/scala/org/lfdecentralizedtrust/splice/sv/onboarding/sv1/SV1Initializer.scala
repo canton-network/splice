@@ -232,6 +232,7 @@ class SV1Initializer(
                 psid.logical,
                 sv1Config.initialPackageConfig.toPackageConfig,
                 config.additionalPackagesToUnvet,
+                RetryFor.WaitingOnInitDependency,
               )
               .flatMap { _ =>
                 initConnection.ensureUserMetadataAnnotation(
