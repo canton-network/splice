@@ -29,6 +29,10 @@
     - Fix bug causing the validator app to retry renewing transfer preapprovals that have already expired.
       Such renewals always fail and retrying them can in some cases prevent the renewal of other preapprovals.
 
+    - Failures to vet packages during startup no longer prevent the validator app from starting. They are now
+      retried only briefly and then logged as a warning; the package vetting automation vets the packages on the
+      global synchronizer afterwards.
+
 ## Upcoming for next minor release (template):
 
   - Helm charts and Docker images

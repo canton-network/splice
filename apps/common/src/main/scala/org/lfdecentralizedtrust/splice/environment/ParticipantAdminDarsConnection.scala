@@ -71,6 +71,7 @@ trait ParticipantAdminDarsConnection {
       dars: Seq[DarResource],
       fromDate: Option[Instant],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor = RetryFor.Automation,
   )(implicit
       tc: TraceContext
   ): Future[Unit] = {
@@ -123,7 +124,7 @@ trait ParticipantAdminDarsConnection {
                 currentVetting = currentVettingState,
               )
             ),
-          RetryFor.Automation,
+          retryFor,
           maxSubmissionDelay = maxVettingDelay,
         ).map(_ => ())
     }
