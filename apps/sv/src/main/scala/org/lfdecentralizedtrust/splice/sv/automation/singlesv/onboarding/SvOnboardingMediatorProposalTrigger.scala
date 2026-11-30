@@ -36,11 +36,15 @@ import scala.jdk.OptionConverters.RichOptional
   * - to speed up our onboarding, as we know the sequencer and mediator get added to the dso rules at the same time, but the sequencer will
   *   be the first to be added to the topology state, we start the task without waiting for the sequencer to be added to the topology state,
   *   and wait for the sequencer in the task run itself
+  * - with `enableSequentialSequencerOnboarding`, sequencers can wait for a long time before they get added,
+  *   so we only start the task once the sequencer is part of the sequenced topology state. Otherwise the task for a
+  *   queued SV would block the mediator onboarding of the SV that is currently onboarding.
   */
 class SvOnboardingMediatorProposalTrigger(
     override protected val context: TriggerContext,
     dsoStore: SvDsoStore,
     val participantAdminConnection: ParticipantAdminConnection,
+    enableSequentialSequencerOnboarding: Boolean,
 )(implicit
     override val ec: ExecutionContext,
     mat: Materializer,
@@ -59,6 +63,16 @@ class SvOnboardingMediatorProposalTrigger(
         TopologySnapshot.Sequenced,
         AuthorizedState,
       )
+      activeSequencers <-
+        if (enableSequentialSequencerOnboarding)
+          participantAdminConnection
+            .getSequencerSynchronizerState(
+              synchronizerId,
+              TopologySnapshot.Sequenced,
+              AuthorizedState,
+            )
+            .map(state => Some(state.mapping.active.forgetNE.toSet))
+        else Future.successful(None)
     } yield {
       val currentSynchronizerConfigs = rulesAndStates.currentSynchronizerNodeConfigs()
       val synchronizerNodeConfiguredNodes = currentSynchronizerConfigs
@@ -77,6 +91,9 @@ class SvOnboardingMediatorProposalTrigger(
         synchronizerNodeConfiguredNodes
           .filterNot { case (mediatorId, _) =>
             currentMediatorState.mapping.active.contains(mediatorId)
+          }
+          .filter { case (_, sequencerId) =>
+            activeSequencers.forall(_.contains(sequencerId))
           }
           .map { case (mediatorId, sequencerId) =>
             MediatorToOnboard(

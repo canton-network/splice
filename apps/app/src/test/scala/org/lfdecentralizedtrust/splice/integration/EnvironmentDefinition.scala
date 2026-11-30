@@ -567,6 +567,7 @@ case class EnvironmentDefinition(
       )
       .withSequencerConnectionsFromScanDisabled(10_000)
       .addConfigTransform((_, conf) => ConfigTransforms.disableBftBlacklisting()(conf))
+      .addConfigTransform((_, conf) => ConfigTransforms.enableSequentialSequencerOnboarding()(conf))
 
   override def createTestConsole(
       environment: SpliceEnvironment,

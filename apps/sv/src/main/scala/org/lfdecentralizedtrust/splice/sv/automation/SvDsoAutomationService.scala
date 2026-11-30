@@ -350,6 +350,7 @@ class SvDsoAutomationService(
         onboardingTriggerContext,
         dsoStore,
         participantAdminConnection,
+        config.enableSequentialSequencerOnboarding,
       )
     )
     registerTrigger(
@@ -357,6 +358,7 @@ class SvDsoAutomationService(
         onboardingTriggerContext,
         dsoStore,
         participantAdminConnection,
+        config.enableSequentialSequencerOnboarding,
       )
     )
 

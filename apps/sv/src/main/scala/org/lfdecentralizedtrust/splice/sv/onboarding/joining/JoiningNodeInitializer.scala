@@ -527,11 +527,17 @@ class JoiningNodeInitializer(
                 // Add the new local domain node to the DSO rules with an "onboarding" status
                 // This triggers automation in other SV apps, that's why we make sure the sequencer is known first
                 preInit = () =>
-                  synchronizerNodeReconciler.reconcileSynchronizerNodeConfigIfRequired(
-                    synchronizerNodeService.nodes,
-                    decentralizedSynchronizer,
-                    Onboarding(participantReportedPSid.serial),
-                  ),
+                  for {
+                    _ <- synchronizerNodeReconciler.reconcileSynchronizerNodeConfigIfRequired(
+                      synchronizerNodeService.nodes,
+                      decentralizedSynchronizer,
+                      Onboarding(participantReportedPSid.serial),
+                    )
+                    _ <-
+                      if (config.enableSequentialSequencerOnboarding)
+                        waitForLocalSequencerToBeAdded(currentNode, decentralizedSynchronizer)
+                      else Future.unit
+                  } yield (),
               )
             // For domain migrations, the traffic triggers have already been registered earlier and so we skip that step here.
             _ = if (!skipTrafficReconciliationTriggers)
@@ -575,6 +581,37 @@ class JoiningNodeInitializer(
       ()
     }
   }
+
+  /** With sequential sequencer onboarding, the other SVs may add other sequencers first.
+    * Wait here until our sequencer has been added, so that the sponsoring SV does not time out
+    * waiting for our sequencer while we queue behind other SVs.
+    */
+  private def waitForLocalSequencerToBeAdded(
+      currentNode: LocalSynchronizerNode,
+      decentralizedSynchronizer: SynchronizerId,
+  )(implicit tc: TraceContext): Future[Unit] =
+    for {
+      sequencerId <- currentNode.sequencerAdminConnection.getSequencerId
+      _ <- retryProvider.waitUntil(
+        RetryFor.WaitingOnInitDependencyLong,
+        "local_sequencer_added",
+        s"local sequencer $sequencerId is added to the sequencer synchronizer state (sequential sequencer onboarding)",
+        participantAdminConnection
+          .getSequencerSynchronizerState(
+            decentralizedSynchronizer,
+            TopologySnapshot.Sequenced,
+          )
+          .map { state =>
+            if (!state.mapping.active.contains(sequencerId))
+              throw Status.FAILED_PRECONDITION
+                .withDescription(
+                  s"Sequencer $sequencerId is not yet in the active sequencers ${state.mapping.active}"
+                )
+                .asRuntimeException()
+          },
+        logger,
+      )
+    } yield ()
 
   // We can only reconnect the domains if the participant:
   // - already hosts the dsoParty or

@@ -1262,10 +1262,15 @@ abstract class TopologyAdminConnection(
     )
   }
 
+  /** @param expectedSerial If set, only propose the addition on top of the SequencerSynchronizerState with this serial,
+    *                       and don't wait for the proposal to be authorized. Fails with [[AuthorizedStateChanged]]
+    *                       if the authorized state has a different serial.
+    */
   def ensureSequencerSynchronizerStateAddition(
       synchronizerId: SynchronizerId,
       newActiveSequencer: SequencerId,
       retryFor: RetryFor,
+      expectedSerial: Option[PositiveInt] = None,
   )(implicit
       traceContext: TraceContext
   ): Future[TopologyResult[SequencerSynchronizerState]] = {
@@ -1279,6 +1284,7 @@ abstract class TopologyAdminConnection(
       synchronizerId,
       sequencerChange,
       retryFor,
+      expectedSerial,
     )
   }
 
@@ -1305,6 +1311,7 @@ abstract class TopologyAdminConnection(
       synchronizerId: SynchronizerId,
       sequencerChange: Seq[SequencerId] => Seq[SequencerId],
       retryFor: RetryFor,
+      expectedSerial: Option[PositiveInt] = None,
   )(implicit
       traceContext: TraceContext
   ): Future[TopologyResult[SequencerSynchronizerState]] = {
@@ -1345,6 +1352,10 @@ abstract class TopologyAdminConnection(
       },
       retryFor,
       isProposal = true,
+      recreateOnAuthorizedStateChange = expectedSerial.fold[RecreateOnAuthorizedStateChange](
+        RecreateOnAuthorizedStateChange.Recreate
+      )(RecreateOnAuthorizedStateChange.Abort(_)),
+      waitForAuthorization = expectedSerial.isEmpty,
     )
   }
 

@@ -708,6 +708,12 @@ object ConfigTransforms {
       )
     )
 
+  // Adding several sequencers in the same BFT epoch makes the ordering layer unavailable until the new
+  // sequencers have connected. In simtime tests this causes flakes during SV onboarding (rejected sends that are
+  // never retried). Applied in EnvironmentDefinition.withSimTime only.
+  def enableSequentialSequencerOnboarding(): ConfigTransform =
+    updateAllSvAppConfigs_(_.copy(enableSequentialSequencerOnboarding = true))
+
   def withFeaturedAppMarkers: ConfigTransform =
     updateAllSvAppFoundDsoConfigs_(c => c.copy(initialRewardConfig = None))
 

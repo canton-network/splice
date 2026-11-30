@@ -464,6 +464,13 @@ case class SvAppBackendConfig(
     parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
     enableOnboardingParticipantPromotionDelay: Boolean = true,
+    /** If enabled, sequencers of joining SVs are added to the synchronizer one at a time: the next sequencer is only
+      * added once every active sequencer has finished onboarding (has `availableAfter` set in its SvNodeState).
+      * This avoids adding several sequencers in the same BFT epoch, which can make the ordering layer
+      * unavailable until the new sequencers have connected. Intended for tests that onboard several SVs at once.
+      * Note that with this enabled, a joining SV that never finishes onboarding blocks all further sequencer additions.
+      */
+    enableSequentialSequencerOnboarding: Boolean = false,
     onboardingPollingInterval: Option[NonNegativeFiniteDuration],
     trafficBalanceReconciliationDelay: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
