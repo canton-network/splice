@@ -298,20 +298,20 @@ class BootstrapPackageConfigIntegrationTest
         .futureValue
 
       clue("vetting topology is updated to the new config for nodes with enabled vetting trigger") {
-        forEvery(
-          Table(
-            ("participantClient", "scheduledTimeO"),
-            (Seq(sv1Backend, sv3Backend, sv4Backend).map(sv =>
-              (sv.participantClient, Option(vettingScheduledTime))
-            ) ++
-              // due to the early splitwell dar upload the validators vet without a timestamp
-              appValidatorBackends.map(v => (v.participantClient, Option.empty[CantonTimestamp])))*
-          )
-        ) { (participantClient, scheduledTimeO) =>
-          clue(s"Alice sees updated vetting state for ${participantClient.id}") {
-            // The accepted vote makes the vetting triggers upload all intermediate DARs at once,
-            // which can slow down Canton for more than a minute.
-            eventually(timeUntilSuccess = 2.minutes) {
+        val participants = Table(
+          ("participantClient", "scheduledTimeO"),
+          (Seq(sv1Backend, sv3Backend, sv4Backend).map(sv =>
+            (sv.participantClient, Option(vettingScheduledTime))
+          ) ++
+            // due to the early splitwell dar upload the validators vet splice-amulet without a timestamp,
+            // splice-wallet is vetted at the scheduled time
+            appValidatorBackends.map(v => (v.participantClient, Option.empty[CantonTimestamp])))*
+        )
+        // The accepted vote makes the vetting triggers upload all intermediate DARs at once,
+        // which can slow down Canton for more than a minute.
+        eventually(timeUntilSuccess = 2.minutes) {
+          forEvery(participants) { (participantClient, scheduledTimeO) =>
+            withClue(s"Alice sees updated vetting state for ${participantClient.id}") {
               vettingIsUpdatedForTheNewConfig(
                 aliceValidatorBackend.participantClient,
                 participantClient.id,
