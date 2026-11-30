@@ -28,7 +28,7 @@ import com.daml.ledger.javaapi.data.Transaction
 
 import java.time.{Instant, LocalDate, ZoneOffset}
 import java.util.Collections
-import scala.concurrent.Future
+import scala.concurrent.{Future, Promise}
 import scala.util.Try
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -108,6 +108,75 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
           after <- store.listDatesWithAnyPartition()
         } yield {
           before should contain(day0)
+          after should not contain day0
+          after should contain(day0.plusDays(1))
+        }
+      }
+
+      "finalize a partition whose concurrent detach was interrupted" in {
+        import storage.api.jdbcProfile.api.{DBIO, jdbcActionExtensionMethods}
+        val store = mkStore()
+        val partition = "update_history_creates_19700101"
+        val releaseBlocker = Promise[Unit]()
+        def detachPending() = storage.underlying
+          .query(
+            sql"select inhdetachpending from pg_inherits where inhrelid = to_regclass('#$partition')"
+              .as[Boolean]
+              .headOption,
+            "detachPending",
+          )
+          .failOnShutdown
+        def awaitBlockerLock(): Future[Unit] = storage.underlying
+          .query(
+            sql"""select exists (
+                      select 1 from pg_locks
+                      where relation = 'update_history_creates'::regclass and pid <> pg_backend_pid()
+                    )""".as[Boolean].head,
+            "blockerHoldsLock",
+          )
+          .failOnShutdown
+          .flatMap { held =>
+            if (held) Future.unit
+            else Future(Threading.sleep(50)).flatMap(_ => awaitBlockerLock())
+          }
+        for {
+          _ <- initStore(store, timeStart = CantonTimestamp.Epoch, partitionRunwayDays = 3)
+          // An open transaction holding a lock on the parent table makes the second phase of
+          // DETACH CONCURRENTLY wait; the statement timeout then cancels it after the first phase committed.
+          blocker = storage.underlying
+            .queryAndUpdate(
+              sql"select count(*) from update_history_creates"
+                .as[Int]
+                .head
+                .andThen(DBIO.from(releaseBlocker.future))
+                .transactionally,
+              "blockParentTable",
+            )
+            .failOnShutdown
+          _ <- awaitBlockerLock()
+          detach <- storage.underlying
+            .queryAndUpdate(
+              DBIO
+                .seq(
+                  sqlu"set statement_timeout = '1s'",
+                  sqlu"alter table update_history_creates detach partition #$partition concurrently",
+                )
+                .asTry
+                .flatMap(result => sqlu"reset statement_timeout".map(_ => result))
+                .withPinnedSession,
+              "interruptedDetach",
+            )
+            .failOnShutdown
+          pendingBefore <- detachPending()
+          _ = releaseBlocker.success(())
+          _ <- blocker
+          _ <- store.dropPartitions(day0)
+          pendingAfter <- detachPending()
+          after <- store.listDatesWithAnyPartition()
+        } yield {
+          detach.isFailure shouldBe true
+          pendingBefore shouldBe Some(true)
+          pendingAfter shouldBe None
           after should not contain day0
           after should contain(day0.plusDays(1))
         }
