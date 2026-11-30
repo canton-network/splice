@@ -30,6 +30,7 @@ import org.openqa.selenium.json.{Json, JsonInput}
 import org.openqa.selenium.support.ui.{ExpectedCondition, ExpectedConditions, WebDriverWait}
 import org.scalatest.{Assertion, ParallelTestExecution}
 import org.scalatest.concurrent.PatienceConfiguration
+import org.scalatest.exceptions.TestFailedException
 import org.scalatest.matchers.{MatchResult, Matcher}
 import org.scalatestplus.selenium.WebBrowser
 
@@ -38,6 +39,7 @@ import java.nio.file.Paths
 import java.text.SimpleDateFormat
 import java.time.Duration
 import java.util.Calendar
+import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 import java.util.concurrent.atomic.AtomicLong
 import org.openqa.selenium.firefox.GeckoDriverService
 
@@ -395,8 +397,25 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
       maxPollInterval: FiniteDuration = 100.millis,
       retryOnTestFailuresOnly: Boolean = true,
       logElapsed: Option[String] = None,
-  )(testCode: => T): T =
-    super.eventually(timeUntilSuccess, maxPollInterval, retryOnTestFailuresOnly, logElapsed) {
+  )(testCode: => T): T = {
+    import FrontendTestCommon.DeadlinePassedDuringAttempt
+    val deadline = System.nanoTime() + timeUntilSuccess.toNanos
+    def retryable(e: Throwable) = !retryOnTestFailuresOnly || e.isInstanceOf[TestFailedException]
+
+    def attempt(): T = {
+      val testThread = Thread.currentThread()
+      val stackDump = FrontendTestCommon.watchdog.schedule(
+        (
+            () =>
+              logger.info(
+                s"An eventually attempt has run longer than its budget of $timeUntilSuccess, test thread stack:\n${testThread.getStackTrace
+                    .map("  at " + _.toString)
+                    .mkString("\n")}"
+              )(TraceContext.empty)
+        ): Runnable,
+        timeUntilSuccess.toNanos,
+        TimeUnit.NANOSECONDS,
+      )
       try {
         testCode
       } catch {
@@ -410,9 +429,39 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
             s"Retrying ${e.getClass.getSimpleName}\n${e.getStackTrace.map("  at " + _.toString).mkString("\n")}"
           )(TraceContext.empty)
           fail(e)
+      } finally {
+        stackDump.cancel(false)
       }
-
     }
+
+    // An attempt that ends past the deadline is the last one of super.eventually, even when the
+    // deadline passed while it ran, e.g. because the test thread stalled; its read may be stale.
+    def attemptMarkingOverrun(): T = {
+      val startedInTime = System.nanoTime() - deadline < 0
+      try attempt()
+      catch {
+        case NonFatal(e) if retryable(e) && startedInTime && System.nanoTime() - deadline >= 0 =>
+          throw DeadlinePassedDuringAttempt(e)
+      }
+    }
+
+    try {
+      super.eventually(timeUntilSuccess, maxPollInterval, retryOnTestFailuresOnly, logElapsed)(
+        attemptMarkingOverrun()
+      )
+    } catch {
+      case DeadlinePassedDuringAttempt(e) =>
+        logger.info(
+          s"The deadline of $timeUntilSuccess passed during the last attempt, which failed with $e; trying once more"
+        )(TraceContext.empty)
+        try attempt()
+        catch {
+          case NonFatal(retryFailure) =>
+            if (retryFailure ne e) retryFailure.addSuppressed(e)
+            throw retryFailure
+        }
+    }
+  }
 
   protected def waitForQuery(query: Query, timeUntilSuccess: Option[FiniteDuration] = None)(implicit
       webDriver: WebDriver
@@ -996,4 +1045,16 @@ object FrontendIntegrationTest {
   }
   // counter to generate unique log-file names as otherwise each new test overwrites the previous one's log
   val counter = new AtomicLong(0)
+}
+
+object FrontendTestCommon {
+  private final case class DeadlinePassedDuringAttempt(failure: Throwable)
+      extends RuntimeException(failure)
+
+  private lazy val watchdog: ScheduledExecutorService =
+    Executors.newSingleThreadScheduledExecutor { (r: Runnable) =>
+      val t = new Thread(r, "frontend-eventually-watchdog")
+      t.setDaemon(true)
+      t
+    }
 }
