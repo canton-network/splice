@@ -140,7 +140,7 @@ Data Types
          - The settlement for whose execution the assets are being allocated\.
        * - transferLegId
          - `Text <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - A unique identifer for the transfer leg within the settlement\.
+         - A unique identifer for the transfer leg within the settlement\. Registries SHOULD limit its length to 255 characters\.
        * - transferLeg
          - `TransferLeg <type-splice-api-token-allocationv1-transferleg-71662_>`_
          - The transfer for which the assets are being allocated\.
@@ -419,7 +419,7 @@ Data Types
          - The party that is responsible for executing the settlement\.
        * - settlementRef
          - `Reference <type-splice-api-token-allocationv1-reference-53456_>`_
-         - Reference to the settlement that app would like to execute\.
+         - Reference to the settlement that app would like to execute\. Registries SHOULD limit the length of its ``id`` to 255 characters\.
        * - requestedAt
          - `Time <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-time-63886>`_
          - When the settlement was requested\. Provided for display and debugging purposes, but SHOULD be in the past\.

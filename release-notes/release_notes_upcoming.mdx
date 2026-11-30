@@ -47,11 +47,20 @@
       | `BuyTrafficRequest` template | `trackingId` | 279 |
       | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `newSvName`, `newSvParticipantId` and `newParticipantId` in `SRARC_AddSv` and `SRARC_ConfirmSvOnboarding` actions | 255 |
       | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` and `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
-      | `AllocationFactory_Allocate`, `Allocation_Settle` (Amulet, token standard V2) | `transferLegId` of the transfer leg sides | 255 |
+      | `AllocationFactory_Allocate`, `Allocation_Settle` (Amulet, token standard V1 and V2) | `transferLegId` of the transfer leg sides | 255 |
+      | `AllocationFactory_Allocate` (Amulet, token standard V1 and V2) | `id` of the settlement (`settlementRef.id` in V1) | 255 |
 
-    - Registries SHOULD limit the length of the `transferLegId`s of the `transferLegSides` in the
-      `EventLog_HoldingsChange` choice of the token standard V2 `EventLog` interface to 255 characters.
-      Amulet enforces this limit on the transfer leg sides of its allocations.
+    - The token standard APIs now recommend that registries limit the length of the following
+      identifiers to 255 characters (SHOULD):
+
+      - the settlement id: `SettlementInfo.id` in V2, `SettlementInfo.settlementRef.id` in V1
+      - transfer leg ids: `transferLegId` of `AllocationSpecification` in V1, and of `TransferLeg`
+        and `TransferLegSide` in V2, including the transfer leg sides reported via
+        `EventLog_HoldingsChange` of the V2 `EventLog` interface
+      - the account id: `Account.id` in V2
+
+      Amulet enforces this limit on the settlement ids and transfer leg ids of its allocations,
+      and only supports the empty account id.
 
   - Validator
 

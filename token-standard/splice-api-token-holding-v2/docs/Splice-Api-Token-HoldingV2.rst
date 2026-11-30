@@ -61,7 +61,7 @@ Data Types
          - The provider of the account\.  Account providers MUST have visibility on all asset movements and holdings\. Asset implementations are free to determine how authorization for asset movements is split between providers and owners\. For example, providers MAY have to authorize all movements requested by the owner\.
        * - id
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - Account number or similar\. Use the empty string (\"\") as the default account identifier\.
+         - Account number or similar\. Use the empty string (\"\") as the default account identifier\. Registries SHOULD limit its length to 255 characters\.
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `Account <type-splice-api-token-holdingv2-account-52093_>`_
 

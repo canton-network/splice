@@ -33,6 +33,7 @@ import Splice.GovernanceLock (assertInPast24Hours, lockManagerParty)
 import Splice.GovernanceLock.Request (governanceLock_transferFactoryV1_transferImpl)
 import Splice.DecentralizedSynchronizer (MemberTrafficPurchase(..), parseTrafficPurchaseMemo)
 import Splice.Round (OpenMiningRound(..))
+import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.Util
 
@@ -556,7 +557,8 @@ amulet_allocationFactoryV2_allocateImplCore externalAmuletRules arg fundingAmoun
   -- == validate each field of the requested allocation
 
   -- settlement.executors: no check
-  -- settlement.id: no check
+  -- settlement.id: length is bounded
+  TextLimits.requireMaxLength "settlement.id" TextLimits.maxIdentifierLength settlement.id
   -- settlement.cid: no check
   -- settlement.meta: no check
 

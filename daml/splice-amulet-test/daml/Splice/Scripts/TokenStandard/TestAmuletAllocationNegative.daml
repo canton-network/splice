@@ -448,6 +448,25 @@ test_allocateV2_transferLegId_tooLong = test_allocateV2_generic $ \TestEnv {..} 
         actors = [alice]
   pure (choiceArg, expectFailureStatus (== textTooLongFailure "transferLegId" 255 256))
 
+test_allocateV2_settlementId_maxLength : Script ()
+test_allocateV2_settlementId_maxLength = do
+  TestEnv {..} <- setupTest
+  let settlement = settlementV2 with id = Text.implode (replicate 255 "x")
+  _ <- WalletClientV2.allocateV2 registries alice settlement allocationV2
+  pure ()
+
+test_allocateV2_settlementId_tooLong : Script ()
+test_allocateV2_settlementId_tooLong = test_allocateV2_generic $ \TestEnv {..} -> do
+  inputHoldingCids <- WalletClientV2.listHoldingCids alice instrId
+  let choiceArg = V2.AllocationFactory_Allocate with
+        settlement = settlementV2 with id = Text.implode (replicate 256 "x")
+        allocation = allocationV2
+        inputHoldingCids
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+        actors = [alice]
+  pure (choiceArg, expectFailureStatus (== textTooLongFailure "settlement.id" 255 256))
+
 test_allocateV2_wrongActor : Script ()
 test_allocateV2_wrongActor = test_allocateV2_generic $ \TestEnv {..} -> do
   let choiceArg = V2.AllocationFactory_Allocate with
