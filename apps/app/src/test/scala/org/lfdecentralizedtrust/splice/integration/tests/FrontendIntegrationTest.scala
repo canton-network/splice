@@ -398,12 +398,13 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
       retryOnTestFailuresOnly: Boolean = true,
       logElapsed: Option[String] = None,
   )(testCode: => T): T = {
+    import FrontendTestCommon.DeadlinePassedDuringAttempt
     val deadline = System.nanoTime() + timeUntilSuccess.toNanos
     def retryable(e: Throwable) = !retryOnTestFailuresOnly || e.isInstanceOf[TestFailedException]
 
     def attempt(): T = {
       val testThread = Thread.currentThread()
-      val stackDump = FrontendIntegrationTest.watchdog.schedule(
+      val stackDump = FrontendTestCommon.watchdog.schedule(
         (
             () =>
               logger.info(
@@ -440,7 +441,7 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
       try attempt()
       catch {
         case NonFatal(e) if retryable(e) && startedInTime && System.nanoTime() - deadline >= 0 =>
-          throw new FrontendIntegrationTest.DeadlinePassedDuringAttempt(e)
+          throw new DeadlinePassedDuringAttempt(e)
       }
     }
 
@@ -449,7 +450,7 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
         attemptMarkingOverrun()
       )
     } catch {
-      case FrontendIntegrationTest.DeadlinePassedDuringAttempt(e) =>
+      case DeadlinePassedDuringAttempt(e) =>
         logger.info(
           s"The deadline of $timeUntilSuccess passed during the last attempt, which failed with $e; trying once more"
         )(TraceContext.empty)
@@ -1044,11 +1045,13 @@ object FrontendIntegrationTest {
   }
   // counter to generate unique log-file names as otherwise each new test overwrites the previous one's log
   val counter = new AtomicLong(0)
+}
 
-  private[tests] final case class DeadlinePassedDuringAttempt(failure: Throwable)
+object FrontendTestCommon {
+  private final case class DeadlinePassedDuringAttempt(failure: Throwable)
       extends RuntimeException(failure)
 
-  private[tests] lazy val watchdog: ScheduledExecutorService =
+  private lazy val watchdog: ScheduledExecutorService =
     Executors.newSingleThreadScheduledExecutor { (r: Runnable) =>
       val t = new Thread(r, "frontend-eventually-watchdog")
       t.setDaemon(true)
