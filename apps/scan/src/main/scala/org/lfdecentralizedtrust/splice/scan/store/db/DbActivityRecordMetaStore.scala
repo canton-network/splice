@@ -80,7 +80,7 @@ object DbActivityRecordMetaStore {
   /** Four-case branch table for `ingestionStatusForRound`. Pure decision
     * over `(isFirstSv, earliestIngested, roundNumber)`:
     *   - meta present, round within ingested range → `CannotProvide`
-    *     (we should have data; a peer likely does — delegate)
+    *     (we do not have data; a peer likely does — delegate)
     *   - meta present, round beyond ingested boundary → `Undetermined`
     *     (ingestion catching up; retry)
     *   - meta absent on a late-joining Scan (`!isFirstSv`) → `CannotProvide`
