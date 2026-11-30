@@ -31,37 +31,6 @@
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
 
-  - Daml
-
-    - The following `Text` values are now bounded in length, using the limits in the new `Splice.TextLimits`
-      module of `splice-amulet`. The limits are far above the values that the Splice apps produce.
-
-      | Where | Value | Maximum length (characters) |
-      |---|---|---|
-      | `AnsRules_RequestEntry` | `name` | 255 |
-      | `DsoRules_StartSvOnboarding` | `candidateName` | 255 |
-      | `DsoRules_StartSvOnboarding` | `token` (JWT characters only) | 1900 |
-      | `DsoRules_ConfirmSvOnboarding`, `DsoRules_AddSv` | `newSvName` | 255 |
-      | SV governance lock requests | SV name in the `lock-subject` metadata | 255 |
-      | `WalletAppInstall_CreateBuyTrafficRequest` | `trackingId` | 279 |
-      | `BuyTrafficRequest` template | `trackingId` | 279 |
-      | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `newSvName`, `newSvParticipantId` and `newParticipantId` in `SRARC_AddSv` and `SRARC_ConfirmSvOnboarding` actions | 255 |
-      | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` and `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
-      | `AllocationFactory_Allocate`, `Allocation_Settle` (Amulet, token standard V1 and V2) | `transferLegId` of the transfer leg sides | 255 |
-      | `AllocationFactory_Allocate` (Amulet, token standard V1 and V2) | `id` of the settlement (`settlementRef.id` in V1) | 255 |
-
-    - The token standard APIs now recommend that registries limit the length of the following
-      identifiers to 255 characters (SHOULD):
-
-      - the settlement id: `SettlementInfo.id` in V2, `SettlementInfo.settlementRef.id` in V1
-      - transfer leg ids: `transferLegId` of `AllocationSpecification` in V1, and of `TransferLeg`
-        and `TransferLegSide` in V2, including the transfer leg sides reported via
-        `EventLog_HoldingsChange` of the V2 `EventLog` interface
-      - the account id: `Account.id` in V2
-
-      Amulet enforces this limit on the settlement ids and transfer leg ids of its allocations,
-      and only supports the empty account id.
-
   - Validator
 
     - Fix bug causing the validator app to retry renewing transfer preapprovals that have already expired.
@@ -136,11 +105,38 @@
         copy `SettlementInfo` and the transfer leg sides verbatim from the settlement request.
         Registries MAY require an exact match.
 
+      - Token standard, identifier lengths: the token standard V1 and V2 APIs now recommend that registries
+        limit the length of the following identifiers to 255 characters (SHOULD):
+
+        - the settlement id: `SettlementInfo.id` in V2, `SettlementInfo.settlementRef.id` in V1
+        - transfer leg ids: `transferLegId` of `AllocationSpecification` in V1, and of `TransferLeg`
+          and `TransferLegSide` in V2, including the transfer leg sides reported via
+          `EventLog_HoldingsChange` of the V2 `EventLog` interface
+        - the account id: `Account.id` in V2
+
+        Canton Coin enforces this limit: its `AllocationFactory_Allocate` (V1 and V2) rejects settlement ids
+        and transfer leg ids longer than 255 characters, and it only supports the empty account id.
+
       - `DsoRules_SetSynchronizerNodeConfig` now takes the node states of all other SVs and rejects a config
         that newly claims a sequencer or mediator id that another SV already claims for the same synchronizer.
         SV apps pass the node states once this version is vetted.
 
       - Security hardening: add extra assertions to the `WalletAppInstall` choices.
+
+      - Bound the length of `Text` values that the Splice apps store and index, using the limits in the new
+        `Splice.TextLimits` module of `splice-amulet`. The limits are far above the values that the Splice apps produce.
+
+        | Where | Value | Maximum length (characters) |
+        |---|---|---|
+        | `AnsRules_RequestEntry` | `name` | 255 |
+        | `DsoRules_StartSvOnboarding` | `candidateName` | 255 |
+        | `DsoRules_StartSvOnboarding` | `token` (JWT characters only) | 1900 |
+        | `DsoRules_ConfirmSvOnboarding`, `DsoRules_AddSv` | `newSvName` | 255 |
+        | SV governance lock requests | SV name in the `lock-subject` metadata | 255 |
+        | `WalletAppInstall_CreateBuyTrafficRequest` | `trackingId` | 279 |
+        | `BuyTrafficRequest` template | `trackingId` | 279 |
+        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `newSvName`, `newSvParticipantId` and `newParticipantId` in `SRARC_AddSv` and `SRARC_ConfirmSvOnboarding` actions | 255 |
+        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` and `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
 
       - `splice-wallet` now depends on `splice-util-batched-markers` and `splice-util-token-standard-wallet`.
         The versions of these packages that validators vet now follow the voted `splice-wallet` version.
