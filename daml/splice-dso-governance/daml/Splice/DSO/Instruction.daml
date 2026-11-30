@@ -34,12 +34,13 @@ instance HasCheckedFetch FeaturedAppConfigUpdateInstruction ForDso where
 data UnclaimedRewardsBurnInstruction_ExpireResult = UnclaimedRewardsBurnInstruction_ExpireResult
   deriving (Serializable)
 
--- | A governance-approved burn of certain amount of `UnclaimedReward` from the pool.
+-- | A governance-approved burn of `amount` from the `UnclaimedReward` pool, e.g. the minting
+-- allowance of an SV that missed a milestone.
 template UnclaimedRewardsBurnInstruction with
     dso : Party
-    amount : Decimal -- ^ Amount of unclaimed rewards to burn.
-    reason : Text
-    expiresAt : Time
+    amount : Decimal
+    reason : Text 
+    expiresAt : Time -- ^ Deadline for executing the burn
   where
     signatory dso
     ensure amount > 0.0

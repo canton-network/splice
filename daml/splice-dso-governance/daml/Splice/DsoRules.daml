@@ -269,6 +269,7 @@ data DsoRules_CreateUnclaimedRewardsBurnInstructionResult = DsoRules_CreateUncla
 
 data DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult = DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult with
     optUnclaimedRewardCid : Optional (ContractId UnclaimedReward)
+      -- ^ Optional `UnclaimedReward` contract id holding the excess of the consumed rewards over the burned amount
   deriving (Serializable)
 
 data DsoRules_ExpireUnclaimedRewardsBurnInstructionResult = DsoRules_ExpireUnclaimedRewardsBurnInstructionResult {}
@@ -2025,10 +2026,12 @@ template DsoRules with
         instructionCid <- create UnclaimedRewardsBurnInstruction with dso; amount; reason; expiresAt
         pure DsoRules_CreateUnclaimedRewardsBurnInstructionResult with instructionCid
 
+    -- | Burn the full amount of a burn instruction
     nonconsuming choice DsoRules_ExecuteUnclaimedRewardsBurnInstruction : DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult
       with
         instructionCid : ContractId UnclaimedRewardsBurnInstruction
         unclaimedRewardCids : [ContractId UnclaimedReward]
+          -- ^ Rewards to consume; their total must be at least the instruction's amount.
         sv : Party
       controller sv
       do
@@ -2038,6 +2041,7 @@ template DsoRules with
         optUnclaimedRewardCid <- consumeUnclaimedRewards dso amount unclaimedRewardCids
         pure DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult with optUnclaimedRewardCid
 
+    -- | Archive an expired burn instruction
     nonconsuming choice DsoRules_ExpireUnclaimedRewardsBurnInstruction : DsoRules_ExpireUnclaimedRewardsBurnInstructionResult
       with
         instructionCid : ContractId UnclaimedRewardsBurnInstruction
