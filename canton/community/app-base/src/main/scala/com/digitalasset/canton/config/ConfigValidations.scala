@@ -989,6 +989,17 @@ object ConfigValidations extends NamedLogging {
       )
     }.toSeq)
 
+  private def defaultHostedPartiesPageSizeMustBeLeqMaxPageSize(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] =
+    toValidated(config.participants.flatMap { case (name, nodeConfig) =>
+      nodeConfig.ledgerApi.stateService.pipe(ssc =>
+        Option.when(ssc.defaultHostedPartiesPageSize > ssc.maxHostedPartiesPageSize)(
+          s"Default hosted parties page size is larger than max page size ${ssc.maxHostedPartiesPageSize} in config for participant ${name.unwrap}"
+        )
+      )
+    }.toSeq)
+
   private def validateLegacyContractsV11Enabled(
       config: CantonConfig
   ): Validated[NonEmpty[Seq[String]], Unit] =

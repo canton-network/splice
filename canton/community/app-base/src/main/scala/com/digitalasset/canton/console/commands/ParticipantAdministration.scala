@@ -105,6 +105,7 @@ import com.digitalasset.canton.tracing.{NoTracing, TraceContext}
 import com.digitalasset.canton.util.*
 import com.digitalasset.canton.version.ReleaseVersion
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias, config}
+import com.google.protobuf.ByteString
 import io.grpc.Context
 
 import java.time.Instant
@@ -132,6 +133,7 @@ private[console] object ParticipantCommands {
         expectedMainPackageId: String,
         requestHeaders: Map[String, String],
         logger: TracedLogger,
+        darDataO: Option[ByteString] = None,
     ): ConsoleCommandResult[String] =
       runner
         .adminCommand(
@@ -145,6 +147,7 @@ private[console] object ParticipantCommands {
               expectedMainPackageId,
               requestHeaders,
               logger,
+              darDataO,
             )
         )
         .flatMap {
@@ -443,13 +446,14 @@ class ParticipantTestingGroup(
   def fetch_synchronizer_time(
       synchronizer: Synchronizer,
       timeout: config.NonNegativeDuration = consoleEnvironment.commandTimeouts.ledgerCommand,
+      freshnessBound: config.NonNegativeFiniteDuration = config.NonNegativeFiniteDuration.Zero,
   ): CantonTimestamp =
     check(FeatureFlag.Testing) {
       consoleEnvironment.run {
         adminCommand(
           SynchronizerTimeCommands.FetchTime(
             synchronizer.some,
-            NonNegativeFiniteDuration.Zero,
+            freshnessBound.toInternal,
             timeout,
           )
         )
@@ -1864,6 +1868,7 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         synchronizeVetting: Boolean = true,
         expectedMainPackageId: String = "",
         requestHeaders: Map[String, String] = Map(),
+        darDataO: Option[ByteString] = None,
     ): String = {
       val res = consoleEnvironment.runE {
         for {
