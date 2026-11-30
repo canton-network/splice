@@ -53,7 +53,7 @@ Authorship alone does not make someone the owner; decide from the root cause whi
 - it comes from old, long-standing code (a latent race, an old timeout): not its original author by default, but
   whoever maintains or recently changed that area, and the author only when still active there.
 A reviewer who only approved a change, or someone whose recent edits to the same file are unrelated to the cause, is
-not an owner.
+not an owner, except for a PR authored by an external contributor.
 For old code, the owner is who owns the behaviour that fails: the author of the mechanism who is still active, or the
 person who made the latest decision about it (on its tracker, its design issue). Who last edited a nearby line or the
 list the fix extends is not the owner by that alone; recency only breaks a tie between people who own the behaviour
