@@ -806,6 +806,24 @@ abstract class ScanAppReference(
     }
   }
 
+  @Help.Summary("List the open vote requests")
+  def listVoteRequestsV1(): Seq[Contract[VoteRequest.ContractId, VoteRequest]] =
+    consoleEnvironment.run {
+      httpCommand(
+        HttpScanAppClient.ListVoteRequestsV1
+      )
+    }
+
+  @Help.Summary("Look up the open vote request with the given tracking id")
+  def lookupVoteRequestV1(
+      trackingCid: VoteRequest.ContractId
+  ): Option[Contract[VoteRequest.ContractId, VoteRequest]] =
+    consoleEnvironment.run {
+      httpCommand(
+        HttpScanAppClient.LookupVoteRequestV1(trackingCid)
+      )
+    }
+
   @Help.Summary("List vote results")
   def listVoteRequestResults(
       filters: VoteResultsFilters,
