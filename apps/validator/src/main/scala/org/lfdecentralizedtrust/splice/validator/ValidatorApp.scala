@@ -268,7 +268,8 @@ class ValidatorApp(
                         )
                         .recover {
                           // Don't fail the startup, the ValidatorPackageVettingTrigger vets the packages on the global synchronizer later.
-                          case NonFatal(e) if !retryProvider.isClosing =>
+                          case NonFatal(e)
+                              if !config.failOnStartupVettingFailure && !retryProvider.isClosing =>
                             logger.warn(
                               s"Failed to vet packages on $synchronizerId during startup, continuing",
                               e,

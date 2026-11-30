@@ -31,7 +31,8 @@
 
     - Failures to vet packages during startup no longer prevent the validator app from starting. They are now
       retried only briefly and then logged as a warning; the package vetting automation vets the packages on the
-      global synchronizer afterwards.
+      global synchronizer afterwards. Set `fail-on-startup-vetting-failure = true` in the validator app config to
+      fail the startup instead.
 
 ## Upcoming for next minor release (template):
 
