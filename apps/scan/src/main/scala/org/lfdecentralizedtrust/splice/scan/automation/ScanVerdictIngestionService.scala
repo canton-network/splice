@@ -294,8 +294,8 @@ class ScanVerdictIngestionService(
                 case None =>
                   // During the ScanRewardsReferenceStore bootstrap, even after
                   // observing the first archival of an OpenMiningRound we might not associate
-                  // an active round to maxRecordTime, if it exist before openAt time of ingestion start.
-                  // In this case do a lookup of archived round without considering openAt time.
+                  // an active round to maxRecordTime, if its openAt time exist before ingestion start.
+                  // In this case we fallback to doing a lookup of archived round.
                   recordTimes.maxOption match {
                     case Some(maxRecordTime) =>
                       appActivityComputation.lookupLatestArchivedOpenMiningRound(maxRecordTime)
