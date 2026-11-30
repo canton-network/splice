@@ -38,7 +38,16 @@ proc_line() {
   printf '%s\tnode-memory-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /proc/pressure/memory)"
   printf '%s\tjob-io-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/io.pressure)"
   printf '%s\tnode-dirty\t%s\n' "$now" "$(grep -E '^(Dirty|Writeback):' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
+  printf '%s\tnode-vmstat\t%s\n' "$now" "$(grep -E '^(nr_dirty|nr_writeback|nr_dirty_threshold|nr_dirty_background_threshold|nr_dirtied|nr_written|nr_free_pages|allocstall_normal|allocstall_movable|pgsteal_direct|compact_stall) ' /proc/vmstat 2>/dev/null | tr '\n' ' ')"
+  for f in /proc/fs/jbd2/*/info; do
+    [ -r "$f" ] && printf '%s\tjbd2\t%s\t%s\n' "$now" "$(basename "$(dirname "$f")")" "$(tr -s ' ' < "$f" | tr '\n' ' ')"
+  done
 }
+
+for k in dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes dirty_expire_centisecs dirty_writeback_centisecs; do
+  printf '%s\tvm-setting\t%s\t%s\n' "$(utc_now)Z" "$k" "$(cat /proc/sys/vm/$k 2>/dev/null)" >> "$out"
+done
+mount > "${out%.tsv}-mounts.txt" 2>/dev/null
 
 while true; do
   start=$(date +%s%N)
