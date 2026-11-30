@@ -1056,9 +1056,9 @@ class HttpScanHandler(
       case availableFrom: UpdateHistoryListing.AvailableFrom =>
         Future.failed(
           unavailable(
-            s"This scan instance holds the update history from record time ${availableFrom.firstUpdate.timestamp} " +
-              s"in migration ${availableFrom.firstUpdate.migrationId} on. Request updates after a record time of at least " +
-              s"${availableFrom.earliestAfter.timestamp} in that migration, or connect to a different scan instance for earlier updates."
+            s"This scan instance only has update history from record time ${availableFrom.firstUpdate.timestamp} " +
+              s"(migration ${availableFrom.firstUpdate.migrationId}) onward. Use an `after` record time of " +
+              s"${availableFrom.earliestAfter.timestamp} or later, or ask a different scan instance for earlier updates."
           )
         )
     }
