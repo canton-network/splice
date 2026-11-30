@@ -274,7 +274,7 @@ class BootstrapPackageConfigIntegrationTest
       )("vote request has been created", _ => sv1Backend.listVoteRequests().loneElement)
 
       clue("sv1-3 accept vote request for upgraded packages") {
-        Seq(sv1Backend, sv2Backend, sv3Backend).foreach(sv =>
+        forEvery(Seq(sv1Backend, sv2Backend, sv3Backend)) { sv =>
           eventuallySucceeds() {
             sv.castVote(
               voteRequest.contractId,
@@ -283,7 +283,7 @@ class BootstrapPackageConfigIntegrationTest
               "description",
             )
           }
-        )
+        }
       }
 
       // Ensure that the code below really uses the new version. Locally things can be sufficiently
