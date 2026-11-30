@@ -303,12 +303,13 @@ class BootstrapPackageConfigIntegrationTest
           (Seq(sv1Backend, sv3Backend, sv4Backend).map(sv =>
             (sv.participantClient, Option(vettingScheduledTime))
           ) ++
-            // due to the early splitwell dar upload the validators vet splice-amulet without a timestamp,
+            // due to the early splitwell dar upload the validators vet
+            // splice-amulet without a timestamp;
             // splice-wallet is vetted at the scheduled time
-            appValidatorBackends.map(v => (v.participantClient, Option.empty[CantonTimestamp])))*
+            appValidatorBackends.map(v => (v.participantClient, None)))*
         )
-        // The accepted vote makes the vetting triggers upload all intermediate DARs at once,
-        // which can slow down Canton for more than a minute.
+        // The accepted vote makes the vetting trigger upload of all intermediate
+        // DARs at once, which can slow down Canton for more than a minute.
         eventually(timeUntilSuccess = 2.minutes) {
           forEvery(participants) { (participantClient, scheduledTimeO) =>
             withClue(s"Alice sees updated vetting state for ${participantClient.id}") {
