@@ -457,7 +457,7 @@ trait FrontendTestCommon extends TestCommon with WebBrowser with CustomMatchers 
         try attempt()
         catch {
           case NonFatal(retryFailure) =>
-            retryFailure.addSuppressed(e)
+            if (retryFailure ne e) retryFailure.addSuppressed(e)
             throw retryFailure
         }
     }
