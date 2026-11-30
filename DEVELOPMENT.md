@@ -423,19 +423,11 @@ are thus:
    daml build tooling in sbt, etc.
 2. Once a release is cut, the Daml interface is now fixed, and it should be
    excluded from compilation, so that e.g. a Daml compiler version bump would not
-   introduce new Dar versions. To do so:
-
-    a. In `build.sbt`, exclude your package from compilation by setting `Compile / damlPrebuiltDar`
-       to the committed dar (typically under daml/dars), and add it to `frozenDarsFilter`.
-
-    b. Add your package to NON_COMPILED_DAML_PROJECTS in `docs/gen-daml-docs.sh`.
-
-    c. Run `sbt damlFrozenDocsUpdate` and commit the generated `.rst` files in the
-       `docs/` subdirectory of the package.
-
-   The doc comments of a frozen package can still be improved, as they do not affect its package id.
-   Run `sbt damlFrozenDocsUpdate` after changing them and commit the updated `.rst` files;
-   CI checks that they are up to date.
+   introduce new Dar versions. To do so, set `Compile / damlPrebuiltDar` in `build.sbt`
+   to the committed dar (typically under `daml/dars`), then run `sbt damlFrozenDocsUpdate`
+   and commit the generated API docs in the `docs/` subdirectory of the package.
+   Rerun it whenever you change the package's doc comments, which do not affect its package id;
+   CI checks that the docs are up to date.
 
 
 # Troubleshooting

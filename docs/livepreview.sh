@@ -10,8 +10,7 @@ if [[ $# -eq 1 ]] && [[ "$1" == "--skip-daml" ]]; then
   echo "Skipping generation of DAML docs as requested."
 else
   # Generate DAML docs
-  (cd "$SPLICE_ROOT"; sbt --batch damlBuild)
-  ./gen-daml-docs.sh
+  (cd "$SPLICE_ROOT"; sbt --batch damlDocsGenerate)
 fi
 
 # Use ISO 8601 date format, which does not contain spaces, to avoid not recognizing wrong spaces in the docs preview

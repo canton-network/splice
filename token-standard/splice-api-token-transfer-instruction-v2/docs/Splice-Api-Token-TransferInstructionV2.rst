@@ -1,8 +1,3 @@
-..
-   Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-..
-   SPDX-License-Identifier: Apache-2.0
-
 .. _module-splice-api-token-transferinstructionv2-57543:
 
 Splice.Api.Token.TransferInstructionV2

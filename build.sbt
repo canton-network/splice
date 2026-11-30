@@ -60,30 +60,33 @@ Seq(Compile, Test).flatMap { c =>
 
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
-// The released Daml API packages that use a prebuilt dar instead of compiling their sources.
-// Their API docs are checked in, see `damlFrozenDocsUpdate`.
-lazy val frozenDarsFilter = ScopeFilter(
-  inProjects(
-    `splice-featured-app-api-v1-daml`,
-    `splice-featured-app-api-v2-daml`,
-    `splice-api-reward-assignment-v1-daml`,
-    `splice-api-token-burn-mint-v1-daml`,
-    `splice-api-token-metadata-v1-daml`,
-    `splice-api-token-holding-v1-daml`,
-    `splice-api-token-holding-v2-daml`,
-    `splice-api-token-transfer-events-v2-daml`,
-    `splice-api-token-transfer-instruction-v1-daml`,
-    `splice-api-token-transfer-instruction-v2-daml`,
-    `splice-api-token-allocation-v1-daml`,
-    `splice-api-token-allocation-v2-daml`,
-    `splice-api-token-allocation-request-v1-daml`,
-    `splice-api-token-allocation-request-v2-daml`,
-    `splice-api-token-allocation-instruction-v1-daml`,
-    `splice-api-token-allocation-instruction-v2-daml`,
-  ),
-  inConfigurations(Compile),
-  inTasks(damlBuild),
-)
+// The Daml packages that use a prebuilt dar instead of compiling their sources, i.e., the released API packages.
+// Their API docs are checked in in their `docs` subdirectory, see `damlFrozenDocsUpdate`.
+lazy val frozenDamlProjects: Def.Initialize[Seq[(ProjectRef, File)]] =
+  Def
+    .setting {
+      val prebuiltDar = (Compile / damlPrebuiltDar).?.value.flatten
+      val project = thisProjectRef.value
+      val dir = baseDirectory.value
+      prebuiltDar.map(_ => (project, dir))
+    }
+    .all(ScopeFilter(inAnyProject))
+    .apply(_.flatten)
+
+def genDamlDocs(
+    args: Seq[String],
+    frozenProjects: Seq[(ProjectRef, File)],
+    log: Logger,
+    docsDir: File,
+): Unit = {
+  runCommand(
+    Seq("./gen-daml-docs.sh") ++ args ++ frozenProjects.map(_._2.getPath),
+    log,
+    None,
+    Some(docsDir),
+  )
+  ()
+}
 
 /*
  * Root project
@@ -198,16 +201,27 @@ lazy val root: Project = (project in file("."))
         (`build-tools-dar-lock-checker` / Compile / run)
           .toTask(" check" + damlDarsLockCheckerFileArg.value)
       }.value,
-    damlFrozenDocsUpdate := {
-      // `dpm docs` needs the dars of the data-dependencies, which are all frozen packages themselves
-      damlBuild.all(frozenDarsFilter).value
-      runCommand(
-        Seq("./gen-daml-docs.sh", "--update-frozen"),
+    damlDocsGenerate := {
+      damlBuild.all(allDarsFilter).value
+      genDamlDocs(
+        Seq.empty,
+        frozenDamlProjects.value,
         streams.value.log,
-        None,
-        Some(baseDirectory.value / "docs"),
+        baseDirectory.value / "docs",
       )
     },
+    damlFrozenDocsUpdate := Def.taskDyn {
+      val frozenProjects = frozenDamlProjects.value
+      val log = streams.value.log
+      val docsDir = baseDirectory.value / "docs"
+      Def.task {
+        // `dpm docs` needs the dars of the data-dependencies, which are all frozen packages themselves
+        damlBuild
+          .all(ScopeFilter(inProjects(frozenProjects.map(_._1)*), inConfigurations(Compile)))
+          .value
+        genDamlDocs(Seq("--update-frozen"), frozenProjects, log, docsDir)
+      }
+    }.value,
     damlBumpPackageVersionsMutate := Def.inputTaskDyn {
       import sbt.complete.DefaultParsers.*
       val ref: Option[String] = (Space ~> StringBasic).?.parsed
@@ -222,6 +236,8 @@ lazy val root: Project = (project in file("."))
 
 val damlDarsLockFileCheck = taskKey[Unit]("Check the daml/dars.lock file")
 val damlDarsLockFileUpdate = taskKey[Unit]("Update the daml/dars.lock file")
+val damlDocsGenerate =
+  taskKey[Unit]("Build all dars and generate the Daml API docs into docs/src/app_dev/api")
 val damlFrozenDocsUpdate =
   taskKey[Unit]("Regenerate the checked-in API docs of the frozen Daml packages from their sources")
 val damlBumpPackageVersionsMutate =
@@ -265,13 +281,9 @@ lazy val docs = project
       val srcDir = sourceDirectory.value
       val log = streams.value.log
       val cacheDir = streams.value.cacheDirectory
+      val frozenProjects = frozenDamlProjects.value
       val cacheDamlDocs = FileFunction.cached(cacheDir) { _ =>
-        runCommand(
-          Seq("./gen-daml-docs.sh"),
-          log,
-          None,
-          Some(baseDir),
-        )
+        genDamlDocs(Seq.empty, frozenProjects, log, baseDir)
         Set(srcDir / "app_dev" / "api")
       }
       val damlSources =

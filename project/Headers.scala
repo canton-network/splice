@@ -47,9 +47,11 @@ object Headers {
           ((Compile / baseDirectory).value ** ".daml" ** "*.daml")
       ).get
 
+      // Exclude the generated Daml API docs: in the `docs` project and checked in for the frozen Daml packages
       val rstSources = (
         ((Compile / baseDirectory).value ** "*.rst") ---
-          ((Compile / baseDirectory).value / "src" / "app_dev" / "api" ** "*.rst")
+          ((Compile / baseDirectory).value / "src" / "app_dev" / "api" ** "*.rst") ---
+          ((Compile / baseDirectory).value / "docs" ** "*.rst")
       ).get
 
       damlSources ++ rstSources
