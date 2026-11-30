@@ -68,7 +68,6 @@ template SplitwellInstallRequest
       controller provider
       do pure ()
 
--- no longer relies on it.
 template SplitwellInstall
   with
     provider : Party
