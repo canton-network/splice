@@ -51,7 +51,7 @@ Priorities, in this order:
 3. Crisp. Everything else is cut: investigation steps, timing tables and breakdowns that do not change the
    conclusion (they stay in the packet), ruled-out alternatives nobody would suspect, related issues that are not
    the parent, caveats that do not change the action, repeated facts. Simple, direct sentences. A plain case is
-   short (about 300 words for a root cause, less for a duplicate: Summary one line, Repro Rate one line, Fix one to
+   short (about 300 to 450 words for a root cause, less for a duplicate: Summary one line, Repro Rate one line, Fix one to
    three lines, Owner one line); a subtle one is as long as it needs to be, no longer.
 Diagrams always help: always the full network diagram (Test Environment) and the full timeline (Actual Behavior), as
 described under Diagrams. They do not count against the length.
