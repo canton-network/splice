@@ -67,7 +67,8 @@ class SvTimeBasedRoundMgmtIntegrationTest
         )
       rounds should have size 1 withClue "ClosedMiningRound"
     }
-    eventually(90.seconds)( // .. hence even though a fourth issuing round is created, we end up with 3 active issuing rounds eventually.
+    // .. hence even though a fourth issuing round is created, we end up with 3 active issuing rounds eventually.
+    eventually(90.seconds)(
       getSortedIssuingRounds(
         sv1Backend.participantClientWithAdminToken,
         dsoParty,
