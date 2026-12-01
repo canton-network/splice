@@ -224,6 +224,9 @@
         - The `AmuletConfig` validation now requires a strictly positive holding fee
           and a `RewardConfig.batchSize` larger than one.
 
+        - Add check that `Allocation` and `Holding` contract ID references are implemented
+          by the expected Amulet templates.
+
         - The documentation of `DelegateProxy`, `WalletUserProxy`, `MergeDelegation` and `MintingDelegation` now states that
           their choices exercise interface contracts chosen by another party with the authority of the provider, owner or beneficiary,
           and thus rely on the confirming participants of that party not vetting packages with wrong implementations of these interfaces.
