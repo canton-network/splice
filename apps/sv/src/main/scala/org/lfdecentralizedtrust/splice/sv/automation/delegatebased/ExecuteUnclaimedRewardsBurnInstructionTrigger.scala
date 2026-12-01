@@ -49,7 +49,7 @@ class ExecuteUnclaimedRewardsBurnInstructionTrigger(
             .collectSufficientUnclaimedRewards(store, task.payload.amount)
             .map {
               case Left(UnclaimedRewardsUtil.Shortfall(missing)) =>
-                logger.debug(
+                logger.trace(
                   s"Not burning ${task.payload.amount} yet, the unclaimed rewards pool is short by $missing"
                 )
                 None
