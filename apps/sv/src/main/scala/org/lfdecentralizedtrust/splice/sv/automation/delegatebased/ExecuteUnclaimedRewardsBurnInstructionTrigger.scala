@@ -8,8 +8,8 @@ import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
   PollingParallelTaskExecutionTrigger,
-  TaskNoop,
   TaskOutcome,
+  TaskStale,
   TaskSuccess,
   TriggerContext,
 }
@@ -68,7 +68,14 @@ class ExecuteUnclaimedRewardsBurnInstructionTrigger(
     else
       store.multiDomainAcsStore
         .lookupContractById(UnclaimedRewardsBurnInstruction.COMPANION)(task.contractId)
-        .map(_.isEmpty)
+        .flatMap {
+          case None => Future.successful(true)
+
+          case Some(_) =>
+            UnclaimedRewardsUtil
+              .collectSufficientUnclaimedRewards(store, task.payload.amount)
+              .map(_.isLeft)
+        }
 
   override protected def completeTaskAsDsoDelegate(task: Task, controller: String)(implicit
       tc: TraceContext
@@ -76,10 +83,10 @@ class ExecuteUnclaimedRewardsBurnInstructionTrigger(
     val amount = task.payload.amount
     UnclaimedRewardsUtil.collectSufficientUnclaimedRewards(store, amount).flatMap {
       case Left(UnclaimedRewardsUtil.Shortfall(missing)) =>
-        logger.info(
+        logger.debug(
           s"Not burning $amount yet, the unclaimed rewards pool is short by $missing"
         )
-        Future.successful(TaskNoop)
+        Future.successful(TaskStale)
       case Right(unclaimedRewards) =>
         for {
           dsoRules <- store.getDsoRules()
