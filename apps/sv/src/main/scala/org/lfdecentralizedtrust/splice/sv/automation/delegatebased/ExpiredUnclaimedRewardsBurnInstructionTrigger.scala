@@ -50,7 +50,12 @@ class ExpiredUnclaimedRewardsBurnInstructionTrigger(
         .submit(Seq(store.key.svParty), Seq(store.key.dsoParty), cmd)
         .noDedup
         .yieldUnit()
-    } yield TaskSuccess("archived expired unclaimed rewards burn instruction")
+    } yield {
+      logger.warn(
+        s"Burn instruction ${task.work.contractId} for ${task.work.payload.amount} expired without burning"
+      )
+      TaskSuccess("archived expired unclaimed rewards burn instruction")
+    }
 }
 
 object ExpiredUnclaimedRewardsBurnInstructionTrigger {
