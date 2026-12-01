@@ -76,10 +76,18 @@ trait ParticipantAdminDarsConnection {
       tc: TraceContext
   ): Future[Unit] = {
     val cantonFromDate = fromDate.map(CantonTimestamp.assertFromInstant)
-    lookupVettingState(
-      Some(synchronizerId),
-      TopologyAdminConnection.TopologyTransactionType.AuthorizedState,
-    ).flatMap {
+    retryProvider
+      .retry(
+        retryFor,
+        "lookup_vetting_state",
+        s"Lookup vetting state on $synchronizerId",
+        lookupVettingState(
+          Some(synchronizerId),
+          TopologyAdminConnection.TopologyTransactionType.AuthorizedState,
+        ),
+        logger,
+      )
+      .flatMap {
       case None =>
         for {
           participantId <- getParticipantId()
