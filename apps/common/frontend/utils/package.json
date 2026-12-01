@@ -15,11 +15,14 @@
   },
   "dependencies": {
     "@js-temporal/polyfill": "^0.5.1",
-    "@tanstack/react-query": "5.105.0",
-    "dompurify": "^3.4.16",
-    "jose": "^6.2.14",
+    "@mui/x-data-grid": "^9.18.0",
+    "@tanstack/react-query": "5.108.4",
+    "dompurify": "^3.5.0",
+    "html-react-parser": "^6.1.10",
+    "jose": "^6.2.18",
     "jsondiffpatch": "^0.7.7",
-    "msw": "^3.0.1",
+    "msw": "^3.0.7",
+    "react-router": "^8.5.3",
     "uuid": "^14.0.3",
     "web-vitals": "6.2.3",
     "zod": "^4.6.7"
@@ -30,7 +33,7 @@
     "@types/node": "26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
-    "eslint": "^10.14.0",
+    "eslint": "^10.15.0",
     "eslint-config-prettier": "10.1.8",
     "prettier": "3.9.10",
     "typescript": "6.0.3",
@@ -42,8 +45,8 @@
   },
   "main": "lib/index.js",
   "peerDependencies": {
-    "@mui/icons-material": "9.5.0",
-    "@mui/material": "9.5.0",
+    "@mui/icons-material": "^9.6.0",
+    "@mui/material": "^9.6.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
