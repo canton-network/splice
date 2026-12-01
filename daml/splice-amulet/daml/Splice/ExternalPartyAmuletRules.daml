@@ -206,7 +206,7 @@ template ExternalPartyAmuletRules
 -- | Fetch an allocation and require it to be an Amulet allocation administered by the given DSO party.
 fetchAmuletAllocation : Party -> ContractId V2.Allocation -> Update V2.Allocation
 fetchAmuletAllocation dso allocCid = do
-  alloc <- fetch allocCid
+  alloc <- fetchCheckedInterface (ForDso with dso) allocCid
   case fromInterface @AmuletAllocationV2 alloc of
     Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.admin) dso
     None -> case fromInterface @AmuletAllocation alloc of
