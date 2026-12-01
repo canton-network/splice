@@ -148,7 +148,7 @@
         | `BuyTrafficRequest` template | `trackingId` | 279 |
         | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `newSvName`, `newSvParticipantId` and `newParticipantId` in `SRARC_AddSv` and `SRARC_ConfirmSvOnboarding` actions | 255 |
         | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` actions, which holds the onboarding token | 1900 |
-        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
+        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` (default `1024`) |
 
       - **All Canton Coin transactions now emit token standard V2 transaction-history events**, i.e.,
         `EventLog_HoldingsChange` events reported by the DSO party. Clients can rely on these events
