@@ -719,10 +719,15 @@ object SvSynchronizerNodeConfig {
       maxTransactionTreeDepth = PositiveInt.MaxValue,
       maxSignaturesPerEnvelope = TransactionProtocolLimits.default.maxSignaturesPerEnvelope,
       maxQuorumSize = TransactionProtocolLimits.default.maxQuorumSize,
+      maxViewsPerMessage = TransactionProtocolLimits.default.maxViewsPerMessage,
+      maxContractsPerView = TransactionProtocolLimits.default.maxContractsPerView,
+      maxExternalCallResultsPerView =
+        TransactionProtocolLimits.default.maxExternalCallResultsPerView,
     ),
     topologyLimits = TopologyLimits.default,
     acsCommitmentLimits = AcsCommitmentLimits.default,
     bftOrdererLimits = BftOrdererLimits.default,
+    maxSequencersPerSynchronizer = SynchronizerLimits.default.maxSequencersPerSynchronizer,
   )
 }
 

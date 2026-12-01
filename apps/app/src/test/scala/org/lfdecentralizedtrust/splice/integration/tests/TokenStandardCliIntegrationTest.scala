@@ -328,7 +328,7 @@ class TokenStandardCliIntegrationTest
                     filtersByParty = Map(checkingPartyId.toProtoPrimitive -> Filters(Nil)),
                     filtersForAnyParty = None,
                     verbose = false,
-                    filtersByContractId = Seq.empty,
+                    filtersByContractId = None,
                   )
                 ),
                 transactionShape = TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,

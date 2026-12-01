@@ -541,7 +541,13 @@ class ParticipantAdminConnection(
   )(implicit tc: TraceContext): Future[Unit] =
     runCmd(
       ParticipantAdminCommands.SynchronizerConnectivity
-        .PerformManualLsu(currentPsid, successorPsid, upgradeTime, Left(sequencerSuccessors))
+        .PerformManualLsu(
+          currentPsid,
+          successorPsid,
+          upgradeTime,
+          Left(sequencerSuccessors),
+          forceFlags = Set.empty,
+        )
     )
 }
 

@@ -690,7 +690,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           filtersByParty = Map(party.toLf -> transaction_filter.Filters(Nil)),
           filtersForAnyParty = None,
           verbose = false,
-          filtersByContractId = Seq.empty,
+          filtersByContractId = None,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -1127,7 +1127,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           filtersByParty = Map(dsoParty.toLf -> transaction_filter.Filters(Nil)),
           filtersForAnyParty = None,
           verbose = true,
-          filtersByContractId = Seq.empty,
+          filtersByContractId = None,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,

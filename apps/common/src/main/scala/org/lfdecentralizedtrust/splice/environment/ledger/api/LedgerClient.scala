@@ -369,7 +369,7 @@ private[environment] class LedgerClient(
           transaction_filter.TransactionFormat(
             eventFormat = Some(
               transaction_filter.EventFormat(
-                filtersByContractId = Seq.empty,
+                filtersByContractId = None,
                 filtersByParty = actAs
                   .map(p =>
                     p -> com.daml.ledger.api.v2.transaction_filter.Filters(
@@ -945,7 +945,7 @@ object LedgerClient {
         transaction_filter.TransactionFormat(
           eventFormat = Some(
             transaction_filter.EventFormat(
-              filtersByContractId = Seq.empty,
+              filtersByContractId = None,
               filtersByParty = actAs.map(wildcardFilter).toMap,
               filtersForAnyParty = None,
               verbose = false,

@@ -656,7 +656,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
                             filtersByParty(alice.partyId, interfaces, includeWildcard = true),
                             filtersForAnyParty = None,
                             verbose = false,
-                            filtersByContractId = Seq.empty,
+                            filtersByContractId = None,
                           )
                         ),
                       )
@@ -916,7 +916,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
                   ),
                   filtersForAnyParty = None,
                   verbose = false,
-                  filtersByContractId = Seq.empty,
+                  filtersByContractId = None,
                 )
               ),
             )
@@ -1237,7 +1237,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
             ),
             filtersForAnyParty = None,
             verbose = false,
-            filtersByContractId = Seq.empty,
+            filtersByContractId = None,
           )
         ),
         activeAtOffset =

@@ -71,7 +71,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
           filtersByParty = Seq(partyId.toLf -> transaction_filter.Filters(Nil)).toMap,
           filtersForAnyParty = None,
           verbose = false,
-          filtersByContractId = Seq.empty,
+          filtersByContractId = None,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
