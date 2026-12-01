@@ -8,7 +8,17 @@ import com.digitalasset.canton.config.*
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import org.apache.pekko.http.scaladsl.model.Uri
-import org.lfdecentralizedtrust.splice.config.{AutomationConfig, HttpClientConfig, NetworkAppClientConfig, ParticipantClientConfig, S3Config, SpliceBackendConfig, SpliceInstanceNamesConfig, SpliceParametersConfig, SplicePostgresConfig}
+import org.lfdecentralizedtrust.splice.config.{
+  AutomationConfig,
+  HttpClientConfig,
+  NetworkAppClientConfig,
+  ParticipantClientConfig,
+  S3Config,
+  SpliceBackendConfig,
+  SpliceInstanceNamesConfig,
+  SpliceParametersConfig,
+  SplicePostgresConfig,
+}
 import org.lfdecentralizedtrust.splice.store.Limit
 
 import java.time.Instant
