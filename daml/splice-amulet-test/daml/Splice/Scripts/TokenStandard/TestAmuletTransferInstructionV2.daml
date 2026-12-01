@@ -412,7 +412,7 @@ test_transfer_receiver_burnAccountWithProvider = test_transfer_negative_generic 
         transfer = transferV2 with
           receiver = TSU.burnAccount with provider = Some bob
   pure $ (,) choiceArg $ expectMessageContains $
-    "Unexpected account information in metadata of 'transfer' in metadata key 'cip-112/receiver.provider': " <> show (partyToText bob)
+    "A burn must not specify a receiver provider, but cip-112/receiver.provider is " <> show (partyToText bob)
 
 test_transfer_receiver_otherSpecialAccountWithBurnMemo : Script ()
 test_transfer_receiver_otherSpecialAccountWithBurnMemo = test_transfer_negative_generic $ \TestEnv {..} -> do
@@ -421,7 +421,7 @@ test_transfer_receiver_otherSpecialAccountWithBurnMemo = test_transfer_negative_
           receiver = TSU.burnAccount with id = "cip-112/mint"
           meta = Metadata with values = TextMap.fromList [(reasonMetaKey, cip112BurnMemoTag)]
   pure $ (,) choiceArg $ expectMessageContains
-    "Unexpected account information in metadata of 'transfer' in metadata key 'cip-112/receiver.id': \"cip-112/mint\""
+    "Expected cip-112/receiver.id to be \"cip-112/burn\", but got: \"cip-112/mint\""
 
 test_transfer_amount_negative : Script ()
 test_transfer_amount_negative = test_transfer_negative_generic $ \TestEnv {..} -> do

@@ -19,7 +19,7 @@ import Splice.Api.Token.HoldingV1 qualified as Api.Token.HoldingV1
 import Splice.Api.Token.HoldingV2 qualified as Api.Token.HoldingV2
 
 import Splice.TokenStandard.Utils qualified as TSU
-import Splice.TokenStandard.Utils.Internal.Conversions (accountIdMetaKey, providerMetaKey, specialAccountOwnerStubV1)
+import Splice.TokenStandard.Utils.Internal.Conversions (accountIdMetaKey, providerMetaKey)
 
 
 splicePrefix : Text
@@ -174,17 +174,28 @@ reasonIsSpliceMemo meta =
 cip112BurnMemo : Text
 cip112BurnMemo = "cip-112/memo:receiver.id=cip-112/burn"
 
--- | Whether a V1 transfer to the given receiver with the given metadata is a burn.
---
--- The receiver must encode exactly the CIP-112 burn account, either via its account id or,
--- without an account id, via `cip112BurnMemo`; a provider key is rejected rather than ignored,
--- as decoding drops a provider that is not a valid party.
-isCip112BurnV1 : Party -> Metadata -> Bool
-isCip112BurnV1 receiver meta =
-  isNone (TextMap.lookup (providerMetaKey "receiver") meta.values) &&
-  case TextMap.lookup (accountIdMetaKey "receiver") meta.values of
-    Some _ -> TSU.accountFromMeta receiver "receiver" meta == TSU.burnAccount
-    None -> receiver == specialAccountOwnerStubV1 && TSU.reasonFromMeta meta == cip112BurnMemo
+-- | Checks that the metadata of a V1 transfer to the CIP-112 stub party addresses the burn account,
+-- either via its account id or, without an account id, via `cip112BurnMemo`, and describes the problem otherwise.
+-- A provider key is rejected rather than ignored, as decoding drops a provider that is not a valid party.
+checkCip112BurnReceiver : Metadata -> Either Text ()
+checkCip112BurnReceiver meta =
+  case TextMap.lookup providerKey meta.values of
+    Some provider ->
+      Left $ "A burn must not specify a receiver provider, but " <> providerKey <> " is " <> show provider
+    None -> case TextMap.lookup accountIdKey meta.values of
+      Some accountId ->
+        if accountId == burnAccountId then Right ()
+        else Left $ "Expected " <> accountIdKey <> " to be " <> show burnAccountId <> ", but got: " <> show accountId
+      None ->
+        let memo = TSU.reasonFromMeta meta
+            found = if T.isEmpty memo then "the memo is empty" else "the memo is " <> show memo
+        in if memo == cip112BurnMemo then Right ()
+           else Left $ "Transfers to the CIP-112 stub party must set " <> accountIdKey <> " to "
+             <> show burnAccountId <> " or the memo to " <> show cip112BurnMemo <> ", but " <> found
+  where
+    providerKey = providerMetaKey "receiver"
+    accountIdKey = accountIdMetaKey "receiver"
+    burnAccountId = TSU.burnAccount.id
 
 -- | Reason recorded for a burn. A transfer that names the burn account via `cip-112/receiver.id` may have
 -- an empty reason; it falls back to `cip112BurnMemo` so that the logged burn event still identifies it as a CIP-112 burn.

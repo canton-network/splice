@@ -1,7 +1,7 @@
 -- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 -- SPDX-License-Identifier: Apache-2.0
 
--- | Unit tests for recognizing token standard V1 transfers that burn via the CIP-112 burn account.
+-- | Unit tests for checking token standard V1 transfers that burn via the CIP-112 burn account.
 module Splice.Scripts.UnitTests.Cip112Burn where
 
 import DA.Assert ((===))
@@ -11,9 +11,9 @@ import Daml.Script
 
 import Splice.Api.Token.MetadataV1
 
-import Splice.Amulet.TokenApiUtils (cip112BurnMemo, cip112BurnReason, isCip112BurnV1, reasonMetaKey)
+import Splice.Amulet.TokenApiUtils (checkCip112BurnReceiver, cip112BurnMemo, cip112BurnReason, reasonMetaKey)
 
-import Splice.Testing.Utils (cip112BurnMemoTag, cip112NoOwnerParty)
+import Splice.Testing.Utils (cip112BurnMemoTag)
 
 regularParty : Party
 regularParty =
@@ -30,33 +30,30 @@ test_cip112BurnMemo : Script ()
 test_cip112BurnMemo = script do
   cip112BurnMemo === cip112BurnMemoTag
 
-test_isCip112BurnV1_explicitId : Script ()
-test_isCip112BurnV1_explicitId = script do
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [burnId]) === True
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [burnId, (reasonMetaKey, "burn excess app rewards")]) === True
+test_checkCip112BurnReceiver_accountId : Script ()
+test_checkCip112BurnReceiver_accountId = script do
+  checkCip112BurnReceiver (metaOf [burnId]) === Right ()
+  checkCip112BurnReceiver (metaOf [burnId, (reasonMetaKey, "burn excess app rewards")]) === Right ()
+  checkCip112BurnReceiver (metaOf [burnId, (reasonMetaKey, cip112BurnMemoTag)]) === Right ()
+  checkCip112BurnReceiver (metaOf [("cip-112/receiver.id", "cip-112/mint")]) ===
+    Left "Expected cip-112/receiver.id to be \"cip-112/burn\", but got: \"cip-112/mint\""
+  checkCip112BurnReceiver (metaOf [("cip-112/receiver.id", "cip-112/mint"), (reasonMetaKey, cip112BurnMemoTag)]) ===
+    Left "Expected cip-112/receiver.id to be \"cip-112/burn\", but got: \"cip-112/mint\""
 
-test_isCip112BurnV1_rejectsOtherEncodings : Script ()
-test_isCip112BurnV1_rejectsOtherEncodings = script do
-  isCip112BurnV1 cip112NoOwnerParty (metaOf []) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [("cip-112/receiver.id", "cip-112/mint")]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [("cip-112/sender.id", "cip-112/burn")]) === False
-  isCip112BurnV1 regularParty (metaOf [burnId]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [burnId, ("cip-112/receiver.provider", partyToText regularParty)]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [burnId, ("cip-112/receiver.provider", "not-a-party!")]) === False
+test_checkCip112BurnReceiver_provider : Script ()
+test_checkCip112BurnReceiver_provider = script do
+  checkCip112BurnReceiver (metaOf [burnId, ("cip-112/receiver.provider", partyToText regularParty)]) ===
+    Left ("A burn must not specify a receiver provider, but cip-112/receiver.provider is " <> show (partyToText regularParty))
+  checkCip112BurnReceiver (metaOf [("cip-112/receiver.provider", "not-a-party!"), (reasonMetaKey, cip112BurnMemoTag)]) ===
+    Left "A burn must not specify a receiver provider, but cip-112/receiver.provider is \"not-a-party!\""
 
-test_isCip112BurnV1_memo : Script ()
-test_isCip112BurnV1_memo = script do
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [(reasonMetaKey, cip112BurnMemoTag)]) === True
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [burnId, (reasonMetaKey, cip112BurnMemoTag)]) === True
-
-test_isCip112BurnV1_rejectsOtherMemos : Script ()
-test_isCip112BurnV1_rejectsOtherMemos = script do
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [(reasonMetaKey, "CIP-112/memo:receiver.id=cip-112/burn")]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [(reasonMetaKey, " " <> cip112BurnMemoTag)]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [(reasonMetaKey, cip112BurnMemoTag <> "&receiver.provider=dso")]) === False
-  isCip112BurnV1 regularParty (metaOf [(reasonMetaKey, cip112BurnMemoTag)]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [("cip-112/receiver.provider", "not-a-party!"), (reasonMetaKey, cip112BurnMemoTag)]) === False
-  isCip112BurnV1 cip112NoOwnerParty (metaOf [("cip-112/receiver.id", "cip-112/mint"), (reasonMetaKey, cip112BurnMemoTag)]) === False
+test_checkCip112BurnReceiver_memo : Script ()
+test_checkCip112BurnReceiver_memo = script do
+  checkCip112BurnReceiver (metaOf [(reasonMetaKey, cip112BurnMemoTag)]) === Right ()
+  checkCip112BurnReceiver (metaOf [(reasonMetaKey, "CIP-112/memo:receiver.id=cip-112/burn")]) ===
+    Left "Transfers to the CIP-112 stub party must set cip-112/receiver.id to \"cip-112/burn\" or the memo to \"cip-112/memo:receiver.id=cip-112/burn\", but the memo is \"CIP-112/memo:receiver.id=cip-112/burn\""
+  checkCip112BurnReceiver (metaOf []) ===
+    Left "Transfers to the CIP-112 stub party must set cip-112/receiver.id to \"cip-112/burn\" or the memo to \"cip-112/memo:receiver.id=cip-112/burn\", but the memo is empty"
 
 test_cip112BurnReason : Script ()
 test_cip112BurnReason = script do

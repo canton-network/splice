@@ -398,8 +398,8 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
   require "At least one holding must be provided" (not $ null transfer.inputHoldingCids)
   -- meta: no extra account information allowed, as Amulet only supports basic accounts and the CIP-112 burn account
   ensureNoAccountMeta "transfer" "sender" transfer.meta
-  let isBurn = isCip112BurnV1 transfer.receiver transfer.meta
-  unless isBurn $ ensureNoAccountMeta "transfer" "receiver" transfer.meta
+  unless (transfer.receiver == specialAccountOwnerStubV1) $
+    ensureNoAccountMeta "transfer" "receiver" transfer.meta
 
   if transfer.receiver == trafficPurchaseReceiver then do
     purchaseMemo <- case parseTrafficPurchaseMemo (reasonFromMeta transfer.meta) of
@@ -462,7 +462,9 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
         receiverHoldingCids = []
       meta = result.meta
   else if transfer.receiver == specialAccountOwnerStubV1 then do
-    require ("Transfers to the CIP-112 special account stub must name the burn account via cip-112/receiver.id or the memo " <> cip112BurnMemo) isBurn
+    case checkCip112BurnReceiver transfer.meta of
+      Left err -> fail err
+      Right () -> pure ()
     -- meta: apart from the burn memo, the reason must not look like the memo of another special transfer
     unless (reasonFromMeta transfer.meta == cip112BurnMemo) $ do
       require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)

@@ -146,7 +146,7 @@ test_burn_memo_burnsAmount = script do
 test_burn_rejectsStubReceiverWithoutBurnAccount : Script ()
 test_burn_rejectsStubReceiverWithoutBurnAccount = script do
   setup@TestSetup{..} <- setupTest
-  let expected = expectMessageContains "Transfers to the CIP-112 special account stub must name the burn account"
+  let expected = expectMessageContains "Transfers to the CIP-112 stub party must set cip-112/receiver.id"
   burnMustFailWith expected setup defaultTransfer with meta = metaOf []
   burnMustFailWith expected setup defaultTransfer with meta = metaOf [(reasonMetaKey, " " <> cip112BurnMemoTag)]
 
@@ -171,3 +171,11 @@ test_burn_rejectsBurnMemoToRegularReceiver = script do
     setup defaultTransfer with
       receiver = bob
       meta = metaOf [(reasonMetaKey, cip112BurnMemoTag)]
+
+test_burn_rejectsBurnAccountIdToRegularReceiver : Script ()
+test_burn_rejectsBurnAccountIdToRegularReceiver = script do
+  setup@TestSetup{..} <- setupTest
+  bob <- allocatePartyExact "bob"
+  burnMustFailWith
+    (expectMessageContains "Unexpected account information in metadata of 'transfer' in metadata key 'cip-112/receiver.id'")
+    setup defaultTransfer with receiver = bob
