@@ -82,6 +82,7 @@ org.lfdecentralizedtrust.splice.sv.onboarding.joining.SvOnboardingSnapshotDownlo
 org.lfdecentralizedtrust.splice.sv.onboarding.sponsor.SvOnboardingSnapshotServiceTest
 org.lfdecentralizedtrust.splice.sv.util.SvOnboardingTokenTest
 org.lfdecentralizedtrust.splice.sv.util.WeightDistributionForSvTest
+org.lfdecentralizedtrust.splice.syncoperator.SyncOperatorRoutesTest
 org.lfdecentralizedtrust.splice.unit.http.HttpClientProxyTest
 org.lfdecentralizedtrust.splice.unit.store.db.AcsJdbcTypesTest
 org.lfdecentralizedtrust.splice.util.AmuletConfigScheduleTest

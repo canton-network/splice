@@ -16,6 +16,18 @@ import com.digitalasset.canton.version.ProtocolVersion
 import io.grpc.Status
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.http.scaladsl.server.Route
+import org.apache.pekko.stream.Materializer
+import org.lfdecentralizedtrust.splice.admin.api.TraceContextDirectives.withTraceContext
+import org.lfdecentralizedtrust.splice.admin.http.{AdminRoutes, HttpErrorHandler}
+import org.lfdecentralizedtrust.splice.auth.{
+  AuthConfig,
+  AuthenticationOnlyAuthExtractor,
+  HMACVerifier,
+  RSAVerifier,
+  SignatureVerifier,
+}
+import org.lfdecentralizedtrust.splice.auth.AuthenticationOnlyAuthExtractor.AuthenticatedRequest
 import org.lfdecentralizedtrust.splice.config.SharedSpliceAppParameters
 import org.lfdecentralizedtrust.splice.environment.{
   MediatorAdminConnection,
@@ -25,9 +37,17 @@ import org.lfdecentralizedtrust.splice.environment.{
   SynchronizerNode,
   SynchronizerNodeService,
 }
+import org.lfdecentralizedtrust.splice.http.HttpServerMetrics
+import org.lfdecentralizedtrust.splice.http.v0.external.sync_operator.{
+  SyncOperatorHandler,
+  SyncOperatorResource,
+}
+import org.lfdecentralizedtrust.splice.lsu.RollForwardLsuNodeInitializer
+import org.lfdecentralizedtrust.splice.syncoperator.admin.http.HttpSyncOperatorHandler
 import org.lfdecentralizedtrust.splice.syncoperator.automation.SyncOperatorAutomationService
 import org.lfdecentralizedtrust.splice.syncoperator.config.{
   SyncOperatorAppBackendConfig,
+  SyncOperatorRollForwardLsuConfig,
   SyncOperatorSynchronizerNodeConfig,
 }
 import org.lfdecentralizedtrust.splice.syncoperator.metrics.SyncOperatorAppMetrics
@@ -50,6 +70,7 @@ class SyncOperatorApp(
     val loggerFactory: NamedLoggerFactory,
     futureSupervisor: FutureSupervisor,
     metrics: SyncOperatorAppMetrics,
+    adminRoutes: AdminRoutes,
 )(implicit
     ac: ActorSystem,
     ec: ExecutionContextExecutor,
@@ -69,7 +90,7 @@ class SyncOperatorApp(
     val synchronizerNodes = SynchronizerNode.LocalSynchronizerNodes(
       current = newSynchronizerNode(config.synchronizerNodes.current),
       successor = config.synchronizerNodes.successor.map(newSynchronizerNode),
-      legacy = None,
+      legacy = config.synchronizerNodes.legacy.map(newSynchronizerNode),
       additionalLegacy = Seq.empty,
     )
     val synchronizerNodeService = new SynchronizerNodeService(
@@ -80,6 +101,11 @@ class SyncOperatorApp(
     )
     val sequencerAdminConnection = synchronizerNodes.current.sequencerAdminConnection
     for {
+      _ <- config.rollForwardLsu.fold(Future.unit) { rollForwardConfig =>
+        appInitStep("Perform the roll-forward LSU") {
+          rollForward(synchronizerNodes, rollForwardConfig)
+        }
+      }
       physicalSynchronizerId <- appInitStep("Get the synchronizer id from the sequencer") {
         servedSynchronizerId(sequencerAdminConnection)
       }
@@ -105,6 +131,25 @@ class SyncOperatorApp(
         config.trafficBalanceReconciliationDelay,
         loggerFactory,
       )
+      verifier = config.auth match {
+        case AuthConfig.Hs256Unsafe(audience, secret) => new HMACVerifier(audience, secret)
+        case AuthConfig.Rs256(audience, jwksUrl, connectionTimeout, readTimeout) =>
+          new RSAVerifier(
+            audience,
+            jwksUrl,
+            RSAVerifier.TimeoutsConfig(connectionTimeout, readTimeout),
+          )
+      }
+      _ = adminRoutes.updateRoute(withTraceContext { implicit traceContext =>
+        HttpErrorHandler(loggerFactory)(traceContext) {
+          SyncOperatorApp.routes(
+            new HttpSyncOperatorHandler,
+            verifier,
+            metrics.httpServerMetrics,
+            loggerFactory,
+          )
+        }
+      })
     } yield {
       SyncOperatorApp.State(
         automation,
@@ -140,6 +185,29 @@ class SyncOperatorApp(
       nodeConfig,
       loggerFactory.getTracedLogger(classOf[SyncOperatorSynchronizerNode]),
     )
+
+  /** Performs a roll-forward LSU: initializes the current node from the legacy one. The operator
+    * has no participant to migrate, so that is the whole job.
+    */
+  private def rollForward(
+      nodes: SynchronizerNode.LocalSynchronizerNodes[SyncOperatorSynchronizerNode],
+      rollForwardConfig: SyncOperatorRollForwardLsuConfig,
+  )(implicit traceContext: TraceContext): Future[Unit] =
+    new RollForwardLsuNodeInitializer(
+      nodes,
+      config.lsuDumpPath.getOrElse(
+        throw new IllegalArgumentException(
+          "lsu-dump-path must be set when roll-forward-lsu is configured"
+        )
+      ),
+      rollForwardConfig.newPhysicalSynchronizerSerial,
+      rollForwardConfig.newPhysicalSynchronizerProtocolVersion,
+      // The upgrade time is for a participant's manual LSU, which the operator does not perform.
+      rollForwardConfig.exportTimes.map(_.copy(upgradeTime = None)),
+      clock,
+      loggerFactory,
+      retryProvider,
+    ).initializeCurrentNode().map(_ => ())
 
   /** An upgraded node still reports the same logical synchronizer id, so without a successor to
     * switch to this app would grant traffic on a synchronizer nobody is connected to. The
@@ -250,6 +318,24 @@ class SyncOperatorApp(
 }
 
 object SyncOperatorApp {
+  val OAuthRealm = "splice sync operator realm"
+
+  def routes(
+      handler: SyncOperatorHandler[AuthenticatedRequest],
+      verifier: SignatureVerifier,
+      httpServerMetrics: HttpServerMetrics,
+      loggerFactory: NamedLoggerFactory,
+  )(implicit traceContext: TraceContext, mat: Materializer): Route =
+    SyncOperatorResource.routes(
+      handler,
+      operation =>
+        httpServerMetrics.withMetrics("syncOperator")(operation).tflatMap { _ =>
+          AuthenticationOnlyAuthExtractor(verifier, loggerFactory, OAuthRealm)(traceContext)(
+            operation
+          )
+        },
+    )
+
   case class State(
       automation: SyncOperatorAutomationService,
       storage: DbStorage,
@@ -271,7 +357,7 @@ object SyncOperatorApp {
     override def close(): Unit = {
       val instances =
         Seq[AutoCloseable](automation, storage, synchronizerNodes.current) ++
-          synchronizerNodes.successor.toList
+          synchronizerNodes.successor.toList ++ synchronizerNodes.legacy.toList
       LifeCycle.close(instances*)(logger)
     }
   }
