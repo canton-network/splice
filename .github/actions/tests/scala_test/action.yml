@@ -151,6 +151,9 @@ runs:
       with:
         cmd: |
           mkdir -p log
+          PGPASSWORD="${POSTGRES_PASSWORD:-postgres}" psql -X -h "${POSTGRES_HOST:-localhost}" -p "${POSTGRES_PORT:-5432}" -U "${POSTGRES_USER:-postgres}" -d postgres \
+            -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "SELECT pg_reload_conf()" \
+            -c "SELECT pg_sleep(1)" -c "SHOW fsync" -c "SHOW synchronous_commit"
           setsid nohup .github/actions/scripts/postgres-sampler.sh "$PWD/log/postgres-sampler.tsv" 1 > /dev/null 2>&1 < /dev/null &
           echo "Postgres sampler started, writing log/postgres-sampler.tsv"
 

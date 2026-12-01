@@ -59,8 +59,12 @@ done
 mount > "${out%.tsv}-mounts.txt" 2>/dev/null
 psql -X -A -t -c "SHOW data_directory" -c "CREATE TEMP TABLE m(l text)" -c "COPY m FROM PROGRAM 'cat /proc/self/mountinfo; df -P \"\$PGDATA\" /var/lib/postgresql 2>&1; id; uname -a'" -c "SELECT l FROM m" > "${out%.tsv}-postgres-mounts.txt" 2>&1
 
+n=0
 while true; do
   start=$(date +%s%N)
+  if (( n++ % 30 == 0 )); then
+    timeout 10 psql -X -A -t -F $'\t' -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'db-size', count(*), sum(pg_database_size(oid)) FROM pg_database" -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'settings', current_setting('fsync'), current_setting('synchronous_commit')" >> "$out" 2>/dev/null
+  fi
   proc_line >> "$out"
   timeout 10 psql -X -A -t -F $'\t' -c "$sample_sql" >> "$out" 2>/dev/null
   status=$?
