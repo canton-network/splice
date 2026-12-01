@@ -14,12 +14,15 @@ import DA.TextMap qualified as TextMap
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.HoldingV1 qualified as HoldingV1
 import Splice.Api.Token.HoldingV2 qualified as V2
 import Splice.Api.Token.AllocationV2 qualified as V2
 import Splice.Api.Token.AllocationInstructionV1 qualified as V1
 import Splice.Api.Token.AllocationInstructionV2 qualified as V2
 
 import Splice.TokenStandard.Utils qualified as TSU
+
+import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_ExpireAmuletAllocationsV2(..))
 
 import Splice.Testing.Utils
 import Splice.TextLimits (textTooLongFailure)
@@ -166,6 +169,23 @@ test_allocateV1_inputHoldingCids_wrongOwner = test_allocateV1_generic $ \TestEnv
         requestedAt = now
         extraArgs = emptyExtraArgs
   pure (choiceArg, expectMessageContains "Contract group identifier mismatch") -- Due to using fetchAndArchive with `ForOwner`
+
+test_allocateV1_inputHoldingCids_nonAmuletHolding : Script ()
+test_allocateV1_inputHoldingCids_nonAmuletHolding = test_allocateV1_generic $ \TestEnv {..} -> do
+  otherHoldingCid <- submit alice $ createCmd OtherHolding with
+    holdingView = HoldingV1.HoldingView with
+      owner = alice
+      instrumentId = HoldingV1.InstrumentId with admin = instrId.admin; id = instrId.id
+      amount = 500.0
+      lock = None
+      meta = emptyMetadata
+  let choiceArg = V1.AllocationFactory_Allocate with
+        expectedAdmin = instrId.admin
+        allocation = allocationV1
+        inputHoldingCids = [toInterfaceContractId otherHoldingCid]
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+  pure (choiceArg, expectMessageContains "Expected an Amulet or LockedAmulet holding")
 
 test_allocateV1_allocation_wrongAdmin : Script ()
 test_allocateV1_allocation_wrongAdmin = test_allocateV1_generic $ \TestEnv {..} -> do
@@ -650,6 +670,37 @@ test_settleBatchV2_wrongAllocationAdmin = do
     (foldMap actAs choiceArg.actors <> discloseMany' enrichedChoice.disclosures) $
       exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg with allocations = choiceArg.allocations
 
+test_settleBatchV2_nonAmuletAllocation : Script ()
+test_settleBatchV2_nonAmuletAllocation = do
+  (TestEnv{..}) <- setupTest
+  WalletClientV2.allocateV2 registries alice settlementV2 allocationV2
+  [(aliceAllocCid, aliceAllocView)] <- WalletClientV2.listAllocationsV2 aliceAccount alice
+  -- Bob's side is an allocation with the same admin and settlement, but implemented by another template.
+  bobAllocCid <- submit bob $ createCmd OtherAllocation with
+    owner = bob
+    observers = [provider1, provider2]
+    allocationView = aliceAllocView with
+      allocation = aliceAllocView.allocation with
+        authorizer = bobAccount
+        transferLegSides = [TSU.receiverSide legV2]
+        nextIterationFunding = None
+        committed = False
+  let choiceArg = V2.SettlementFactory_SettleBatch with
+        settlement = settlementV2
+        transferLegs = [legV2]
+        allocations =
+          [ V2.FinalizedAllocation aliceAllocCid [TSU.senderSide legV2] None
+          , V2.FinalizedAllocation (toInterfaceContractId bobAllocCid) [] None
+          ]
+        extraArgs = emptyExtraArgs
+        actors = [provider1, provider2]
+  -- the AmuletRegistryV2 scripts can only resolve choice contexts for Amulet allocations
+  enrichedChoice <- V2.getSettlementFactory registryV2 choiceArg with allocations = []
+  submitMustFail''
+    (expectMessageContains "Expected an Amulet allocation")
+    (foldMap actAs choiceArg.actors <> discloseMany' enrichedChoice.disclosures) $
+      exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg with allocations = choiceArg.allocations
+
 test_settleBatchV2_nextIterationFunding_wrongInstrumentId: Script ()
 test_settleBatchV2_nextIterationFunding_wrongInstrumentId = test_settleBatchV2_generic $ \SettleTestEnv {..} TestEnv {..} -> do
   let choiceArg = V2.SettlementFactory_SettleBatch with
@@ -930,3 +981,58 @@ test_allocationv2_Withdraw_committed_expired_but_deadlineNotReached = do
       actors = [alice]
 
 
+-- Test ExternalPartyAmuletRules_ExpireAmuletAllocationsV2
+----------------------------------------------------------
+
+test_expireAllocationsV2_nonAmuletAllocation : Script ()
+test_expireAllocationsV2_nonAmuletAllocation = do
+  (TestEnv{..}) <- setupTest
+  let dso = instrId.admin
+  WalletClientV2.allocateV2 registries alice settlementV2 allocationV2
+  [(_, aliceAllocView)] <- WalletClientV2.listAllocationsV2 aliceAccount alice
+  -- an expired allocation with the same admin, but implemented by another template
+  otherAllocCid <- submit alice $ createCmd OtherAllocation with
+    owner = alice
+    observers = [dso]
+    allocationView = aliceAllocView with
+      expiresAt = Some (now `addRelTime` hours (-1))
+  [(extAmuletRulesCid, _)] <- query @ExternalPartyAmuletRules dso
+  submitMustFail'' (expectMessageContains "Expected an Amulet allocation") (actAs dso) $
+    exerciseCmd extAmuletRulesCid ExternalPartyAmuletRules_ExpireAmuletAllocationsV2 with
+      cancellations =
+        [ (toInterfaceContractId otherAllocCid, V2.Allocation_Cancel with actors = [dso]; extraArgs = emptyExtraArgs) ]
+      observers = []
+
+
+-- Implementations of token standard interfaces by templates other than Amulet's
+--------------------------------------------------------------------------------
+
+-- | A holding implemented by a template other than Amulet's.
+template OtherHolding
+  with
+    holdingView : HoldingV1.HoldingView
+  where
+    signatory holdingView.owner
+
+    interface instance HoldingV1.Holding for OtherHolding where
+      view = holdingView
+
+-- | An allocation implemented by a template other than Amulet's.
+-- Its choices are not expected to be called.
+template OtherAllocation
+  with
+    owner : Party
+    observers : [Party]
+    allocationView : V2.AllocationView
+  where
+    signatory owner
+    observer observers
+
+    interface instance V2.Allocation for OtherAllocation where
+      view = allocationView
+      allocation_settleImpl _ _ = abort "OtherAllocation: unexpected call to Allocation_Settle"
+      allocation_cancelImpl _ _ = abort "OtherAllocation: unexpected call to Allocation_Cancel"
+      allocation_withdrawImpl _ _ = abort "OtherAllocation: unexpected call to Allocation_Withdraw"
+      allocation_settleExtraObservers _ = []
+      allocation_cancelExtraObservers _ = []
+      allocation_withdrawExtraObservers _ = []
