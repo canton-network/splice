@@ -207,11 +207,11 @@ template ExternalPartyAmuletRules
 fetchAmuletAllocation : Party -> ContractId V2.Allocation -> Update V2.Allocation
 fetchAmuletAllocation dso allocCid = do
   alloc <- fetch allocCid
-  case (fromInterface @AmuletAllocationV2 alloc, fromInterface @AmuletAllocation alloc) of
-    -- REVIEW: fetch staggered V2 then V1 as a fallback ==> more efficient
-    (Some amuletAlloc, _) -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.admin) dso
-    (_, Some amuletAlloc) -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.transferLeg.instrumentId.admin) dso
-    (None, None) -> fail ("Expected an Amulet allocation, but got " <> show allocCid)
+  case fromInterface @AmuletAllocationV2 alloc of
+    Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.admin) dso
+    None -> case fromInterface @AmuletAllocation alloc of
+      Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.transferLeg.instrumentId.admin) dso
+      None -> fail ("Expected an Amulet allocation, but got " <> show allocCid)
   pure alloc
 
 -- Legacy transfer commands
