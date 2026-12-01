@@ -12,9 +12,11 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules_Cre
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.store.PageLimit
+import org.lfdecentralizedtrust.splice.sv.automation.confirmation.SummarizingMiningRoundTrigger
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
   ExecuteUnclaimedRewardsBurnInstructionTrigger,
-  ExpireIssuingMiningRoundTrigger,
+  ExecuteConfirmedActionTrigger,
+  MergeUnclaimedRewardsTrigger,
   ExpireRewardCouponV2Trigger,
   ExpireRewardCouponsTrigger,
 }
@@ -40,20 +42,27 @@ class UnclaimedRewardsBurnIntegrationTest
   private def burnTrigger(implicit env: SpliceTestConsoleEnvironment) =
     sv1Backend.dsoDelegateBasedAutomation.trigger[ExecuteUnclaimedRewardsBurnInstructionTrigger]
 
-  private def rewardProducingTriggers(implicit env: SpliceTestConsoleEnvironment): Seq[Trigger] = {
-    val automation = sv1Backend.dsoDelegateBasedAutomation
+  private def poolChangingTriggers(implicit env: SpliceTestConsoleEnvironment): Seq[Trigger] = {
+    val delegateBased = sv1Backend.dsoDelegateBasedAutomation
     Seq[Trigger](
-      automation.trigger[ExpireIssuingMiningRoundTrigger],
-      automation.trigger[ExpireRewardCouponsTrigger],
-      automation.trigger[ExpireRewardCouponV2Trigger],
+      sv1Backend.dsoAutomation.trigger[SummarizingMiningRoundTrigger],
+      delegateBased.trigger[ExecuteConfirmedActionTrigger],
+      delegateBased.trigger[ExpireRewardCouponsTrigger],
+      delegateBased.trigger[ExpireRewardCouponV2Trigger],
+      delegateBased.trigger[MergeUnclaimedRewardsTrigger],
     )
   }
 
-  private def poolTotal()(implicit env: SpliceTestConsoleEnvironment): BigDecimal =
+  private def poolRewards()(implicit
+      env: SpliceTestConsoleEnvironment
+  ): Map[UnclaimedReward.ContractId, BigDecimal] =
     sv1Backend.participantClient.ledger_api_extensions.acs
       .filterJava(UnclaimedReward.COMPANION)(dsoParty)
-      .map(r => BigDecimal(r.data.amount))
-      .sum
+      .map(r => r.id -> BigDecimal(r.data.amount))
+      .toMap
+
+  private def poolTotal()(implicit env: SpliceTestConsoleEnvironment): BigDecimal =
+    poolRewards().values.sum
 
   private def burnInstructions()(implicit env: SpliceTestConsoleEnvironment) =
     sv1Backend.participantClient.ledger_api_extensions.acs
@@ -78,9 +87,10 @@ class UnclaimedRewardsBurnIntegrationTest
 
   "Unclaimed rewards get burned once the pool covers the voted amount" in { implicit env =>
     val sv1UserId = sv1WalletClient.config.ledgerApiUser
-    val amountToBurn = poolTotal() + BigDecimal(15)
 
-    setTriggersWithin(triggersToPauseAtStart = (burnTrigger: Trigger) +: rewardProducingTriggers) {
+    setTriggersWithin(triggersToPauseAtStart = (burnTrigger: Trigger) +: poolChangingTriggers) {
+      val amountToBurn = poolTotal() + BigDecimal(15)
+
       actAndCheck(
         "Vote to burn more than the pool holds",
         voteToBurn(amountToBurn),
@@ -114,11 +124,18 @@ class UnclaimedRewardsBurnIntegrationTest
         _ => poolTotal() should be >= amountToBurn,
       )
 
-      val poolBeforeBurn = poolTotal()
+      val rewardsBeforeBurn = poolRewards()
       runUntilTaskSucceeds(burnTrigger)
 
       burnInstructions() shouldBe empty
-      poolTotal() shouldBe poolBeforeBurn - amountToBurn
+      val rewardsAfterBurn = poolRewards()
+      val consumedTotal =
+        rewardsBeforeBurn.view.filterKeys(!rewardsAfterBurn.contains(_)).values.sum
+      val newRewardAmounts =
+        rewardsAfterBurn.view.filterKeys(!rewardsBeforeBurn.contains(_)).values.toSeq
+      val leftover = consumedTotal - amountToBurn
+      leftover should be >= BigDecimal(0)
+      if (leftover > 0) newRewardAmounts should contain(leftover)
       sv1Backend.participantClient.ledger_api_extensions.acs
         .filterJava(UnclaimedActivityRecord.COMPANION)(dsoParty) shouldBe empty
     }
