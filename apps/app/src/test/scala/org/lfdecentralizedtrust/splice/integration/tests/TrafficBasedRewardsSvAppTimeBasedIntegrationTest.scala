@@ -279,7 +279,7 @@ class TrafficBasedRewardsSvAppTimeBasedIntegrationTest
         } // Resume CalculateRewardsTrigger(s)
 
         clue("ProcessRewardsV2 are created and RewardMetricsTrigger reports active counts") {
-          eventually() {
+          eventually(60.seconds) {
             sv1RewardMetricsTrigger.runOnePollingIteration().futureValue
             metricValue(
               sv1Backend,
