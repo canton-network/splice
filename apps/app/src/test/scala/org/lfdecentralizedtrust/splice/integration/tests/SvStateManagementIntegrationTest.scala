@@ -113,6 +113,17 @@ class SvStateManagementIntegrationTest
       _ => {
         val voteRequest = sv1Backend.listVoteRequests().loneElement
         sv1Backend.lookupVoteRequest(voteRequest.contractId) shouldBe voteRequest
+        withClue("Scan serves the open vote request, with its created event blob:") {
+          val fromScan = Seq(
+            sv1ScanBackend.listVoteRequestsV1().loneElement,
+            sv1ScanBackend.lookupVoteRequestV1(voteRequest.contractId).value,
+          )
+          fromScan.foreach { scanVoteRequest =>
+            scanVoteRequest.contractId shouldBe voteRequest.contractId
+            scanVoteRequest.payload shouldBe voteRequest.payload
+            scanVoteRequest.createdEventBlob.isEmpty shouldBe false
+          }
+        }
         voteRequest
       },
     )
@@ -130,6 +141,10 @@ class SvStateManagementIntegrationTest
       "vote request has been rejected because the majority of the votes are negative",
       _ => {
         sv1Backend.listVoteRequests() shouldBe empty withClue "VoteRequests"
+        withClue("Scan no longer serves the closed vote request:") {
+          sv1ScanBackend.listVoteRequestsV1() shouldBe empty
+          sv1ScanBackend.lookupVoteRequestV1(voteRequest.contractId) shouldBe None
+        }
 
         sv1Backend
           .listVoteRequestResults(VoteResultsFilters(accepted = Some(false)), 1)
@@ -452,6 +467,13 @@ class SvStateManagementIntegrationTest
           .payload
           .config
           .numUnclaimedRewardsThreshold shouldBe initialNumUnclaimedRewardsThreshold
+        withClue("Scan serves the current vote request contract under its tracking id:") {
+          val current = sv1ScanBackend.lookupVoteRequestV1(voteRequestCid).value
+          current.contractId should not be voteRequestCid
+          current.payload.trackingCid.toScala shouldBe Some(voteRequestCid)
+          current.payload.votes should have size 2
+          sv1ScanBackend.listVoteRequestsV1().map(_.contractId) should contain(current.contractId)
+        }
       },
     )
 

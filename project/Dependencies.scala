@@ -84,5 +84,8 @@ object Dependencies {
     "org.apache.logging.log4j" % "log4j-core" % "2.25.5",
     "org.apache.logging.log4j" % "log4j-api" % "2.25.5",
     "commons-codec" % "commons-codec" % "1.23.0",
+    "org.bouncycastle" % "bcprov-jdk18on" % "1.87",
+    "org.bouncycastle" % "bcpkix-jdk18on" % "1.87",
+    "org.bouncycastle" % "bcutil-jdk18on" % "1.87",
   )
 }

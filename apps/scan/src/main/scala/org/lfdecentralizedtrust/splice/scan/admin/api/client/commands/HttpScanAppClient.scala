@@ -3233,6 +3233,51 @@ object HttpScanAppClient {
     }
   }
 
+  case object ListVoteRequestsV1
+      extends InternalBaseCommand[http.ListVoteRequestsV1Response, Seq[
+        Contract[VoteRequest.ContractId, VoteRequest]
+      ]] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListVoteRequestsV1Response] =
+      client.listVoteRequestsV1(headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.ListVoteRequestsV1Response.OK(response) =>
+      response.voteRequests
+        .traverse(voteRequest => Contract.fromHttp(VoteRequest.COMPANION)(voteRequest))
+        .leftMap(_.toString)
+    }
+  }
+
+  case class LookupVoteRequestV1(trackingCid: VoteRequest.ContractId)
+      extends InternalBaseCommand[
+        http.LookupVoteRequestV1Response,
+        Option[Contract[VoteRequest.ContractId, VoteRequest]],
+      ] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.LookupVoteRequestV1Response] =
+      client.lookupVoteRequestV1(trackingCid.contractId, headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = {
+      case http.LookupVoteRequestV1Response.NotFound(_) =>
+        Right(None)
+      case http.LookupVoteRequestV1Response.OK(response) =>
+        Contract
+          .fromHttp(VoteRequest.COMPANION)(response.voteRequest)
+          .map(Some(_))
+          .leftMap(_.toString)
+    }
+  }
+
   case class ListBftSequencers()
       extends InternalBaseCommand[
         http.ListSvBftSequencersResponse,
