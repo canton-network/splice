@@ -224,10 +224,8 @@
         - The `AmuletConfig` validation now requires a strictly positive holding fee
           and a `RewardConfig.batchSize` larger than one.
 
-        - Canton Coin's `SettlementFactory_SettleBatch` and `ExternalPartyAmuletRules_ExpireAmuletAllocationsV2` only act on
-          Canton Coin allocations administered by the DSO party, and the token standard transfer and allocation factories only
-          accept `Amulet` and `LockedAmulet` contracts as input holdings. They fail with a clear error on any other implementation
-          of the `Allocation` or `Holding` interfaces.
+        - Check `Allocation` and `Holding` contract-id references to be implemented
+          by the expected Amulet templates.
 
         - The documentation of `DelegateProxy`, `WalletUserProxy`, `MergeDelegation` and `MintingDelegation` now states that
           their choices exercise interface contracts chosen by another party with the authority of the provider, owner or beneficiary,
