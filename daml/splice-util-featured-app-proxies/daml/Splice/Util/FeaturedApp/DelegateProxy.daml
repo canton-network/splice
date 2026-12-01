@@ -35,6 +35,10 @@ data ProxyResult r = ProxyResult with
 -- This is for example useful when using one or more parties for app operation purposes.
 -- Using this proxy allows the operational parties to properly attribute their activity to the featured app,
 -- which is represented by the app provider party.
+--
+-- Note that the choices of this template exercise token standard and 'FeaturedAppRight' interface
+-- contracts chosen by the delegate with the provider's authority. They thus rely on the confirming
+-- participants of the provider not vetting packages with wrong implementations of these interfaces.
 template DelegateProxy with
     provider : Party -- ^ The app provider whose featured app right should be used
     delegate : Party -- ^ The delegate interacting with the token standard workflow

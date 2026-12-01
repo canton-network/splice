@@ -55,6 +55,7 @@ create_and_process_reward_batches dryRun = do
   bob <- allocateParty "Bob"
   charlie <- allocateParty "Charlie"
   dora <- allocateParty "Dora"
+  eve <- allocateParty "Eve"
 
   setTime demoTime
 
@@ -70,6 +71,8 @@ create_and_process_reward_batches dryRun = do
   let mintingAllowances2 = sortOn (.provider)
         [ MintingAllowance charlie 30.0
         , MintingAllowance dora 5.1
+          -- zero allowances are skipped instead of aborting the processing of the batch
+        , MintingAllowance eve 0.0
         ]
   let b1 = BatchOfMintingAllowances mintingAllowances1
   let b2 = BatchOfMintingAllowances mintingAllowances2
