@@ -87,7 +87,10 @@ class DbUnavailablePartiesStoreTest
       "not ignore a configured party that is also protected" in {
         for {
           store <- mkStore(protectedParties = Set(userParty(1)))
-          _ <- store.syncWithConfig(Set(userParty(1)))
+          _ <- loggerFactory.assertLogs(
+            store.syncWithConfig(Set(userParty(1))),
+            _.warningMessage should include("Configured ignored parties are protected"),
+          )
           parties <- store.listPartiesAt(atSeconds(0))
         } yield parties shouldBe empty
       }
@@ -97,7 +100,10 @@ class DbUnavailablePartiesStoreTest
           store <- mkStore()
           _ <- store.syncWithConfig(Set(userParty(1)))
           protectedStore <- mkStore(protectedParties = Set(userParty(1)))
-          _ <- protectedStore.syncWithConfig(Set(userParty(1)))
+          _ <- loggerFactory.assertLogs(
+            protectedStore.syncWithConfig(Set(userParty(1))),
+            _.warningMessage should include("Configured ignored parties are protected"),
+          )
           parties <- protectedStore.listPartiesAt(atSeconds(0))
         } yield parties shouldBe empty
       }
