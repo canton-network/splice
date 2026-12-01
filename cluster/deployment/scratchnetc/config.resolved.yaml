@@ -232,7 +232,7 @@ pulumiStacks:
         memory: '6Gi'
 splitwell:
   walletGateway:
-    enabled: false
+    enabled: true
     portfolioVersion: '1.16.0'
     version: '1.16.0'
 sv:

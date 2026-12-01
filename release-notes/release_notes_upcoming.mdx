@@ -32,6 +32,14 @@
       On SV nodes with a large DSO store, the rebuild can take several minutes and adds read and index-write load on the database
       during that time.
 
+  - Docker Compose
+
+    - **Breaking** The Docker Compose validator's `start.sh` now deploys the Canton Wallet Gateway and the Portfolio UI
+      by default, as announced in Splice 0.9.0. They are reachable at `http://walletgateway.localhost` and
+      `http://portfolio.localhost`. Pass the new `-G` flag to skip them. The `-g` flag is deprecated and has no effect.
+      The default deployment requires `LEDGER_API_AUTH_AUDIENCE` and `VALIDATOR_AUTH_AUDIENCE` in `.env` to be equal and,
+      with authentication (`-a`), `WALLET_GATEWAY_UI_CLIENT_ID` to be set; otherwise `start.sh` exits with an error.
+
   - Scan App
 
     - SVs can enable bulk storage: Scan exports its update history and daily ACS snapshots to S3-compatible object
@@ -99,6 +107,9 @@
     - Breaking Deployment Changes:
 
       - the `splice-participant` helm chart now requires `nodeIdentifier`. copy the value that you previously set on the sv app or validator app helm charts.
+
+      - the Docker Compose validator's `start.sh` now deploys the Canton Wallet Gateway and the Portfolio UI by default.
+        set `LEDGER_API_AUTH_AUDIENCE` and `VALIDATOR_AUTH_AUDIENCE` to the same value and, with `-a`, set `WALLET_GATEWAY_UI_CLIENT_ID` in `.env`, or pass `-G` to skip them.
 
     - Protocol Changes:
 
