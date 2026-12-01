@@ -549,6 +549,14 @@ tests:
           clientId: "vault:kv/data/scan/auth-client-id"
           clientSecret: "vault:kv/data/scan/auth-client-secret"
           scope: "vault:kv/data/scan/auth-scope"
+      participantClient:
+        adminApi:
+          auth:
+            secretOverrides:
+              url: "vault:kv/data/scan/admin-api-auth-url"
+              clientId: "vault:kv/data/scan/admin-api-auth-client-id"
+              clientSecret: "vault:kv/data/scan/admin-api-auth-client-secret"
+              audience: "vault:kv/data/scan/admin-api-auth-aud"
     documentIndex: 0
     asserts:
       - matchRegex:
@@ -577,6 +585,18 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_LEDGER_API_AUTH_AUDIENCE')].value
           pattern: "vault:kv/data/scan/auth-aud"
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_URL')].value
+          pattern: "vault:kv/data/scan/admin-api-auth-url"
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')].value
+          pattern: "vault:kv/data/scan/admin-api-auth-client-id"
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')].value
+          pattern: "vault:kv/data/scan/admin-api-auth-client-secret"
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')].value
+          pattern: "vault:kv/data/scan/admin-api-auth-aud"
 
   - it: "injects custom serviceAccountName into Deployments when specified"
     set:

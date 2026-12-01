@@ -9,7 +9,8 @@ participant:
   adminApiPort: 5002
   # Required by the Canton remote participant config but not used by the monitor
   ledgerApiPort: 5001
-  disableAdminApiAuth: true
+  # set to true if participant admin API auth is disabled
+  disableAdminApiAuth: false
 
 # Key fingerprints to track (required)
 keys: []

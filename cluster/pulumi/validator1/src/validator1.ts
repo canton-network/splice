@@ -136,9 +136,6 @@ export async function installValidator1(
     disableAuth: validator1Config?.disableAuth,
     version: activeVersion,
     additionalEnvVars: validator1Config?.validatorApp?.additionalEnvVars,
-    participant: {
-      disableParticipantAdminApiAuth: validator1Config?.participant?.disableParticipantAdminApiAuth,
-    },
   });
   const walletGatewayConfig = validator1Config.walletGateway;
   if (walletGatewayConfig.enabled) {
