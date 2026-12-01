@@ -244,7 +244,6 @@ export const ActionView: React.FC<{
           </>
         );
       }
-      // TODO(#712): implement diffs for UpdateSvRewardWeight
       case 'SRARC_UpdateSvRewardWeight': {
         return (
           <>
