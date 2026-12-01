@@ -21,6 +21,7 @@ import Splice.Api.Token.AllocationInstructionV2 qualified as V2
 import Splice.Api.Token.TransferInstructionV2 qualified as V2
 import Splice.Api.Token.TransferEventsV2 qualified as TransferEventsV2
 import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
+import Splice.TokenStandard.Utils.Internal.Conversions (specialAccountOwnerStubV1)
 
 import Splice.Amulet
 import Splice.AmuletConfig (getTokenStandardMaxTTL)
@@ -148,7 +149,7 @@ template ExternalPartyAmuletRules
         meta = emptyMetadata
 
       transferFactory_transferExtraObservers arg =
-        filter (\p -> p /= lockManagerParty && p /= trafficPurchaseReceiver) $
+        filter (\party -> party /= lockManagerParty && party /= trafficPurchaseReceiver && party /= specialAccountOwnerStubV1) $
         transferFactoryV2_publicAsset_transferExtraObserversDefaultImpl arg
 
       transferFactory_transferImpl =
@@ -395,9 +396,10 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
     ("tokenStandardMaxTTL", getTokenStandardMaxTTL configAmulet)
   -- inputHoldingCids: note that their detailed validation is done in the transfer itself
   require "At least one holding must be provided" (not $ null transfer.inputHoldingCids)
-  -- meta: no extra account information allowed, as Amulet only supports basic accounts
+  -- meta: no extra account information allowed, as Amulet only supports basic accounts and the CIP-112 burn account
   ensureNoAccountMeta "transfer" "sender" transfer.meta
-  ensureNoAccountMeta "transfer" "receiver" transfer.meta
+  let isBurn = isCip112BurnV1 transfer.receiver transfer.meta
+  unless isBurn $ ensureNoAccountMeta "transfer" "receiver" transfer.meta
 
   if transfer.receiver == trafficPurchaseReceiver then do
     purchaseMemo <- case parseTrafficPurchaseMemo (reasonFromMeta transfer.meta) of
@@ -459,6 +461,24 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
       output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
         receiverHoldingCids = []
       meta = result.meta
+  else if transfer.receiver == specialAccountOwnerStubV1 then do
+    require ("Transfers to the CIP-112 special account stub must name the burn account via cip-112/receiver.id or the memo " <> cip112BurnMemo) isBurn
+    -- meta: apart from the burn memo, the reason must not look like the memo of another special transfer
+    unless (reasonFromMeta transfer.meta == cip112BurnMemo) $ do
+      require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
+      require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
+    paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
+    csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
+    inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+    -- no validator reward coupon, as it would allow minting the burned amount again
+    (result, meta) <- splitAndBurn' (toInterfaceContractId configStateCid) csum transfer.sender transfer.amount inputs
+      (cip112BurnReason transfer.meta)
+      SkipValidatorRewardCoupon
+    pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+      senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
+      output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+        receiverHoldingCids = []
+      meta
   else do
     -- meta: the reason must not look like a CIP memo, e.g. the memo of a governance lock
     require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)

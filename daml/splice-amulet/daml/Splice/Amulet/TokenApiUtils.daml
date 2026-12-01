@@ -19,6 +19,7 @@ import Splice.Api.Token.HoldingV1 qualified as Api.Token.HoldingV1
 import Splice.Api.Token.HoldingV2 qualified as Api.Token.HoldingV2
 
 import Splice.TokenStandard.Utils qualified as TSU
+import Splice.TokenStandard.Utils.Internal.Conversions (accountIdMetaKey, providerMetaKey, specialAccountOwnerStubV1)
 
 
 splicePrefix : Text
@@ -165,6 +166,32 @@ spliceMemoPrefix = "splice/memo"
 reasonIsSpliceMemo : Metadata -> Bool
 reasonIsSpliceMemo meta =
   spliceMemoPrefix `T.isPrefixOf` TSU.reasonFromMeta meta
+
+
+-- CIP-112 burns
+----------------
+
+cip112BurnMemo : Text
+cip112BurnMemo = "cip-112/memo:receiver.id=cip-112/burn"
+
+-- | Whether a V1 transfer to the given receiver with the given metadata is a burn.
+--
+-- The receiver must encode exactly the CIP-112 burn account, either via its account id or,
+-- without an account id, via `cip112BurnMemo`; a provider key is rejected rather than ignored,
+-- as decoding drops a provider that is not a valid party.
+isCip112BurnV1 : Party -> Metadata -> Bool
+isCip112BurnV1 receiver meta =
+  isNone (TextMap.lookup (providerMetaKey "receiver") meta.values) &&
+  case TextMap.lookup (accountIdMetaKey "receiver") meta.values of
+    Some _ -> TSU.accountFromMeta receiver "receiver" meta == TSU.burnAccount
+    None -> receiver == specialAccountOwnerStubV1 && TSU.reasonFromMeta meta == cip112BurnMemo
+
+-- | Reason recorded for a burn. A transfer that names the burn account via `cip-112/receiver.id` may have
+-- an empty reason; it falls back to `cip112BurnMemo` so that the logged burn event still identifies it as a CIP-112 burn.
+cip112BurnReason : Metadata -> Text
+cip112BurnReason meta =
+  let reason = TSU.reasonFromMeta meta
+  in if T.isEmpty reason then cip112BurnMemo else reason
 
 
 -- Choice context keys for splice
