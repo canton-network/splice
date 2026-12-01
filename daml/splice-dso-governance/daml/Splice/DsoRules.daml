@@ -2228,6 +2228,8 @@ requireWellformedAction config act = case act of
       TextLimits.requireMaxLength "reason" TextLimits.maxSvOnboardingTokenLength arg.reason
     SRARC_CreateUnallocatedUnclaimedActivityRecord arg ->
       TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
+    SRARC_CreateUnclaimedRewardsBurnInstruction arg ->
+      TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
     SRARC_OffboardSv _ -> pure ()
     SRARC_GrantFeaturedAppRight _ -> pure ()
     SRARC_RevokeFeaturedAppRight _ -> pure ()
