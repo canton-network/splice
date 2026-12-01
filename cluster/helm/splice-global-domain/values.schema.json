@@ -9,12 +9,8 @@
       "properties": {
         "driver": {
           "type": "object",
-          "required": ["type"],
+          "description": "The Canton BFT (DA BFT) sequencer driver configuration.",
           "properties": {
-            "type": {
-              "const": "cantonbft",
-              "description": "The sequencer driver. Only the Canton BFT (DA BFT) driver is supported."
-            },
             "persistence": {
               "type": "object"
             },
@@ -47,13 +43,7 @@
           "if": {
             "properties": {
               "driver": {
-                "properties": {
-                  "type": {
-                    "const": "cantonbft"
-                  }
-                },
                 "required": [
-                  "type",
                   "externalAddress",
                   "externalPort"
                 ]

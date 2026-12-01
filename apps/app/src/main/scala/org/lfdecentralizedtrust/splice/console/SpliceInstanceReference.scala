@@ -27,7 +27,7 @@ import com.daml.scalautil.Statement.discard
 import com.digitalasset.canton.LfPackageId
 import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
-import com.digitalasset.canton.config.NonNegativeDuration
+import com.digitalasset.canton.config.{Confidential, NonNegativeDuration}
 import com.digitalasset.canton.console.commands.{
   KeyAdministrationGroup,
   PartiesAdministrationGroup,
@@ -279,8 +279,8 @@ trait AppBackendReference extends NodeBackendReference {
     RemoteParticipantConfig(
       participantClientConfig.adminApi.clientConfig,
       participantClientConfig.ledgerApi.clientConfig,
-      token = maybeLedgerApiToken,
-      adminApiToken = maybeAdminApiToken,
+      token = maybeLedgerApiToken.map(Confidential(_)),
+      adminApiToken = maybeAdminApiToken.map(Confidential(_)),
     )
   }
 

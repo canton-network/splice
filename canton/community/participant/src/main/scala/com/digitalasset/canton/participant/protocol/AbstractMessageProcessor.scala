@@ -8,10 +8,11 @@ import cats.syntax.either.*
 import cats.syntax.functor.*
 import com.daml.metrics.api.MetricsContext
 import com.daml.nameof.NameOf.functionFullName
+import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.crypto.signer.SyncCryptoSigner.SigningTimestampOverrides
 import com.digitalasset.canton.crypto.{SynchronizerCryptoClient, SynchronizerSnapshotSyncCryptoApi}
 import com.digitalasset.canton.data.CantonTimestamp
-import com.digitalasset.canton.ledger.participant.state.SequencedEventUpdate
+import com.digitalasset.canton.ledger.participant.state.{SequencedEventUpdate, Update}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, HasCloseContext}
 import com.digitalasset.canton.logging.NamedLogging
@@ -28,7 +29,6 @@ import com.digitalasset.canton.sequencing.client.SequencerClientSend.SendRequest
 import com.digitalasset.canton.sequencing.client.{
   SendAsyncClientError,
   SendCallback,
-  SequencerClient,
   SequencerClientSend,
 }
 import com.digitalasset.canton.sequencing.protocol.{Batch, MessageId, Recipients}
@@ -66,6 +66,43 @@ abstract class AbstractMessageProcessor(
         commitTime,
       )
     } yield publishUpdate(eventO)
+
+  /** Terminates a request whose views yield no event. If the request is fresh, it rejects the
+    * in-flight submission sequenced at the request timestamp.
+    *
+    * @param freshOwnTimelyTxF
+    *   The freshness of the request as returned by
+    *   [[com.digitalasset.canton.participant.protocol.SubmissionTracker.register]]
+    * @param trafficCost
+    *   The traffic cost incurred by the sequencing of the request
+    */
+  protected def terminateRequestWithoutEvent(
+      requestCounter: RequestCounter,
+      requestTimestamp: CantonTimestamp,
+      commitTime: CantonTimestamp,
+      freshOwnTimelyTxF: FutureUnlessShutdown[Boolean],
+      trafficCost: NonNegativeLong,
+      publishUpdate: PublishUpdateViaRecordOrderPublisher[SequencedEventUpdate],
+  )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] =
+    for {
+      freshOwnTimelyTx <- freshOwnTimelyTxF
+      rejectionO <-
+        if (!freshOwnTimelyTx || isCleanReplay(requestCounter)) FutureUnlessShutdown.pure(None)
+        else
+          ephemeral.inFlightSubmissionSynchronizerTracker.sequencedRejectionEvent(
+            requestTimestamp,
+            Update.CommandRejected.FinalReason(
+              TransactionProcessor.SubmissionErrors.NoProcessableView
+                .Error(requestTimestamp)
+                .rpcStatus()
+            ),
+            trafficCost,
+          )
+      _ = rejectionO.foreach(rejection =>
+        logger.info(s"Request $requestCounter yields no event: rejecting its submission $rejection")
+      )
+      _ <- terminateRequest(requestCounter, requestTimestamp, commitTime, rejectionO, publishUpdate)
+    } yield ()
 
   /** A clean replay replays a request whose request counter is below the clean head in the request
     * journal. Since the replayed request is clean, its effects are not persisted.
@@ -147,7 +184,6 @@ abstract class AbstractMessageProcessor(
           ),
           messageId = messageId.getOrElse(MessageId.randomMessageId()),
           callback = SendCallback.log(s"Response message for request [$requestId]", logger),
-          trafficCostValidator = SequencerClient.TrafficCostValidator.NoTrafficCostValidation,
           amplify = true,
           // We want to use a shorter patience for the confirmation responses
           useConfirmationResponseAmplificationParameters = true,

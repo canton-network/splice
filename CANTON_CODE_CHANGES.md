@@ -42,5 +42,5 @@ to know which and/or what changes we'll need to upstream before the switch.
 * Replaced the `SequencerConfig` with a placeholder due to a missing project dependency on `community-reference-sequencer`
 * Added `org.lfdecentralizedtrust.splice` to `logback-test.xml`
 * `DbStorageSetup.useTestContainer` also uses the Postgres provided by CI instead of a test container when running on GitHub Actions (`GITHUB_ACTION` set).
-* The participant admin workflow Daml projects (`canton-builtin-admin-workflow-ping`, `canton-builtin-admin-workflow-acs-replication-alpha`) set `sdk-version` and `--target=2.1` in their `daml.yaml`.
+* The participant admin workflow Daml projects (`canton-builtin-admin-workflow-ping`, `canton-builtin-admin-workflow-acs-replication-alpha`) and the traffic enforcement `canton-api-traffic-credit-v1` project set `sdk-version` and `--target=2.1` in their `daml.yaml`.
   Upstream uses `override-components` with `$DAML_VERSION` and `--target=2.2`; with our dpm SDK bundle this fails both when `DAML_VERSION` is unset and when it is set (dpm does not allow mixing components and an SDK bundle).

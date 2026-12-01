@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.admin.api.client
 
+import com.digitalasset.canton.concurrent.DirectExecutionContext.directExecutionContext
 import com.digitalasset.canton.BaseTest
 import com.digitalasset.canton.config.{ApiLoggingConfig, FullClientConfig}
 import com.digitalasset.canton.config.RequireTypes.Port

@@ -17,6 +17,7 @@ import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.mediator.admin.v30.MediatorAdministrationServiceGrpc
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.sequencing.{
+  SequencerConnectionPenaltyConfig,
   SequencerConnection,
   SequencerConnectionPoolDelays,
   SequencerConnectionValidation,
@@ -91,6 +92,7 @@ class MediatorAdminConnection(
           submissionRequestAmplification,
           sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
           subscriptionLivenessLimits = subscriptionLivenessLimits,
+          sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
         ),
         SequencerConnectionValidation.ThresholdActive,
       )
@@ -131,6 +133,7 @@ class MediatorAdminConnection(
           submissionRequestAmplification,
           sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
           subscriptionLivenessLimits = subscriptionLivenessLimits,
+          sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
         ),
         SequencerConnectionValidation.ThresholdActive,
       )

@@ -102,11 +102,11 @@ export interface RegisterSynchronizerProposal extends RegistrationFields {
 
 /** The vote pins a registration contract, not a synchronizer id. */
 export interface ArchiveSynchronizerRegistrationProposal {
-  registeredSynchronizerCid: string;
+  dedicatedSynchronizerCid: string;
 }
 
 export interface UpdateSynchronizerRegistrationProposal {
-  registeredSynchronizerCid: string;
+  dedicatedSynchronizerCid: string;
   newFields: RegistrationFields;
 }
 
@@ -154,7 +154,6 @@ export type ProposalActionMap = {
   SRARC_CreateUnallocatedUnclaimedActivityRecord: UnclaimedActivityRecordProposal;
   CRARC_SetConfig: AmuletRulesConfigProposal;
   SRARC_SetConfig: DsoRulesConfigProposal;
-  // TODO(#8058): remove with the legacy SRARC_UpdateFeaturedAppRight form in Splice 0.11.0
   SRARC_UpdateFeaturedAppRight: UpdateFeatureAppProposal;
   SRARC_CreateFeaturedAppConfigUpdateInstruction: FeatureAppConfigUpdateProposal;
   // If no proposal type is defined, can use unknown or a specific type:
@@ -261,12 +260,6 @@ export interface ProposalMutationArgs {
   action: ActionRequiringConfirmation;
 }
 
-export interface UpdateFeatureAppFormData extends CommonProposalFormData {
-  partyId: string;
-  rightCid: string;
-  newActivityWeight: string;
-}
-
 export interface CreateFeaturedAppConfigUpdateFormData extends CommonProposalFormData {
   partyId: string;
   rightCid: string;
@@ -283,8 +276,6 @@ export type NonConfigProposalFormData =
   | OffboardSvFormData
   | GrantRevokeFeaturedAppFormData
   | CreateUnallocatedUnclaimedActivityRecordFormData
-  // TODO(#8058): remove with the legacy SRARC_UpdateFeaturedAppRight form in Splice 0.11.0
-  | UpdateFeatureAppFormData
   | CreateFeaturedAppConfigUpdateFormData;
 
 export type ConfigProposalFormData = SetDsoConfigCompleteFormData | SetAmuletConfigCompleteFormData;

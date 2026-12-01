@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.onboarding.lsu
 
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.time.Clock
@@ -92,6 +93,11 @@ class RollForwardLsuInitializer(
               Map(
                 sequencerId -> nodeInitializer.successorConnection
               ),
+              // A roll-forward replaces a failed LSU, so it can skip the serial of the failed successor,
+              // whose nodes may already have been initialized. The serial comes from the roll-forward
+              // config, which SV operators agree on, and our own successor sequencer was just initialized
+              // with the same physical synchronizer id.
+              forceFlags = Set(LsuForceFlag.AllowNonConsecutiveSerial),
             )
             .map { r =>
               logger.info("Manual LSU completed")

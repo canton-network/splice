@@ -13,7 +13,6 @@ import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.{HashOps, SynchronizerCryptoClient}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
-import com.digitalasset.canton.environment.CantonNodeParameters
 import com.digitalasset.canton.lifecycle.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{
@@ -22,22 +21,20 @@ import com.digitalasset.canton.logging.{
   NamedLogging,
   TracedLogger,
 }
+import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.networking.grpc.CantonServerBuilder
 import com.digitalasset.canton.protocol.SynchronizerLimits
 import com.digitalasset.canton.resource.{Storage, StorageSingleSetup}
 import com.digitalasset.canton.sequencer.admin.v30
 import com.digitalasset.canton.sequencer.api.v30.SequencerAuthenticationServiceGrpc
+import com.digitalasset.canton.sequencer.api.v31.SequencerAuthenticationServiceGrpc as VerifierBoundAuthenticationServiceGrpc
+import com.digitalasset.canton.sequencing.authentication.MemberAuthentication
 import com.digitalasset.canton.sequencing.protocol.*
+import com.digitalasset.canton.synchronizer.block.BlockFormat
 import com.digitalasset.canton.synchronizer.block.BlockFormat.{AcknowledgeTag, SendTag}
-import com.digitalasset.canton.synchronizer.block.{
-  BlockFormat,
-  RawLedgerBlock,
-  SequencerDriverHealthStatus,
-}
 import com.digitalasset.canton.synchronizer.config.PublicServerConfig
 import com.digitalasset.canton.synchronizer.metrics.BftOrderingMetrics
 import com.digitalasset.canton.synchronizer.sequencer.Sequencer.SignedSubmissionRequest
-import com.digitalasset.canton.synchronizer.sequencer.block.BlockOrderer
 import com.digitalasset.canton.synchronizer.sequencer.block.BlockSequencerFactory.OrderingTimeFixMode
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.admin.{
   BftOrderingSequencerAdminService,
@@ -110,6 +107,12 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.utils.{
   FiniteDurationDistribution,
   Probability,
 }
+import com.digitalasset.canton.synchronizer.sequencer.block.{
+  BlockOrderer,
+  BlockOrdererHealthStatus,
+  RawLedgerBlock,
+}
+import com.digitalasset.canton.synchronizer.sequencer.config.SequencerNodeParameters
 import com.digitalasset.canton.synchronizer.sequencer.errors.SequencerError
 import com.digitalasset.canton.synchronizer.sequencer.{AuthenticationServices, SequencerSnapshot}
 import com.digitalasset.canton.synchronizer.sequencing.sequencer.bftordering.standalone.v1.{
@@ -152,7 +155,7 @@ final class BftBlockOrderer(
     clock: Clock,
     // Owned and managed by the sequencer runtime, absent in some tests
     authenticationServicesO: Option[AuthenticationServices],
-    nodeParameters: CantonNodeParameters,
+    nodeParameters: SequencerNodeParameters,
     sequencerSubscriptionInitialHeight: Long,
     override val orderingTimeFixMode: OrderingTimeFixMode,
     sequencerSnapshotInfo: Option[SequencerSnapshot.ImplementationSpecificInfo],
@@ -295,6 +298,7 @@ final class BftBlockOrderer(
           clock,
           timeouts,
           loggerFactory,
+          nodeParameters.devVersionSupport,
         )
       case _ =>
         logger.info("Re-using the existing sequencer storage for BFT ordering tables as well")
@@ -499,7 +503,6 @@ final class BftBlockOrderer(
       config.standalone.fold[OrderingTopologyProvider[PekkoEnv]](
         new CantonOrderingTopologyProvider(
           cryptoApi,
-          config,
           publicApi,
           loggerFactory,
           metrics,
@@ -512,12 +515,14 @@ final class BftBlockOrderer(
               standaloneConfig,
               cryptoApi.pureCrypto,
               metrics,
+              psId,
             )
           } { computeSlowdownConfig =>
             new StandaloneOrderingTopologyProvider(
               standaloneConfig,
               cryptoApi.pureCrypto,
               metrics,
+              psId,
               delaySignMessageO = {
                 case _: PrePrepare =>
                   computeSlowdownConfig.nextSignPrePrepareDelay
@@ -545,7 +550,7 @@ final class BftBlockOrderer(
       cryptoApi.pureCrypto,
       cryptoApi.ips.getSynchronizerLimits,
       requestInspector =
-        config.standalone.fold[RequestInspector](OutputModule.DefaultRequestInspector)(
+        config.standalone.fold[RequestInspector](new OutputModule.DefaultRequestInspector)(
           standaloneConfig =>
             StandaloneRequestInspector(
               standaloneConfig.testSlowdown
@@ -712,6 +717,28 @@ final class BftBlockOrderer(
             )
           )
           .discard
+        getServerToClientAuthenticationEndpoint(config)
+          // Do not even bind the new auth service if PV <= 37
+          //  (although, even if bound, the service would still reject requests in that case)
+          .filter(_ => MemberAuthentication.requiresVerifier(sequencerId, protocolVersion))
+          .foreach { configuredExternalServerEndpoint =>
+            activeServerBuilder
+              .addService(
+                VerifierBoundAuthenticationServiceGrpc.bindService(
+                  authenticationServices.sequencerAuthenticationService.forVerifier(
+                    MemberAuthentication.Verifier(
+                      sequencerId,
+                      Endpoint(
+                        configuredExternalServerEndpoint.address,
+                        configuredExternalServerEndpoint.port,
+                      ),
+                    )
+                  ),
+                  executionContext,
+                )
+              )
+              .discard
+          }
       }
       logger
         .info(s"successfully bound P2P endpoint ${serverConfig.address}:${serverConfig.port}")
@@ -759,7 +786,7 @@ final class BftBlockOrderer(
     )
   }
 
-  override def health(implicit traceContext: TraceContext): Future[SequencerDriverHealthStatus] = {
+  override def health(implicit traceContext: TraceContext): Future[BlockOrdererHealthStatus] = {
     val isStorageInactive = !localStorage.isActive
     val isOrdererUnhealthy = !isOrdererHealthy.get
 
@@ -770,7 +797,7 @@ final class BftBlockOrderer(
       else None
 
     Future.successful(
-      SequencerDriverHealthStatus(
+      BlockOrdererHealthStatus(
         isActive = description.isEmpty,
         description,
       )

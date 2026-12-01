@@ -7,8 +7,7 @@ package com.digitalasset.canton.config
   * `com.digitalasset.canton.version.ApiDeprecation`.
   *
   * @param enableDeprecatedEndpoints37
-  *   The endpoints deprecated in Canton 3.7 are enabled by default in 3.7, disabled by default in
-  *   3.8 and removed in 3.9. Set it to `false` to disable them earlier (calls are rejected with
-  *   `DEPRECATED_API_DISABLED`).
+  *   The endpoints deprecated in Canton 3.7 are disabled by default since 3.8 and removed in 3.9.
+  *   Set it to `true` to re-enable them until then.
   */
-final case class DeprecatedApiConfig(enableDeprecatedEndpoints37: Boolean = true)
+final case class DeprecatedApiConfig(enableDeprecatedEndpoints37: Boolean = false)

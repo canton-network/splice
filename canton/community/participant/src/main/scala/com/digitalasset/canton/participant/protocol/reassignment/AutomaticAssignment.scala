@@ -14,7 +14,7 @@ import com.digitalasset.canton.config.{
   ReassignmentsConfig,
 }
 import com.digitalasset.canton.crypto.PseudoRandom
-import com.digitalasset.canton.data.{CantonTimestamp, ReassignmentSubmitterMetadata}
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.error.CantonBaseError.isStatusErrorCode
 import com.digitalasset.canton.error.MediatorError
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
@@ -24,16 +24,16 @@ import com.digitalasset.canton.participant.protocol.reassignment.AssignmentValid
 import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentProcessingSteps.*
 import com.digitalasset.canton.participant.protocol.reassignment.UnassignmentProcessorError.AutomaticAssignmentError
 import com.digitalasset.canton.participant.store.ReassignmentStore.ReassignmentCompleted
+import com.digitalasset.canton.platform.apiserver.services.command.SubmissionAccounting
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.client.TopologySnapshot
-import com.digitalasset.canton.topology.transaction.ParticipantPermission
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.EitherTUtil
 import com.digitalasset.canton.util.ReassignmentTag.Target
 import com.digitalasset.canton.util.retry.{Backoff, NoExceptionRetryPolicy, Success}
-import com.digitalasset.canton.{LedgerSubmissionId, LfPartyId}
+import com.digitalasset.canton.{LedgerCommandId, LedgerSubmissionId, LedgerUserId, LfPartyId}
 import com.google.rpc.Code
 import com.google.rpc.status.Status
 import org.slf4j.event.Level
@@ -53,13 +53,22 @@ private[participant] object AutomaticAssignment {
     else delayJ
   }
 
+  /** User ID of the automatic assignments submitted by this participant.
+    */
+  private[reassignment] val userId: LedgerUserId =
+    LedgerUserId.assertFromString("AutomaticAssignment")
+
+  /** Command ID of the automatic assignment of `id`, shared by all its attempts.
+    */
+  private[reassignment] def commandId(id: ReassignmentId): LedgerCommandId =
+    LedgerCommandId.assertFromString(s"automatic-assignment-${id.toProtoPrimitive}")
+
   def perform(
       id: ReassignmentId,
       targetSynchronizer: Target[PhysicalSynchronizerId],
       targetStaticSynchronizerParameters: Target[StaticSynchronizerParameters],
       reassignmentCoordination: ReassignmentCoordination,
       stakeholders: Set[LfPartyId],
-      unassignmentSubmitterMetadata: ReassignmentSubmitterMetadata,
       participantId: ParticipantId,
       targetTimestamp: Target[CantonTimestamp],
       unassignmentTs: CantonTimestamp,
@@ -75,15 +84,7 @@ private[participant] object AutomaticAssignment {
     def hostedStakeholders(
         snapshot: Target[TopologySnapshot]
     ): FutureUnlessShutdown[Set[LfPartyId]] =
-      snapshot.unwrap
-        .hostedOn(stakeholders, participantId)
-        .map(partiesWithAttributes =>
-          partiesWithAttributes.collect {
-            case (partyId, attributes)
-                if attributes.permission == ParticipantPermission.Submission =>
-              partyId
-          }.toSet
-        )
+      snapshot.unwrap.hostedOn(stakeholders, participantId).map(_.keySet)
 
     def performAutoAssignmentOnce: EitherT[FutureUnlessShutdown, ReassignmentProcessorError, Unit] =
       for {
@@ -97,19 +98,24 @@ private[participant] object AutomaticAssignment {
         submissionResult <- reassignmentCoordination
           .assign(
             targetSynchronizer,
-            ReassignmentSubmitterMetadata(
+            ReassignmentSubmissionInfo(
               assignmentSubmitter,
               participantId,
-              unassignmentSubmitterMetadata.commandId,
+              commandId(id),
               submissionId = Some(LedgerSubmissionId.assertFromString(UUID.randomUUID().toString)),
-              unassignmentSubmitterMetadata.userId,
+              userId,
               workflowId = None,
             ),
             id,
             targetTopology,
+            SubmissionAccounting.participantAdmin(participantId.adminParty.toLf),
           )
           .mapK(FutureUnlessShutdown.outcomeK)
-        AssignmentProcessingSteps.SubmissionResult(completionF) = submissionResult
+        completionF <- EitherT.fromEither[FutureUnlessShutdown](submissionResult match {
+          case AssignmentProcessingSteps.AssignmentSubmitted(completionF) => Right(completionF)
+          case notSubmitted =>
+            Left(AssignmentNotSubmitted(notSubmitted): ReassignmentProcessorError)
+        })
         status <- EitherT.right(completionF).mapK(FutureUnlessShutdown.outcomeK)
         _ <- EitherTUtil.condUnitET[FutureUnlessShutdown](
           status.code == Code.OK_VALUE,
@@ -121,10 +127,18 @@ private[participant] object AutomaticAssignment {
       def message = s"Assignment of $id failed due to: $status"
     }
 
+    final case class AssignmentNotSubmitted(result: AssignmentProcessingSteps.SubmissionResult)
+        extends ReassignmentProcessorError {
+      def message = s"Assignment of $id was not submitted: $result"
+    }
+
     def performAutoAssignmentRepeatedly
         : EitherT[FutureUnlessShutdown, ReassignmentProcessorError, Unit] = {
+      // SUBMISSION_ALREADY_IN_FLIGHT is retried: the entry of an earlier attempt is deleted only once its completion is indexed
+      // TODO(#15875): Wait for the completion of the earlier attempt on the Ledger API before retrying
       implicit val StopRetry: Success[Either[ReassignmentProcessorError, Unit]] = Success {
         case Left(e: AssignmentFailed) => !isStatusErrorCode(MediatorError.Timeout, e.status)
+        case Left(_: ReassignmentSubmissionErrors.SubmissionAlreadyInFlight) => false
         case _ => true
       }
 

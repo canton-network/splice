@@ -285,7 +285,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -311,7 +311,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -354,7 +354,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[
@@ -368,7 +368,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[
@@ -421,7 +421,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -464,18 +464,17 @@ trait SvDsoStore
         roundMap.get(batch.roundNumber).map(closedRound => (closedRound, batch.batch)).toList
       }
     for {
-      ignoredExpiredRewardsPartyIds <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
       appRewardGroups <- listAppRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       validatorRewardGroups <- listValidatorRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       validatorFaucetGroups <-
         if (enableExpireValidatorFaucet)
@@ -483,7 +482,7 @@ trait SvDsoStore
             domain,
             batchSize = batchSize,
             numBatches = numBatches,
-            ignoredExpiredRewardsPartyIds,
+            unavailablePartiesStore,
           )
         else Future.successful(Seq.empty)
       validatorLivenessActivityRecordGroups <-
@@ -491,13 +490,13 @@ trait SvDsoStore
           domain,
           batchSize = batchSize,
           numBatches = numBatches,
-          ignoredExpiredRewardsPartyIds,
+          unavailablePartiesStore,
         )
       svRewardCouponGroups <- listSvRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       roundNumbers =
         (appRewardGroups ++ validatorRewardGroups ++ validatorFaucetGroups ++ validatorLivenessActivityRecordGroups ++ svRewardCouponGroups)
@@ -1146,12 +1145,12 @@ trait SvDsoStore
       synchronizerId: String,
       limit: Limit = defaultLimit,
   )(implicit tc: TraceContext): Future[Seq[ContractWithState[
-    splice.decentralizedsynchronizer.RegisteredSynchronizer.ContractId,
-    splice.decentralizedsynchronizer.RegisteredSynchronizer,
+    splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.ContractId,
+    splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer,
   ]]] =
     for {
       registrations <- multiDomainAcsStore.listContracts(
-        splice.decentralizedsynchronizer.RegisteredSynchronizer.COMPANION,
+        splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.COMPANION,
         limit,
       )
     } yield registrations
@@ -1620,7 +1619,7 @@ object SvDsoStore {
           totalTrafficPurchased = Some(contract.payload.totalPurchased),
         )
       },
-      mkFilter(splice.decentralizedsynchronizer.RegisteredSynchronizer.COMPANION)(
+      mkFilter(splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.COMPANION)(
         co => co.payload.dso == dso,
         versionGuard = { case (pkgVersionSupport, now) =>
           (tc) => pkgVersionSupport.supportsDedicatedSynchronizers(Seq(dsoParty), now)(tc)

@@ -143,13 +143,14 @@ class GrpcInternalSequencerConnection private[sequencing] (
         }
 
         // Update connection health metric
-        metrics
-          .connectionHealth(connectionMetricsContext)
-          .updateValue(state match {
+        metrics.updateConnectionHealth(
+          connectionMetricsContext,
+          state match {
             case SequencerConnectionState.Fatal(_) => 0
             case SequencerConnectionState.Validated => 2
             case _ => 1
-          })
+          },
+        )
       }
 
     })
@@ -362,6 +363,7 @@ class GrpcInternalSequencerConnection private[sequencing] (
       member: Member,
       crypto: SynchronizerCrypto,
       clock: Clock,
+      penaltyModifier: SequencerPenaltyModifier,
   ): Either[SequencerConnectionError, GrpcSequencerConnection] =
     connection.channel
       .toRight(
@@ -395,6 +397,7 @@ class GrpcInternalSequencerConnection private[sequencing] (
           name = s"sequencer-${connection.name}",
           authenticatedStub,
           clientAuth,
+          penaltyModifier,
           timeouts,
           loggerFactory,
         )

@@ -10,11 +10,15 @@ import com.daml.metrics.grpc.DamlGrpcServerMetrics
 import com.daml.tls.TlsServerConfig
 import com.digitalasset.canton.auth.AsyncForwardingListener
 import com.digitalasset.canton.config.RequireTypes.Port
-import com.digitalasset.canton.config.{AdminServerConfig, ApiLoggingConfig, CantonConfig}
+import com.digitalasset.canton.config.{
+  AdminServerConfig,
+  ApiLoggingConfig,
+  CantonConfig,
+  Confidential,
+}
 import com.digitalasset.canton.integration.{EnvironmentSetupPlugin, TestConsoleEnvironment}
 import com.digitalasset.canton.lifecycle.LifeCycle.{CloseableServer, toCloseableServer}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
-import com.digitalasset.canton.metrics.ActiveRequestsMetrics
 import com.digitalasset.canton.networking.grpc.CantonServerBuilder
 import com.digitalasset.canton.tracing.TracingConfig.{BatchSpanProcessor, Exporter}
 import com.digitalasset.canton.tracing.{TraceContext, TracingConfig}
@@ -124,7 +128,7 @@ class UseOtlp(
         Exporter.Otlp(
           port = port.unwrap,
           trustCollectionPath = trustCollectionPath,
-          additionalHeaders = otlpHeaders,
+          additionalHeaders = Confidential.HttpRequestHeaders.fromMap(otlpHeaders),
         )
       )
       .focus(_.monitoring.tracing.tracer.batchSpanProcessor)
@@ -145,9 +149,8 @@ class UseOtlp(
         loggerFactory = loggerFactory,
         apiLoggingConfig = ApiLoggingConfig(messagePayloads = false),
         tracing = TracingConfig(),
-        grpcMetrics = (
-          new DamlGrpcServerMetrics(NoOpMetricsFactory, "test"),
-          new ActiveRequestsMetrics(NoOpMetricsFactory, "test")(MetricsContext.Empty),
+        grpcMetrics = new DamlGrpcServerMetrics(NoOpMetricsFactory, "test")(
+          MetricsContext.Empty
         ),
         additionalInterceptors = Seq(new HeaderPrinter(loggerFactory)),
       )

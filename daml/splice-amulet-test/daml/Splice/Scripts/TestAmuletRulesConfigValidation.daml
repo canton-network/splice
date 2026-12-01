@@ -36,6 +36,26 @@ testAmuletRulesConfigValidation = do
       newConfig = makeAmuletConfig (negate (minutes 20)) (RatePerRound 0.000020)
       baseConfig = amuletRules.configSchedule.initialValue
 
+  -- the holding fee must be positive
+  submitMustFail (actAs app.dso <> readAs app.dso) $
+    exerciseCmd amuletRulesCid AmuletRules_SetConfig with
+      newConfig = makeAmuletConfig (minutes 20) (RatePerRound 0.0)
+      baseConfig = amuletRules.configSchedule.initialValue
+
+  -- the reward batch size must be larger than one
+  let rewardConfig = RewardConfig with
+        mintingVersion = RewardVersion_TrafficBasedAppRewards
+        dryRunVersion = None
+        batchSize = 2
+        rewardCouponTimeToLive = hours 36
+        appRewardCouponThreshold = 0.5
+        extraFeaturedAssetActivityWeight = None
+        maxExtraFeaturedAssetActivityWeightPerAsset = None
+        dsoAppActivityWeight = None
+  validRewardConfig rewardConfig === True
+  validRewardConfig (rewardConfig with batchSize = 1) === False
+  validRewardConfig (rewardConfig with batchSize = 0) === False
+
   pure ()
 
 

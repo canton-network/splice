@@ -34,9 +34,8 @@ trait SequencerParameters {
   *   Whether the sequencer writes are async or sync
   * @param timeAdvancingTopology
   *   How the sequencer should send time advancing broadcasts after topology transactions
-  * @param unsafeSequencerChannelSupport
-  *   Whether to enable online party replication sequencer channels. Unsafe as still under
-  *   development.
+  * @param alphaSequencerChannelSupport
+  *   Configures sequencer channels. TODO(#21339): Unsafe until resource caps in place.
   * @param requestLimits
   *   optional stream limit for the number of active requests or streams
   * @param maxAuthTokensPerMember
@@ -49,9 +48,6 @@ trait SequencerParameters {
   *   strictly greater to this value will not be delivered. Important notes:
   *   - SHOULD be set only in disaster recovery scenarios.
   *   - MUST be the same value in all sequencers of a synchronizer
-  * @param enableRejectDeliveredAggregationsOnPv35
-  *   No effect on pv34. On pv35, if true, the sequencer will reject aggregations that have already
-  *   been delivered for mediators. On pv36, this is always enabled, for all nodes.
   * @param disableSubmissionChecksForTesting
   *   Whether to disable submission checks for testing purposes. This should only be used in tests.
   * @param disableReleaseVersionHandshakeCheck
@@ -68,7 +64,7 @@ final case class SequencerNodeParameters(
     maxConfirmationRequestsBurstFactor: PositiveDouble,
     asyncWriter: AsyncWriterParameters,
     timeAdvancingTopology: TimeAdvancingTopologyConfig,
-    unsafeSequencerChannelSupport: Boolean = false,
+    alphaSequencerChannelSupport: Option[AlphaSequencerChannelConfig] = None,
     sequencerApiLimits: Map[String, NonNegativeInt] = Map.empty,
     warnOnUndefinedLimits: Boolean = true,
     requestLimits: Option[ActiveRequestLimitsConfig] = None,
@@ -76,12 +72,13 @@ final case class SequencerNodeParameters(
     maxSubscriptionsPerMember: PositiveInt = PositiveInt.tryCreate(5),
     drSequencingTimeUpperBound: Option[DisasterRecoverySequencingTimeUpperBound] = None,
     delayRequestsBeforeLsuTrafficInit: Boolean,
-    enableRejectDeliveredAggregationsOnPv35: Seq[String],
     disableSubmissionChecksForTesting: Boolean = false,
     lsuConfig: SequencerLsuConfig,
     disableReleaseVersionHandshakeCheck: Boolean = false,
     enablePrevalidation: Boolean = true, // can be removed in 3.7
     enableAsyncSequencerLogging: Boolean = false,
+    override val batchingConfig: SequencerBatchingConfig = SequencerBatchingConfig(),
+    override val cachingConfigs: SequencerCachingConfigs = SequencerCachingConfigs(),
 ) extends CantonNodeParameters
     with HasGeneralCantonNodeParameters
     with HasProtocolCantonNodeParameters

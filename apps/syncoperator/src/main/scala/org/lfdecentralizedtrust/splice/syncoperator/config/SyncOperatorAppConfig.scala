@@ -116,7 +116,7 @@ case class SyncOperatorAppBackendConfig(
     trafficControl: SyncOperatorTrafficControlConfig = SyncOperatorTrafficControlConfig(),
     auth: AuthConfig,
     override val automation: AutomationConfig = AutomationConfig(),
-    parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
+    parameters: SpliceParametersConfig = SpliceParametersConfig(),
     trafficBalanceReconciliationDelay: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
     // Set to false to disable the DB-level exclusive lock that prevents two sync operator instances

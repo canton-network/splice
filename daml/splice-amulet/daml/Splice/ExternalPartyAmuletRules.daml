@@ -11,7 +11,6 @@ import DA.Foldable (forA_)
 import DA.Optional
 import qualified DA.TextMap as TextMap
 import DA.Time
-import DA.Traversable qualified as Traversable
 
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.TransferInstructionV1 qualified as Api.Token.TransferInstructionV1
@@ -25,6 +24,7 @@ import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
 
 import Splice.Amulet
 import Splice.AmuletConfig (getTokenStandardMaxTTL)
+import Splice.Amulet.DedicatedSynchronizer (DedicatedSynchronizer, PaymasterTrafficPurchase(..), mkActivityWeightWithoutPaymasterFailure)
 import Splice.Amulet.TokenApiUtils
 import Splice.Amulet.TwoStepTransfer
 import Splice.AmuletAllocation as AmuletAllocationV1
@@ -33,8 +33,9 @@ import Splice.AmuletTransferInstruction
 import Splice.AmuletRules
 import Splice.GovernanceLock (assertInPast24Hours, lockManagerParty)
 import Splice.GovernanceLock.Request (governanceLock_transferFactoryV1_transferImpl)
-import Splice.DecentralizedSynchronizer (DSyncTrafficPurchase(..), MemberTrafficPurchase(..), RegisteredSynchronizer, parseTrafficPurchaseMemo)
+import Splice.DecentralizedSynchronizer (MemberTrafficPurchase(..), parseTrafficPurchaseMemo)
 import Splice.Round (OpenMiningRound(..))
+import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.Util
 
@@ -90,7 +91,7 @@ template ExternalPartyAmuletRules
         forA_ cancellations $ \(allocCid, choiceArg) -> do
           -- prudent engineering: double-check the actors
           requireMatchExpected ("choiceArg.actors", choiceArg.actors) [dso]
-          alloc <- fetchCheckedInterface @V2.Allocation (ForDso with dso) allocCid
+          alloc <- fetchAmuletAllocation dso allocCid
           -- Only allow this call on expired allocations, so that it becomes safe to delegate it
           -- to any SV. Without this check a malicious SV could use this call to cancel any allocation
           -- that has the DSO party as the executor.
@@ -184,6 +185,9 @@ template ExternalPartyAmuletRules
         -- No filtering required, as Amulet does not use any per-account information
         -- for batch settlement. Preapprovals are only used for transfers.
         let getFilteredExtraArgs _allocView settleArg = pure settleArg.extraArgs
+        -- check the actors first, so that they are authorized to fetch the allocations
+        checkActors arg.actors [arg.settlement.executors]
+        forA_ arg.allocations $ \finalizedAlloc -> fetchAmuletAllocation dso finalizedAlloc.allocationCid
         settlementFactoryV2_settleBatchDefaultImpl getFilteredExtraArgs dso self arg
 
       settlementFactory_settleBatchExtraObservers =
@@ -198,6 +202,17 @@ template ExternalPartyAmuletRules
 
       eventLog_holdingsChangeImpl = eventLog_holdingsChangeDefaultImpl dso
 
+
+-- | Fetch an allocation and require it to be an Amulet allocation administered by the given DSO party.
+fetchAmuletAllocation : Party -> ContractId V2.Allocation -> Update V2.Allocation
+fetchAmuletAllocation dso allocCid = do
+  alloc <- fetchCheckedInterface (ForDso with dso) allocCid
+  case fromInterface @AmuletAllocationV2 alloc of
+    Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.admin) dso
+    None -> case fromInterface @AmuletAllocation alloc of
+      Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.transferLeg.instrumentId.admin) dso
+      None -> fail ("Expected an Amulet allocation, but got " <> show allocCid)
+  pure alloc
 
 -- Legacy transfer commands
 ---------------------------
@@ -406,18 +421,6 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
     trafficConfig <- case trafficPurchaseConfigFromConfigState configState of
       None -> fail "The referenced ExternalPartyConfigState carries no traffic purchase configuration"
       Some trafficConfig -> pure trafficConfig
-    -- A paymaster's purchase for its registered synchronizer comes with the registration in the
-    -- choice context (canton-network/splice#7561), and may give its activity weights in the memo.
-    optRegisteredSynchronizerCid <-
-      lookupFromContextU @(ContractId RegisteredSynchronizer) arg.extraArgs.context registeredSynchronizerContextKey
-    when (isNone optRegisteredSynchronizerCid &&
-          (isSome purchaseMemo.appActivityWeight || isSome purchaseMemo.assetActivityWeight)) $
-      failWithStatus (mkActivityWeightWithoutRegistrationFailure purchaseMemo.appActivityWeight purchaseMemo.assetActivityWeight)
-    optPaymasterPurchase <- Traversable.forA optRegisteredSynchronizerCid $ \registeredSynchronizerCid ->
-      fetchPaymasterPurchase dso DSyncTrafficPurchase with
-        registeredSynchronizerCid
-        optAppActivityWeight = purchaseMemo.appActivityWeight
-        optAssetActivityWeight = purchaseMemo.assetActivityWeight
     paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
     csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
     require "Traffic price must be positive" (trafficConfig.trafficPrice > 0.0)
@@ -435,14 +438,35 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
           assertDeadlineExceeded "openRound.opensAt" openRound.opensAt
           pure (IssueValidatorRewardCoupon openRound.round)
     let trafficCostUsd = transfer.amount * csum.amuletPrice
-        purchase = MemberTrafficPurchase with
+        trafficAmount = floor (trafficCostUsd * 1e6 / trafficConfig.trafficPrice)
+    -- The memo's synchronizer selects the kind of purchase, not the choice context, which one SV's
+    -- Scan provides. Only a paymaster's purchase for its dedicated synchronizer takes the dedicated
+    -- synchronizer from the choice context, and may give its activity weights in the memo.
+    optPaymasterTrafficPurchase <-
+      if purchaseMemo.synchronizerId `elem` trafficConfig.supportedSynchronizerIds
+        then do
+          when (isSome purchaseMemo.appActivityWeight || isSome purchaseMemo.assetActivityWeight) $
+            failWithStatus (mkActivityWeightWithoutPaymasterFailure purchaseMemo.appActivityWeight purchaseMemo.assetActivityWeight)
+          pure None
+        else do
+          optDedicatedSynchronizerCid <-
+            lookupFromContextU @(ContractId DedicatedSynchronizer) arg.extraArgs.context dedicatedSynchronizerContextKey
+          pure $ fmap
+            (\dedicatedSynchronizerCid -> PaymasterTrafficPurchase with
+              dedicatedSynchronizerCid
+              optAppActivityWeight = purchaseMemo.appActivityWeight
+              optAssetActivityWeight = purchaseMemo.assetActivityWeight)
+            optDedicatedSynchronizerCid
+    paymaster <- fetchOptPaymasterPurchaseReceipt dso trafficConfig transfer.sender purchaseMemo.synchronizerId trafficAmount optPaymasterTrafficPurchase
+    let purchase = MemberTrafficPurchase with
           provider = transfer.sender
           memberId = purchaseMemo.memberId
           synchronizerId = purchaseMemo.synchronizerId
           migrationId = purchaseMemo.migrationId
-          trafficAmount = floor (trafficCostUsd * 1e6 / trafficConfig.trafficPrice)
+          trafficAmount
+          paymaster
     inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-    result <- buyMemberTraffic (toInterfaceContractId configStateCid) csum trafficConfig optPaymasterPurchase purchase
+    result <- buyMemberTraffic (toInterfaceContractId configStateCid) csum trafficConfig purchase
       (transfer.amount, trafficCostUsd) inputs
       burnRewardPolicy
     pure Api.Token.TransferInstructionV1.TransferInstructionResult with
@@ -569,7 +593,8 @@ amulet_allocationFactoryV2_allocateImplCore externalAmuletRules arg fundingAmoun
   -- == validate each field of the requested allocation
 
   -- settlement.executors: no check
-  -- settlement.id: no check
+  -- settlement.id: length is bounded
+  TextLimits.requireMaxLength "settlement.id" TextLimits.maxIdentifierLength settlement.id
   -- settlement.cid: no check
   -- settlement.meta: no check
 
