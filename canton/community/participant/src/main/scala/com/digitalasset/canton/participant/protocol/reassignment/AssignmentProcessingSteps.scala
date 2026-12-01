@@ -29,6 +29,7 @@ import com.digitalasset.canton.participant.protocol.reassignment.AssignmentValid
 import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentProcessingSteps.*
 import com.digitalasset.canton.participant.protocol.submission.EncryptedViewMessageFactory.ViewHashAndRecipients
 import com.digitalasset.canton.participant.protocol.submission.{
+  ChangeIdHash,
   EncryptedViewMessageFactory,
   SeedGenerator,
 }
@@ -36,6 +37,7 @@ import com.digitalasset.canton.participant.protocol.{EngineController, Processin
 import com.digitalasset.canton.participant.store.*
 import com.digitalasset.canton.participant.sync.SyncEphemeralState
 import com.digitalasset.canton.participant.sync.SyncServiceError.SyncServiceAlarm
+import com.digitalasset.canton.platform.apiserver.services.command.SubmissionAccounting
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.protocol.Phase37Processor.PublishUpdateViaRecordOrderPublisher
 import com.digitalasset.canton.protocol.messages.*
@@ -85,7 +87,7 @@ private[reassignment] class AssignmentProcessingSteps(
   override def requestKind: String = "Assignment"
 
   override def submissionDescription(param: SubmissionParam): String =
-    s"Submitter ${param.submitterMetadata.submitter}, reassignmentId ${param.reassignmentId}"
+    s"Submitter ${param.submissionInfo.submitter}, reassignmentId ${param.reassignmentId}"
 
   override def explicitMediatorGroup(param: SubmissionParam): Option[MediatorGroupIndex] = None
 
@@ -114,7 +116,7 @@ private[reassignment] class AssignmentProcessingSteps(
 
   def buildSubmissionData(
       reassignmentId: ReassignmentId,
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       contractsBatch: ContractsReassignmentBatch,
       sourceSynchronizer: Source[PhysicalSynchronizerId],
       mediator: MediatorGroupRecipient,
@@ -149,13 +151,19 @@ private[reassignment] class AssignmentProcessingSteps(
 
     val assignmentUuid = seedGenerator.generateUuid()
     val seed = seedGenerator.generateSaltSeed()
+
+    // For a `ReassignmentsSubmission`, we use `clock.now` + `defaultMaxSequencingTimeOffset`
+    // to generate the max sequencing time and determine a valid session signing key to use.
+    val now = clock.now
+    val maxSequencingTime = generateMaxSequencingTime(now)
+
     for {
       fullTree <- EitherT.fromEither[FutureUnlessShutdown](
         makeFullAssignmentTree(
           pureCrypto,
           seed,
           reassignmentId,
-          submitterMetadata,
+          submissionInfo.toSubmitterMetadata(maxSequencingTime, protocolVersion.unwrap),
           contractsBatch,
           sourceSynchronizer,
           psid,
@@ -169,10 +177,6 @@ private[reassignment] class AssignmentProcessingSteps(
 
       rootHash = fullTree.rootHash
 
-      // For a `ReassignmentsSubmission`, we use `clock.now` + `defaultMaxSequencingTimeOffset`
-      // to generate the max sequencing time and determine a valid session signing key to use.
-      now = clock.now
-      maxSequencingTime = generateMaxSequencingTime(now)
       signingTimestampOverrides = SigningTimestampOverrides(
         approximateTimestamp = now,
         validityPeriodEnd = Some(maxSequencingTime),
@@ -277,11 +281,12 @@ private[reassignment] class AssignmentProcessingSteps(
     (Submission, PendingSubmissionData),
   ] = {
     val SubmissionParam(
-      submitterMetadata,
+      submissionInfo,
       reassignmentId,
+      _,
     ) = submissionParam
     val topologySnapshot = Target(recentSnapshot.ipsSnapshot)
-    val submitter = submitterMetadata.submitter
+    val submitter = submissionInfo.submitter
 
     for {
       unassignmentData <- ephemeralState.reassignmentLookup
@@ -313,7 +318,7 @@ private[reassignment] class AssignmentProcessingSteps(
 
       submissionData <- buildSubmissionData(
         reassignmentId = reassignmentId,
-        submitterMetadata = submitterMetadata,
+        submissionInfo = submissionInfo,
         contractsBatch = unassignmentData.contractsBatch,
         sourceSynchronizer = sourceSynchronizer,
         mediator = mediator,
@@ -325,28 +330,27 @@ private[reassignment] class AssignmentProcessingSteps(
         generateMaxSequencingTime = generateMaxSequencingTime,
       )
 
-      pendingSubmission <-
-        performPendingSubmissionMapUpdate(
-          pendingSubmissions(ephemeralState),
-          ReassignmentRef(submissionParam.reassignmentId),
-          submissionParam.submitterLf,
-          submissionData.rootHash,
-          _ => reassignmentId,
+      submission <- EitherT.fromEither[FutureUnlessShutdown](
+        trackedFromReplayProtection(
+          ReassignmentsSubmission(
+            batch = Batch.of(protocolVersion.unwrap, submissionData.messages*),
+            rootHash = submissionData.rootHash,
+            reassignmentRef = ReassignmentRef(reassignmentId),
+            submissionInfo = submissionInfo,
+            pendingSubmissionMap = pendingSubmissions(ephemeralState),
+            pendingSubmission = PendingReassignmentSubmission(_ => reassignmentId),
+            changeIdHash = ChangeIdHash.assignment(reassignmentId),
+            approximateTimestampForSigning = submissionData.approximateTimestampForSigning,
+            maxSequencingTime = submissionData.maxSequencingTime,
+          )
         )
+      )
 
       _ = reassignmentMetrics.submitted.inc()(
         ReassignmentMetrics.assignment(sourceSynchronizer.map(_.logical), psid.map(_.logical))
       )
 
-    } yield (
-      ReassignmentsSubmission(
-        Batch.of(protocolVersion.unwrap, submissionData.messages*),
-        submissionData.rootHash,
-        submissionData.approximateTimestampForSigning,
-        submissionData.maxSequencingTime,
-      ),
-      Some(pendingSubmission),
-    )
+    } yield submission
   }
 
   override def validateSubmittersNotOnboarding(
@@ -378,7 +382,14 @@ private[reassignment] class AssignmentProcessingSteps(
       deliver: Deliver[Batch[Envelope[?]]],
       pendingSubmission: PendingSubmissionData,
   ): SubmissionResult =
-    SubmissionResult(pendingSubmission.value.reassignmentCompletion.future)
+    AssignmentSubmitted(pendingSubmission.value.reassignmentCompletion.future)
+
+  override protected def submissionFailure(
+      cause: Option[com.google.rpc.status.Status]
+  ): SubmissionResult = AssignmentSubmissionFailure(cause)
+
+  override protected def submissionUnknown(maxSequencingTime: CantonTimestamp): SubmissionResult =
+    AssignmentSubmissionUnknown(maxSequencingTime)
 
   override protected def decryptTree(
       snapshot: SynchronizerSnapshotSyncCryptoApi,
@@ -520,6 +531,7 @@ private[reassignment] class AssignmentProcessingSteps(
 
       // construct pending data and response
       val entry = PendingAssignment(
+        parsedRequest.isFreshOwnTimelyRequest,
         parsedRequest.requestId,
         parsedRequest.rc,
         parsedRequest.sc,
@@ -547,10 +559,10 @@ private[reassignment] class AssignmentProcessingSteps(
   }
 
   override def getCommitSetAndContractsToBeStoredAndEventFactory(
-      event: WithOpeningErrors[SignedContent[Deliver[Batch[DefaultOpenEnvelope]]]],
+      resultTs: CantonTimestamp,
       verdict: Verdict,
       pendingRequestData: PendingAssignment,
-      pendingSubmissionMap: PendingSubmissions,
+      pendingSubmissionDataO: Option[PendingSubmissionData],
       hashOps: HashOps,
   )(implicit
       traceContext: TraceContext
@@ -560,6 +572,7 @@ private[reassignment] class AssignmentProcessingSteps(
     CommitAndStoreContractsAndPublishEvent,
   ] = {
     val PendingAssignment(
+      freshOwnTimelyTx,
       requestId,
       _requestCounter,
       _requestSequencerCounter,
@@ -607,7 +620,6 @@ private[reassignment] class AssignmentProcessingSteps(
       // Additional validation requested during security audit as DIA-003-013.
       // Activeness of the mediator already gets checked in Phase 3,
       // this additional validation covers the case that the mediator gets deactivated between Phase 3 and Phase 7.
-      resultTs = event.event.content.timestamp
       topologySnapshotAtTs <- EitherT(
         targetCrypto.ips.awaitSnapshot(resultTs).map(snapshot => Either.right(Target(snapshot)))
       )
@@ -676,7 +688,7 @@ private[reassignment] class AssignmentProcessingSteps(
               )
             update = assignmentValidationResult.createReassignmentAccepted(
               psid.map(_.logical),
-              participantId,
+              shouldEmitCompletion(assignmentValidationResult.submitterMetadata, freshOwnTimelyTx),
               requestId.unwrap,
               trafficCost,
               storedInReassignmentStore = storedInReassignmentStore,
@@ -751,15 +763,23 @@ object AssignmentProcessingSteps {
   )
 
   final case class SubmissionParam(
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       reassignmentId: ReassignmentId,
+      accounting: SubmissionAccounting,
   ) {
-    val submitterLf: LfPartyId = submitterMetadata.submitter
+    val submitterLf: LfPartyId = submissionInfo.submitter
   }
 
-  final case class SubmissionResult(assignmentCompletionF: Future[com.google.rpc.status.Status])
+  sealed trait SubmissionResult extends Product with Serializable
+  final case class AssignmentSubmitted(assignmentCompletionF: Future[com.google.rpc.status.Status])
+      extends SubmissionResult
+  final case class AssignmentSubmissionFailure(cause: Option[com.google.rpc.status.Status])
+      extends SubmissionResult
+  final case class AssignmentSubmissionUnknown(maxSequencingTime: CantonTimestamp)
+      extends SubmissionResult
 
   final case class PendingAssignment(
+      override val freshOwnTimelyTx: Boolean,
       override val requestId: RequestId,
       override val requestCounter: RequestCounter,
       override val requestSequencerCounter: SequencerCounter,

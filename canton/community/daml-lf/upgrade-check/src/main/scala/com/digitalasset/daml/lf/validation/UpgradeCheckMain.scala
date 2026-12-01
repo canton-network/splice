@@ -3,8 +3,8 @@
 
 package com.digitalasset.daml.lf.validation
 
-import com.digitalasset.canton.config.CachingConfigs
-import com.digitalasset.canton.logging.{LoggingContextWithTrace, NamedLoggerFactory}
+import com.digitalasset.canton.logging.{LoggingContextWithTrace, NamedLoggerFactory, NamedLogging}
+import com.digitalasset.canton.participant.config.PackageUpgradeCacheConfig
 import com.digitalasset.canton.platform.apiserver.services.admin.PackageUpgradeValidator
 import com.digitalasset.canton.topology.TopologyManagerError
 import com.digitalasset.daml.lf.archive.{Dar, DarDecoder, Error as ArchiveError}
@@ -46,14 +46,17 @@ object DarDecodable {
   }
 }
 
-final case class UpgradeCheckMain(loggerFactory: NamedLoggerFactory) {
-  def logger = loggerFactory.getLogger(classOf[UpgradeCheckMain])
+final case class UpgradeCheckMain(
+    loggerFactory: NamedLoggerFactory
+) extends NamedLogging {
+
+  import com.digitalasset.canton.tracing.TraceContext.Implicits.Empty.*
 
   implicit val ec: ExecutionContext = ExecutionContext.global
   implicit val loggingContext: LoggingContextWithTrace = LoggingContextWithTrace.empty
 
   val validator =
-    new PackageUpgradeValidator(CachingConfigs.defaultPackageUpgradeCache, loggerFactory)
+    new PackageUpgradeValidator(PackageUpgradeCacheConfig.defaultPackageUpgradeCache, loggerFactory)
 
   def check[A](paths: Array[A])(implicit darDecodable: DarDecodable[A]): Int = {
     // logger.debug(s"Called UpgradeCheckMain with paths: ${paths.toSeq.mkString("\n")}")
@@ -128,7 +131,7 @@ final case class UpgradeCheckMain(loggerFactory: NamedLoggerFactory) {
         throw new IllegalArgumentException("No resolution file found, must be run through DPM")
       )
       // Need own running path to find resolution (in case its run from a package)
-      val runPath = Paths.get(".").toAbsolutePath.normalize
+      val runPath = Paths.get(Paths.get(".").toAbsolutePath.normalize.toString().toLowerCase())
       val source = scala.io.Source.fromFile(resPath)
       val content =
         try source.mkString
@@ -163,7 +166,7 @@ final case class UpgradeCheckMain(loggerFactory: NamedLoggerFactory) {
               .map(e => e.getMessage)
           // Search for package in resolution, must use `Path.equals` else windows will break
           resObj = allPackages.toList
-            .map { case (p, j) => (Paths.get(p), j) }
+            .map { case (p, j) => (Paths.get(p.toLowerCase()), j) }
             .find { case (p, _) => runPath.equals(p) }
             .fold(defaultResolution)(_._2)
           // Grab the actual binary path

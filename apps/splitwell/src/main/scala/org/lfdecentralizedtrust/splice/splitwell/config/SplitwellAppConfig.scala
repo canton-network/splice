@@ -7,6 +7,7 @@ import org.lfdecentralizedtrust.splice.config.{
   AutomationConfig,
   SpliceBackendConfig,
   SpliceParametersConfig,
+  SpliceNodeBatchingConfig,
   ParticipantClientConfig,
   SplicePostgresConfig,
   SynchronizerConfig,
@@ -41,7 +42,8 @@ case class SplitwellAppBackendConfig(
     scanClient: ScanAppClientConfig,
     override val automation: AutomationConfig = AutomationConfig(),
     domains: SplitwellSynchronizerConfig,
-    parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
+    parameters: SpliceParametersConfig =
+      SpliceParametersConfig(batching = SpliceNodeBatchingConfig()),
     requiredDarVersion: PackageVersion = DarResources.splitwell.latest.metadata.version,
     // Set to false to disable the DB-level exclusive lock that prevents two splitwell instances
     // from running concurrently against the same database.  Only disable for migration scenarios

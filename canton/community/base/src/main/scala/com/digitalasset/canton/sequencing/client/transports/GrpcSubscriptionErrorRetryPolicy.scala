@@ -11,11 +11,16 @@ import com.digitalasset.canton.tracing.TraceContext
 import GrpcSubscriptionErrorRetryPolicy.*
 
 class GrpcSubscriptionErrorRetryPolicy(protected val loggerFactory: NamedLoggerFactory)
-    extends CheckedSubscriptionErrorRetryPolicy[GrpcSubscriptionError]
+    extends CheckedSubscriptionErrorRetryPolicy[GrpcSubscriptionErrorTrait]
     with NamedLogging {
-  override protected def retryInternal(error: GrpcSubscriptionError, receivedItems: Boolean)(
-      implicit traceContext: TraceContext
-  ): Boolean = logAndDetermineRetry(error.grpcError)
+  override protected def retryInternal(error: GrpcSubscriptionErrorTrait)(implicit
+      traceContext: TraceContext
+  ): Boolean = error match {
+    case GrpcSubscriptionError(grpcError) => logAndDetermineRetry(grpcError)
+    case _: GrpcSubscriptionUnexpectedException =>
+      // Already logged at exception site
+      false
+  }
 }
 
 object GrpcSubscriptionErrorRetryPolicy {
@@ -54,7 +59,7 @@ object GrpcSubscriptionErrorRetryPolicy {
         false // not retrying
 
       case _: GrpcError.GrpcServerError =>
-        // We believe these errors (INTERNAL, UNKNOWN, DATA_LOSS) can in some circumstances by transient, and
+        // We believe these errors (INTERNAL, UNKNOWN, DATA_LOSS) can in some circumstances be transient, and
         // therefore we err on the side of caution and retry.
         loggingContext.debug(
           s"Subscription failed with ${grpcError.status}. Retrying subscription as this could be transient."

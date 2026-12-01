@@ -12,6 +12,7 @@ import com.daml.metrics.api.MetricsContext
 import com.daml.nameof.NameOf.functionFullName
 import com.digitalasset.canton.ProtoDeserializationError
 import com.digitalasset.canton.ProtoDeserializationError.ProtoDeserializationFailure
+import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.CantonRequireTypes.String73
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, NonNegativeNumeric, PositiveInt}
 import com.digitalasset.canton.config.{PositiveFiniteDuration, ProcessingTimeout}
@@ -37,7 +38,7 @@ import com.digitalasset.canton.sequencer.api.v30.{
   GetTimeRequest,
   GetTimeResponse,
 }
-import com.digitalasset.canton.sequencing.SequencedSerializedEvent
+import com.digitalasset.canton.sequencing.ConnectionSerializedEvent
 import com.digitalasset.canton.sequencing.protocol.*
 import com.digitalasset.canton.synchronizer.block.update.InFlightAggregationHandler
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
@@ -84,6 +85,7 @@ import org.apache.pekko.stream.{
   QueueOfferResult,
   StreamDetachedException,
 }
+import org.slf4j.event.Level
 
 import scala.collection.concurrent.TrieMap
 import scala.concurrent.{ExecutionContext, Future}
@@ -155,6 +157,7 @@ object GrpcSequencerService {
       topologyStateForInitializationService: TopologyStateForInitializationService,
       loggerFactory: NamedLoggerFactory,
       acknowledgementsConflateWindow: Option[PositiveFiniteDuration] = None,
+      futureSupervisor: FutureSupervisor,
   )(implicit
       executionContext: ExecutionContext,
       esf: ExecutionSequencerFactory,
@@ -185,6 +188,7 @@ object GrpcSequencerService {
       topologyStateForInitializationService,
       protocolVersion,
       acknowledgementsConflateWindow = acknowledgementsConflateWindow,
+      futureSupervisor = futureSupervisor,
     )
 
   private sealed trait WrappedAcknowledgeRequest extends Product with Serializable {
@@ -219,6 +223,7 @@ class GrpcSequencerService(
     protocolVersion: ProtocolVersion,
     maxItemsInTopologyResponse: PositiveInt = PositiveInt.tryCreate(100),
     acknowledgementsConflateWindow: Option[PositiveFiniteDuration] = None,
+    futureSupervisor: FutureSupervisor,
 )(implicit ec: ExecutionContext, esf: ExecutionSequencerFactory, materializer: Materializer)
     extends v30.SequencerServiceGrpc.SequencerService
     with NamedLogging
@@ -270,7 +275,9 @@ class GrpcSequencerService(
       for {
         signedContent <- EitherT.fromEither[FutureUnlessShutdown](
           SignedContent
-            .fromByteString(protocolVersion, requestP.signedSubmissionRequest)
+            .fromByteString(protocolVersion, SignatureCountCheck.Strict)(
+              requestP.signedSubmissionRequest
+            )
             .leftMap(requestDeserializationError(_, maxRequestSize))
         )
         _ = if (logEventDetails) {
@@ -289,10 +296,7 @@ class GrpcSequencerService(
                 .fromByteString(
                   protocolVersion,
                   SubmissionRequestDeserializationContext(
-                    DecompressionPolicy.forProtocolVersion(
-                      protocolVersion,
-                      MaxBytesToDecompress(maxRequestSize.value),
-                    ),
+                    DecompressionPolicy.Cumulative(MaxBytesToDecompress(maxRequestSize.value)),
                     topologyClient.getSynchronizerLimits,
                   ),
                 )
@@ -330,7 +334,17 @@ class GrpcSequencerService(
       _ <- sequencer.sendAsyncSigned(request)
     } yield v30.SendAsyncResponse()
 
-    val resET = synchronizeWithClosing(functionFullName)(sendET.leftMap { err =>
+    lazy val supervisedSendET = EitherT(
+      futureSupervisor.supervisedUS(
+        s"Sending submission request by $senderFromMetadata",
+        warnAfter = timeouts.slowFutureWarn.duration,
+        logLevel = Level.INFO,
+      )(
+        sendET.value
+      )
+    )
+
+    val resET = synchronizeWithClosing(functionFullName)(supervisedSendET.leftMap { err =>
       logger.info(s"Rejecting submission request by $senderFromMetadata with $err")
       err.toCantonRpcError
     })
@@ -549,7 +563,7 @@ class GrpcSequencerService(
     }
   }
 
-  private def toVersionSubscriptionResponseV0(event: SequencedSerializedEvent) =
+  private def toVersionSubscriptionResponseV0(event: ConnectionSerializedEvent) =
     v30.SubscriptionResponse(
       signedSequencedEvent = event.signedEvent.toByteString,
       Some(SerializableTraceContext(event.traceContext).toProtoV30),
@@ -568,7 +582,7 @@ class GrpcSequencerService(
   private def subscribeInternal[T](
       request: v30.SubscriptionRequest,
       responseObserver: StreamObserver[T],
-      toSubscriptionResponse: SequencedSerializedEvent => T,
+      toSubscriptionResponse: ConnectionSerializedEvent => T,
   ): Unit = {
     implicit val traceContext: TraceContext = TraceContextGrpc.fromGrpcContext
     withServerCallStreamObserver(responseObserver) { observer =>
@@ -738,7 +752,9 @@ class GrpcSequencerService(
       request: v30.AcknowledgeSignedRequest
   ): Future[v30.AcknowledgeSignedResponse] = {
     val acknowledgeRequestE = SignedContent
-      .fromByteString(protocolVersion, request.signedAcknowledgeRequest)
+      .fromByteString(protocolVersion, SignatureCountCheck.Strict)(
+        request.signedAcknowledgeRequest
+      )
       .flatMap(_.deserializeContent(AcknowledgeRequest.fromByteString(protocolVersion, _)))
     performAcknowledge(acknowledgeRequestE.map(SignedAcknowledgeRequest.apply))
   }
@@ -800,7 +816,7 @@ class GrpcSequencerService(
       expireAt: Option[CantonTimestamp],
       timestamp: Option[CantonTimestamp],
       grpcObserverHandle: GrpcObserverHandle[T],
-      toSubscriptionResponse: SequencedSerializedEvent => T,
+      toSubscriptionResponse: ConnectionSerializedEvent => T,
   )(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[GrpcManagedSubscription[T]] = {

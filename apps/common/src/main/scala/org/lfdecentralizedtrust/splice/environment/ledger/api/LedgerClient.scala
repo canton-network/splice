@@ -270,6 +270,7 @@ private[environment] class LedgerClient(
       endInclusive = None,
       updateFormat = Some(
         transaction_filter.UpdateFormat(
+          includeTransactionsAndReassignments = None,
           includeTransactions = None,
           includeReassignments = None,
           includeTopologyEvents = Some(
@@ -368,6 +369,7 @@ private[environment] class LedgerClient(
           transaction_filter.TransactionFormat(
             eventFormat = Some(
               transaction_filter.EventFormat(
+                filtersByContractId = None,
                 filtersByParty = actAs
                   .map(p =>
                     p -> com.daml.ledger.api.v2.transaction_filter.Filters(
@@ -421,6 +423,7 @@ private[environment] class LedgerClient(
       stub <- withGrpcContext(interactiveSubmissionServiceStub)
       result <- stub.prepareSubmission(
         lapi.interactive.interactive_submission_service.PrepareSubmissionRequest(
+          accountId = "",
           commands = commands.map(c => lapi.commands.Command.fromJavaProto(c.toProtoCommand)),
           disclosedContracts = disclosedContracts.toLedgerApiDisclosedContracts.map(
             lapi.commands.DisclosedContract.fromJavaProto(_)
@@ -456,6 +459,7 @@ private[environment] class LedgerClient(
       stub <- withGrpcContext(interactiveSubmissionServiceStub)
       result <- stub.executeSubmission(
         lapi.interactive.interactive_submission_service.ExecuteSubmissionRequest(
+          accountId = "",
           preparedTransaction = Some(preparedTransaction),
           partySignatures = Some(
             lapi.interactive.interactive_submission_service
@@ -840,6 +844,7 @@ object LedgerClient {
         endInclusive = end,
         updateFormat = Some(
           transaction_filter.UpdateFormat(
+            includeTransactionsAndReassignments = None,
             includeTransactions = Some(
               transaction_filter.TransactionFormat(
                 eventFormat = Some(eventFormat),
@@ -935,10 +940,12 @@ object LedgerClient {
       actAs: Seq[String]
   ): transaction_filter.UpdateFormat =
     transaction_filter.UpdateFormat(
+      includeTransactionsAndReassignments = None,
       includeTransactions = Some(
         transaction_filter.TransactionFormat(
           eventFormat = Some(
             transaction_filter.EventFormat(
+              filtersByContractId = None,
               filtersByParty = actAs.map(wildcardFilter).toMap,
               filtersForAnyParty = None,
               verbose = false,
@@ -1088,6 +1095,7 @@ object LedgerClient {
           }
         ),
         workflowId = "",
+        accountId = "",
       )
       lapi.command_submission_service.SubmitReassignmentRequest(
         Some(commands)

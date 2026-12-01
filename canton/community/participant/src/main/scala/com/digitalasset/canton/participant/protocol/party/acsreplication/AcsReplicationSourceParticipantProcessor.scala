@@ -16,8 +16,9 @@ import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.admin.data.ActiveContract
-import com.digitalasset.canton.participant.admin.party.PartyReplicationTestInterceptor
+import com.digitalasset.canton.participant.admin.party.AcsReplicationTestInterceptor
 import com.digitalasset.canton.participant.admin.party.acsreplication.AcsReplicationStatus
+import com.digitalasset.canton.participant.config.AlphaAcsReplicationSourceConfig
 import com.digitalasset.canton.participant.ledger.api.LedgerApiStore
 import com.digitalasset.canton.participant.protocol.party.*
 import com.digitalasset.canton.participant.store
@@ -83,18 +84,16 @@ final class AcsReplicationSourceParticipantProcessor private (
     protected val replicationProgressState: AcsReplicationProgress,
     protected val onError: String => Unit,
     protected val onDisconnect: (String, TraceContext) => Unit,
+    config: AlphaAcsReplicationSourceConfig,
     protected val futureSupervisor: FutureSupervisor,
     protected val exitOnFatalFailures: Boolean,
     protected val timeouts: ProcessingTimeout,
     protected val loggerFactory: NamedLoggerFactory,
-    protected val testOnlyInterceptor: PartyReplicationTestInterceptor,
+    protected val testOnlyInterceptor: AcsReplicationTestInterceptor,
 )(implicit override val executionContext: ExecutionContext, mat: Materializer)
     extends AcsReplicationProcessor {
   protected val processorStore: SourceParticipantStore =
     InMemoryProcessorStore.sourceParticipant(loggerFactory, timeouts)
-
-  // TODO(#22251): Make this configurable.
-  private val contractsPerBatch = PositiveInt.two
 
   override def replicatedContractsCount: NonNegativeLong = processorStore.sentContractsCount
 
@@ -141,16 +140,13 @@ final class AcsReplicationSourceParticipantProcessor private (
         (),
         "Target participant has not initialized source participant",
       )
-      previousMaxOrdinalInclusive = processorStore.contractOrdinalToSendUpToExclusive.unwrap - 1
-      // Check that the target participant is requesting higher contract ordinals.
-      _ <- EitherT.cond[FutureUnlessShutdown](
-        maxContractOrdinalInclusive.unwrap > previousMaxOrdinalInclusive,
-        (),
-        s"Target participant requested contract ordinals that are not strictly increasing $maxContractOrdinalInclusive compared to previous ordinal $previousMaxOrdinalInclusive",
+      contractOrdinalToSendUpToExclusive <- EitherT.fromEither[FutureUnlessShutdown](
+        AcsReplicationSourceParticipantProcessor.contractOrdinalToSendUpToExclusive(
+          processorStore.contractOrdinalToSendUpToExclusive,
+          maxContractOrdinalInclusive,
+        )
       )
-      _ = processorStore.setContractOrdinalToSendUpToExclusive(
-        maxContractOrdinalInclusive + NonNegativeLong.one // +1 for inclusive to exclusive
-      )
+      _ = processorStore.setContractOrdinalToSendUpToExclusive(contractOrdinalToSendUpToExclusive)
     } yield progressAcsReplication()
   }
 
@@ -173,6 +169,8 @@ final class AcsReplicationSourceParticipantProcessor private (
           excludedStakeholders,
           sourceParticipantId,
           agreedAt,
+          config.acsBatchSize,
+          config.acsReaderMaxQueueSize,
           lapiIndexService,
           _,
           _,
@@ -195,9 +193,9 @@ final class AcsReplicationSourceParticipantProcessor private (
             !hasEndOfACSBeenReached &&
             testOnlyInterceptor.onSourceParticipantProgress(
               processorStore
-            ) == PartyReplicationTestInterceptor.Proceed &&
+            ) == AcsReplicationTestInterceptor.Proceed &&
             processorStore.initialContractOrdinalInclusiveO.isDefined &&
-            processorStore.sentContractsCount.unwrap < processorStore.contractOrdinalToSendUpToExclusive.unwrap - 1 // -1 for exclusive to inclusive
+            processorStore.sentContractsCount.unwrap < processorStore.contractOrdinalToSendUpToExclusive.unwrap
         )(
           respondToTargetParticipant()
         )
@@ -228,15 +226,14 @@ final class AcsReplicationSourceParticipantProcessor private (
           processorStore.acsReaderO.toRight("ACS reader not initialized")
         )
 
-        (haveReachedEndOfAcs, contracts) = acsReader.readContracts(maxNumActiveContractsToProcess)
-        numContractsSending = contracts.size
+        (haveReachedEndOfAcs, contractBatches) = acsReader.readContracts(
+          maxNumActiveContractsToProcess
+        )
+        numContractsSending = contractBatches.flatten.size
 
         _ <- EitherTUtil.ifThenET(numContractsSending > 0) {
-          val contractBatches = contracts
-            .grouped(contractsPerBatch.unwrap)
-            .toSeq
-            .map(NonEmptyUtil.fromUnsafe)
-          sendContracts(contractBatches, fromInclusive, numContractsSending).map(_ =>
+          val contractBatchesNE = contractBatches.map(NonEmptyUtil.fromUnsafe)
+          sendContracts(contractBatchesNE, fromInclusive, numContractsSending).map(_ =>
             processorStore
               .increaseSentContractsCount(NonNegativeInt.tryCreate(numContractsSending))
               .discard
@@ -278,7 +275,7 @@ final class AcsReplicationSourceParticipantProcessor private (
     val indexedContractBatches = contractBatches.zipWithIndex.map { case (batch, index) =>
       val fromInclusive = firstContractOrdinal +
         (checked(NonNegativeLong.tryCreate(index.toLong)) * checked(
-          NonNegativeLong.tryCreate(contractsPerBatch.unwrap.toLong)
+          NonNegativeLong.tryCreate(config.acsBatchSize.unwrap.toLong)
         ))
       val toInclusive = fromInclusive + checked(NonNegativeLong.tryCreate(batch.size.toLong - 1L))
       (batch, (fromInclusive, toInclusive))
@@ -327,7 +324,9 @@ final class AcsReplicationSourceParticipantProcessor private (
       cryptoClient <- EitherT.fromEither[FutureUnlessShutdown](
         getCryptoClient.toRight(s"Need crypto client for signing")
       )
-      // Use signing key valid at the ACS snapshot asOf timestamp.
+      // Use the signing key valid at asOf, which both participants agree on, so that a key
+      // rotation during the replication does not fail it. The digest is sent only over the
+      // authenticated channel, which uses the participants' current keys.
       snapshot <- EitherT.right[String](cryptoClient.snapshot(asOf))
       acsDigestHash = Hash
         .build(HashPurpose.AcsReplicationDigest, HashAlgorithm.Sha256)
@@ -344,6 +343,12 @@ final class AcsReplicationSourceParticipantProcessor private (
 
   override protected def hasEndOfACSBeenReached: Boolean = processorStore.hasEndOfACSBeenReached
 
+  /** SP should still reconnect after sending all ACS in case TP decides to restart the ACS
+    * replication.
+    */
+  override protected def notifyOnDisconnectAfterEndOfAcs(status: Either[String, Unit]): Boolean =
+    status.isLeft
+
   override def onClosed(): Unit = {
     processorStore.resetConnection()
     super.onClosed()
@@ -351,6 +356,32 @@ final class AcsReplicationSourceParticipantProcessor private (
 }
 
 object AcsReplicationSourceParticipantProcessor {
+
+  /** Validates the contract ordinal requested by the target participant and converts it to the
+    * exclusive upper bound that the source participant tracks. Separate function for unit testing.
+    *
+    * @param currentExclusive
+    *   The exclusive contract ordinal up to which the source participant has been asked to send.
+    * @param requestedMaxInclusive
+    *   The inclusive contract ordinal requested by the untrusted target participant.
+    * @return
+    *   The new exclusive upper bound, or an error if the requested ordinal is not strictly
+    *   increasing or is too large to have an exclusive upper bound.
+    */
+  private[acsreplication] def contractOrdinalToSendUpToExclusive(
+      currentExclusive: NonNegativeLong,
+      requestedMaxInclusive: NonNegativeLong,
+  ): Either[String, NonNegativeLong] =
+    for {
+      // Check that the target participant is requesting higher contract ordinals.
+      _ <- Either.cond(
+        requestedMaxInclusive.unwrap >= currentExclusive.unwrap,
+        (),
+        s"Target participant requested contract ordinals that are not strictly increasing $requestedMaxInclusive compared to previous ordinal ${currentExclusive.unwrap - 1}",
+      )
+      value <- NonNegativeLong.create(requestedMaxInclusive.unwrap + 1L).leftMap(_.message)
+    } yield value
+
   def initialize(
       psid: PhysicalSynchronizerId,
       partyId: PartyId,
@@ -363,13 +394,13 @@ object AcsReplicationSourceParticipantProcessor {
       replicationProgressState: store.AcsReplicationProgress,
       onError: String => Unit,
       onDisconnect: (String, TraceContext) => Unit,
+      config: AlphaAcsReplicationSourceConfig,
       ledgerApiStore: LedgerApiStore,
       futureSupervisor: FutureSupervisor,
       exitOnFatalFailures: Boolean,
       timeouts: ProcessingTimeout,
       loggerFactory: NamedLoggerFactory,
-      testInterceptor: PartyReplicationTestInterceptor =
-        PartyReplicationTestInterceptor.AlwaysProceed,
+      testInterceptor: AcsReplicationTestInterceptor = AcsReplicationTestInterceptor.AlwaysProceed,
   )(implicit
       executionContext: ExecutionContext,
       traceContext: TraceContext,
@@ -397,6 +428,7 @@ object AcsReplicationSourceParticipantProcessor {
       replicationProgressState,
       onError,
       onDisconnect,
+      config,
       futureSupervisor,
       exitOnFatalFailures,
       timeouts,

@@ -14,7 +14,7 @@ import com.digitalasset.canton.logging.pretty.{
 import com.digitalasset.canton.protocol.v30.ExternalPartyAuthorization
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.topology.PartyId
-import com.digitalasset.canton.validation.ProtoValidation
+import com.digitalasset.canton.validation.{ProtoValidation, ValidationParam}
 import com.digitalasset.canton.version.*
 
 final case class ExternalAuthorization(
@@ -49,8 +49,7 @@ final case class ExternalAuthorization(
 }
 
 object ExternalAuthorization
-    extends VersioningCompanion[ExternalAuthorization]
-    with ProtocolVersionedCompanionDbHelpers[ExternalAuthorization]
+    extends VersioningCompanionContext[ExternalAuthorization, TransactionProtocolLimits]
     with PrettyPrintingCompanion[ExternalAuthorization] {
 
   override protected val pretty: Pretty[ExternalAuthorization] = prettyOfClass(
@@ -70,9 +69,10 @@ object ExternalAuthorization
   override def name: String = "ExternalAuthorization"
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.v36)(protoCompanion =
-      v32.ExternalAuthorization
-    )(supportedProtoVersionPVV(_)(fromProtoV32), _.toProtoV32)
+    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.minimum)(v32.ExternalAuthorization)(
+      supportedProtoVersionPVV(_)(fromProtoV32),
+      _.toProtoV32,
+    )
   )
 
   private def fromProtoV30(
@@ -90,27 +90,28 @@ object ExternalAuthorization
           "signatures",
           pvv,
           ProtoValidation.MaxCollectionSize,
-        )((element, _) => Signature.fromProtoV30(element))
+        )((element, _) => Signature.fromProtoV30(pvv, element))
     } yield partyId -> partySignatures
   }
 
   def fromProtoV32(
       pvv: ProtocolVersionValidation,
+      limits: TransactionProtocolLimits,
       proto: v32.ExternalAuthorization,
   ): ParsingResult[ExternalAuthorization] = {
-    val v32.ExternalAuthorization(signaturesP, hashingSchemeVersionP, maxRecordTimeP) = proto
+    val v32.ExternalAuthorization(authenticationsP, hashingSchemeVersionP, maxRecordTimeP) = proto
     for {
-      signatures <- ProtoValidation
+      authentications <- ProtoValidation
         .validateLengthThen(
-          signaturesP,
-          "signatures",
+          authenticationsP,
+          "authentications",
           pvv,
-          ProtoValidation.MaxCollectionSize,
+          ValidationParam(ProtocolVersion.v38 -> limits.maxActAs),
         )((element, _) => fromProtoV30(pvv, element))
       hashingSchemeVersion <- HashingSchemeVersion.fromProtoV32(hashingSchemeVersionP)
       maxRecordTime <- maxRecordTimeP.traverse(CantonTimestamp.fromProtoPrimitive)
       rpv <- protocolVersionRepresentativeFor(ProtoVersion(32))
-    } yield ExternalAuthorization(signatures.toMap, hashingSchemeVersion, maxRecordTime)(rpv)
+    } yield ExternalAuthorization(authentications.toMap, hashingSchemeVersion, maxRecordTime)(rpv)
   }
 
 }

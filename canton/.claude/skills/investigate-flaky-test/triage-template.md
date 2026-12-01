@@ -27,7 +27,7 @@ Falsified by: <what would show this is wrong>
 
 **Open questions:** <for the human, e.g. runner load in Datadog for <ci.runner>; omit if none>
 
-**Guide update:** <optional: symptom / cause / fix entry for the Flaky Tests Guide>
+**Catalog update:** <optional: one line, what was added to fix-patterns.md>
 ```
 
 ## PR description draft

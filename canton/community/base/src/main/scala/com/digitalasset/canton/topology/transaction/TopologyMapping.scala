@@ -28,8 +28,7 @@ import com.digitalasset.canton.networking.{Endpoint, UrlValidator}
 import com.digitalasset.canton.protocol.{
   DynamicSynchronizerParameters,
   SequencingParameters,
-  SynchronizerLimits,
-  TopologyLimits,
+  TopologyLimitsView,
   v30,
   v31,
 }
@@ -55,7 +54,12 @@ import com.digitalasset.canton.topology.transaction.TopologyMapping.{
 }
 import com.digitalasset.canton.util.LoggerUtil
 import com.digitalasset.canton.validation.ProtoUnvalidated.syntax.*
-import com.digitalasset.canton.validation.{ProtoUnvalidatedString, ProtoValidation, ValidationParam}
+import com.digitalasset.canton.validation.{
+  ProtoUnvalidatedSeq,
+  ProtoUnvalidatedString,
+  ProtoValidation,
+  ValidationParam,
+}
 import com.digitalasset.canton.version.*
 import com.digitalasset.canton.{LfPackageId, ProtoDeserializationError, SequencerAlias}
 import com.digitalasset.nonempty.NonEmpty
@@ -134,6 +138,24 @@ object TopologyMapping {
       .toSet
 
     current.mappedSigningKeys -- previouslyRegisteredKeys
+  }
+
+  /** Bound the combined number of active and observer members of a synchronizer state mapping. */
+  private[transaction] def validateActiveAndObserverCount(
+      pvv: ProtocolVersionValidation,
+      maxMembers: ValidationParam[PositiveInt],
+      activeP: ProtoUnvalidatedSeq[?],
+      observersP: ProtoUnvalidatedSeq[?],
+  ): ParsingResult[Unit] = {
+    val count = activeP.size + observersP.size
+    ProtoValidation.validateCondition(pvv, maxMembers)(
+      max => count <= max.unwrap,
+      max =>
+        ProtoDeserializationError.InvariantViolation(
+          "active",
+          s"$count active and observer members exceed the maximum of ${max.unwrap}",
+        ),
+    )
   }
 
   def participantIdFromProtoPrimitive(
@@ -404,7 +426,7 @@ object TopologyMapping {
   @nowarn("cat=deprecation")
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
-      synchronizerLimits: SynchronizerLimits,
+      topologyLimits: TopologyLimitsView,
       proto: v30.TopologyMapping,
   ): ParsingResult[TopologyMapping] =
     proto.mapping match {
@@ -413,11 +435,11 @@ object TopologyMapping {
       case v30.TopologyMapping.Mapping.NamespaceDelegation(value) =>
         NamespaceDelegation.fromProtoV30(pvv, value)
       case v30.TopologyMapping.Mapping.DecentralizedNamespaceDefinition(value) =>
-        DecentralizedNamespaceDefinition.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        DecentralizedNamespaceDefinition.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.OwnerToKeyMapping(value) =>
-        OwnerToKeyMapping.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        OwnerToKeyMapping.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.PartyToKeyMapping(value) =>
-        PartyToKeyMapping.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        PartyToKeyMapping.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.SynchronizerTrustCertificate(value) =>
         SynchronizerTrustCertificate.fromProtoV30(pvv, value)
       case v30.TopologyMapping.Mapping.PartyHostingLimits(value) =>
@@ -425,27 +447,27 @@ object TopologyMapping {
       case v30.TopologyMapping.Mapping.ParticipantPermission(value) =>
         ParticipantSynchronizerPermission.fromProtoV30(pvv, value)
       case v30.TopologyMapping.Mapping.VettedPackages(value) =>
-        VettedPackages.fromProtoV30(pvv, value)
+        VettedPackages.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.PartyToParticipant(value) =>
-        PartyToParticipant.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        PartyToParticipant.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.SynchronizerParametersState(value) =>
         SynchronizerParametersState.fromProtoV30(pvv, value)
       case v30.TopologyMapping.Mapping.SequencingDynamicParametersState(value) =>
         SequencingParametersState.fromProtoV30(pvv, value)
       case v30.TopologyMapping.Mapping.MediatorSynchronizerState(value) =>
-        MediatorSynchronizerState.fromProtoV30(pvv, value)
+        MediatorSynchronizerState.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.SequencerSynchronizerState(value) =>
-        SequencerSynchronizerState.fromProtoV30(pvv, value)
+        SequencerSynchronizerState.fromProtoV30(pvv, topologyLimits, value)
       case v30.TopologyMapping.Mapping.SynchronizerUpgradeAnnouncement(value) =>
         LsuAnnouncement.fromProtoV30(pvv, value)
       case v30.TopologyMapping.Mapping.SequencerConnectionSuccessor(value) =>
-        LsuSequencerConnectionSuccessor.fromProtoV30(pvv, value)
+        LsuSequencerConnectionSuccessor.fromProtoV30(pvv, topologyLimits, value)
     }
 
   @nowarn("cat=deprecation")
   def fromProtoV31(
       pvv: ProtocolVersionValidation,
-      synchronizerLimits: SynchronizerLimits,
+      topologyLimits: TopologyLimitsView,
       proto: v31.TopologyMapping,
   ): ParsingResult[TopologyMapping] =
     proto.mapping match {
@@ -454,11 +476,11 @@ object TopologyMapping {
       case v31.TopologyMapping.Mapping.NamespaceDelegation(value) =>
         NamespaceDelegation.fromProtoV30(pvv, value)
       case v31.TopologyMapping.Mapping.DecentralizedNamespaceDefinition(value) =>
-        DecentralizedNamespaceDefinition.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        DecentralizedNamespaceDefinition.fromProtoV30(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.OwnerToKeyMapping(value) =>
-        OwnerToKeyMapping.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        OwnerToKeyMapping.fromProtoV30(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.PartyToKeyMapping(value) =>
-        PartyToKeyMapping.fromProtoV30(pvv, synchronizerLimits.topologyLimits, value)
+        PartyToKeyMapping.fromProtoV30(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.SynchronizerTrustCertificate(value) =>
         SynchronizerTrustCertificate.fromProtoV30(pvv, value)
       case v31.TopologyMapping.Mapping.PartyHostingLimits(value) =>
@@ -466,21 +488,21 @@ object TopologyMapping {
       case v31.TopologyMapping.Mapping.ParticipantPermission(value) =>
         ParticipantSynchronizerPermission.fromProtoV30(pvv, value)
       case v31.TopologyMapping.Mapping.VettedPackages(value) =>
-        VettedPackages.fromProtoV30(pvv, value)
+        VettedPackages.fromProtoV30(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.PartyToParticipant(value) =>
-        PartyToParticipant.fromProtoV31(pvv, synchronizerLimits.topologyLimits, value)
+        PartyToParticipant.fromProtoV31(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.SynchronizerParametersState(value) =>
         SynchronizerParametersState.fromProtoV30(pvv, value)
       case v31.TopologyMapping.Mapping.SequencingDynamicParametersState(value) =>
         SequencingParametersState.fromProtoV30(pvv, value)
       case v31.TopologyMapping.Mapping.MediatorSynchronizerState(value) =>
-        MediatorSynchronizerState.fromProtoV30(pvv, value)
+        MediatorSynchronizerState.fromProtoV30(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.SequencerSynchronizerState(value) =>
-        SequencerSynchronizerState.fromProtoV30(pvv, value)
+        SequencerSynchronizerState.fromProtoV30(pvv, topologyLimits, value)
       case v31.TopologyMapping.Mapping.SynchronizerUpgradeAnnouncement(value) =>
         LsuAnnouncement.fromProtoV30(pvv, value)
       case v31.TopologyMapping.Mapping.SequencerConnectionSuccessor(value) =>
-        LsuSequencerConnectionSuccessor.fromProtoV30(pvv, value)
+        LsuSequencerConnectionSuccessor.fromProtoV30(pvv, topologyLimits, value)
     }
 
   /** Determines the appropriate level for the given topology mappings.
@@ -545,7 +567,7 @@ object DelegationRestriction {
             mappings,
             "mappings",
             pvv,
-            ValidationParam(ProtocolVersion.newBoundsOnPV37 -> MaxMappings),
+            ValidationParam(ProtocolVersion.v37 -> MaxMappings),
           )
           .flatMap(ProtoConverter.parseRequiredNonEmpty(Code.fromProtoV30, "mappings", _))
           .map(restrictions => Some(CanSignSpecificMappings(restrictions.toSet)))
@@ -761,7 +783,7 @@ object NamespaceDelegation
         .validateThen(value.namespace, "namespace", pvv)(Fingerprint.fromProtoPrimitive)
         .map(Namespace(_))
       target <- ProtoConverter.parseRequired(
-        SigningPublicKey.fromProtoV30,
+        SigningPublicKey.fromProtoV30(pvv, _),
         "target_key",
         value.targetKey,
       )
@@ -900,7 +922,7 @@ object DecentralizedNamespaceDefinition
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
-      topologyLimits: TopologyLimits,
+      topologyLimits: TopologyLimitsView,
       value: v30.DecentralizedNamespaceDefinition,
   ): ParsingResult[DecentralizedNamespaceDefinition] = {
     val v30.DecentralizedNamespaceDefinition(decentralizedNamespaceP, thresholdP, ownersP) = value
@@ -916,7 +938,7 @@ object DecentralizedNamespaceDefinition
         "owners",
         pvv,
         ValidationParam(
-          ProtocolVersion.newBoundsOnPV37 -> topologyLimits.maxOwnersPerDecentralizedNamespace
+          ProtocolVersion.v37 -> topologyLimits.maxOwnersPerDecentralizedNamespace
         ),
       )(
         Fingerprint.fromProtoPrimitive
@@ -973,7 +995,7 @@ object KeyMapping {
   def maxKeys(maxSigningKeysPerEntity: PositiveInt): ValidationParam[PositiveInt] =
     ValidationParam(
       ProtocolVersion.v35 -> MaxKeys,
-      ProtocolVersion.newBoundsOnPV37 -> maxSigningKeysPerEntity,
+      ProtocolVersion.v37 -> maxSigningKeysPerEntity,
     )
 }
 
@@ -1087,7 +1109,7 @@ object OwnerToKeyMapping
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
-      topologyLimits: TopologyLimits,
+      topologyLimits: TopologyLimitsView,
       value: v30.OwnerToKeyMapping,
   ): ParsingResult[OwnerToKeyMapping] = {
     val v30.OwnerToKeyMapping(memberP, keysP) = value
@@ -1103,7 +1125,7 @@ object OwnerToKeyMapping
           KeyMapping.maxKeys(topologyLimits.maxSigningKeysPerEntity),
         )
       keys <- ProtoConverter
-        .parseRequiredNonEmpty(PublicKey.fromProtoPublicKeyV30, "public_keys", keysSeqP)
+        .parseRequiredNonEmpty(PublicKey.fromProtoPublicKeyV30(pvv, _), "public_keys", keysSeqP)
       otk <- create(member, keys).leftMap(ProtoDeserializationError.InvariantViolation(None, _))
     } yield otk
   }
@@ -1245,7 +1267,7 @@ object PartyToKeyMapping
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
-      topologyLimits: TopologyLimits,
+      topologyLimits: TopologyLimitsView,
       value: v30.PartyToKeyMapping,
   ): ParsingResult[PartyToKeyMapping] = {
     val v30.PartyToKeyMapping(partyP, thresholdP, signingKeysP) = value
@@ -1262,7 +1284,7 @@ object PartyToKeyMapping
         )
       signingKeysNE <-
         ProtoConverter.parseRequiredNonEmpty(
-          SigningPublicKey.fromProtoV30,
+          SigningPublicKey.fromProtoV30(pvv, _),
           "signing_keys",
           signingKeysSeqP,
         )
@@ -1366,8 +1388,10 @@ object SynchronizerTrustCertificate
         v30.Enums.ParticipantFeatureFlag.PARTICIPANT_FEATURE_FLAG_PV33_EXTERNAL_SIGNING_LOCAL_CONTRACT_IN_SUBVIEW.value
       )(Some("ExternalSigningLocalContractsInSubview"))
 
+    // TODO(#37616): Remove when removing support for PV=36
     /** When this feature flag is enabled, the participant will allow to reassign contracts between
-      * synchronizers. This feature is in alpha and should not be used in production.
+      * synchronizers. This feature is in alpha and should not be used in production. Used only in
+      * PV < 37.
       */
     val EnableMultiSynchronizer: ParticipantTopologyFeatureFlag =
       ParticipantTopologyFeatureFlag(
@@ -1425,7 +1449,7 @@ object SynchronizerTrustCertificate
           valueP.featureFlags,
           "feature_flags",
           pvv,
-          ValidationParam(ProtocolVersion.newBoundsOnPV37 -> MaxFeatureFlags),
+          ValidationParam(ProtocolVersion.v37 -> MaxFeatureFlags),
         )
       featureFlags = featureFlagsP.flatMap(ParticipantTopologyFeatureFlag.fromProtoV30).toSet
     } yield SynchronizerTrustCertificate(
@@ -1617,18 +1641,6 @@ object ParticipantSynchronizerPermission
     )(_.addString(synchronizerId.toProtoPrimitive).addString(participantId.toProtoPrimitive))
 
   override def code: Code = Code.ParticipantSynchronizerPermission
-
-  def default(
-      synchronizerId: SynchronizerId,
-      participantId: ParticipantId,
-  ): ParticipantSynchronizerPermission =
-    ParticipantSynchronizerPermission(
-      synchronizerId,
-      participantId,
-      ParticipantPermission.Submission,
-      None,
-      None,
-    )
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
@@ -1896,8 +1908,12 @@ object VettedPackages
   @nowarn("cat=deprecation")
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
+      topologyLimits: TopologyLimitsView,
       value: v30.VettedPackages,
-  ): ParsingResult[VettedPackages] =
+  ): ParsingResult[VettedPackages] = {
+    val maxPackages = ValidationParam(
+      ProtocolVersion.v38 -> topologyLimits.maxVettedPackagesPerParticipant
+    )
     for {
       participantId <- ProtoValidation.validateThen(
         value.participantUid,
@@ -1905,7 +1921,7 @@ object VettedPackages
         pvv,
       )(TopologyMapping.participantIdFromProtoPrimitive)
       packageIdsUnbounded <- ProtoValidation
-        .validateThen(value.packageIds, "package_ids", pvv, ProtoValidation.MaxCollectionSize)(
+        .validateThen(value.packageIds, "package_ids", pvv, maxPackages)(
           ProtoConverter.parsePackageId
         )
         .map(VettedPackage.unbounded)
@@ -1914,7 +1930,7 @@ object VettedPackages
           value.packages,
           "packages",
           pvv,
-          ProtoValidation.MaxCollectionSize,
+          maxPackages,
         )((element, _) => VettedPackage.fromProtoV30(pvv, element))
 
       duplicatePackages = packageIdsUnbounded
@@ -1930,6 +1946,7 @@ object VettedPackages
         ),
       )
     } yield VettedPackages(participantId, packageIdsUnbounded ++ packages)
+  }
 }
 
 // Party to participant mappings
@@ -2421,7 +2438,7 @@ object PartyToParticipant
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
-      topologyLimits: TopologyLimits,
+      topologyLimits: TopologyLimitsView,
       value: v30.PartyToParticipant,
   ): ParsingResult[PartyToParticipant] =
     for {
@@ -2435,7 +2452,7 @@ object PartyToParticipant
           "participants",
           pvv,
           ValidationParam(
-            ProtocolVersion.newBoundsOnPV37 -> topologyLimits.maxHostingParticipantsPerParty
+            ProtocolVersion.v37 -> topologyLimits.maxHostingParticipantsPerParty
           ),
         )((element, _) => HostingParticipant.fromProtoV30(pvv, element))
       partySigningKeys <- value.partySigningKeys.traverse(protoValue =>
@@ -2449,7 +2466,7 @@ object PartyToParticipant
 
   def fromProtoV31(
       pvv: ProtocolVersionValidation,
-      topologyLimits: TopologyLimits,
+      topologyLimits: TopologyLimitsView,
       value: v31.PartyToParticipant,
   ): ParsingResult[PartyToParticipant] =
     for {
@@ -2463,7 +2480,7 @@ object PartyToParticipant
           "participants",
           pvv,
           ValidationParam(
-            ProtocolVersion.newBoundsOnPV37 -> topologyLimits.maxHostingParticipantsPerParty
+            ProtocolVersion.v37 -> topologyLimits.maxHostingParticipantsPerParty
           ),
         )((element, _) => HostingParticipant.fromProtoV31(pvv, element))
       partySigningKeys <- value.partySigningKeys.traverse(protoValue =>
@@ -2768,11 +2785,20 @@ object MediatorSynchronizerState
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
+      topologyLimits: TopologyLimitsView,
       value: v30.MediatorSynchronizerState,
   ): ParsingResult[MediatorSynchronizerState] = {
     val v30.MediatorSynchronizerState(synchronizerIdP, groupP, thresholdP, activeP, observersP) =
       value
+    val maxMediators =
+      ValidationParam(ProtocolVersion.v38 -> topologyLimits.maxMediatorsPerGroup)
     for {
+      _ <- TopologyMapping.validateActiveAndObserverCount(
+        pvv,
+        maxMediators,
+        activeP,
+        observersP,
+      )
       synchronizerId <- ProtoValidation.validateThen(
         synchronizerIdP,
         "synchronizer_id",
@@ -2783,11 +2809,11 @@ object MediatorSynchronizerState
         .leftMap(ProtoDeserializationError.InvariantViolation("group", _))
       threshold <- ProtoConverter.parsePositiveInt("threshold", thresholdP)
       active <- ProtoValidation
-        .validateThen(activeP, "active", pvv, ProtoValidation.MaxCollectionSize)(
+        .validateThen(activeP, "active", pvv, maxMediators)(
           MediatorId.fromProtoPrimitiveUid
         )
       observers <- ProtoValidation
-        .validateThen(observersP, "observers", pvv, ProtoValidation.MaxCollectionSize)(
+        .validateThen(observersP, "observers", pvv, maxMediators)(
           MediatorId.fromProtoPrimitiveUid
         )
       result <- create(synchronizerId, group, threshold, active, observers).leftMap(
@@ -2921,10 +2947,21 @@ object SequencerSynchronizerState
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
+      topologyLimits: TopologyLimitsView,
       value: v30.SequencerSynchronizerState,
   ): ParsingResult[SequencerSynchronizerState] = {
     val v30.SequencerSynchronizerState(synchronizerIdP, thresholdP, activeP, observersP) = value
+    val maxSequencers =
+      ValidationParam(
+        ProtocolVersion.v38 -> topologyLimits.maxSequencersPerSynchronizer
+      )
     for {
+      _ <- TopologyMapping.validateActiveAndObserverCount(
+        pvv,
+        maxSequencers,
+        activeP,
+        observersP,
+      )
       synchronizerId <- ProtoValidation.validateThen(
         synchronizerIdP,
         "synchronizer_id",
@@ -2935,7 +2972,7 @@ object SequencerSynchronizerState
         activeP,
         "active",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        maxSequencers,
       )(
         SequencerId.fromProtoPrimitiveUid
       )
@@ -2943,7 +2980,7 @@ object SequencerSynchronizerState
         observersP,
         "observers",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        maxSequencers,
       )(
         SequencerId.fromProtoPrimitiveUid
       )
@@ -3062,19 +3099,19 @@ object LsuAnnouncement
 final case class GrpcConnection(
     endpoints: NonEmpty[Set[Endpoint]],
     transportSecurity: Boolean,
-    customTrustCertificates: Option[ByteString],
+    customTrustCertificates: Option[ValidatedPemCertificate],
 ) {
   def toProtoV30: v30.LsuSequencerConnectionSuccessor.SequencerConnection =
     v30.LsuSequencerConnectionSuccessor.SequencerConnection(
       endpoints = endpoints.map(_.toURI(transportSecurity).toString.toProtoUnvalidated).toSeq,
-      customTrustCertificates = customTrustCertificates,
+      customTrustCertificates = customTrustCertificates.map(_.toProtoPrimitive),
     )
 }
 
 object GrpcConnection {
   def fromProtoPrimitives(
       endpointsP: Seq[String],
-      customTrustCertificates: Option[ByteString],
+      customTrustCertificatesP: Option[ByteString],
   ): ParsingResult[GrpcConnection] = for {
     uris <- ProtoConverter.parseRequiredNonEmpty(
       (s: String) =>
@@ -3089,14 +3126,26 @@ object GrpcConnection {
       .leftMap(err => ValueConversionError("endpoints", err))
     (endpoints, useTls) = endpointsAndTls
 
+    customTrustCertificates <- customTrustCertificatesP.traverse(
+      ValidatedPemCertificate.fromProtoPrimitive
+    )
+
   } yield GrpcConnection(endpoints.toSet, useTls, customTrustCertificates)
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
+      topologyLimits: TopologyLimitsView,
       value: v30.LsuSequencerConnectionSuccessor.SequencerConnection,
   ): ParsingResult[GrpcConnection] =
     ProtoValidation
-      .validate(value.endpoints, "endpoints", pvv, ProtoValidation.MaxCollectionSize)
+      .validate(
+        value.endpoints,
+        "endpoints",
+        pvv,
+        ValidationParam(
+          ProtocolVersion.v38 -> topologyLimits.maxEndpointsPerSequencerConnection
+        ),
+      )
       .flatMap(fromProtoPrimitives(_, value.customTrustCertificates))
 }
 
@@ -3172,6 +3221,7 @@ object LsuSequencerConnectionSuccessor
 
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
+      topologyLimits: TopologyLimitsView,
       value: v30.LsuSequencerConnectionSuccessor,
   ): ParsingResult[LsuSequencerConnectionSuccessor] =
     for {
@@ -3186,7 +3236,7 @@ object LsuSequencerConnectionSuccessor
         pvv,
       )(OpaquePhysicalSynchronizerId.fromProtoPrimitive)
       connection <- ProtoConverter.parseRequired(
-        GrpcConnection.fromProtoV30(pvv, _),
+        GrpcConnection.fromProtoV30(pvv, topologyLimits, _),
         "connection",
         value.connection,
       )
