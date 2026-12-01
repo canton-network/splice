@@ -5,13 +5,14 @@ package com.digitalasset.canton.topology.transaction
 
 import cats.syntax.bifunctor.*
 import com.digitalasset.canton.ProtoDeserializationError
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.*
 import com.digitalasset.canton.protocol.v30
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.topology.transaction.TopologyTransaction.TxHash
-import com.digitalasset.canton.validation.ProtoValidation
-import com.digitalasset.canton.version.ProtocolVersionValidation
+import com.digitalasset.canton.validation.{ProtoValidation, ValidationParam}
+import com.digitalasset.canton.version.{ProtocolVersion, ProtocolVersionValidation}
 import com.digitalasset.nonempty.NonEmpty
 
 object TopologyTransactionSignature {
@@ -20,17 +21,31 @@ object TopologyTransactionSignature {
     * there are multiple signatures by the same signing key, the signature with the lowest index in
     * the sequence is picked for the result.
     */
-  def distinctSignatures(
+  def distinctTopologySignatures(
       signatures: NonEmpty[Seq[TopologyTransactionSignature]]
   ): NonEmpty[Set[TopologyTransactionSignature]] =
+    distinctBySigningKey(signatures)(_.authorizingLongTermKey)
+
+  /** Returns a set of signatures, such that only one signature per signing key is retained. In case
+    * there are multiple signatures by the same signing key, the signature with the lowest index in
+    * the sequence is picked for the result.
+    */
+  def distinctSignatures(
+      signatures: NonEmpty[Seq[Signature]]
+  ): NonEmpty[Set[Signature]] =
+    distinctBySigningKey(signatures)(_.authorizingLongTermKey)
+
+  private def distinctBySigningKey[A](
+      signatures: NonEmpty[Seq[A]]
+  )(signingKey: A => Fingerprint): NonEmpty[Set[A]] =
     signatures.zipWithIndex
-      .groupBy1 { case (tx, _) => tx.authorizingLongTermKey }
+      .groupBy1 { case (signature, _) => signingKey(signature) }
       .map { case (_, signatures) =>
         signatures.minBy1 { case (_, index) => index }
       }
       .toSeq
       .sortBy { case (_, index) => index }
-      .map { case (tx, _) => tx }
+      .map { case (signature, _) => signature }
       .toSet
 }
 
@@ -83,6 +98,17 @@ final case class MultiTransactionSignature(
   override def coversHash(txHash: TxHash): Boolean = transactionHashes.contains(txHash)
 
   @inline override def authorizingLongTermKey: Fingerprint = signature.authorizingLongTermKey
+
+  /** Hashes only `signature` and deliberately ignores `transactionHashes`.
+    *
+    * Deserializing one proto entry with N signatures over M transaction hashes yields N instances
+    * that share the same M-element set. This would make adding these instances to a hash-based
+    * collection cost O(N * M).
+    *
+    * This is consistent with `equals`: equal instances have equal signatures, hence equal hash
+    * codes.
+    */
+  override def hashCode: Int = signature.hashCode
 }
 
 object MultiTransactionSignature {
@@ -98,8 +124,13 @@ object MultiTransactionSignature {
     resultBuilder.finish()
   }
 
+  /** @param maxSignatures
+    *   bounds the total number of signatures for multi hash and single hash topology transactions
+    */
   def fromProtoV30(
       pvv: ProtocolVersionValidation,
+      maxSignatures: ValidationParam[PositiveInt],
+      maxTransactionHashesPerMultiSignature: PositiveInt,
       multiTransactionSignaturesP: v30.MultiTransactionSignatures,
       transactionHash: TxHash,
   ): ParsingResult[NonEmpty[Seq[MultiTransactionSignature]]] = {
@@ -111,7 +142,9 @@ object MultiTransactionSignature {
         transactionHashesP,
         "transaction_hashes",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        ValidationParam(
+          ProtocolVersion.v38 -> maxTransactionHashesPerMultiSignature
+        ),
       )
       transactionHashes <- ProtoConverter.parseRequiredNonEmpty(
         Hash.fromProtoPrimitive,
@@ -122,23 +155,26 @@ object MultiTransactionSignature {
         signaturesP,
         "signatures",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        maxSignatures,
       )
       signatures <- ProtoConverter.parseRequiredNonEmpty(
-        Signature.fromProtoV30,
+        Signature.fromProtoV30(pvv, _),
         "signatures",
         signaturesSeqP,
       )
+      distinctSigs = TopologyTransactionSignature.distinctSignatures(signatures)
+      transactionHashSet = transactionHashes.toSet
       _ <- Either
         .cond(
-          transactionHashes.contains(transactionHash.hash),
+          transactionHashSet.contains(transactionHash.hash),
           (),
           ProtoDeserializationError
             .InvariantViolation("transaction_hashes", "does not contain the transaction hash"),
         )
         .leftWiden[ProtoDeserializationError]
-    } yield signatures.map { signature =>
-      MultiTransactionSignature(transactionHashes.toSet.map(TxHash(_)), signature)
+      txHashes = transactionHashSet.map(TxHash(_))
+    } yield distinctSigs.toSeq.map { signature =>
+      MultiTransactionSignature(txHashes, signature)
     }
   }
 }

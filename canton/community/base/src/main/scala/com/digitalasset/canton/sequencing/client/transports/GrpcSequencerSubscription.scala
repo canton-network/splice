@@ -20,7 +20,7 @@ import com.digitalasset.canton.sequencing.client.SubscriptionCloseReason.TokenEx
 import com.digitalasset.canton.sequencing.client.{SequencerSubscription, SubscriptionCloseReason}
 import com.digitalasset.canton.sequencing.protocol.SubscriptionResponse
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
-import com.digitalasset.canton.store.SequencedEventStore.SequencedEventWithTraceContext
+import com.digitalasset.canton.store.SequencedEventStore.ConnectionSequencedEvent
 import com.digitalasset.canton.tracing.TraceContext.withTraceContext
 import com.digitalasset.canton.tracing.{SerializableTraceContext, TraceContext, Traced}
 import com.digitalasset.canton.util.Thereafter.syntax.*
@@ -36,17 +36,19 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.concurrent.*
 import scala.util.{Failure, Success, Try}
 
+/** Trait for gRPC subscription errors */
+sealed trait GrpcSubscriptionErrorTrait extends SubscriptionCloseReason.SubscriptionError
+
 /** Supply the grpc error that caused the subscription to fail */
-final case class GrpcSubscriptionError(grpcError: GrpcError)
-    extends SubscriptionCloseReason.SubscriptionError
+final case class GrpcSubscriptionError(grpcError: GrpcError) extends GrpcSubscriptionErrorTrait
+
+/** The GPRC subscription observer was called with an unexpected exception */
+final case class GrpcSubscriptionUnexpectedException(exception: Throwable)
+    extends GrpcSubscriptionErrorTrait
 
 /** Supply the grpc error and specially tag permission denied issues */
 final case class GrpcPermissionDeniedError(grpcError: GrpcError)
     extends SubscriptionCloseReason.PermissionDeniedError
-
-/** The GPRC subscription observer was called with an unexpected exception */
-final case class GrpcSubscriptionUnexpectedException(exception: Throwable)
-    extends SubscriptionCloseReason.SubscriptionError
 
 trait HasProtoTraceContext[R] {
   def traceContext(value: R): Option[com.digitalasset.canton.v30.TraceContext]
@@ -230,9 +232,18 @@ abstract class ConsumesCancellableGrpcStreamObserver[
           FutureUtil.doNotAwait(
             closeReasonOO.thereafter {
               case Success(None) => requestStream.get.foreach(_.request(1))
-              case Success(Some(_)) | Failure(_) =>
-              // An error was signaled with `Success(Some(_))` or the processing failed completely (Failure(_)),
-              // therefore we don't request more data, as the entire request is going to be cancelled/closed anyway.
+              case Success(Some(_)) =>
+                // Messages buffered in the gRPC deframer (if any) are only released once they have been delivered,
+                // or when `cancel` is called. Unfortunately, due to what appears like a bug in grpc-java,
+                // if the transport has already been closed, `cancel` (called from `complete` above)
+                // does not reach gRPC's Netty handler, and the buffers are not released, resulting in
+                // `ResourceLeakDetector` errors.
+                // For this reason, we keep requesting messages even after the subscription has been closed,
+                // in order to drain the buffers and avoid the leak. These messages will anyway be discarded
+                // without reaching the handler.
+                requestStream.get.foreach(_.request(1))
+              case Failure(_) =>
+              // The processing failed completely, therefore we don't request more data.
             },
             s"Processing of $value",
           )
@@ -419,7 +430,7 @@ object GrpcSequencerSubscription {
               ),
             response =>
               handler(
-                SequencedEventWithTraceContext(response.signedSequencedEvent)(response.traceContext)
+                ConnectionSequencedEvent(response.signedSequencedEvent)(response.traceContext)
               ),
           )
       )

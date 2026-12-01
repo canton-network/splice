@@ -1023,7 +1023,9 @@ template AmuletRules
           let instrView = view instr
 
           require "The controller must be the admin of the transfer instruction's instrument" (instrView.transfer.instrumentId.admin == dso)
-
+          -- Only exercise transfer instructions created with the DSO party's authority, i.e., by Amulet's
+          -- AmuletTransferInstruction. We cannot check the template directly, as its module imports this one.
+          require "The transfer instruction must be signed by the DSO party" (dso `elem` signatory instr)
 
           exercise input.transferInstructionCid TransferInstruction_Update with
             extraActors = []

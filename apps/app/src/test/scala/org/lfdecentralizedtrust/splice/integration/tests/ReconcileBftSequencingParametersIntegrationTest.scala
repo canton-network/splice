@@ -25,6 +25,7 @@ class SvReconcileBftSequencingParametersIntegrationTest
       .simpleTopology4Svs(this.getClass.getSimpleName)
       .withPreSetup(_ => ())
       .addConfigTransforms(
+        (_, c) => ConfigTransforms.enableBftBlacklisting()(c),
         (_, c) => ConfigTransforms.bumpCantonPortsBy(22_000)(c),
         (_, c) =>
           c.copy(

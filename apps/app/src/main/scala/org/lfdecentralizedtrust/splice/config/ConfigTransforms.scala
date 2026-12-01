@@ -205,6 +205,8 @@ object ConfigTransforms {
       // Tests default to TrafficBasedAppRewards. Networks (which don't apply
       // ConfigTransforms.defaults) fall back to the FeaturedAppMarkers default
       withTrafficBasedAppRewards,
+      // TODO (#8836): re-enable blacklisting
+      disableBftBlacklisting(),
     )
   }
 
@@ -641,6 +643,18 @@ object ConfigTransforms {
         c.cantonBftSequencingParameters.map(
           _.copy(blacklistLeaderSelectionPolicyConfig =
             SequencingParameters.NoBlacklistingLeaderSelectionPolicyConfig
+          )
+        )
+      )
+    )
+
+  // TODO (#8836): this should become redundant and can be removed
+  def enableBftBlacklisting(): ConfigTransform =
+    updateAllSvAppConfigs_(c =>
+      c.copy(cantonBftSequencingParameters =
+        c.cantonBftSequencingParameters.map(
+          _.copy(blacklistLeaderSelectionPolicyConfig =
+            BftSequencingParameters.default.blacklistLeaderSelectionPolicyConfig
           )
         )
       )

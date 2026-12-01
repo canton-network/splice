@@ -6,14 +6,17 @@ package com.digitalasset.canton.admin.api.client.data
 import cats.syntax.either.*
 import cats.syntax.foldable.*
 import cats.{Id, Monad}
-import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
+import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveDouble, PositiveInt}
 import com.digitalasset.canton.console.ConsoleEnvironment
+import com.digitalasset.canton.crypto.ValidatedPemCertificate
 import com.digitalasset.canton.logging.pretty.{
   Pretty,
   PrettyPrintingCompanion,
   PrettyPrintingFromCompanion,
 }
 import com.digitalasset.canton.sequencing.{
+  PenaltyValues as PenaltyValuesInternal,
+  SequencerConnectionPenaltyConfig as SequencerConnectionPenaltyConfigInternal,
   SequencerConnectionPoolDelays as SequencerConnectionPoolDelaysInternal,
   SequencerConnectionValidation as SequencerConnectionValidationInternal,
   SequencerConnections as SequencerConnectionsInternal,
@@ -22,7 +25,6 @@ import com.digitalasset.canton.sequencing.{
 }
 import com.digitalasset.canton.{SequencerAlias, config}
 import com.digitalasset.nonempty.NonEmpty
-import com.google.protobuf.ByteString
 import io.scalaland.chimney.Transformer
 import io.scalaland.chimney.dsl.*
 
@@ -35,6 +37,7 @@ final case class SequencerConnections(
     submissionRequestAmplification: SubmissionRequestAmplification,
     sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
     subscriptionLivenessLimits: SubscriptionLivenessLimits,
+    sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig,
 ) extends PrettyPrintingFromCompanion {
   require(
     aliasToConnection.sizeIs >= sequencerTrustThreshold.unwrap,
@@ -95,7 +98,7 @@ final case class SequencerConnections(
 
   def withCertificates(
       sequencerAlias: SequencerAlias,
-      certificates: ByteString,
+      certificates: ValidatedPemCertificate,
   ): SequencerConnections =
     modify(sequencerAlias, _.withCertificates(certificates))
 
@@ -103,6 +106,11 @@ final case class SequencerConnections(
       submissionRequestAmplification: SubmissionRequestAmplification
   ): SequencerConnections =
     this.copy(submissionRequestAmplification = submissionRequestAmplification)
+
+  def withSequencerConnectionPenaltyConfig(
+      sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig
+  ): SequencerConnections =
+    this.copy(sequencerConnectionPenaltyConfig = sequencerConnectionPenaltyConfig)
 
   def withSequencerTrustThreshold(
       sequencerTrustThreshold: PositiveInt
@@ -128,6 +136,7 @@ final case class SequencerConnections(
         submissionRequestAmplification.toInternal,
         sequencerConnectionPoolDelays.toInternal,
         subscriptionLivenessLimits.toInternal,
+        sequencerConnectionPenaltyConfig.toInternal,
       )
       .valueOr(err => throw new IllegalArgumentException(s"Invariants not respected: $err"))
 }
@@ -141,6 +150,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
       param("submission request amplification", _.submissionRequestAmplification),
       param("sequencer connection pool delays", _.sequencerConnectionPoolDelays),
       param("subscription liveness limits", _.subscriptionLivenessLimits),
+      param("sequencer connection penalty", _.sequencerConnectionPenaltyConfig),
     )
 
   implicit private[data] def sequencerConnectionsToInternalTransformer
@@ -159,6 +169,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
       submissionRequestAmplification = SubmissionRequestAmplification.NoAmplification,
       sequencerConnectionPoolDelays = SequencerConnectionPoolDelays.default,
       subscriptionLivenessLimits = SubscriptionLivenessLimits.default,
+      sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
     )
 
   def many(
@@ -168,6 +179,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
       submissionRequestAmplification: SubmissionRequestAmplification,
       sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
       subscriptionLivenessLimits: SubscriptionLivenessLimits,
+      sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig,
   ): Either[String, SequencerConnections] = {
     val repeatedAliases = connections.groupBy(_.sequencerAlias).filter { case (_, connections) =>
       connections.lengthCompare(1) > 0
@@ -187,6 +199,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
             submissionRequestAmplification,
             sequencerConnectionPoolDelays,
             subscriptionLivenessLimits,
+            sequencerConnectionPenaltyConfig,
           )
         )
         .leftMap(_.getMessage)
@@ -200,6 +213,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
       submissionRequestAmplification: SubmissionRequestAmplification,
       sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
       subscriptionLivenessLimits: SubscriptionLivenessLimits,
+      sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig,
   ): Either[String, SequencerConnections] =
     for {
       connectionsNE <- NonEmpty.from(connections).toRight("connections should not be empty")
@@ -210,6 +224,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
         submissionRequestAmplification,
         sequencerConnectionPoolDelays,
         subscriptionLivenessLimits,
+        sequencerConnectionPenaltyConfig,
       )
     } yield result
 
@@ -222,6 +237,8 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
       sequencerConnectionPoolDelays: SequencerConnectionPoolDelays =
         SequencerConnectionPoolDelays.default,
       subscriptionLivenessLimits: SubscriptionLivenessLimits = SubscriptionLivenessLimits.default,
+      sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig =
+        SequencerConnectionPenaltyConfig.default,
   )(implicit consoleEnvironment: ConsoleEnvironment): SequencerConnections =
     many(
       connections,
@@ -230,6 +247,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
       submissionRequestAmplification,
       sequencerConnectionPoolDelays,
       subscriptionLivenessLimits,
+      sequencerConnectionPenaltyConfig,
     ).valueOr(consoleEnvironment.raiseError)
 
   private[canton] def fromInternal(internal: SequencerConnectionsInternal): SequencerConnections =
@@ -243,6 +261,7 @@ object SequencerConnections extends PrettyPrintingCompanion[SequencerConnections
         SubmissionRequestAmplification.fromInternal(internal.submissionRequestAmplification),
         SequencerConnectionPoolDelays.fromInternal(internal.sequencerConnectionPoolDelays),
         SubscriptionLivenessLimits.fromInternal(internal.subscriptionLivenessLimits),
+        SequencerConnectionPenaltyConfig.fromInternal(internal.sequencerConnectionPenaltyConfig),
       )
       .valueOr(err =>
         throw new IllegalStateException(
@@ -313,9 +332,14 @@ object SubmissionRequestAmplification
 /** Configures the various delays used by the sequencer connection pool.
   *
   * @param minRestartDelay
-  *   Minimum duration after which a failed sequencer connection is restarted.
+  *   Initial delay before a failed sequencer connection is restarted.
   * @param maxRestartDelay
-  *   Maximum duration after which a failed sequencer connection is restarted.
+  *   Maximum delay before a failed sequencer connection is restarted. The delay doubles at every
+  *   restart up to this value, and goes back to `min_restart_delay` once a connection has stayed
+  *   validated for at least `min_stable_duration`.
+  * @param minStableDuration
+  *   Minimum duration a sequencer connection must stay validated for its restart delay to go back
+  *   to `min_restart_delay` when it fails. A connection that fails sooner keeps backing off.
   * @param warnValidationDelay
   *   The duration after which a warning is issued if a started connection still fails validation.
   * @param subscriptionRequestDelay
@@ -325,6 +349,7 @@ object SubmissionRequestAmplification
 final case class SequencerConnectionPoolDelays(
     minRestartDelay: config.NonNegativeFiniteDuration,
     maxRestartDelay: config.NonNegativeFiniteDuration,
+    minStableDuration: config.NonNegativeFiniteDuration,
     warnValidationDelay: config.NonNegativeFiniteDuration,
     subscriptionRequestDelay: config.NonNegativeFiniteDuration,
 ) extends PrettyPrintingFromCompanion {
@@ -336,6 +361,11 @@ final case class SequencerConnectionPoolDelays(
   ): SequencerConnectionPoolDelays =
     copy(warnValidationDelay = delay)
 
+  def withMinStableDuration(
+      duration: config.NonNegativeFiniteDuration
+  ): SequencerConnectionPoolDelays =
+    copy(minStableDuration = duration)
+
   private[canton] def toInternal: SequencerConnectionPoolDelaysInternal =
     this.transformInto[SequencerConnectionPoolDelaysInternal]
 }
@@ -345,6 +375,7 @@ object SequencerConnectionPoolDelays
   override protected val pretty: Pretty[SequencerConnectionPoolDelays] = prettyOfClass(
     param("minRestartDelay", _.minRestartDelay),
     param("maxRestartDelay", _.maxRestartDelay),
+    param("minStableDuration", _.minStableDuration),
     param("warnValidationDelay", _.warnValidationDelay),
     param("subscriptionRequestDelay", _.subscriptionRequestDelay),
   )
@@ -395,4 +426,116 @@ object SubscriptionLivenessLimits extends PrettyPrintingCompanion[SubscriptionLi
       internal: SubscriptionLivenessLimitsInternal
   ): SubscriptionLivenessLimits =
     internal.transformInto[SubscriptionLivenessLimits]
+}
+
+/** Configuration of the penalty mechanism for sequencer connections.
+  *
+  * @param enabled
+  *   Whether the penalty mechanism is enabled. If disabled, penalties are still tracked but ignored
+  *   when selecting sequencers.
+  * @param decayInterval
+  *   Interval at which the penalties of the sequencers in the connection pool are decayed.
+  * @param halfLife
+  *   Half-life of a sequencer's penalty. The penalty is reduced by half over this duration.
+  * @param zeroThreshold
+  *   Decayed penalties below this value are reset to 0 so that a sequencer whose penalty has been
+  *   increased can start over after a bounded number of decays.
+  * @param penaltyValues
+  *   The penalty values applied to a sequencer for each kind of adverse event.
+  */
+final case class SequencerConnectionPenaltyConfig(
+    enabled: Boolean,
+    decayInterval: config.PositiveFiniteDuration,
+    halfLife: config.PositiveFiniteDuration,
+    zeroThreshold: PositiveDouble,
+    penaltyValues: PenaltyValues,
+) extends PrettyPrintingFromCompanion {
+  override def prettyCompanion: PrettyPrintingCompanion[SequencerConnectionPenaltyConfig] =
+    SequencerConnectionPenaltyConfig
+
+  def withDecayInterval(
+      interval: config.PositiveFiniteDuration
+  ): SequencerConnectionPenaltyConfig =
+    copy(decayInterval = interval)
+
+  def withHalfLife(halfLife: config.PositiveFiniteDuration): SequencerConnectionPenaltyConfig =
+    copy(halfLife = halfLife)
+
+  def withZeroThreshold(zeroThreshold: PositiveDouble): SequencerConnectionPenaltyConfig =
+    copy(zeroThreshold = zeroThreshold)
+
+  def withPenaltyValues(penaltyValues: PenaltyValues): SequencerConnectionPenaltyConfig =
+    copy(penaltyValues = penaltyValues)
+
+  private[canton] def toInternal: SequencerConnectionPenaltyConfigInternal =
+    this.transformInto[SequencerConnectionPenaltyConfigInternal]
+}
+
+object SequencerConnectionPenaltyConfig
+    extends PrettyPrintingCompanion[SequencerConnectionPenaltyConfig] {
+  override protected val pretty: Pretty[SequencerConnectionPenaltyConfig] = prettyOfClass(
+    param("enabled", _.enabled),
+    param("decayInterval", _.decayInterval),
+    param("halfLife", _.halfLife),
+    param("zeroThreshold", _.zeroThreshold),
+    param("penaltyValues", _.penaltyValues),
+  )
+
+  val default: SequencerConnectionPenaltyConfig =
+    SequencerConnectionPenaltyConfigInternal.default.transformInto[SequencerConnectionPenaltyConfig]
+
+  val disabled: SequencerConnectionPenaltyConfig = default.copy(enabled = false)
+
+  private[canton] def fromInternal(
+      internal: SequencerConnectionPenaltyConfigInternal
+  ): SequencerConnectionPenaltyConfig =
+    internal.transformInto[SequencerConnectionPenaltyConfig]
+}
+
+/** Penalty values applied to a sequencer for each kind of adverse event. A higher value makes the
+  * sequencer less preferred for longer. All values must be positive.
+  *
+  * @param sequencerOverloaded
+  *   The sequencer refused a submission request because it is overloaded.
+  * @param subscriptionError
+  *   The subscription to the sequencer failed with an error.
+  * @param subscriptionPermissionDenied
+  *   The subscription to the sequencer failed because permission was denied.
+  * @param subscriptionInactive
+  *   The subscription to the sequencer became inactive.
+  * @param subscriptionAggregationError
+  *   The sequencer's events caused an error in the aggregation of the subscriptions.
+  * @param subscriptionHandlerException
+  *   The handling of the sequencer's events raised an exception.
+  * @param subscriptionRetriableFailure
+  *   The subscription to the sequencer failed with a retriable failure.
+  * @param subscriptionNonRetriableFailure
+  *   The subscription to the sequencer failed with a non-retriable failure.
+  */
+final case class PenaltyValues(
+    sequencerOverloaded: PositiveInt,
+    subscriptionError: PositiveInt,
+    subscriptionPermissionDenied: PositiveInt,
+    subscriptionInactive: PositiveInt,
+    subscriptionAggregationError: PositiveInt,
+    subscriptionHandlerException: PositiveInt,
+    subscriptionRetriableFailure: PositiveInt,
+    subscriptionNonRetriableFailure: PositiveInt,
+) extends PrettyPrintingFromCompanion {
+  override def prettyCompanion: PrettyPrintingCompanion[PenaltyValues] = PenaltyValues
+}
+
+object PenaltyValues extends PrettyPrintingCompanion[PenaltyValues] {
+  override protected val pretty: Pretty[PenaltyValues] = prettyOfClass(
+    param("sequencerOverloaded", _.sequencerOverloaded),
+    param("subscriptionError", _.subscriptionError),
+    param("subscriptionPermissionDenied", _.subscriptionPermissionDenied),
+    param("subscriptionInactive", _.subscriptionInactive),
+    param("subscriptionAggregationError", _.subscriptionAggregationError),
+    param("subscriptionHandlerException", _.subscriptionHandlerException),
+    param("subscriptionRetriableFailure", _.subscriptionRetriableFailure),
+    param("subscriptionNonRetriableFailure", _.subscriptionNonRetriableFailure),
+  )
+
+  val default: PenaltyValues = PenaltyValuesInternal.default.transformInto[PenaltyValues]
 }

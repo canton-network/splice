@@ -5,9 +5,11 @@ syntax = "proto3";
 
 package com.digitalasset.canton.protocol.v33;
 
+import "com/digitalasset/canton/crypto/v30/crypto.proto";
 import "com/digitalasset/canton/protocol/v30/common_stable.proto";
 import "com/digitalasset/canton/protocol/v30/sequencing.proto";
 import "com/digitalasset/canton/protocol/v32/sequencing.proto";
+import "google/protobuf/duration.proto";
 import "scalapb/scalapb.proto";
 
 // Compared to v32:
@@ -45,4 +47,208 @@ message SubmissionRequest {
 
   // Optional submission cost computed by the sender. Must be provided if traffic control is enabled on the receiving synchronizer.
   v30.SequencingSubmissionCost submission_cost = 7;
+}
+
+// size limits on various collections, globally enforced on a synchronizer
+//
+// Differences with v32:
+// - topology_limits is a v33.TopologyLimits, which adds new limits
+// - new field bft_orderer_limits
+// - new field max_sequencers_per_synchronizer
+message SynchronizerLimits {
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
+
+  TransactionProtocolLimits transaction_protocol_limits = 1;
+
+  TopologyLimits topology_limits = 2;
+
+  AcsCommitmentLimits acs_commitment_limits = 3;
+
+  BftOrdererLimits bft_orderer_limits = 4;
+
+  // Upper bound on the number of sequencers in the synchronizer.
+  // Shared by all components that bound collections by the number of sequencers, such as the BFT ordering service.
+  uint32 max_sequencers_per_synchronizer = 5;
+}
+
+// size limits on collections within topology transactions
+//
+// Differences with v32: adds max_vetted_packages_per_participant,
+// max_mediators_per_group, max_signatures_per_transaction,
+// max_transaction_hashes_per_multi_signature, max_transactions_per_broadcast and
+// max_endpoints_per_sequencer_connection.
+message TopologyLimits {
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
+
+  // maximum number of signing keys an entity can be mapped to, where an entity is a member in an
+  // owner to key mapping or a party in a party to key mapping
+  uint32 max_signing_keys_per_entity = 1;
+
+  // maximum number of owners of a decentralized namespace definition
+  uint32 max_owners_per_decentralized_namespace = 2;
+
+  // maximum number of participants hosting a party in a party to participant mapping
+  uint32 max_hosting_participants_per_party = 3;
+
+  // maximum number of packages a participant can vet in a vetted packages mapping
+  uint32 max_vetted_packages_per_participant = 4;
+
+  // maximum number of active and observer mediators combined in a mediator synchronizer state
+  uint32 max_mediators_per_group = 6;
+
+  // maximum number of signatures on a signed topology transaction, counting single and
+  // multi transaction signatures combined
+  uint32 max_signatures_per_transaction = 7;
+
+  // maximum number of transaction hashes covered by a multi transaction signature
+  uint32 max_transaction_hashes_per_multi_signature = 8;
+
+  // maximum number of signed topology transactions in a topology transactions broadcast
+  uint32 max_transactions_per_broadcast = 9;
+
+  // maximum number of endpoints in the sequencer connection of an lsu sequencer connection successor
+  uint32 max_endpoints_per_sequencer_connection = 10;
+}
+
+// size limits on collections within the transaction protocol
+//
+// Differences with v32: adds max_views_per_message, max_contracts_per_view and max_external_call_results_per_view.
+message TransactionProtocolLimits {
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
+
+  // maximum number of `actAs` entries in a transaction
+  uint32 max_act_as = 1;
+
+  // maximum number of envelopes in the batch
+  uint32 max_envelopes = 2;
+
+  // TODO(i35858): merge with max_envelopes
+  // maximum number of `Recipients` structures in the batch
+  uint32 max_recipients_per_batch = 3;
+
+  // maximum number of recipients trees in a `Recipients` structure
+  // Should only be more than one for mediator verdicts, where it then limits the maximum number of participants involved in a transaction.
+  uint32 max_recipients_trees = 4;
+
+  // maximum number of recipients in a level of a recipients tree
+  // TODO(i35860): check whether this can be merged up and if not look back on the current default value that is too generous
+  uint32 max_recipients_per_recipients_tree_level = 5;
+
+  // maximum number of children in a level of a recipients tree
+  uint32 max_children_per_recipients_tree_level = 6;
+
+  // maximum number of distinct recipients of a single envelope
+  uint32 max_recipients_per_envelope = 7;
+
+  // maximum depth of a recipients tree in a single envelope
+  uint32 max_recipients_tree_depth = 8;
+
+  // maximum number of root views in a transaction
+  // TODO(i35888): Remove and make local config instead
+  uint32 max_transaction_root_views = 9;
+
+  // maximum number of sub views per root view
+  // TODO(i35888): Remove and make local config instead
+  uint32 max_transaction_sub_views = 10;
+
+  // maximum depth of the view tree in a transaction
+  uint32 max_transaction_tree_depth = 11;
+
+  // maximum number of signatures on a single envelope
+  uint32 max_signatures_per_envelope = 12;
+
+  // maximum number of confirming parties in a quorum
+  uint32 max_quorum_size = 13;
+
+  // maximum number of views in a single encrypted views message (number of view trees and of view hashes)
+  uint32 max_views_per_message = 14;
+
+  // maximum number of elements in each of the contract and key collections of a view (core inputs, created
+  // contracts, contracts created in a subview and archived in the core, resolved keys), applied to each collection
+  uint32 max_contracts_per_view = 15;
+
+  // maximum number of external call results in a view
+  uint32 max_external_call_results_per_view = 16;
+}
+
+// size limits on messages and collections used in ACS commitments
+//
+// Differences with v32: none for now, bootstraps the next protocol version.
+message AcsCommitmentLimits {
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
+
+  // Maximum allowed serialized byte size for an individual ACS commitment
+  uint32 max_acs_commitment_size_bytes = 1;
+
+  // Maximum allowed serialized byte size for an ACS commitment summary batch
+  uint32 max_acs_commitment_summary_size_bytes = 2;
+
+  // Maximum allowed addressed counterparticipants for an ACS commitment summary batch
+  uint32 max_addressed_counterparticipants = 3;
+
+  // Maximum allowed unsent digests for an ACS commitment summary batch
+  uint32 max_unsent_digests = 4;
+}
+
+// Size limits on the `repeated` fields of the BFT ordering service's internal P2P protocol.
+// All limits on individual fields are derived from the values below, as the legitimate size of
+// every collection is bounded by the number of sequencers and the segment length.
+// Synchronizer owners must not configure topology values above these limits, otherwise honest
+// messages are rejected as malformed.
+message BftOrdererLimits {
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
+
+  // The maximum number of sequencers in the synchronizer is not configured here, it is
+  // SynchronizerLimits.max_sequencers_per_synchronizer. It bounds:
+  // - EpochStatus.segments
+  // - SegmentInViewChange.view_change_messages_present
+  // - BlockInProgress.prepares_present
+  // - BlockInProgress.commits_present
+  // - ProofOfAvailability.acks
+  // - NewView.view_changes
+  // - CanonicalCommitSet.canonical_commits
+  // - PrepareCertificate.prepares
+  // - CommitCertificate.commits
+
+  // maximum number of blocks in a segment
+  // The product max_segment_length * (maximum number of sequencers in the synchronizer) bounds:
+  // - SegmentInViewChange.are_blocks_complete
+  // - SegmentInProgress.block_statuses
+  // - ViewChange.consensus_certs
+  // - NewView.pre_prepares
+  // - RetransmissionResponse.commit_certificates
+  uint32 max_segment_length = 1;
+
+  // maximum number of requests in a Batch
+  // Must be at least the sequencing parameter maxRequestsInBatch
+  uint32 max_ordering_requests = 2;
+
+  // maximum number of proofs in an OrderingBlock
+  // Must be at least the sequencing parameter maxBatchesPerBlockProposal
+  uint32 max_proofs = 3;
+}
+
+// Differences with v32:
+// - uses v33.SynchronizerLimits instead of v32, which adds new topology limits
+message StaticSynchronizerParameters {
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
+
+  com.digitalasset.canton.crypto.v30.RequiredSigningSpecs required_signing_specs = 1;
+  com.digitalasset.canton.crypto.v30.RequiredEncryptionSpecs required_encryption_specs = 2;
+  repeated com.digitalasset.canton.crypto.v30.SymmetricKeyScheme required_symmetric_key_schemes = 3;
+  repeated com.digitalasset.canton.crypto.v30.HashAlgorithm required_hash_algorithms = 4;
+  repeated com.digitalasset.canton.crypto.v30.CryptoKeyFormat required_crypto_key_formats = 5;
+  repeated com.digitalasset.canton.crypto.v30.SignatureFormat required_signature_formats = 6;
+  int32 protocol_version = 7;
+
+  // Serial of the synchronizer. Must be non-negative.
+  int32 serial = 8;
+
+  // Flag to enable transparency checks.
+  bool enable_transparency_checks = 9;
+
+  google.protobuf.Duration topology_change_delay = 10;
+
+  // Size limits to be enforced on this synchronizer
+  com.digitalasset.canton.protocol.v33.SynchronizerLimits synchronizer_limits = 11;
 }
