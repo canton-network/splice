@@ -6,11 +6,11 @@ package com.digitalasset.canton.synchronizer.metrics
 import com.daml.metrics.api.*
 import com.daml.metrics.api.HistogramInventory.Item
 import com.daml.metrics.api.MetricHandle.*
+import com.daml.metrics.grpc.DamlGrpcServerMetrics
 import com.daml.metrics.{CacheMetrics, HealthMetrics}
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.environment.BaseMetrics
 import com.digitalasset.canton.logging.pretty.PrettyNameOnlyCase
-import com.digitalasset.canton.metrics.ActiveRequestsMetrics.GrpcServerMetricsX
 import com.digitalasset.canton.metrics.{
   CryptoMetrics,
   DbStorageHistograms,
@@ -276,7 +276,7 @@ private[metrics] final class BftOrderingHistograms(val parent: MetricName)(impli
 class BftOrderingMetrics private[metrics] (
     histograms: BftOrderingHistograms,
     override val openTelemetryMetricsFactory: LabeledMetricsFactory,
-    override val grpcMetrics: GrpcServerMetricsX,
+    override val grpcMetrics: DamlGrpcServerMetrics,
     override val healthMetrics: HealthMetrics,
 ) extends BaseMetrics {
 
@@ -796,7 +796,7 @@ class BftOrderingMetrics private[metrics] (
       private val prefix = security.prefix :+ "noncompliant"
 
       object labels {
-        val Endpoint: String = "endpoint"
+        val Endpoint: String = "p2p-endpoint"
         val Sequencer: String = "sequencer"
 
         object violationType {
@@ -813,6 +813,7 @@ class BftOrderingMetrics private[metrics] (
             case object StateTransferInvalidMessage extends ViolationTypeValue
             case object RetransmissionResponseInvalidMessage extends ViolationTypeValue
             case object WrongGrpcMessageSentByBftNodeId extends ViolationTypeValue
+            case object UnparseableP2PMessage extends ViolationTypeValue
           }
         }
       }
@@ -1298,7 +1299,7 @@ class BftOrderingMetrics private[metrics] (
     private val p2pPrefix = histograms.p2p.p2pPrefix
 
     object labels {
-      val endpoint: String = "endpoint"
+      val endpoint: String = "p2p-endpoint"
     }
 
     private object statuses {
@@ -1498,12 +1499,12 @@ class BftOrderingMetrics private[metrics] (
           object values {
             sealed trait SourceValue extends PrettyNameOnlyCase
             case object SourceParsingFailed extends SourceValue
-            case class Empty(from: BftNodeId) extends SourceValue
-            case class ConnectionOpener(from: BftNodeId) extends SourceValue
-            case class Availability(from: BftNodeId) extends SourceValue
-            case class Consensus(from: BftNodeId) extends SourceValue
-            case class Retransmissions(from: BftNodeId) extends SourceValue
-            case class StateTransfer(from: BftNodeId) extends SourceValue
+            case class Empty(sentBy: BftNodeId) extends SourceValue
+            case class ConnectionOpener(sentBy: BftNodeId) extends SourceValue
+            case class Availability(sentBy: BftNodeId) extends SourceValue
+            case class Consensus(sentBy: BftNodeId) extends SourceValue
+            case class Retransmissions(sentBy: BftNodeId) extends SourceValue
+            case class StateTransfer(sentBy: BftNodeId) extends SourceValue
           }
         }
       }
@@ -1892,6 +1893,8 @@ object BftOrderingMetrics {
 
   val Prefix: MetricName = MetricName("bftordering")
 
+  private val MaxTimerDuration = Duration.ofNanos(Long.MaxValue)
+
   def updateTimer(
       timer: Timer,
       duration: Duration,
@@ -1899,7 +1902,8 @@ object BftOrderingMetrics {
     // Java's `Instant` does not have to provide monotonically increasing times
     //  (see the documentation for details: https://docs.oracle.com/javase/8/docs/api/java/time/Instant.html)
     //  and emitting negative durations is generally disallowed by metrics infrastructure, as it can
-    //  result in warnings/errors and/or unexpected behavior.
-    if (!duration.isNegative)
+    //  result in warnings/errors and/or unexpected behavior. Peer-supplied timestamps can also
+    //  produce durations that overflow the nanosecond conversion used by OpenTelemetry timers.
+    if (!duration.isNegative && duration.compareTo(MaxTimerDuration) <= 0)
       timer.update(duration)
 }

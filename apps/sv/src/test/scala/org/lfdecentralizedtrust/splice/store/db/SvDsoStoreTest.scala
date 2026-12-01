@@ -1306,7 +1306,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           )(
             traceContext
           )
-          _ = partiesToIgnore.addParties(Seq(party2))
+          _ <- partiesToIgnore.addParties(Seq(party2))
           result_afterAdd <- expiredLockedAmuletFunction(
             CantonTimestamp.now(),
             PageLimit.tryCreate(100),

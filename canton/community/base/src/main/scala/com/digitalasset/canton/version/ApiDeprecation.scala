@@ -29,16 +29,16 @@ abstract class ApiDeprecation(
 
   /** Notice for the documentation of a deprecated API, naming what to use instead. */
   def documentationNotice(useInstead: String): String =
-    s"Deprecated since Canton $deprecatedIn, disabled by default in Canton $disabledByDefaultIn " +
+    s"Deprecated since Canton $deprecatedIn, disabled by default since Canton $disabledByDefaultIn " +
       s"and removed in Canton $removedIn " +
-      s"(disable it earlier with `$featureFlag = false`). Use $useInstead instead."
+      s"(re-enable it until then with `$featureFlag = true`). Use $useInstead instead."
 
   /** The cause of `DEPRECATED_API_DISABLED` when `api` (an endpoint or a gRPC method) is used while
     * the deprecation is disabled.
     */
   def disabledMessage(api: String): String =
     s"$api was deprecated in Canton $deprecatedIn and will be removed in Canton $removedIn. " +
-      s"This participant disabled it with `$featureFlag = false`."
+      s"It is disabled on this participant. Set `$featureFlag = true` to re-enable it until then."
 
   override def toString: String = s"ApiDeprecation($deprecatedIn, $featureFlag)"
 }

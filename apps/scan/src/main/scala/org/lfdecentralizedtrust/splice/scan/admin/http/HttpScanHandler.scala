@@ -17,14 +17,7 @@ import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.store.TimeQuery
 import com.digitalasset.canton.topology.{Member, PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.{
-  ByteStringUtil,
-  ErrorUtil,
-  GrpcStreamingUtils,
-  MaxBytesToDecompress,
-  MonadUtil,
-  ResourceUtil,
-}
+import com.digitalasset.canton.util.{ErrorUtil, GrpcStreamingUtils, MonadUtil, ResourceUtil}
 import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import com.github.blemale.scaffeine.{Cache, Scaffeine}
@@ -159,7 +152,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.{Instant, OffsetDateTime, ZoneOffset}
 import java.util.Base64
-import java.util.zip.GZIPOutputStream
+import java.util.zip.{GZIPInputStream, GZIPOutputStream}
 import scala.collection.concurrent
 import scala.concurrent.{ExecutionContextExecutor, Future}
 import scala.concurrent.duration.*
@@ -1233,8 +1226,7 @@ class HttpScanHandler(
   // TODO(#828) Move this logic inside a Canton gRPC API.
   private def filterAcsSnapshot(input: ByteString, stakeholder: PartyId): ByteString = {
     val decompressedBytes =
-      ByteStringUtil
-        .decompressGzip(input, MaxBytesToDecompress.MaxValueUnsafe)
+      Try(Using.resource(new GZIPInputStream(input.newInput()))(ByteString.readFrom(_))).toEither
         .valueOr(err =>
           throw Status.INVALID_ARGUMENT
             .withDescription(s"Failed to decompress bytes: $err")

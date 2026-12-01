@@ -153,10 +153,7 @@ class GrpcPruningService(
         request.schedule,
         ParticipantPruningSchedule.fromProtoV30,
       )
-      _ <- handlePassiveHAStorageError(
-        scheduler.setParticipantSchedule(participantSchedule),
-        "set_participant_schedule",
-      )
+      _ <- scheduler.setParticipantSchedule(participantSchedule)
     } yield v30.SetParticipantScheduleResponse()
     fus.asGrpcFuture
   }

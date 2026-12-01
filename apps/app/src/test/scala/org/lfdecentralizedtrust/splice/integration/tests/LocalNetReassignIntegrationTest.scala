@@ -7,6 +7,7 @@ import com.daml.ledger.api.v2.transaction_filter.{
   Filters,
   WildcardFilter,
 }
+import com.digitalasset.canton.config.Confidential
 import com.digitalasset.canton.protocol.LfContractId
 import com.digitalasset.canton.topology.SynchronizerId
 import monocle.Monocle.toAppliedFocusOps
@@ -80,7 +81,7 @@ class LocalNetReassignIntegrationTest extends IntegrationTestWithIsolatedEnviron
     new ParticipantClientReference(
       env,
       remoteParticipant.name,
-      remoteParticipant.config.copy(token = Some(token)),
+      remoteParticipant.config.copy(token = Some(Confidential(token))),
     )
   }
 
@@ -145,6 +146,7 @@ class LocalNetReassignIntegrationTest extends IntegrationTestWithIsolatedEnviron
           ),
           filtersForAnyParty = None,
           verbose = true,
+          filtersByContractId = None,
         )
 
       def reassign(source: SynchronizerId, target: SynchronizerId): Unit = {

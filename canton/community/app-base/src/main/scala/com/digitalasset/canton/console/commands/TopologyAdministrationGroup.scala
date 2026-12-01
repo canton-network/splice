@@ -37,12 +37,13 @@ import com.digitalasset.canton.console.{
   SequencerReference,
 }
 import com.digitalasset.canton.crypto.*
+import com.digitalasset.canton.crypto.provider.jce.JcePasswordBasedEncryption
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.error.CantonError
 import com.digitalasset.canton.grpc.{ByteStringStreamObserver, OutputFileStreamObserver}
 import com.digitalasset.canton.logging.NamedLoggerFactory
-import com.digitalasset.canton.protocol.SynchronizerLimits
+import com.digitalasset.canton.protocol.TopologyLimitsView
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.admin.grpc.{BaseQuery, BaseWriteRequest, TopologyStoreId}
 import com.digitalasset.canton.topology.admin.v30.{
@@ -83,7 +84,6 @@ import scala.collection.immutable.SeqMap
 import scala.concurrent.{ExecutionContext, Future}
 import scala.math.Ordering.Implicits.infixOrderingOps
 import scala.reflect.ClassTag
-import scala.util.control.NoStackTrace
 
 class TopologyAdministrationGroup(
     protected val instance: InstanceReference,
@@ -196,7 +196,7 @@ class TopologyAdministrationGroup(
           SignedTopologyTransaction
             .fromByteString(
               ProtocolVersionValidation.AlwaysValidation,
-              TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+              TopologyTransactionDeserializationContext(TopologyLimitsView.default),
               bytes,
             )
             .leftMap(_.message)
@@ -340,10 +340,10 @@ class TopologyAdministrationGroup(
         |a synchronizer.  Note that the private key of the node's namespace must
         |be accessible by the node for this to work.
         |
-        |For backwards compatibility, the node will first look in the authorized
-        |store for these transactions with the requested protocol version.  This
-        |is only relevant for participant nodes: sequencer and mediator nodes no
-        |longer use the authorized store.
+        |For backwards compatibility, if no temporary store is given, the node will
+        |first look in the authorized store for these transactions with the requested
+        |protocol version.  This is only relevant for participant nodes: sequencer and
+        |mediator nodes no longer use the authorized store.
         |
         |Parameters:
         |- protocolVersion: Desired protocol version for the topology transactions. Must
@@ -514,7 +514,11 @@ class TopologyAdministrationGroup(
       }
 
     @Help.Summary("Loads topology transactions from a file into the specified topology store")
-    @Help.Description("The file must contain data serialized by SignedTopologyTransaction.")
+    @Help.Description(
+      """The file must contain data serialized by SignedTopologyTransaction. If `password` is
+        |set, the file must contain it encrypted with the password, as written by
+        |`export_single_to_file`. The console decrypts it."""
+    )
     def load_single_from_file(
         file: String,
         store: TopologyStoreId,
@@ -522,17 +526,31 @@ class TopologyAdministrationGroup(
         synchronize: Option[NonNegativeDuration] = Some(
           consoleEnvironment.commandTimeouts.unbounded
         ),
+        password: Option[String] = None,
     ): Unit = {
-      val transaction = SignedTopologyTransaction
-        .readFromTrustedFile(
-          TopologyTransactionDeserializationContext(SynchronizerLimits.default),
-          file,
+      val context = TopologyTransactionDeserializationContext(TopologyLimitsView.default)
+      val transactionE = password match {
+        case Some(password) =>
+          for {
+            bytes <- BinaryFileUtil.readByteStringFromFile(file)
+            encrypted <- PasswordBasedEncrypted.fromTrustedByteString(bytes).leftMap(_.toString)
+            serialized <- JcePasswordBasedEncryption
+              .decryptWithPassword(encrypted, password)(Right(_))
+              .leftMap(err => s"Failed to decrypt with password: $err")
+            transaction <- SignedTopologyTransaction
+              .fromTrustedByteString(context)(serialized)
+              .leftMap(_.toString)
+          } yield transaction
+        case None =>
+          SignedTopologyTransaction
+            .readFromTrustedFile(context, file)
+            .leftMap(err => s"$err. If the file is password-encrypted, pass `password`.")
+      }
+      val transaction = transactionE.valueOr { err =>
+        consoleEnvironment.run(
+          CommandErrors.GenericCommandError(s"Unable to read from `$file`: $err")
         )
-        .valueOr { err =>
-          consoleEnvironment.run(
-            CommandErrors.GenericCommandError(s"Unable to read from `$file`: $err")
-          )
-        }
+      }
 
       consoleEnvironment.run {
         adminCommand(
@@ -540,6 +558,37 @@ class TopologyAdministrationGroup(
             .AddTransactions(Seq(transaction), store, forceFlags, synchronize)
         )
       }
+    }
+
+    @Help.Summary("Exports a signed topology transaction to a file")
+    @Help.Description(
+      """Writes the signed topology transaction to a file, encrypted with the password if one
+        |is set. To load the file, use `load_single_from_file` with the same password.
+        |
+        |Parameters:
+        |- transaction: The signed topology transaction to export.
+        |- file: The file to write the signed transaction to.
+        |- password: Optional password. If set, the console encrypts the transaction with it.
+        |  We recommend that the name of an encrypted file ends with `.enc`.
+        """
+    )
+    def export_single_to_file(
+        transaction: GenericSignedTopologyTransaction,
+        file: String,
+        password: Option[String] = None,
+    ): Unit = {
+      val serialized = transaction.toByteString
+      val bytes = password.fold(serialized) { password =>
+        JcePasswordBasedEncryption
+          .encryptWithPassword(serialized, password)
+          .map(_.toByteString(ProtocolVersion.latest))
+          .valueOr(err =>
+            consoleEnvironment.run(
+              CommandErrors.GenericCommandError(s"Failed to encrypt with password: $err")
+            )
+          )
+      }
+      writeToFile(file, bytes)
     }
 
     @Help.Summary(
@@ -557,7 +606,7 @@ class TopologyAdministrationGroup(
       val transactions = files.map { file =>
         SignedTopologyTransaction
           .readFromTrustedFile(
-            TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+            TopologyTransactionDeserializationContext(TopologyLimitsView.default),
             file,
           )
           .valueOr { err =>
@@ -587,7 +636,7 @@ class TopologyAdministrationGroup(
     ): Unit = {
       val transactions = SignedTopologyTransactions
         .readFromTrustedFile(
-          TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+          TopologyTransactionDeserializationContext(TopologyLimitsView.default),
           file,
         )
         .valueOr { err =>
@@ -2884,6 +2933,64 @@ class TopologyAdministrationGroup(
       runAdminCommand(cmd)
     }
 
+    @Help.Summary("Revokes the synchronizer trust certificate of a participant")
+    @Help.Description(
+      """Synchronizer operators and the participant operator may use this command to revoke a
+        |participant's permissions on a synchronizer.
+        |
+        |Parameters:
+        |- synchronizerId: The target synchronizer.
+        |- participantId: The participant whose synchronizer trust certificate should be revoked.
+        |- mustFullyAuthorize: When set to true, the proposal's previously received signatures and
+        |  the signature of this node must be sufficient to fully authorize the topology
+        |  transaction. If this is not the case, the request fails.
+        |  When set to false, the proposal retains the proposal status until enough signatures are
+        |  accumulated to satisfy the mapping's authorization requirements.
+        |- store:
+        |  - "Authorized": The topology transaction will be stored in the node's authorized store
+        |  and automatically propagated to connected synchronizers, if applicable.
+        |  - "<synchronizer id>": The topology transaction will be directly submitted to the
+        |  specified synchronizer without storing it locally first. This also means it will _not_
+        |  be synchronized to other synchronizers automatically.
+        """
+    )
+    def revoke(
+        synchronizerId: SynchronizerId,
+        participantId: ParticipantId,
+        synchronize: Option[NonNegativeDuration] = Some(
+          consoleEnvironment.commandTimeouts.bounded
+        ),
+        mustFullyAuthorize: Boolean = false,
+        store: Option[TopologyStoreId] = None,
+    ): SignedTopologyTransaction[TopologyChangeOp, SynchronizerTrustCertificate] =
+      list(
+        store = store,
+        filterUid = participantId.filterString,
+      ) match {
+        case Seq() =>
+          consoleEnvironment.raiseError(
+            s"No SynchronizerTrustCertificate found for participant $participantId."
+          )
+        case Seq(result) =>
+          val item = result.item
+          propose(
+            item.participantId,
+            item.synchronizerId,
+            synchronize,
+            store = store,
+            serial = Some(
+              result.context.serial.increment.getOrElse(
+                consoleEnvironment.raiseError("SynchronizerTrustCertificate max serial reached")
+              )
+            ),
+            mustFullyAuthorize = mustFullyAuthorize,
+            change = TopologyChangeOp.Remove,
+          )
+        case _ =>
+          consoleEnvironment.raiseError(
+            s"Found more than one SynchronizerTrustCertificate for participant $participantId on synchronizer $synchronizerId"
+          )
+      }
   }
 
   @Help.Summary("Inspect participant synchronizer permissions")
@@ -2992,9 +3099,9 @@ class TopologyAdministrationGroup(
         filterUid = participantId.filterString,
       ) match {
         case Seq() =>
-          throw new IllegalStateException(
+          consoleEnvironment.raiseError(
             s"No ParticipantSynchronizerPermission found for participant $participantId."
-          ) with NoStackTrace
+          )
         case Seq(result) =>
           val item = result.item
           propose(
@@ -3016,9 +3123,9 @@ class TopologyAdministrationGroup(
             change = TopologyChangeOp.Remove,
           )
         case _ =>
-          throw new IllegalStateException(
+          consoleEnvironment.raiseError(
             s"Found more than one ParticipantSynchronizerPermission for participant $participantId on synchronizer $synchronizerId"
-          ) with NoStackTrace
+          )
       }
 
     def list(
@@ -3190,9 +3297,9 @@ class TopologyAdministrationGroup(
 
       val duplicatePackageIds = adds.map(_.packageId).intersect(removes)
       if (duplicatePackageIds.nonEmpty) {
-        throw new IllegalArgumentException(
+        consoleEnvironment.raiseError(
           s"Cannot both add and remove a packageId: $duplicatePackageIds"
-        ) with NoStackTrace
+        )
       }
       // compute the diff and then call the propose method
       val current0 = expectAtMostOneResult(
@@ -3205,9 +3312,9 @@ class TopologyAdministrationGroup(
 
       (adds, removes) match {
         case (Nil, Nil) =>
-          throw new IllegalArgumentException(
+          consoleEnvironment.raiseError(
             "Ensure that at least one of the two parameters (adds or removes) is not empty."
-          ) with NoStackTrace
+          )
         case (_, _) =>
           val allChangedPackageIds = (adds.map(_.packageId) ++ removes).toSet
 
@@ -4535,6 +4642,12 @@ class TopologyAdministrationGroup(
       ): SignedTopologyTransaction[TopologyChangeOp, LsuSequencerConnectionSuccessor] = {
         val nodeStatus = instance.health.status
 
+        val validatedCustomTrustCertificates = customTrustCertificates
+          .traverse(ValidatedPemCertificate.create)
+          .valueOr(err =>
+            consoleEnvironment.raiseError(s"Unable to build sequencer connection: $err")
+          )
+
         consoleEnvironment.run {
           adminCommand(
             TopologyAdminCommands.Write.Propose(
@@ -4550,7 +4663,7 @@ class TopologyAdministrationGroup(
                     GrpcConnection(
                       validatedEndpoints,
                       useTls,
-                      customTrustCertificates,
+                      validatedCustomTrustCertificates,
                     ),
                   )
                 },

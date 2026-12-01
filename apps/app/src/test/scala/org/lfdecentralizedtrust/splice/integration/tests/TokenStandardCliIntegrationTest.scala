@@ -328,6 +328,7 @@ class TokenStandardCliIntegrationTest
                     filtersByParty = Map(checkingPartyId.toProtoPrimitive -> Filters(Nil)),
                     filtersForAnyParty = None,
                     verbose = false,
+                    filtersByContractId = None,
                   )
                 ),
                 transactionShape = TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -335,6 +336,7 @@ class TokenStandardCliIntegrationTest
             ),
             includeReassignments = None,
             includeTopologyEvents = None,
+            includeTransactionsAndReassignments = None,
           ),
         )
         .valueOrFail(s"No transaction tree found for output: $output")

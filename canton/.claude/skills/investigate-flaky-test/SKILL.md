@@ -1,7 +1,7 @@
 ---
 name: investigate-flaky-test
-description: Diagnose a flaky Canton test from a downloaded flake-pkg investigation package, write a triage note for the flaky issue, and optionally propose a verified minimal fix. Use when given a flake-pkg-*.zip or a flake-pkg/ directory.
-argument-hint: <package.zip | flake-pkg dir | suite dir> [suite]
+description: Diagnose a flaky Canton test from a downloaded flake-pkg investigation package, write a triage note for the flaky issue, and optionally propose a verified minimal fix. Use when given a flake-pkg-*.zip or a flake-pkg/ directory. With `learn`, harvests merged flake fixes from git history into its fix-patterns catalog.
+argument-hint: <package.zip | flake-pkg dir | suite dir> [suite] | learn [N]
 ---
 
 # Investigate a flaky test
@@ -10,10 +10,12 @@ Arguments: `$ARGUMENTS`
 
 The input is an investigation package produced by `scripts/ci/collect_flake_evidence.py` (format described in `scripts/ci/README.md`, "Investigation package"). The workflow follows the team's Canton Flaky Tests Guide, condensed in `fix-patterns.md` next to this file. Output templates are in `triage-template.md`.
 
+If `$ARGUMENTS` starts with `learn`, follow "Learn mode" at the end of this file instead of steps 1 to 8.
+
 ## Hard rules
 
 - **No GitHub Issues, API or web access.** No `gh`, no GitHub API or web fetches. Reading the repository is fine: any local git command that reads, and `git fetch` of commits. Never `git push`. Everything about the failure comes from the package. If something is missing, ask the user.
-- **No commits, branches or PRs.** Edit files only after the user accepts the fix offer in step 6. The human commits and opens the PR.
+- **No commits, branches or PRs.** Edit files only after the user accepts the fix offer in step 6, or a `fix-patterns.md` update in step 8 or learn mode. The human commits and opens the PR.
 - **Never read a whole log into context.** Logs can be hundreds of MB. Use `zgrep`, `grep -n`, `head`, `tail`, `wc -l` and `sed -n '<from>,<to>p'` ranges, and cap output (`| head -50`).
 
 ## 1. Open the package
@@ -79,7 +81,7 @@ For A or D, suggest the human check the runner's resource usage in Datadog for `
 
 - Fill in the "Issue comment" part of `triage-template.md` and write it to `<suite dir>/triage.md`, next to the package. If the suite dir is inside the git checkout, write it to a temp dir instead so it cannot be committed by accident.
 - Show it to the user as the draft of the issue comment (the guide asks to document the analysis on the issue). Leave "Fix" and "Verification" as "none yet" for now.
-- If the cause is a recurring pattern that `fix-patterns.md` does not cover, add the "Guide update" section with a two-line symptom/cause/fix entry for the guide.
+- Leave "Catalog update" out for now; step 8 fills it in.
 
 ## 6. Offer a fix
 
@@ -100,3 +102,22 @@ Make the smallest change that addresses the root cause, not the symptom. Guardra
 - Read the sbt output for the number of runs that actually completed and for failures (`Tests: succeeded`, `*** FAILED ***`, `checkErrors`), rather than trusting the exit code. Report the result as it is: runs completed, runs failed, and any failure that differs from the original.
 - If the flake did not reproduce before the fix, say that the local verification is weak: passing runs show the fix does not break the test, not that it removes the flake. If the flake is rare or needs CI load, suggest the "Run a Test Many Times" pipeline in `contributing/5_ci-usage.md`, which the human triggers; mention that it costs 50 runs of CI time, so it is worth it only for a plausible fix.
 - Fill in the "Fix" and "Verification" sections of `triage.md`, and the "PR description" part of `triage-template.md` (analysis plus fix, as the guide asks). Show both to the user. The human commits and opens the PR.
+
+## 8. Update the catalog
+
+Run this step last: after step 5 if the user stopped at the triage note, otherwise after step 7.
+
+- **Gate:** propose an update only if the confidence is high, the fix was verified (the flake reproduced before the fix and not after it), or the user confirms the cause. Otherwise say in one line that nothing was recorded and why.
+- **Find what is new:** re-read the row of `fix-patterns.md` that matched, if any, and compare: a new signature, a cause no row covers, a sharper fix, a clearer example, or a row the evidence shows to be wrong. If nothing is new, say so and stop.
+- **Draft** the smallest edit that follows "Maintaining this file" in `fix-patterns.md`. Show it as a unified diff and ask with AskUserQuestion: apply, edit the wording first, or skip.
+- **On apply:** edit `fix-patterns.md` in the working tree, fill "Catalog update" in `triage.md` with a one-line summary, and tell the user the edit can ship in the fix PR, or in its own PR if there is no fix.
+
+## Learn mode
+
+`learn [N]` harvests flake fixes merged since the last harvest into `fix-patterns.md`. The hard rules apply. N defaults to 10.
+
+1. Read the watermark `W` from the `<!-- harvested-through: <hash> -->` line in `fix-patterns.md`. If it is missing, ask the user for a starting commit.
+2. `git fetch origin main`, then list candidates oldest first: `git log --reverse --format='%h %s' -i -E --grep='flak' <W>..origin/main`. Drop commits whose `git show --stat` touches no Scala code (CI and tooling changes, such as the `ci:` commits). Take the first N.
+3. For each, read the message and a capped diff (`git show <hash> | head -300`), classify it as A to F, and pick one action with a one-line reason: add the commit as an example or add its signature to an existing row, add a new row, or skip (no reusable lesson, or the row already has better examples). Take signatures only literally from the message or the diff (a suppressed message, an error code); never invent one.
+4. Show one combined diff of `fix-patterns.md`, the watermark moved to the last processed commit, and a table of every processed commit with its action, skipped ones included. Ask with AskUserQuestion: apply all, apply some (ask which), or skip.
+5. On apply, edit `fix-patterns.md`, moving the watermark even when every commit was skipped, so the next run does not redo them. Report how many candidates remain after the watermark.
