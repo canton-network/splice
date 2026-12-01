@@ -170,10 +170,17 @@ class DbUnavailablePartiesStore(
     }
   }
 
-  // Removes the entries of all stores other than this one, e.g. left over from earlier store descriptors
+  // Removes the entries of other stores with the same name, party and participant, e.g. left over from earlier store descriptor versions
   def removeOldStores()(implicit tc: TraceContext): Future[Int] =
     storage.update(
-      sql"""delete from dso_unavailable_parties where store_id <> $storeId""".asUpdate,
+      sql"""delete from dso_unavailable_parties u
+            using store_descriptors old, store_descriptors own
+            where u.store_id = old.id
+              and own.id = $storeId
+              and old.id <> own.id
+              and old.descriptor->>'name' = own.descriptor->>'name'
+              and old.descriptor->>'party' = own.descriptor->>'party'
+              and old.descriptor->>'participant' = own.descriptor->>'participant'""".asUpdate,
       "removeOldStores",
     )
 

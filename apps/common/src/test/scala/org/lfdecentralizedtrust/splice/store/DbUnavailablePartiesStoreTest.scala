@@ -195,19 +195,25 @@ class DbUnavailablePartiesStoreTest
 
     "removeOldStores" should {
 
-      "only remove the entries of old stores" in {
+      "only remove the entries of old versions of this store" in {
+        val unrelatedDescriptor =
+          storeDescriptor.copy(participant = mkParticipantId("unrelated-participant"))
         for {
           store <- mkStore()
-          otherStore <- mkStore(storeDescriptor2)
+          oldStore <- mkStore(storeDescriptor2)
+          unrelatedStore <- mkStore(unrelatedDescriptor)
           _ <- store.addPartiesAt(Seq(userParty(1)), atSeconds(0))
-          _ <- otherStore.addPartiesAt(Seq(userParty(2)), atSeconds(0))
+          _ <- oldStore.addPartiesAt(Seq(userParty(2)), atSeconds(0))
+          _ <- unrelatedStore.addPartiesAt(Seq(userParty(3)), atSeconds(0))
           removed <- store.removeOldStores()
           own <- store.listPartiesAt(atSeconds(0))
-          other <- otherStore.listPartiesAt(atSeconds(0))
+          old <- oldStore.listPartiesAt(atSeconds(0))
+          unrelated <- unrelatedStore.listPartiesAt(atSeconds(0))
         } yield {
           removed should be >= 1
           own should contain(userParty(1))
-          other shouldBe empty
+          old shouldBe empty
+          unrelated should contain(userParty(3))
         }
       }
     }
