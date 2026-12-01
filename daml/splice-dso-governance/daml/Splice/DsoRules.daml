@@ -2110,7 +2110,8 @@ requireWellformedAction config act = case act of
     SRARC_ConfirmSvOnboarding arg -> do
       TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength arg.newSvName
       TextLimits.requireMaxLength "newParticipantId" TextLimits.maxIdentifierLength arg.newParticipantId
-      TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
+      -- The SV app sets the reason to the candidate's onboarding token.
+      TextLimits.requireMaxLength "reason" TextLimits.maxSvOnboardingTokenLength arg.reason
     SRARC_CreateUnallocatedUnclaimedActivityRecord arg ->
       TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
     SRARC_OffboardSv _ -> pure ()

@@ -1417,6 +1417,7 @@ testActionTextLimits = do
   now <- getTime
   let -- the limits are spelled out to notice accidental changes
       maxIdentifier = 255
+      maxToken = 1900
       maxText = dsoRules.config.maxTextLength
       addSv newSvName newSvParticipantId = ARC_DsoRules with
         dsoAction = SRARC_AddSv DsoRules_AddSv with
@@ -1457,6 +1458,6 @@ testActionTextLimits = do
   checkLimit "newSvParticipantId" maxIdentifier $ \participantId -> addSv "svX" participantId
   checkLimit "newSvName" maxIdentifier $ \name -> confirmOnboarding name "svX-participant-id" "because"
   checkLimit "newParticipantId" maxIdentifier $ \participantId -> confirmOnboarding "svX" participantId "because"
-  checkLimit "reason" maxText $ \reason -> confirmOnboarding "svX" "svX-participant-id" reason
+  checkLimit "reason" maxToken $ \reason -> confirmOnboarding "svX" "svX-participant-id" reason
   checkLimit "reason" maxText createActivityRecord
   pure ()
