@@ -59,6 +59,18 @@ done
 mount > "${out%.tsv}-mounts.txt" 2>/dev/null
 psql -X -A -t -c "SHOW data_directory" -c "CREATE TEMP TABLE m(l text)" -c "COPY m FROM PROGRAM 'cat /proc/self/mountinfo; df -P \"\$PGDATA\" /var/lib/postgresql 2>&1; id; uname -a'" -c "SELECT l FROM m" > "${out%.tsv}-postgres-mounts.txt" 2>&1
 
+(
+  while true; do
+    now=$EPOCHREALTIME
+    while read -r -a f; do
+      case "${f[2]}" in
+        nvme0n1 | nvme0n1p1) printf '%s\t%s\n' "$now" "${f[*]:2}" ;;
+      esac
+    done < /proc/diskstats
+    sleep 0.1
+  done
+) >> "${out%.tsv}-diskstats.tsv" 2>/dev/null &
+
 n=0
 while true; do
   start=$(date +%s%N)
