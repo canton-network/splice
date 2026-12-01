@@ -26,6 +26,7 @@ import com.digitalasset.canton.grpc.OutputFileStreamObserver
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.admin.data.{
   ContractImportMode,
+  LsuForceFlag,
   RepresentativePackageIdOverride,
 }
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
@@ -538,6 +539,7 @@ class ParticipantAdminConnection(
       successorPsid: PhysicalSynchronizerId,
       upgradeTime: Option[CantonTimestamp],
       sequencerSuccessors: Map[SequencerId, GrpcConnection],
+      forceFlags: Set[LsuForceFlag],
   )(implicit tc: TraceContext): Future[Unit] =
     runCmd(
       ParticipantAdminCommands.SynchronizerConnectivity
@@ -546,7 +548,7 @@ class ParticipantAdminConnection(
           successorPsid,
           upgradeTime,
           Left(sequencerSuccessors),
-          forceFlags = Set.empty,
+          forceFlags,
         )
     )
 }

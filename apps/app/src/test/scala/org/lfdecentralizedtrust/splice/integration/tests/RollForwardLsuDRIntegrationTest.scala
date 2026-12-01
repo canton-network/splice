@@ -11,6 +11,7 @@ import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.networking.Endpoint
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId.Synchronizer
 import com.digitalasset.canton.topology.transaction.GrpcConnection
 import com.digitalasset.canton.version.ProtocolVersion
@@ -448,6 +449,8 @@ class RollForwardLsuDRIntegrationTest
                 )
               )
               .toMap,
+            // The roll-forward skips the serial of the failed LSU.
+            forceFlags = Set(LsuForceFlag.AllowNonConsecutiveSerial),
           )
         }
 
