@@ -25,15 +25,6 @@
       This is only the infrastructure for recording that activity: its integration with traffic-based app rewards is
       pending a future release.
 
-    - Add the `SRARC_CreateUnclaimedRewardsBurnInstruction` vote action, which lets SVs vote to burn an amount
-      from the unclaimed rewards pool.
-
-    - These changes require a Daml upgrade to the following versions:
-
-      | name | version |
-      | :--- | :--- |
-      | dsoGovernance | 0.1.32 |
-
   - SV, Scan and Validator Apps
 
     - Some database indexes of the SV, Scan, validator and wallet stores now use smaller, fixed-size keys.
@@ -216,6 +207,10 @@
         activity is recorded by creating a fresh `ActivityRecorder` and immediately exercising the choice on it.
         Thereby any DSO-controlled code can record activity without first having to fetch
         a shared, long-lived `ActivityRecorder` contract.
+
+      - SVs can now vote to burn an amount from the unclaimed rewards pool, for example the escrowed minting
+        allowance of an SV that missed a milestone. Use the new "Burn Unclaimed Rewards" proposal type in the SV UI
+        (`SRARC_CreateUnclaimedRewardsBurnInstruction`).
 
       - Security hardening:
 
