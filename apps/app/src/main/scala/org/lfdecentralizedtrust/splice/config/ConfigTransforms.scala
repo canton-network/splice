@@ -205,6 +205,8 @@ object ConfigTransforms {
       // Tests default to TrafficBasedAppRewards. Networks (which don't apply
       // ConfigTransforms.defaults) fall back to the FeaturedAppMarkers default
       withTrafficBasedAppRewards,
+      // TODO (#8836): re-enable blacklisting
+      disableBftBlacklisting(),
     )
   }
 
