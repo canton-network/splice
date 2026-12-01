@@ -27,6 +27,15 @@ SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS
 FROM pg_stat_checkpointer
 SQL
 
+read -r -d '' kernel_sql <<'SQL'
+CREATE TEMP TABLE k(l text);
+COPY k FROM PROGRAM 'for d in /proc/[0-9]*; do p=${d#/proc/}; read s < $d/stat 2>/dev/null || continue; set -- $s; w=; read w < $d/wchan 2>/dev/null; echo "$p $3 $w"; done';
+SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'kernel', coalesce(a.backend_type, '-'), split_part(k.l, ' ', 2), coalesce(nullif(split_part(k.l, ' ', 3), ''), '-'), coalesce(a.wait_event_type || ':' || a.wait_event, '-'), count(*)::text, ''
+FROM k LEFT JOIN pg_stat_activity a ON a.pid = split_part(k.l, ' ', 1)::int
+WHERE split_part(k.l, ' ', 2) = 'D' OR a.wait_event_type IN ('IO', 'LWLock')
+GROUP BY 3, 4, 5, 6;
+SQL
+
 utc_now() {
   date -u +%Y-%m-%dT%H:%M:%S.%N | cut -c1-23
 }
@@ -48,12 +57,14 @@ for k in dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes d
   printf '%s\tvm-setting\t%s\t%s\n' "$(utc_now)Z" "$k" "$(cat /proc/sys/vm/$k 2>/dev/null)" >> "$out"
 done
 mount > "${out%.tsv}-mounts.txt" 2>/dev/null
+psql -X -A -t -c "SHOW data_directory" -c "CREATE TEMP TABLE m(l text)" -c "COPY m FROM PROGRAM 'cat /proc/self/mountinfo; df -P \"\$PGDATA\" /var/lib/postgresql 2>&1; id; uname -a'" -c "SELECT l FROM m" > "${out%.tsv}-postgres-mounts.txt" 2>&1
 
 while true; do
   start=$(date +%s%N)
   proc_line >> "$out"
   timeout 10 psql -X -A -t -F $'\t' -c "$sample_sql" >> "$out" 2>/dev/null
   status=$?
+  timeout 10 psql -X -q -A -t -F $'\t' <<< "$kernel_sql" >> "$out" 2>/dev/null
   printf '%s\tsample\texit=%s\tms=%s\n' "$(utc_now)Z" "$status" "$((($(date +%s%N) - start) / 1000000))" >> "$out"
   sleep "$interval"
 done
