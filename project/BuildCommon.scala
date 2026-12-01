@@ -986,9 +986,9 @@ object BuildCommon {
         Compile / PB.targets := Seq(
           scalapb.gen(flatPackage = false) -> (Compile / sourceManaged).value / "protobuf"
         ),
-        damlSourceDirectory := (Compile / sourceDirectory).value,
+        Compile / damlSourceDirectory := (Compile / sourceDirectory).value,
         // TeaCreditIngestionService loads the DAR from the classpath as `dar/<name>-<version>.dar`
-        damlDarOutput := (Compile / resourceManaged).value / "dar",
+        Compile / damlDarOutput := (Compile / resourceManaged).value / "dar",
         Compile / damlCodeGeneration := Seq(
           (
             (Compile / sourceDirectory).value / "daml" / "canton-api-traffic-credit-v1",
