@@ -6,6 +6,7 @@
 module Splice.Scripts.TokenStandard.TestAmuletAllocationNegative where
 
 import DA.Foldable (foldMap)
+import DA.Text qualified as Text
 import DA.Time
 import DA.Map qualified as Map
 import DA.TextMap qualified as TextMap
@@ -21,6 +22,7 @@ import Splice.Api.Token.AllocationInstructionV2 qualified as V2
 import Splice.TokenStandard.Utils qualified as TSU
 
 import Splice.Testing.Utils
+import Splice.TextLimits (textTooLongFailure)
 import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
 import Splice.Testing.TokenStandard.MultiRegistry qualified as MultiRegistry
 import Splice.Testing.TokenStandard.RegistryApi qualified as V1
@@ -422,6 +424,48 @@ test_allocateV2_transferLegSides_nonBasicAccount = test_allocateV2_generic $ \Te
         actors = [alice]
         extraArgs = emptyExtraArgs
   pure (choiceArg, expectMessageContains "Expected a basic account for field 'transferLeg.otherside', but got: Account {owner = Some 'alice', provider = None, id = \"extraAccount\"}")
+
+test_allocateV2_transferLegId_maxLength : Script ()
+test_allocateV2_transferLegId_maxLength = do
+  TestEnv {..} <- setupTest
+  let maxLength = 255
+  let allocation = allocationV2 with
+        transferLegSides = [ TSU.senderSide legV2 with transferLegId = Text.implode (replicate maxLength "x") ]
+  _ <- WalletClientV2.allocateV2 registries alice settlementV2 allocation
+  pure ()
+
+test_allocateV2_transferLegId_tooLong : Script ()
+test_allocateV2_transferLegId_tooLong = test_allocateV2_generic $ \TestEnv {..} -> do
+  inputHoldingCids <- WalletClientV2.listHoldingCids alice instrId
+  let tooLongTransferLegId = Text.implode (replicate 256 "x")
+  let choiceArg = V2.AllocationFactory_Allocate with
+        settlement = settlementV2
+        allocation = allocationV2 with
+          transferLegSides = [ TSU.senderSide legV2 with transferLegId = tooLongTransferLegId ]
+        inputHoldingCids
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+        actors = [alice]
+  pure (choiceArg, expectFailureStatus (== textTooLongFailure "transferLegId" 255 256))
+
+test_allocateV2_settlementId_maxLength : Script ()
+test_allocateV2_settlementId_maxLength = do
+  TestEnv {..} <- setupTest
+  let settlement = settlementV2 with id = Text.implode (replicate 255 "x")
+  _ <- WalletClientV2.allocateV2 registries alice settlement allocationV2
+  pure ()
+
+test_allocateV2_settlementId_tooLong : Script ()
+test_allocateV2_settlementId_tooLong = test_allocateV2_generic $ \TestEnv {..} -> do
+  inputHoldingCids <- WalletClientV2.listHoldingCids alice instrId
+  let choiceArg = V2.AllocationFactory_Allocate with
+        settlement = settlementV2 with id = Text.implode (replicate 256 "x")
+        allocation = allocationV2
+        inputHoldingCids
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+        actors = [alice]
+  pure (choiceArg, expectFailureStatus (== textTooLongFailure "settlement.id" 255 256))
 
 test_allocateV2_wrongActor : Script ()
 test_allocateV2_wrongActor = test_allocateV2_generic $ \TestEnv {..} -> do
