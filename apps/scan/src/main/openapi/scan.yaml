@@ -1267,6 +1267,59 @@ paths:
         "503":
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/503"
 
+  /v1/vote-requests:
+    get:
+      tags: [external, scan]
+      x-jvm-package: scan
+      operationId: "listVoteRequestsV1"
+      description: |
+        Lists all open vote requests, i.e., the active contracts of the Daml template `Splice.DsoRules:VoteRequest`.
+
+        Each contract is returned with its created event blob, so that it can be passed as a disclosed contract
+        when casting a vote on it.
+
+        Casting a vote archives the `VoteRequest` contract and creates a new one, so the contract id of
+        a vote request changes with every vote. Use its tracking id to refer to a vote request across votes:
+        the `trackingCid` in its payload or, if that is not set, its contract id.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListVoteRequestsResponseV1"
+        "500":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/500"
+
+  /v1/vote-requests/{tracking_cid}:
+    get:
+      tags: [external, scan]
+      x-jvm-package: scan
+      operationId: "lookupVoteRequestV1"
+      description: |
+        Looks up the open vote request with the given tracking id, see `/v1/vote-requests`.
+        Returns the current `VoteRequest` contract, with the votes cast so far.
+      parameters:
+        - name: "tracking_cid"
+          description: |
+            The tracking id of the vote request: the `trackingCid` in its payload or, if that is not set,
+            its contract id.
+          in: "path"
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/LookupVoteRequestResponseV1"
+        "404":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/404"
+        "500":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/500"
+
   /v0/admin/sv/previous-sv-reward-weight:
     post:
       tags: [internal, scan]
@@ -3923,6 +3976,28 @@ components:
             The number of vote results matching the request filters.
           type: integer
           format: int64
+
+    ListVoteRequestsResponseV1:
+      type: object
+      required:
+        - vote_requests
+      properties:
+        vote_requests:
+          description: |
+            Contracts of the Daml template `Splice.DsoRules:VoteRequest`.
+          type: array
+          items:
+            $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/schemas/Contract"
+
+    LookupVoteRequestResponseV1:
+      type: object
+      required:
+        - vote_request
+      properties:
+        vote_request:
+          description: |
+            A contract of the Daml template `Splice.DsoRules:VoteRequest`.
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/schemas/Contract"
 
     EventHistoryRequest:
       type: object
