@@ -74,7 +74,10 @@ class ExecuteUnclaimedRewardsBurnInstructionTrigger(
           case Some(_) =>
             UnclaimedRewardsUtil
               .collectSufficientUnclaimedRewards(store, task.payload.amount)
-              .map(_.isLeft)
+              .map {
+                case Left(UnclaimedRewardsUtil.Shortfall(_)) => true
+                case Right(_) => false
+              }
         }
 
   override protected def completeTaskAsDsoDelegate(task: Task, controller: String)(implicit
