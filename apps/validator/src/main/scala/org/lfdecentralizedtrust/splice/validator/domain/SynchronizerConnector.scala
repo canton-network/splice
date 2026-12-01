@@ -180,7 +180,7 @@ class SynchronizerConnector(
     buildSynchronizerConfig(
       alias,
       SequencerConnections.single(sequencerConnection),
-    ).flatMap(ensureDomainRegistered    )
+    ).flatMap(ensureDomainRegistered)
 
   /** Moves the participant to the nodes an extra synchronizer was rolled forward to, with a manual
     * LSU, if it is still on an earlier serial. Otherwise registers the synchronizer.
