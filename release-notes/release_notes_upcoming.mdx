@@ -29,6 +29,9 @@
     - SV app automation now executes `RevokeFeaturedAppRightInstruction`s, archiving the provider's
       featured app right. It also archives instructions that expire before they are executed.
 
+    - SV app automation now merges a provider's duplicate featured app rights into one, up to 100 at a time.
+      It checks every minute by default (`merge-featured-app-rights-interval`).
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies

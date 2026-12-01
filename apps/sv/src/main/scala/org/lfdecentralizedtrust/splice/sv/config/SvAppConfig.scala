@@ -481,6 +481,8 @@ case class SvAppBackendConfig(
     lsuSequencingTestInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     featuredAppUnderlockStatusUpdateInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(1),
+    mergeFeaturedAppRightsInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofMinutes(1),
     parameters: SpliceParametersConfig =
       SpliceParametersConfig(batching = SpliceNodeBatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
