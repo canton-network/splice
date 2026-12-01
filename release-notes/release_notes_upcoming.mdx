@@ -85,8 +85,8 @@
 
     - Daml Model Changes:
 
-      - Token standard V2, iterated settlement: fixed `settlementFactoryV2_settleBatchDefaultImpl` in
-        `splice-token-standard-utils` so that it validates the `nextIterationFunding` that the executors
+      - **Token standard V2, iterated settlement**: fixed a bug in `settlementFactoryV2_settleBatchDefaultImpl` from
+        `splice-token-standard-utils`. It now validates the `nextIterationFunding` that the executors
         pass in `FinalizedAllocation`, instead of the `nextIterationFunding` stored in the allocation.
         This fixes two bugs and changes the behavior of registries that use this default implementation:
 
@@ -110,32 +110,27 @@
         copy `SettlementInfo` and the transfer leg sides verbatim from the settlement request.
         Registries MAY require an exact match.
 
-      - Token standard, identifier lengths: settlement ids and transfer leg ids are now at most 255 characters long,
-        so that wallets can display them to users without having to handle arbitrarily long values.
-        The token standard V1 and V2 APIs state the following limits:
+      - **Token standard, identifier lengths**: add missing limits to identifiers to avoid overly
+        long identifiers that could cause issues for wallets, apps and registries.
 
         | Identifier | Token standard V1 | Token standard V2 | Maximum length (characters) |
         | :--- | :--- | :--- | :--- |
         | Settlement id | `SettlementInfo.settlementRef.id` | `SettlementInfo.id` | 255 (MUST) |
         | Transfer leg id | `AllocationSpecification.transferLegId`, keys of `AllocationRequestView.transferLegs` | `transferLegId` of `TransferLeg` and `TransferLegSide`, including the transfer leg sides reported in `EventLog_HoldingsChange` | 255 (MUST) |
         | Account id | n/a | `Account.id` | 255 (SHOULD) |
+        | Instrument id | `InstrumentId.id` | `InstrumentId.id` | 255 (SHOULD) |
+
+        Canton Coin enforces these limits.
 
         **Apps** that create settlement requests MUST keep settlement ids and transfer leg ids within these limits.
-        On MainNet in the week of 2026-11-23, no ids exceeded them, but V1 transfer leg ids reached 240 characters:
+        On MainNet in the week of 2026-11-23, no ids exceeded them for Canton Coin, but V1 transfer leg ids reached 240 characters:
         one app embeds both party ids in them, which exceeds 255 characters once the two party name hints together
         exceed 58 characters. Apps that embed party ids in these ids should switch to a bounded format.
         See the [usage analysis](https://github.com/canton-network/splice/pull/8644#discussion_r4740944410) for details.
+
         **Registries** SHOULD limit account ids to 255 characters.
-        Canton Coin rejects settlement ids and transfer leg ids longer than 255 characters
-        in its `AllocationFactory_Allocate` (V1 and V2), and it only supports the empty account id.
 
-      - `DsoRules_SetSynchronizerNodeConfig` now takes the node states of all other SVs and rejects a config
-        that newly claims a sequencer or mediator id that another SV already claims for the same synchronizer.
-        SV apps pass the node states once this version is vetted.
-
-      - Security hardening: add extra assertions to the `WalletAppInstall` choices.
-
-      - Bound the length of `Text` values that the Splice apps Daml code uses.
+      - **Bound the length of `Text` values that the Splice apps Daml code uses**.
         No value on MainNet or DevNet in the week of 2026-11-23 exceeded these limits.
         Apart from the transfer leg ids described above, the longest value that occurred had 149 of 255 characters.
         Some of the limited values, e.g., the `trackingId` and the SV onboarding values, did not occur in that week.
@@ -155,17 +150,12 @@
         | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` actions, which holds the onboarding token | 1900 |
         | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
 
-      - `splice-wallet` now depends on `splice-util-batched-markers` and `splice-util-token-standard-wallet`.
-        The versions of these packages that validators vet now follow the voted `splice-wallet` version.
-
-      - All Canton Coin transactions now emit token standard V2 transaction-history events, i.e.,
+      - **All Canton Coin transactions now emit token standard V2 transaction-history events**, i.e.,
         `EventLog_HoldingsChange` events reported by the DSO party. Clients can rely on these events
-        to parse the history of all Canton Coin holdings.
+        to parse the history of all Canton Coin holdings. To guarantee this, the minimum supported Daml package versions are raised to the ones introduced
+        in Splice 0.6.11, which are the first to implement the Token Standard V2:
 
-      - To guarantee this, the minimum supported Daml package versions are raised to the ones introduced
-        in Splice 0.6.11, which are the first to implement the token standard V2:
-
-          | name | version |
+          | name | minimum version |
           | :--- | :--- |
           | amulet | 0.1.21 |
           | amuletNameService | 0.1.22 |
@@ -174,8 +164,8 @@
           | wallet | 0.1.22 |
           | walletPayments | 0.1.21 |
 
-        Nodes no longer upload or vet older versions of these packages, and downgrading the Daml models
-        below these versions is no longer supported.
+          Nodes no longer upload or vet older versions of these packages, and downgrading the Daml models
+          below these versions is no longer supported.
 
       - Added a new template `ActivityRecorder` in `splice-amulet` to support extra activity reporting
         by dedicated synchronizers, as specified by the
@@ -185,17 +175,28 @@
         Thereby any DSO-controlled code can record activity without first having to fetch
         a shared, long-lived `ActivityRecorder` contract.
 
-      - `AmuletRules_ConvertFeaturedAppActivityMarkers` skips groups of markers whose amount rounds to zero,
-        and `ProcessRewardsV2_ProcessBatch` skips minting allowances with a non-positive amount.
+      - Security hardening:
 
-      - The `AmuletConfig` validation now requires a strictly positive holding fee
-        and a `RewardConfig.batchSize` larger than one.
+        - add extra assertions to the `WalletAppInstall` choices.
 
-      - The documentation of `DelegateProxy`, `WalletUserProxy`, `MergeDelegation` and `MintingDelegation` now states that
-        their choices exercise interface contracts chosen by another party with the authority of the provider, owner or beneficiary,
-        and thus rely on the confirming participants of that party not vetting packages with wrong implementations of these interfaces.
+        - `DsoRules_SetSynchronizerNodeConfig` now takes the node states of all other SVs and rejects a config
+          that newly claims a sequencer or mediator id that another SV already claims for the same synchronizer.
+          SV apps pass the node states once this version is vetted.
 
-      - These changes require a Daml upgrade to the following versions:
+        - `splice-wallet` now depends on `splice-util-batched-markers` and `splice-util-token-standard-wallet`.
+          The versions of these packages that validators vet now follow the voted `splice-wallet` version.
+
+        - `AmuletRules_ConvertFeaturedAppActivityMarkers` skips groups of markers whose amount rounds to zero,
+          and `ProcessRewardsV2_ProcessBatch` skips minting allowances with a non-positive amount.
+
+        - The `AmuletConfig` validation now requires a strictly positive holding fee
+          and a `RewardConfig.batchSize` larger than one.
+
+        - The documentation of `DelegateProxy`, `WalletUserProxy`, `MergeDelegation` and `MintingDelegation` now states that
+          their choices exercise interface contracts chosen by another party with the authority of the provider, owner or beneficiary,
+          and thus rely on the confirming participants of that party not vetting packages with wrong implementations of these interfaces.
+
+      - These Daml changes require a Daml upgrade to the following versions:
 
         | name | version |
         | :--- | :--- |
