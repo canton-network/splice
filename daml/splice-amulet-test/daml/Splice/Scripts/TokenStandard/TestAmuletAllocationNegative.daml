@@ -19,9 +19,11 @@ import Splice.Api.Token.HoldingV2 qualified as V2
 import Splice.Api.Token.AllocationV2 qualified as V2
 import Splice.Api.Token.AllocationInstructionV1 qualified as V1
 import Splice.Api.Token.AllocationInstructionV2 qualified as V2
+import Splice.Api.Token.TransferInstructionV1 qualified as TransferInstructionV1
 
 import Splice.TokenStandard.Utils qualified as TSU
 
+import Splice.AmuletRules (AmuletRules, AmuletRules_Amulet_ExpireTransferInstructions(..), AmuletRules_ExpireTransferInstructionInput(..))
 import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_ExpireAmuletAllocationsV2(..))
 
 import Splice.Testing.Utils
@@ -1004,6 +1006,43 @@ test_expireAllocationsV2_nonAmuletAllocation = do
       observers = []
 
 
+-- Test AmuletRules_Amulet_ExpireTransferInstructions
+-----------------------------------------------------
+
+test_expireTransferInstructions_notSignedByDso : Script ()
+test_expireTransferInstructions_notSignedByDso = do
+  (TestEnv{..}) <- setupTest
+  let dso = instrId.admin
+  -- an expired transfer instruction with the same admin, but implemented by another template
+  -- that is not signed by the DSO party
+  otherInstrCid <- submit alice $ createCmd OtherTransferInstruction with
+    owner = alice
+    observers = [dso]
+    transferInstructionView = TransferInstructionV1.TransferInstructionView with
+      originalInstructionCid = None
+      transfer = TransferInstructionV1.Transfer with
+        sender = alice
+        receiver = bob
+        amount = 10.0
+        instrumentId = HoldingV1.InstrumentId with admin = dso; id = instrId.id
+        requestedAt = now `addRelTime` hours (-2)
+        executeBefore = now `addRelTime` hours (-1)
+        inputHoldingCids = []
+        meta = emptyMetadata
+      status = TransferInstructionV1.TransferPendingReceiverAcceptance
+      meta = emptyMetadata
+  [(amuletRulesCid, _)] <- query @AmuletRules dso
+  submitMustFail'' (expectMessageContains "The transfer instruction must be signed by the DSO party") (actAs dso) $
+    exerciseCmd amuletRulesCid AmuletRules_Amulet_ExpireTransferInstructions with
+      expectedDso = dso
+      inputs =
+        [ AmuletRules_ExpireTransferInstructionInput with
+            transferInstructionCid = toInterfaceContractId otherInstrCid
+            expireLock = True
+        ]
+      observers = []
+
+
 -- Implementations of token standard interfaces by templates other than Amulet's
 --------------------------------------------------------------------------------
 
@@ -1036,3 +1075,21 @@ template OtherAllocation
       allocation_settleExtraObservers _ = []
       allocation_cancelExtraObservers _ = []
       allocation_withdrawExtraObservers _ = []
+
+-- | A transfer instruction implemented by a template other than Amulet's.
+-- Its choices are not expected to be called.
+template OtherTransferInstruction
+  with
+    owner : Party
+    observers : [Party]
+    transferInstructionView : TransferInstructionV1.TransferInstructionView
+  where
+    signatory owner
+    observer observers
+
+    interface instance TransferInstructionV1.TransferInstruction for OtherTransferInstruction where
+      view = transferInstructionView
+      transferInstruction_acceptImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Accept"
+      transferInstruction_rejectImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Reject"
+      transferInstruction_withdrawImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Withdraw"
+      transferInstruction_updateImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Update"

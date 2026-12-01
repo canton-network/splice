@@ -227,6 +227,9 @@
         - Add check that `Allocation` and `Holding` contract ID references are implemented
           by the expected Amulet templates.
 
+        - `AmuletRules_Amulet_ExpireTransferInstructions` only expires transfer instructions
+          that are signed by the DSO party.
+
         - The documentation of `DelegateProxy`, `WalletUserProxy`, `MergeDelegation` and `MintingDelegation` now states that
           their choices exercise interface contracts chosen by another party with the authority of the provider, owner or beneficiary,
           and thus rely on the confirming participants of that party not vetting packages with wrong implementations of these interfaces.
