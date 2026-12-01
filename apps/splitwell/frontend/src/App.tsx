@@ -46,27 +46,30 @@ class SplitwellPackageIdResolver extends PackageIdResolver {
 const Providers: React.FC<React.PropsWithChildren> = ({ children }) => {
   const refetchInterval = useConfigPollInterval();
 
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchInterval,
-        structuralSharing: replaceEqualDeep,
-        retry: retryQuery,
-      },
-      mutations: {
-        retry: (failureCount, error) => {
-          // We only retry certain JSON API errors. Retrying everything is more confusing than helpful
-          // because that then also retries on invalid user input.
-          const errResponse = error as JsonApiError;
-          const is404or409 = [404, 409].includes(errResponse.status);
+  const [queryClient] = React.useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            refetchInterval,
+            structuralSharing: replaceEqualDeep,
+            retry: retryQuery,
+          },
+          mutations: {
+            retry: (failureCount, error) => {
+              // We only retry certain JSON API errors. Retrying everything is more confusing than helpful
+              // because that then also retries on invalid user input.
+              const errResponse = error as JsonApiError;
+              const is404or409 = [404, 409].includes(errResponse.status);
 
-          return (is404or409 || isDomainConnectionError(error)) && failureCount < 10;
+              return (is404or409 || isDomainConnectionError(error)) && failureCount < 10;
+            },
+            // Exponential backoff up to a maximum of 30 seconds
+            retryDelay: attemptIndex => Math.min(1000 * 1.5 ** attemptIndex, 30000),
+          },
         },
-        // Exponential backoff up to a maximum of 30 seconds
-        retryDelay: attemptIndex => Math.min(1000 * 1.5 ** attemptIndex, 30000),
-      },
-    },
-  });
+      })
+  );
 
   const config = useConfig();
 
