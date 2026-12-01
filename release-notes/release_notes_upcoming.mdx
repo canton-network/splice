@@ -31,6 +31,8 @@
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
 
+    - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
+
   - Validator
 
     - Fix bug causing the validator app to retry renewing transfer preapprovals that have already expired.
@@ -141,15 +143,17 @@
         | Where | Value | Maximum length (characters) |
         |---|---|---|
         | `AllocationFactory_Allocate` of Canton Coin (V1 and V2) | settlement id and transfer leg ids, see the token standard identifier lengths above | 255 |
+        | `Allocation_Settle` of Canton Coin V2 allocations | transfer leg ids of the allocation and of `extraTransferLegSides`; existing allocations with longer ids can only be withdrawn or cancelled | 255 |
         | `AnsRules_RequestEntry` | `name` | 255 |
         | `DsoRules_StartSvOnboarding` | `candidateName` | 255 |
         | `DsoRules_StartSvOnboarding` | `token` (JWT characters only) | 1900 |
         | `DsoRules_ConfirmSvOnboarding`, `DsoRules_AddSv` | `newSvName` | 255 |
-        | SV governance lock requests | SV name in the `lock-subject` metadata | 255 |
+        | SV governance lock requests, including those for existing locks | SV name in the `lock-subject` metadata | 255 |
         | `WalletAppInstall_CreateBuyTrafficRequest` | `trackingId` | 279 |
         | `BuyTrafficRequest` template | `trackingId` | 279 |
         | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `newSvName`, `newSvParticipantId` and `newParticipantId` in `SRARC_AddSv` and `SRARC_ConfirmSvOnboarding` actions | 255 |
-        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` and `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
+        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_ConfirmSvOnboarding` actions, which holds the onboarding token | 1900 |
+        | `DsoRules_RequestVote`, `DsoRules_ConfirmAction` | `reason` in `SRARC_CreateUnallocatedUnclaimedActivityRecord` actions | `maxTextLength` of the `DsoRulesConfig` |
 
       - `splice-wallet` now depends on `splice-util-batched-markers` and `splice-util-token-standard-wallet`.
         The versions of these packages that validators vet now follow the voted `splice-wallet` version.
