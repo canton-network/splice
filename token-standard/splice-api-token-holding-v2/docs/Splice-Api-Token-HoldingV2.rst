@@ -168,7 +168,7 @@ Data Types
          - The party representing the registry app that administers the instrument\.
        * - id
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - The identifier used for the instrument by the instrument admin\.  This identifier MUST be unique and unambiguous per instrument admin\.
+         - The identifier used for the instrument by the instrument admin\.  This identifier MUST be unique and unambiguous per instrument admin\. Registries SHOULD limit its length to 255 characters\.
 
   **instance** `Eq <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#class-ghc-classes-eq-22713>`_ `InstrumentId <type-splice-api-token-holdingv2-instrumentid-91751_>`_
 
