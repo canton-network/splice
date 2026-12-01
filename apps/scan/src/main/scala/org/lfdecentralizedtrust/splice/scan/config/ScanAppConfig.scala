@@ -5,20 +5,10 @@ package org.lfdecentralizedtrust.splice.scan.config
 
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.*
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import org.apache.pekko.http.scaladsl.model.Uri
-import org.lfdecentralizedtrust.splice.config.{
-  AutomationConfig,
-  HttpClientConfig,
-  NetworkAppClientConfig,
-  ParticipantClientConfig,
-  S3Config,
-  SpliceBackendConfig,
-  SpliceInstanceNamesConfig,
-  SpliceParametersConfig,
-  SplicePostgresConfig,
-}
-
+import org.lfdecentralizedtrust.splice.config.{AutomationConfig, HttpClientConfig, NetworkAppClientConfig, ParticipantClientConfig, S3Config, SpliceBackendConfig, SpliceInstanceNamesConfig, SpliceParametersConfig, SplicePostgresConfig}
 import org.lfdecentralizedtrust.splice.store.Limit
 
 import java.time.Instant
@@ -54,6 +44,8 @@ final case class BulkStorageConfig(
     bftRetryInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     // The maximum parallelization for uploading multiple parts of the same object
     maxParallelPartUploads: Int = 4,
+    maxParallelObjectCopy: PositiveInt = PositiveInt.tryCreate(5),
+    maxParallelObjectDelete: PositiveInt = PositiveInt.tryCreate(5),
     staging: Option[S3Config] = None,
     committed: Option[S3Config] = None,
     bftCheckEnabled: Boolean = true,
