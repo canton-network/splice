@@ -2036,9 +2036,9 @@ template DsoRules with
       controller sv
       do
         void $ getAndValidateSvParty this (Some sv)
-        UnclaimedRewardsBurnInstruction {amount, expiresAt} <- fetchAndArchive (ForDso with dso) instructionCid
-        assertWithinDeadline "UnclaimedRewardsBurnInstruction.expiresAt" expiresAt
-        optUnclaimedRewardCid <- consumeUnclaimedRewards dso amount unclaimedRewardCids
+        instruction <- fetchAndArchive (ForDso with dso) instructionCid
+        assertWithinDeadline "UnclaimedRewardsBurnInstruction.expiresAt" instruction.expiresAt
+        optUnclaimedRewardCid <- consumeUnclaimedRewards dso instruction.amount unclaimedRewardCids
         pure DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult with optUnclaimedRewardCid
 
     -- | Archive an expired burn instruction

@@ -28,7 +28,8 @@ test_UnclaimedRewardsBurnInstruction_FullFlow = do
   -- merge unclaimed rewards
   mergeUnclaimedRewards app
   [(unclaimedRewardCid, initialReward)] <- query @UnclaimedReward dso
-  [(dsoRulesCid, _)] <- query @DsoRules dso
+  [(dsoRulesCid, rules)] <- query @DsoRules dso
+  now <- getTime
   let amount = 10.0
       reason = "Missed milestone"
 
@@ -38,8 +39,9 @@ test_UnclaimedRewardsBurnInstruction_FullFlow = do
       dsoAction = SRARC_CreateUnclaimedRewardsBurnInstruction
         DsoRules_CreateUnclaimedRewardsBurnInstruction with amount; reason
   [(instructionCid, instruction)] <- query @UnclaimedRewardsBurnInstruction dso
-  instruction.amount === amount
-  instruction.reason === reason
+  instruction === UnclaimedRewardsBurnInstruction with
+    dso; amount; reason
+    expiresAt = now `addRelTime` rules.config.voteRequestTimeout
 
   -- Execute UnclaimedRewardsBurnInstruction
   void $ submit (actAs sv2 <> readAs dso) $

@@ -31,7 +31,7 @@ template FeaturedAppConfigUpdateInstruction with
 instance HasCheckedFetch FeaturedAppConfigUpdateInstruction ForDso where
   contractGroupId FeaturedAppConfigUpdateInstruction {..} = ForDso with dso
 
-data UnclaimedRewardsBurnInstruction_ExpireResult = UnclaimedRewardsBurnInstruction_ExpireResult
+data UnclaimedRewardsBurnInstruction_ExpireResult = UnclaimedRewardsBurnInstruction_ExpireResult {}
   deriving (Serializable)
 
 -- | A governance-approved burn of `amount` from the `UnclaimedReward` pool, e.g. the minting
