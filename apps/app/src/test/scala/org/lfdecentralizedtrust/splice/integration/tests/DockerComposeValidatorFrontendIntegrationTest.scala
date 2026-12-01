@@ -37,7 +37,6 @@ class DockerComposeValidatorFrontendIntegrationTest
   val testDumpDir: Path = Paths.get("apps/app/src/test/resources/dumps")
   val partyHint = "da-ComposeValidator-1"
 
-  // The wallet gateway and portfolio UI deployed by default by `start.sh` (see compose-wallet-gateway.yaml)
   override protected val walletGatewayUrl = "http://walletgateway.localhost/"
   override protected val portfolioUrl = "http://portfolio.localhost/"
   override protected val walletGatewayNetworkName = "Splice validator"
