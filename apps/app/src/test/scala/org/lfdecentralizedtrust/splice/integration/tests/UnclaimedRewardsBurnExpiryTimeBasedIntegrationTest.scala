@@ -10,6 +10,9 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   IntegrationTest,
   SpliceTestConsoleEnvironment,
 }
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.ExpiredUnclaimedRewardsBurnInstructionTrigger
+import com.digitalasset.canton.logging.SuppressionRule
+import org.slf4j.event.Level
 import org.lfdecentralizedtrust.splice.util.{TimeTestUtil, WalletTestUtil}
 
 import java.time.Duration
@@ -64,20 +67,29 @@ class UnclaimedRewardsBurnExpiryTimeBasedIntegrationTest
       },
     )
 
-    actAndCheck(
-      "Advance time past the instruction's expiry", {
-        advanceTime(
-          Duration
-            .between(getLedgerTime.toInstant, instruction.data.expiresAt)
-            .plusSeconds(1)
-        )
-        advanceTime(Duration.ofSeconds(5))
-      },
+    loggerFactory.assertEventuallyLogsSeq(
+      SuppressionRule.forLogger[ExpiredUnclaimedRewardsBurnInstructionTrigger] &&
+        SuppressionRule.LevelAndAbove(Level.WARN)
     )(
-      "SV automation archives the expired instruction without burning from the pool",
-      _ => {
-        burnInstructions() shouldBe empty
-        poolTotal() should be >= initialPool
+      actAndCheck(
+        "Advance time past the instruction's expiry", {
+          advanceTime(
+            Duration
+              .between(getLedgerTime.toInstant, instruction.data.expiresAt)
+              .plusSeconds(1)
+          )
+          advanceTime(Duration.ofSeconds(5))
+        },
+      )(
+        "SV automation archives the expired instruction without burning from the pool",
+        _ => {
+          burnInstructions() shouldBe empty
+          poolTotal() should be >= initialPool
+        },
+      ),
+      logs => {
+        logs should not be empty
+        forAll(logs)(_.message should include("expired without burning"))
       },
     )
   }
