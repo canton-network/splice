@@ -14,6 +14,7 @@ import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.daml.lf.data.Ref.PackageVersion
 import io.grpc.StatusRuntimeException
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.util.UnresponsiveParties
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -36,6 +37,7 @@ import scala.util.{Failure, Success}
 class UnavailablePartiesDetector(
     lookupSupportedVersion: PartyId => TraceContext => Future[Option[PackageVersion]],
     unavailablePartiesStore: UnavailablePartiesStore,
+    metrics: UnavailablePartiesMetrics,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -127,13 +129,15 @@ class UnavailablePartiesDetector(
         //  - if the batch has only one task, mark the parties with the lowest supported version as unavailable.
         case Failure(reason @ UnresponsivePartiesFailure(unresponsiveParties))
             if shrinks(current, partiesOf, unresponsiveParties) =>
-          unavailablePartiesStore.addParties(unresponsiveParties.toSeq).flatMap { toIgnore =>
+          unavailablePartiesStore.addParties(unresponsiveParties.toSeq).flatMap { added =>
+            val toIgnore = added.toIgnore
             if (toIgnore.isEmpty) {
               logger.warn(
                 s"Not ignoring any party for the rejected batch, all unresponsive parties ($unresponsiveParties) are protected, failing the batch so it is retried"
               )
               Future.failed(reason)
             } else {
+              metrics.recordExclusions(UnavailablePartiesMetrics.Unresponsiveness, added.affected)
               logger.info(
                 s"Batch of ${current.size} tasks was rejected due to unresponsive parties, ignoring $toIgnore"
               )
@@ -153,6 +157,7 @@ class UnavailablePartiesDetector(
           logger.info(
             s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after failure: $reason"
           )
+          metrics.recordBatchSplit()
           processSplitBatches(
             left :: right :: rest,
             partiesOf,
@@ -168,13 +173,15 @@ class UnavailablePartiesDetector(
           val candidates =
             partiesWithMinimalSupportedVersion(involvedParties, lowestSupportedVersions)
           for {
-            result <- unavailablePartiesStore.addParties(candidates.toSeq).flatMap { toIgnore =>
+            result <- unavailablePartiesStore.addParties(candidates.toSeq).flatMap { added =>
+              val toIgnore = added.toIgnore
               if (toIgnore.isEmpty) {
                 logger.warn(
                   s"Not ignoring any party for the failing task, all candidates ($candidates) are protected, failing the batch so it is retried"
                 )
                 Future.failed(reason)
-              } else
+              } else {
+                metrics.recordExclusions(UnavailablePartiesMetrics.VettingError, added.affected)
                 processRemaining(
                   toIgnore,
                   rest,
@@ -184,6 +191,7 @@ class UnavailablePartiesDetector(
                   result,
                   failedTasks = 1,
                 )
+              }
             }
           } yield result
         // Not a vetting failure (e.g. contention): fail the task so it is retried as a whole.

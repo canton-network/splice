@@ -16,6 +16,7 @@ import org.lfdecentralizedtrust.splice.automation.{
 }
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.util.{AssignedContract, UnresponsiveParties}
 import org.lfdecentralizedtrust.splice.environment.PackageIdResolver
 import scala.concurrent.{ExecutionContext, Future}
@@ -24,6 +25,8 @@ trait UnavailablePartiesGuard extends NamedLogging {
   protected def svConfig: SvAppBackendConfig
   protected def unavailablePartiesStore: UnavailablePartiesStore
   protected def svTaskContext: SvTaskBasedTrigger.Context
+
+  private def metrics: UnavailablePartiesMetrics = svTaskContext.unavailablePartiesMetrics
 
   // the in-memory store has no backoff and holds the manually ignored parties, which must not be restored
   private def batchSplittingEnabled: Boolean = {
@@ -66,6 +69,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
               PackageIdResolver.Package.SpliceAmulet,
             )(traceContext),
         unavailablePartiesStore,
+        metrics,
         loggerFactory,
       )
         .processBatch[C](
@@ -73,7 +77,10 @@ trait UnavailablePartiesGuard extends NamedLogging {
           partiesOf,
           (subBatch: Seq[C]) => complete(narrow(task, subBatch)).map(_ => ()),
         )
-        .map(result => TaskSuccess(result.summary))
+        .map { result =>
+          if (result.failedTasks > 0) metrics.recordUnproductiveAttempt()
+          TaskSuccess(result.summary)
+        }
   }
 
   protected def completeExpiryBatchWithSplitting[TCid, T](
@@ -113,11 +120,13 @@ trait UnavailablePartiesGuard extends NamedLogging {
   ): Future[TaskOutcome] =
     unavailablePartiesStore
       .addParties(stakeholders.toSeq)
-      .map(ignoredParties =>
+      .map { added =>
+        val ignoredParties = added.toIgnore
+        recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected)
         TaskSuccess(
           s"Skipped batch with ignored version $vettedVersion: added ${ignoredParties.size} parties to ignore list: $ignoredParties"
         )
-      )
+      }
 
   protected def completeUnlessAmuletVersionIgnored(
       vettedVersion: String,
@@ -185,9 +194,11 @@ trait UnavailablePartiesGuard extends NamedLogging {
   )(implicit ec: ExecutionContext, tc: TraceContext): Future[String] = {
     unavailablePartiesStore
       .addParties(informees.toSeq)
-      .map(ignoredParties =>
+      .map { added =>
+        val ignoredParties = added.toIgnore
+        recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected)
         s"No vetted Amulet version for $contractIds; ignoring ${ignoredParties.size} parties: $ignoredParties"
-      )
+      }
   }
 
   private def recoverUnresponsiveParties(
@@ -204,12 +215,18 @@ trait UnavailablePartiesGuard extends NamedLogging {
       } else {
         unavailablePartiesStore
           .addParties(toIgnore.toSeq)
-          .map(_ =>
+          .map { added =>
+            recordUnproductive(UnavailablePartiesMetrics.Unresponsiveness, added.affected)
             TaskSuccess(
               s"Batch failed due to unresponsive parties, added ${toIgnore.size} to ignore list: $toIgnore"
             )
-          )
+          }
       }
+  }
+
+  private def recordUnproductive(reason: String, excluded: Int): Unit = {
+    metrics.recordExclusions(reason, excluded)
+    metrics.recordUnproductiveAttempt()
   }
 
 }
