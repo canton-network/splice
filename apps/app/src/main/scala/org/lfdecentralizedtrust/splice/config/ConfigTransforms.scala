@@ -648,6 +648,18 @@ object ConfigTransforms {
       )
     )
 
+  // TODO (#8836): this should become redundant and can be removed
+  def enableBftBlacklisting(): ConfigTransform =
+    updateAllSvAppConfigs_(c =>
+      c.copy(cantonBftSequencingParameters =
+        c.cantonBftSequencingParameters.map(
+          _.copy(blacklistLeaderSelectionPolicyConfig =
+            BftSequencingParameters.default.blacklistLeaderSelectionPolicyConfig
+          )
+        )
+      )
+    )
+
   def withFeaturedAppMarkers: ConfigTransform =
     updateAllSvAppFoundDsoConfigs_(c => c.copy(initialRewardConfig = None))
 
