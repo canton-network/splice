@@ -666,7 +666,7 @@ test_settleBatchV2_wrongAllocationAdmin = do
   -- by the AmuletRegistryV2 scripts due to the different admin
   enrichedChoice <- V2.getSettlementFactory registryV2 choiceArg with allocations = []
   submitMustFail''
-    (expectMessageContains  "'allocation.admin' is not equal to 'expected value'")
+    (expectMessageContains "Contract group identifier mismatch")
     (foldMap actAs choiceArg.actors <> discloseMany' enrichedChoice.disclosures) $
       exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg with allocations = choiceArg.allocations
 
