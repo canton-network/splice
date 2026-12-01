@@ -2215,18 +2215,37 @@ class HttpScanHandler(
           .asRuntimeException()
       ),
       // Passed on as stored, without decoding it with the codegen of this app.
-      voteResult = io.circe.parser
-        .parse(row.choiceResult)
-        .valueOr(err =>
-          throw Status.INTERNAL
+      voteResult = row.choiceResultFormat match {
+        case DbVotesStore.ChoiceResultFormat.Transcode => parseStoredVoteResult(row)
+        // Readers can rely on every served vote result being in the documented encoding, so a vote result
+        // that could not be converted fails the request. As logs of other SVs are hard to get to,
+        // the error has everything needed to investigate it, including the vote result as stored.
+        case DbVotesStore.ChoiceResultFormat.Codegen |
+            DbVotesStore.ChoiceResultFormat.LedgerApiValue =>
+          throw Status.UNAVAILABLE
             .withDescription(
-              s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+              s"This scan instance could not convert the vote result in update ${row.updateId} at record time " +
+                s"${row.recordTime} with event number ${row.eventNumber}, which is a bug. " +
+                "Connect to a different scan instance. " +
+                s"Error: ${row.error.getOrElse("The vote result has not been converted yet")}. " +
+                s"Vote result as stored, in format ${row.choiceResultFormat}: ${row.choiceResult}"
             )
             .asRuntimeException()
-        ),
+      },
       // TODO(#8080): include the DsoRules at the time of the vote
       dsoRules = None,
     )
+
+  private def parseStoredVoteResult(row: DbVotesStore.ServedVoteResult): io.circe.Json =
+    io.circe.parser
+      .parse(row.choiceResult)
+      .valueOr(err =>
+        throw Status.INTERNAL
+          .withDescription(
+            s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+          )
+          .asRuntimeException()
+      )
 
   override def countVoteRequestResultsV1(
       respond: ScanResource.CountVoteRequestResultsV1Response.type

@@ -1216,6 +1216,8 @@ paths:
 
         Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network,
         in the encoding described in `VoteResultV1.vote_result`.
+        Also fails with 503 if this Scan could not convert a vote result to that encoding, which is a bug.
+        The error describes the vote result. Other Scans serve it.
       requestBody:
         required: true
         content:

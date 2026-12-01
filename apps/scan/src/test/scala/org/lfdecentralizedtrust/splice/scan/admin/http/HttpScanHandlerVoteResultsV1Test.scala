@@ -83,13 +83,19 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     json.mapObject(_.add("fieldFromTheFuture", io.circe.Json.fromString("value")))
   }
 
-  private def storedVoteResult(contractId: Option[String]) = DbVotesStore.ServedVoteResult(
+  private def storedVoteResult(
+      contractId: Option[String],
+      format: DbVotesStore.ChoiceResultFormat = DbVotesStore.ChoiceResultFormat.Transcode,
+      error: Option[String] = None,
+  ) = DbVotesStore.ServedVoteResult(
     recordTime = recordTime,
     synchronizerId = "sync::1220",
     updateId = "update-1",
     eventNumber = 0,
     contractId = contractId,
     choiceResult = storedJson.noSpaces,
+    choiceResultFormat = format,
+    error = error,
   )
 
   private def handler(
@@ -227,6 +233,31 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
         result.dsoRulesContractId shouldBe "00dso"
         result.voteResult shouldBe storedJson
         result.dsoRules shouldBe None
+      }
+    }
+
+    "fail with UNAVAILABLE for a vote result that could not be converted, describing it" in {
+      forAll(
+        Seq(DbVotesStore.ChoiceResultFormat.Codegen, DbVotesStore.ChoiceResultFormat.LedgerApiValue)
+      ) { format =>
+        val (h, _) = handler(
+          backfillingComplete = true,
+          Seq(storedVoteResult(Some("00dso"), format, Some("broken"))),
+        )
+        val ex = h
+          .listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+            tc
+          )
+          .failed
+          .futureValue
+        inside(ex) { case e: StatusRuntimeException =>
+          e.getStatus.getCode shouldBe Status.Code.UNAVAILABLE
+          val description = e.getStatus.getDescription
+          description should include("update-1")
+          description should include("Error: broken")
+          description should include(format.toString)
+          description should include(storedJson.noSpaces)
+        }
       }
     }
 

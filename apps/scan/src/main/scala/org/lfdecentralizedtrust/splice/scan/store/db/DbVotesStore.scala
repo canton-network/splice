@@ -5,7 +5,10 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 
 import cats.data.NonEmptyList
 import cats.syntax.either.*
+import com.daml.ledger.api.v2.ValueOuterClass
 import com.daml.ledger.javaapi.data.{ExercisedEvent, Transaction, Value as JavaValue}
+import com.daml.metrics.api.MetricsContext
+import com.google.protobuf.util.JsonFormat
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
@@ -32,6 +35,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
 }
 import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, DbKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
+import org.lfdecentralizedtrust.splice.scan.metrics.VotesStoreConversionMetrics
 import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueProvider
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesBackfillingStore
 import org.lfdecentralizedtrust.splice.store.events.DsoRulesCloseVoteRequest
@@ -61,6 +65,7 @@ class DbVotesStore private (
     storage: DbStorage,
     val storeId: Int,
     kvStore: DbKeyValueStore,
+    conversionMetrics: VotesStoreConversionMetrics,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
@@ -109,8 +114,9 @@ class DbVotesStore private (
       logger.info("DbVotesStore backfilling is complete")
     }
 
-  /** Whether all rows are in [[ChoiceResultFormat.Transcode]] (or failed to convert), see [[VotesStoreTranscodeTrigger]].
-    * Rows written by this app version are always in that format, so once this is true, it stays true.
+  /** Whether no rows are left that have not been converted yet, see [[VotesStoreTranscodeTrigger]].
+    * This app version never writes such rows, so once this is true, it stays true.
+    * Rows that failed to convert may remain.
     */
   def isTranscodingComplete()(implicit tc: TraceContext): Future[Boolean] =
     kvStore
@@ -123,69 +129,128 @@ class DbVotesStore private (
       logger.info("DbVotesStore: all vote results are in the JSON of the JSON Ledger API")
     }
 
-  /** Up to `limit` rows in [[ChoiceResultFormat.Codegen]], to be converted by [[transcodeResults]]. */
-  def listCodegenFormatResults(limit: Int)(implicit
+  /** Up to `limit` rows that are not in [[ChoiceResultFormat.Transcode]], oldest first, to be converted by
+    * [[convertResults]]: if `failed`, the ones that failed to convert before (their `error` is set),
+    * otherwise the ones that have not been converted yet.
+    */
+  def listUnconvertedResults(failed: Boolean, limit: Int)(implicit
       tc: TraceContext
-  ): Future[Seq[CodegenFormatResult]] =
+  ): Future[Seq[UnconvertedResult]] =
     storage.query(
       // No index supports this query: the table has one row per closed vote request,
       // so it stays small (thousands of rows) and is scanned and sorted in-memory.
-      sql"""select record_time, event_number, choice_result
+      (sql"""select record_time, event_number, synchronizer_id, update_id, contract_id, choice_result,
+                   choice_result_format
             from #$table
             where store_id = $storeId
-              and choice_result_format = ${ChoiceResultFormat.Codegen.dbValue}
-            order by record_time, event_number
-            limit $limit"""
-        .as[(Long, Int, String)]
-        .map(_.map { case (recordTime, eventNumber, json) =>
-          CodegenFormatResult(CantonTimestamp.assertFromLong(recordTime), eventNumber, json)
+              and choice_result_format <> ${ChoiceResultFormat.Transcode.dbValue}
+              and """ ++ (if (failed) sql"error is not null" else sql"error is null") ++
+        sql""" order by record_time, event_number
+            limit $limit""").toActionBuilder
+        .as[(Long, Int, String, String, Option[String], String, Int)]
+        .map(_.map {
+          case (recordTime, eventNumber, synchronizerId, updateId, contractId, json, format) =>
+            UnconvertedResult(
+              CantonTimestamp.assertFromLong(recordTime),
+              eventNumber,
+              synchronizerId,
+              updateId,
+              contractId,
+              json,
+              ChoiceResultFormat.tryFromDbValue(format),
+            )
         }),
-      "DbVotesStore.listCodegenFormatResults",
+      "DbVotesStore.listUnconvertedResults",
     )
 
-  /** Converts the given rows to [[ChoiceResultFormat.Transcode]], in one transaction.
-    * A row that cannot be converted keeps its JSON, and is marked as [[ChoiceResultFormat.TranscodingFailed]].
-    * Only updates rows that are still in [[ChoiceResultFormat.Codegen]], so it can run concurrently with
+  /** Converts the given rows to [[ChoiceResultFormat.Transcode]], in one transaction:
+    *  - [[ChoiceResultFormat.Codegen]]: the JSON is converted.
+    *  - [[ChoiceResultFormat.LedgerApiValue]]: the value is decoded, and the row is written again like the
+    *    ingestion writes it, including the columns derived from the result.
+    * If that fails, the row keeps its payload. The failure is logged as an error, recorded in the `error`
+    * column of the row, which marks it as failed, and counted in [[VotesStoreConversionMetrics.failedConversions]].
+    * Only updates rows that are still in the format that was read, so it can run concurrently with
     * anything else that writes the table. Returns the number of rows that were converted, and that failed.
     */
-  def transcodeResults(rows: Seq[CodegenFormatResult])(implicit
+  def convertResults(rows: Seq[UnconvertedResult])(implicit
       tc: TraceContext
   ): Future[(Int, Int)] = {
     import profile.api.jdbcActionExtensionMethods
-    val converted = rows.map(row => row -> transcodeChoiceResult(row.choiceResult))
-    converted.foreach {
-      case (row, Left(err)) =>
-        logger.error(
-          s"Failed to convert the vote result at record time ${row.recordTime} with event number ${row.eventNumber} " +
-            s"to the JSON of the JSON Ledger API, keeping it as it is: $err"
-        )
-      case _ => ()
+    def wherePk(row: UnconvertedResult) =
+      sql""" where store_id = $storeId
+              and record_time = ${row.recordTime.toMicros}
+              and event_number = ${row.eventNumber}
+              and choice_result_format = ${row.format.dbValue}"""
+    def update(row: UnconvertedResult, set: SQLActionBuilder) =
+      (sql"update #$table set " ++ set ++ wherePk(row)).toActionBuilder.asUpdate
+    def fail(row: UnconvertedResult, err: String) = {
+      logger.error(
+        s"Failed to convert the vote result in update ${row.updateId} at record time ${row.recordTime} " +
+          s"with event number ${row.eventNumber} to the JSON of the JSON Ledger API, keeping it as it is: $err"
+      )
+      update(row, sql"error = ${err.take(MaxErrorLength)}")
     }
-    def update(row: CodegenFormatResult, set: SQLActionBuilder) =
-      (sql"update #$table set " ++ set ++
-        sql""" where store_id = $storeId
-                and record_time = ${row.recordTime.toMicros}
-                and event_number = ${row.eventNumber}
-                and choice_result_format = ${ChoiceResultFormat.Codegen.dbValue}""").toActionBuilder.asUpdate
+    val actions = rows.map { row =>
+      row.format match {
+        case ChoiceResultFormat.Codegen =>
+          (for {
+            _ <- Either.cond(
+              !isPlaceholder(row.choiceResult),
+              (),
+              "An older app version could not decode the result, and only stored a placeholder",
+            )
+            json <- transcodeChoiceResult(row.choiceResult)
+          } yield json) match {
+            case Right(json) =>
+              true -> update(
+                row,
+                sql"""choice_result = ${String256M.tryCreate(json)}::jsonb,
+                      choice_result_format = ${ChoiceResultFormat.Transcode.dbValue}, error = null""",
+              )
+            case Left(err) => false -> fail(row, err)
+          }
+        case ChoiceResultFormat.LedgerApiValue =>
+          (for {
+            value <- decodeLedgerApiValue(row.choiceResult)
+            result <- Try(DsoRules_CloseVoteRequestResult.valueDecoder().decode(value)).toEither
+              .leftMap(e => s"Failed to decode the vote result: ${e.getMessage}")
+            json <- encodeChoiceResult(value)
+            contractId <- row.contractId.toRight("The row has no contract id")
+          } yield toInsert(
+            result,
+            json,
+            ChoiceResultFormat.Transcode,
+            contractId,
+            storeId,
+            row.recordTime.toMicros,
+            row.synchronizerId,
+            row.updateId,
+            row.eventNumber,
+          )) match {
+            case Right(insert) =>
+              // Only inserts if the delete removed the row, i.e., if it was still in the format that was read
+              true -> (sql"delete from #$table" ++ wherePk(row)).toActionBuilder.asUpdate.flatMap {
+                case 0 => DBIO.successful(0)
+                case _ => insert.action
+              }
+            case Left(err) => false -> fail(row, err)
+          }
+        case ChoiceResultFormat.Transcode =>
+          throw new IllegalArgumentException(
+            s"The vote result in update ${row.updateId} is already converted"
+          )
+      }
+    }
     storage
       .queryAndUpdate(
-        DBIO
-          .sequence(converted.map {
-            case (row, Right(json)) =>
-              update(
-                row,
-                sql"choice_result = ${String256M.tryCreate(json)}::jsonb, choice_result_format = ${ChoiceResultFormat.Transcode.dbValue}",
-              )
-            case (row, Left(_)) =>
-              update(
-                row,
-                sql"choice_result_format = ${ChoiceResultFormat.TranscodingFailed.dbValue}",
-              )
-          })
-          .transactionally,
-        "DbVotesStore.transcodeResults",
+        DBIO.sequence(actions.map(_._2)).transactionally,
+        "DbVotesStore.convertResults",
       )
-      .map(_ => (converted.count(_._2.isRight), converted.count(_._2.isLeft)))
+      .map { _ =>
+        val failed = actions.count(!_._1)
+        conversionMetrics.failedConversions.inc(failed.toLong)(MetricsContext.Empty)
+        (actions.count(_._1), failed)
+      }
   }
 
   /** Inserts vote results backfilled from a peer scan's `votes_store_results`, and persists
@@ -218,7 +283,8 @@ class DbVotesStore private (
       limit: PageLimit,
   )(implicit tc: TraceContext): Future[Seq[ServedVoteResult]] =
     storage.query(
-      sql"""select record_time, synchronizer_id, update_id, event_number, contract_id, choice_result
+      sql"""select record_time, synchronizer_id, update_id, event_number, contract_id, choice_result,
+                   choice_result_format, error
             from #$table
             where store_id = $storeId
               and (record_time, event_number) < (${before.recordTime.toMicros}, ${before.eventNumber})
@@ -245,7 +311,14 @@ class DbVotesStore private (
            from #$table where store_id = $storeId and row_id = $a)"""),
       )
     } yield ResultsPage(
-      rows.map(row => DsoRules_CloseVoteRequestResult.fromJson(row.result.choiceResult)),
+      rows.map(row =>
+        row.result.choiceResultFormat match {
+          // Not decodable with the codegen, the columns derived from it are placeholders as well
+          case ChoiceResultFormat.LedgerApiValue =>
+            placeholderResult(row.result.recordTime.toMicros)
+          case _ => DsoRules_CloseVoteRequestResult.fromJson(row.result.choiceResult)
+        }
+      ),
       rows.lastOption.map(_.rowId),
     )
 
@@ -281,7 +354,8 @@ class DbVotesStore private (
     futureUnlessShutdownToFuture(
       storage.query(
         (sql"""select row_id, #$sortKey,
-                   record_time, synchronizer_id, update_id, event_number, contract_id, choice_result
+                   record_time, synchronizer_id, update_id, event_number, contract_id, choice_result,
+                   choice_result_format, error
                  from #$table where """ ++ where ++
           sql" order by #$sortKey desc, record_time desc, event_number desc limit ${sqlLimit(limit)}").toActionBuilder
           .as[(Long, Long, ServedVoteResult)],
@@ -354,9 +428,10 @@ object DbVotesStore {
       storeId: Int,
       storage: DbStorage,
       kvStore: DbKeyValueStore,
+      conversionMetrics: VotesStoreConversionMetrics,
       loggerFactory: NamedLoggerFactory,
   )(implicit ec: ExecutionContext, cc: CloseContext): DbVotesStore =
-    new DbVotesStore(storage, storeId, kvStore, loggerFactory)
+    new DbVotesStore(storage, storeId, kvStore, conversionMetrics, loggerFactory)
 
   /** The format of `choice_result`, see V089__votes_store_choice_result_format.sql. */
   sealed abstract class ChoiceResultFormat(val dbValue: Int) extends Product with Serializable
@@ -372,9 +447,31 @@ object DbVotesStore {
       */
     case object Transcode extends ChoiceResultFormat(1)
 
-    /** Like [[Codegen]], for a result that could not be converted to [[Transcode]]. */
-    case object TranscodingFailed extends ChoiceResultFormat(2)
+    /** The protobuf JSON encoding of the Ledger API `Value` of the result, for a result that could not be
+      * decoded or converted to [[Transcode]] when it was ingested. The columns derived from the result are
+      * placeholders. Unlike the other formats, this encoding does not depend on the Daml model, so the result
+      * is kept as the ledger served it until a version of the app can convert it.
+      */
+    case object LedgerApiValue extends ChoiceResultFormat(2)
+
+    val all: Seq[ChoiceResultFormat] = Seq(Codegen, Transcode, LedgerApiValue)
+
+    def tryFromDbValue(dbValue: Int): ChoiceResultFormat =
+      all
+        .find(_.dbValue == dbValue)
+        .getOrElse(throw new IllegalStateException(s"Unknown choice_result_format $dbValue"))
   }
+
+  /** Encodes a value in [[ChoiceResultFormat.LedgerApiValue]], which always succeeds. */
+  def encodeLedgerApiValue(value: JavaValue): String =
+    JsonFormat.printer().omittingInsignificantWhitespace().print(value.toProto)
+
+  def decodeLedgerApiValue(json: String): Either[String, JavaValue] =
+    Try {
+      val builder = ValueOuterClass.Value.newBuilder()
+      JsonFormat.parser().merge(json, builder)
+      JavaValue.fromProto(builder.build())
+    }.toEither.leftMap(e => s"Failed to decode the Ledger API value: ${e.getMessage}")
 
   /** Encodes a vote result in [[ChoiceResultFormat.Transcode]].
     *
@@ -408,6 +505,7 @@ object DbVotesStore {
     */
   class IngestionSink(
       kvStore: DbKeyValueStore,
+      conversionMetrics: VotesStoreConversionMetrics,
       override protected val loggerFactory: NamedLoggerFactory,
   ) extends AdditionalIngestionSink
       with NamedLogging {
@@ -423,13 +521,21 @@ object DbVotesStore {
         tc: TraceContext
     ): Seq[PreparedIngestionAction] = {
       val storeId = TxLogStoreId.unwrap(txLogStoreId)
-      val actions: List[PreparedIngestionAction] =
+      val actions: List[InsertVoteResult] =
         transactions.toList.flatMap(parseTransaction(_, storeId))
+      // Counted again if the batch is prepared again
+      conversionMetrics.failedConversions.inc(
+        actions.count(_.choiceResultFormat == ChoiceResultFormat.LedgerApiValue).toLong
+      )(MetricsContext.Empty)
       if (ingestionStateInitialized) {
         actions
       } else {
         val firstRecordTime = CantonTimestamp.assertFromInstant(transactions.head.getRecordTime)
-        SetFirstIngestedRecordTime(kvStore, storeId, firstRecordTime) +: actions
+        (SetFirstIngestedRecordTime(
+          kvStore,
+          storeId,
+          firstRecordTime,
+        ): PreparedIngestionAction) +: actions
       }
     }
 
@@ -457,11 +563,15 @@ object DbVotesStore {
   def transcodingCompleteKey(storeId: Int): String =
     s"votes_store_transcoding_complete_$storeId"
 
-  /** A row in [[ChoiceResultFormat.Codegen]]. */
-  final case class CodegenFormatResult(
+  /** A row whose result is not in [[ChoiceResultFormat.Transcode]] (yet). */
+  final case class UnconvertedResult(
       recordTime: CantonTimestamp,
       eventNumber: Int,
+      synchronizerId: String,
+      updateId: String,
+      contractId: Option[String],
       choiceResult: String,
+      format: ChoiceResultFormat,
   )
 
   /** Where [[VotesStoreBackfilling]] should resume: everything at `(recordTime, eventNumber)` or
@@ -584,6 +694,9 @@ object DbVotesStore {
       // Only empty for rows that the migration adding the column could not fill, see #8157.
       contractId: Option[String],
       choiceResult: String,
+      choiceResultFormat: ChoiceResultFormat,
+      // Why the result could not be converted, if it is not in ChoiceResultFormat.Transcode
+      error: Option[String],
   )
 
   implicit private val getResultServedVoteResult: GetResult[ServedVoteResult] = GetResult { prs =>
@@ -595,6 +708,8 @@ object DbVotesStore {
       eventNumber = <<[Int],
       contractId = <<[Option[String]],
       choiceResult = <<[String],
+      choiceResultFormat = ChoiceResultFormat.tryFromDbValue(<<[Int]),
+      error = <<[Option[String]],
     )
   }
 
@@ -822,23 +937,18 @@ object DbVotesStore {
               case Success(insert) => insert
               case Failure(e) =>
                 // Throwing would stop the ingestion of the whole ACS store, which can't continue past this update.
-                // Instead, write a row that only identifies the vote, so that it can be fixed later.
+                // Instead, keep the result as the ledger served it, so that a fixed version of the app can convert
+                // it (see VotesStoreTranscodeTrigger), with placeholders for the columns derived from it.
                 elc.error(
                   s"Failed to decode the vote result in update ${tx.getUpdateId} at record time $recordTime. " +
-                    "Ingesting a placeholder instead.",
+                    "Storing it as a Ledger API value instead.",
                   e,
                 )
-                val placeholder = placeholderResult(recordTime)
-                val (placeholderJson, placeholderFormat) =
-                  encodeChoiceResult(placeholder.toValue).fold(
-                    _ => (placeholder.toJson, ChoiceResultFormat.TranscodingFailed),
-                    (_, ChoiceResultFormat.Transcode),
-                  )
                 Some(
                   toInsert(
-                    placeholder,
-                    placeholderJson,
-                    placeholderFormat,
+                    placeholderResult(recordTime),
+                    encodeLedgerApiValue(exercised.getExerciseResult),
+                    ChoiceResultFormat.LedgerApiValue,
                     exercised.getContractId,
                     storeId,
                     recordTime,
@@ -920,6 +1030,13 @@ object DbVotesStore {
   }
 
   val FailedToParseVote = "<failed to parse vote>"
+
+  /** Whether the JSON is the [[placeholderResult]] that app versions before
+    * V089__votes_store_choice_result_format.sql stored for a result that they could not decode.
+    */
+  private def isPlaceholder(codegenJson: String): Boolean =
+    Try(DsoRules_CloseVoteRequestResult.fromJson(codegenJson)).toOption
+      .exists(_.request.requester == FailedToParseVote)
 
   private val MaxErrorLength = 1000
 

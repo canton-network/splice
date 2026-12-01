@@ -1,0 +1,68 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: votes-store
+    folder: canton-network
+    interval: 5m
+    rules:
+      - uid: ux89ljab91t6l5
+        title: Vote results could not be converted
+        condition: failed
+        data:
+          - refId: failures
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              # The counter starts at 0 with the app, and counts every failed attempt, including the retries
+              # after a restart. So it stays above 0 until a version of Scan with a fix has converted all vote results.
+              expr: max by (namespace) (splice_scan_votes_store_failed_conversions)
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              maxDataPoints: 43200
+              range: false
+              refId: failures
+          - refId: failed
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [ ]
+                  reducer:
+                    params: [ ]
+                    type: avg
+                  type: query
+              datasource:
+                name: Expression
+                type: __expr__
+                uid: __expr__
+              expression: failures
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: failed
+              type: threshold
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          description: Scan could not convert some vote results to the JSON of the JSON Ledger API, which is a bug. Its /v1/admin/sv/voteresults endpoint fails with 503 on them, with the error and the vote result as stored, and it tries again after every restart. Search the Scan logs for "Failed to convert the vote result" or "Failed to decode the vote result".
+          runbook_url: ""
+          severity: warning
+          summary: '{{ $values.failures.Value }} failed attempts to convert a vote result in {{ index $labels "namespace" }}''s Scan'
+        labels:
+          "": ""
+          gcloud_filter: resource.labels.namespace_name=%22{{ index $$labels "namespace" }}%22%0A
+        isPaused: false
