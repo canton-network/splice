@@ -161,17 +161,21 @@
         Thereby any DSO-controlled code can record activity without first having to fetch
         a shared, long-lived `ActivityRecorder` contract.
 
-      - **Implement CC burns via token standard transfers:** a V1 or V2 token standard transfer to the
-        [CIP-112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md) burn account
-        burns the transfer `amount` and completes immediately, without creating a receiver holding or reward coupons.
-        In V2 the burn account is `Account{owner = None, provider = None, id = "cip-112/burn"}`.
-        In V1 it is the receiver party
-        `cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd`
-        with the metadata key `cip-112/receiver.id` set to `cip-112/burn`.
-        Wallets that support setting a memo but not account metadata can instead send to that party,
-        or in V2 to its basic account, with the memo `cip-112/memo:receiver.id=cip-112/burn`.
-        Transfers to that party that do not address the burn account are rejected.
-        Scan's V2 transfer factory endpoint now also supports receivers without an owner, such as the burn account.
+      - **Burn CC via token standard transfers:** CC holders can now burn CC with a V1 or V2 token standard
+        transfer to the [CIP-112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md) burn account.
+        The transfer completes immediately without creating receiver holdings or issuing reward coupons.
+
+        To burn CC, send a transfer to:
+
+        - V2: the account `Account{owner = None, provider = None, id = "cip-112/burn"}`.
+        - V1: the party `cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd`,
+          with the metadata key `cip-112/receiver.id` set to `cip-112/burn` and no `cip-112/receiver.provider`.
+        - Wallets that support setting a memo but not account metadata can instead send to that party,
+          or in V2 to its basic account, with the memo `cip-112/memo:receiver.id=cip-112/burn`.
+
+        Other transfers to that party are rejected.
+
+        Scan's V2 transfer factory endpoint now supports the burn account as a receiver.
 
     - The deprecated `splice-postgres` Helm chart has been removed. Run Splice against a PostgreSQL
       instance that you provision yourself; see the [migration guide](https://docs.canton.network/global-synchronizer/production-operations/validator-postgres-migration).
