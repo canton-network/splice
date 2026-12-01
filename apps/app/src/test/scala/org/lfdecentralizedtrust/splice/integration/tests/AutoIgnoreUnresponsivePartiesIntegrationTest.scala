@@ -283,14 +283,6 @@ class AutoIgnoreUnresponsivePartiesWithPersistenceIntegrationTest
     sv1Backend.startSync()
     eventually() {
       ignoredParties should not be empty
-    }
-    resumeExpiryTriggers()
-  }
-
-  "Configured ignored parties are ignored permanently" in { implicit env =>
-    sv1Backend.stop()
-    sv1Backend.startSync()
-    eventually() {
       ignoreDurationOf(configuredIgnoredParty) shouldBe Some(Long.MaxValue.nanos.toMicros)
     }
     resumeExpiryTriggers()

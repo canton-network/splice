@@ -117,7 +117,12 @@ class DbUnavailablePartiesStore(
     */
   def syncWithConfig(configuredIgnoredParties: Set[PartyId])(implicit
       tc: TraceContext
-  ): Future[Unit] =
+  ): Future[Unit] = {
+    val ignoredButProtected = configuredIgnoredParties.intersect(protectedParties)
+    if (ignoredButProtected.nonEmpty)
+      logger.warn(
+        s"Configured ignored parties are protected and will not be ignored: $ignoredButProtected"
+      )
     for {
       _ <- syncConfiguredParties((configuredIgnoredParties -- protectedParties).toSeq)
       removedProtected <- removeParties(protectedParties.toSeq)
@@ -128,6 +133,7 @@ class DbUnavailablePartiesStore(
       if (removedOldStores > 0)
         logger.info(s"Removed $removedOldStores unavailable parties entries of old stores")
     }
+  }
 
   // Ignores the configured parties permanently, and releases previously configured parties that are no longer in the list
   def syncConfiguredParties(

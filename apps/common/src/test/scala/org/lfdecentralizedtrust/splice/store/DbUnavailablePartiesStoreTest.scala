@@ -210,7 +210,7 @@ class DbUnavailablePartiesStoreTest
           old <- oldStore.listPartiesAt(atSeconds(0))
           unrelated <- unrelatedStore.listPartiesAt(atSeconds(0))
         } yield {
-          removed should be >= 1
+          removed shouldBe 1
           own should contain(userParty(1))
           old shouldBe empty
           unrelated should contain(userParty(3))
