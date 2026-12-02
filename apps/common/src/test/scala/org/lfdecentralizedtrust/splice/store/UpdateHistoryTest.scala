@@ -111,6 +111,31 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
       }
     }
 
+    "getLastImportUpdateId" should {
+
+      "serve no import updates when loading from bulk storage, unless with legacy update history" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        def loading() = mkStore(party1, migration2, participant1, loadedFromBulkStorage = true)
+        for {
+          _ <- initStore(store1)
+          tx1 <- create(domain1, "c1", validOffset(1), party1, store1, time(1))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx1, validOffset(1), store2)
+          _ <- create(domain1, "c2", validOffset(2), party1, store2, time(2))
+          withoutLegacy <- loading().getLastImportUpdateId(migration2)
+          _ <- moveToLegacyTables(store2.historyId, time(2))
+          _ <- forgetLastLegacyRecordTime(store2.historyId)
+          legacyStore = loading()
+          withLegacy <- legacyStore.getLastImportUpdateId(migration2)
+        } yield {
+          legacyStore.lastLegacyRecordTime shouldBe defined
+          withoutLegacy shouldBe None
+          withLegacy shouldBe Some("c1")
+        }
+      }
+    }
+
     "getEarliestUpdateAfter and deleteEarlierUpdates" should {
 
       "find the earliest update in an earlier migration, and keep the import updates of later ones" in {

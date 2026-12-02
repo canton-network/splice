@@ -2659,6 +2659,12 @@ class UpdateHistory private (
 
 object UpdateHistory {
 
+  /** @param loadedFromBulkStorage this Scan loads the update history before its
+    *   history start from bulk storage instead of backfilling it, import
+    *   updates included. That load does not run with update history from
+    *   before the cutover to partitioned tables, so it only turns import
+    *   update backfilling off without one.
+    */
   def create(
       storage: DbStorage,
       domainMigrationId: Long,
@@ -2674,6 +2680,7 @@ object UpdateHistory {
       metrics: HistoryMetrics,
       clock: Clock,
       partitionRunwayDays: Int = 7,
+      loadedFromBulkStorage: Boolean = false,
   )(implicit
       initTraceContext: TraceContext,
       ec: ExecutionContext,
@@ -2726,7 +2733,7 @@ object UpdateHistory {
       internedStringStore,
       analyzableTimeWindowDuration,
       loggerFactory,
-      enableImportUpdateBackfill,
+      enableImportUpdateBackfill && !(loadedFromBulkStorage && lastLegacyRecordTime.isEmpty),
       metrics,
       clock,
       partitionRunwayDays,
