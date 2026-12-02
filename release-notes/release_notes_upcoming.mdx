@@ -72,13 +72,14 @@
       global synchronizer afterwards. Set `fail-on-startup-vetting-failure = true` in the validator app config to
       fail the startup instead.
 
-    - **Deprecation** Connecting a validator to the global synchronizer through a static sequencer URL
-      (Helm `synchronizer.connectionType: "trust-single"`, or `domains.global.url` in the validator app config) is deprecated,
-      as the URL breaks on logical synchronizer upgrades. The validator app now logs a warning on startup if it is set.
-      To trust a single SV, use `synchronizer.connectionType: "bft-custom"` with that SV's name in `svNames` and `threshold: 1`
-      (`domains.global.trusted-synchronizer-config` with `sv-names` and `threshold = 1` in the app config).
-      `bft-custom` is available since Splice 0.5.6; switch before the next logical synchronizer upgrade.
-      SV validators are not affected.
+    - Connecting a validator to the global synchronizer through a static sequencer URL
+      (Helm `synchronizer.connectionType: "trust-single"`, Docker Compose `start.sh -b -q`) is now **deprecated**.
+      This configuration route may cause issues around logical synchronizer upgrades.
+      It is strongly recommended to switch to using an equivalent `bft-custom` "configuration with a threshold of 1 as soon as possible.
+      To trust a single SV's sequencer when deploying via Helm,
+      use `synchronizer.connectionType: "bft-custom"` with that SV's name in `svNames` and `threshold: 1`.
+      If deploying via Docker Compose use `-b` as previously but drop the now optional `-q` to automatically use the sequencer of the trusted single scan.
+      The `trust-single` connection type and `-q` flag to Docker Compose will be removed in Splice 0.12.0.
 
 ## Upcoming for next minor release (template):
 

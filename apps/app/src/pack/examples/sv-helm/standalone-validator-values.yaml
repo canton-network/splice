@@ -110,7 +110,4 @@ synchronizer:
 #   svNames: ["TRUSTED_SV"] # replace with the trusted SV name
 #   threshold: 1
 
-# The trust-single connection type with a static sequencer url is deprecated:
-# the url breaks on logical synchronizer upgrades. Use bft-custom as shown above instead.
-
 # SYNCHRONIZER_CONFIGURATION_END

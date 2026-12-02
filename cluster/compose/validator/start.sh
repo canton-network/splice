@@ -125,6 +125,7 @@ while getopts 'has:c:C:t:o:n:bq:m:p:P:i:wlEBu:S:T:kgG' arg; do
     C)
       host_scan_address="${OPTARG}"
       ;;
+    # TODO(#8730) remove me for 0.12.0
     q)
       SEQUENCER_ADDRESS="${OPTARG}"
       ;;

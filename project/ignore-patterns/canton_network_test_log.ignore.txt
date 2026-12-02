@@ -183,5 +183,5 @@ signalWhenIngested.* has not completed after .* milliseconds
 # to raise f from 0 to 1. All BFT peers attempt to connect to this URL and log warnings.
 Failed to connect to scan of.*NonZeroRoundBootstrapBftTimeBasedIntegrationTest
 
-# Tests using withSequencerConnectionsFromScanDisabled set the deprecated static sequencer URL on non-SV validators
+# TODO(#8730) remove again; Tests using withSequencerConnectionsFromScanDisabled set the deprecated static sequencer URL on non-SV validators
 domains.global.url .* is deprecated: a static sequencer URL breaks on logical synchronizer upgrades

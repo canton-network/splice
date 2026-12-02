@@ -66,11 +66,11 @@
             "bft",
             "bft-custom"
           ],
-          "description": "trust-single is deprecated for non-SV validators, as its static url breaks on logical synchronizer upgrades. To trust a single SV, use bft-custom with that SV's name in svNames and threshold 1."
+          "description": "trust-single is deprecated for non-SV validators."
         },
         "url": {
           "type": "string",
-          "description": "Trusted sequencer Url. Deprecated for non-SV validators, see connectionType."
+          "description": "Trusted sequencer Url. Deprecated for non-SV validators."
         },
         "svNames": {
           "type": "array",
