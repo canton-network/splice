@@ -86,6 +86,34 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
       }
     }
 
+    "getEarliestUpdateAfter and deleteEarlierUpdates" should {
+
+      "find the earliest update in an earlier migration, and keep the import updates of later ones" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        for {
+          _ <- initStore(store1)
+          _ <- create(domain1, "c1", validOffset(1), party1, store1, time(1))
+          tx2 <- create(domain1, "c2", validOffset(2), party1, store1, time(3))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx2, validOffset(1), store2)
+          _ <- create(domain1, "c3", validOffset(2), party1, store2, time(5))
+          earliest <- store2.getEarliestUpdateAfter(time(2))
+          noneLater <- store2.getEarliestUpdateAfter(time(5))
+          _ <- store2.deleteEarlierUpdates(earliest.value)
+          remaining <- store2.getAllUpdates(None, PageLimit.tryCreate(1000))
+        } yield {
+          earliest shouldBe Some(TimestampWithMigrationId(time(3), migration1))
+          noneLater shouldBe None
+          remaining.map(u => (u.migrationId, u.update.update.recordTime)) shouldBe Seq(
+            (migration1, time(3)),
+            (migration2, importUpdateRecordTime),
+            (migration2, time(5)),
+          )
+        }
+      }
+    }
+
     "dropPartitions" should {
 
       val day0 = LocalDate.ofInstant(CantonTimestamp.Epoch.toInstant, ZoneOffset.UTC)

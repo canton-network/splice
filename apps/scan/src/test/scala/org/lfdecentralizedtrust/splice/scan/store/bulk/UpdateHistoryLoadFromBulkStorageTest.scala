@@ -229,6 +229,22 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
+    "load the updates of an earlier migration, keeping the import updates of the current one" in {
+      for {
+        data <- setupTestData(destinationMigratesAfterIngesting = true)
+        steps <- data.service().mksrc().runWith(Sink.seq)
+        sourceUpdates <- data.source.getAllUpdates(None, PageLimit.tryCreate(1000))
+        updates <- data.destination.getAllUpdates(None, PageLimit.tryCreate(1000))
+      } yield {
+        steps.lastOption shouldBe Some(Loaded(firstIngested))
+        updates.map(u => (u.migrationId, u.update.update.recordTime)) shouldBe
+          sourceUpdates.map(u => (u.migrationId, u.update.update.recordTime)) ++ Seq(
+            (migration2, CantonTimestamp.MinValue),
+            (migration2, at(5, 0)),
+          )
+      }
+    }
+
     "wait for the first ingested update after the history start" in {
       for {
         data <- setupTestData(destinationIngestsFrom = at(6, 0))
@@ -469,7 +485,10 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     *  - 04:10: a create
     *
     * With `sourceOnlyUpdateAt`, the source also holds a create then, which the
-    * destination does not ingest.
+    * destination does not ingest. With `destinationMigratesAfterIngesting`,
+    * the destination is that of the next migration, after a hard migration
+    * following 04:10: it holds the import update of the create at 04:10, and
+    * a create at 05:00.
     *
     * The destination holds the updates from `destinationIngestsFrom` on.
     */
@@ -481,6 +500,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       destinationIngestsFrom: CantonTimestamp = firstIngested,
       destinationHoldsOwnUpdatesBeforeHistoryStart: Boolean = false,
       sourceOnlyUpdateAt: Option[CantonTimestamp] = None,
+      destinationMigratesAfterIngesting: Boolean = false,
   ): Future[TestData] = {
     val source = mkStore(participantId = participant1)
     val destination =
@@ -548,7 +568,20 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       _ <- sourceOnlyUpdateAt.filter(_ < firstIngested).fold(Future.unit)(createSourceOnly)
       _ <- createLive(8, 9, firstIngested)
       _ <- sourceOnlyUpdateAt.filter(_ >= firstIngested).fold(Future.unit)(createSourceOnly)
-      _ <- createLive(12, 12, at(4, 10))
+      lastCreate <- createLive(12, 12, at(4, 10))
+      migrated <-
+        if (destinationMigratesAfterIngesting) {
+          val migrated = mkStore(
+            participantId = participant2,
+            domainMigrationId = migration2,
+            analyzableTimeWindowDuration = destinationAtw,
+          )
+          for {
+            _ <- initStore(migrated, timeStart = at(0, 0), partitionRunwayDays = 1)
+            _ <- importUpdate(lastCreate, validOffset(1), migrated)
+            _ <- create(domain1, validContractId(14), validOffset(2), party1, migrated, at(5, 0))
+          } yield Some(migrated)
+        } else Future.successful(None)
       kvProvider <- ScanKeyValueStore(
         dsoParty = dsoParty,
         participantId = participant2,
@@ -557,7 +590,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       ).map(new ScanKeyValueProvider(_, loggerFactory))
     } yield TestData(
       source,
-      destination,
+      migrated.getOrElse(destination),
       new SourceSegments(source, committedUpTo),
       new Progress(
         kvProvider,

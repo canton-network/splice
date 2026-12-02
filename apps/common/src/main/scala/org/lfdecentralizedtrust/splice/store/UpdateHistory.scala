@@ -1024,21 +1024,25 @@ class UpdateHistory private (
       record_time < $recordTime""")
   }
 
-  /** Deletes all updates of all migrations and domains with a record time
-    * before the given time. Like [[deleteUpdatesBefore]], only from the
-    * partitioned tables.
+  /** Deletes the updates of all domains with a record time before
+    * `before.timestamp`, in the migrations up to `before.migrationId`. The
+    * import updates of later migrations, with the minimal record time, stay.
+    * Like [[deleteUpdatesBefore]], only from the partitioned tables.
     */
-  def deleteUpdatesOfAllMigrationsBefore(
-      recordTime: CantonTimestamp
+  def deleteEarlierUpdates(
+      before: TimestampWithMigrationId
   )(implicit tc: TraceContext): Future[Unit] = {
     logger.info(
-      s"Deleting updates of all migrations before $recordTime from store $storeName with id $historyId"
+      s"Deleting updates before ${before.timestamp} of migrations up to ${before.migrationId} from store $storeName with id $historyId"
     )
-    // Each table's (history_id, migration_id, record_time) index with a skip
-    // scan on migration_id, in the partitions before recordTime only.
+    // Partition pruning on record_time limits it to the partitions before
+    // before.timestamp. In each, an index on (history_id, migration_id, ...)
+    // finds the rows, or, in a partition whose rows of this history all go,
+    // any index on history_id.
     deleteUpdatesWhere(sql"""
       history_id = $historyId and
-      record_time < $recordTime""")
+      migration_id <= ${before.migrationId} and
+      record_time < ${before.timestamp}""")
   }
 
   private def deleteUpdatesWhere(
@@ -2552,28 +2556,43 @@ class UpdateHistory private (
       setBackfillingImportUpdatesComplete()
   }
 
-  /** The earliest record time after `after` of an update stored in the current
-    * migration.
+  /** The record time and migration of the earliest update stored after
+    * `after`, in any migration up to the current one. Record times grow from
+    * one migration to the next, so that is the earliest stored update of the
+    * first migration that has one.
     */
-  def getEarliestRecordTimeAfter(after: CantonTimestamp)(implicit
+  def getEarliestUpdateAfter(after: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[Option[CantonTimestamp]] = {
-    def minForTable(table: String): SQLActionBuilder =
-      sql"""
-        select min(record_time) as min_record_time
-        from #$table
-        where history_id = $historyId
-        and migration_id = $domainMigrationId
-        and record_time > $after
-      """
-    // The min of the per-table mins. Per table, an index-only scan of
-    // updt_hist_*_hi_mi_rt_di with LIMIT 1: a few pages, also when nothing
-    // matches. No table scan.
-    storage.query(
-      (sql"select min(min_record_time) from (" ++ unionAllUpdateTables(minForTable) ++
-        sql") all_mins").toActionBuilder.as[Option[CantonTimestamp]].head,
-      "getEarliestRecordTimeAfter",
-    )
+  ): Future[Option[TimestampWithMigrationId]] = {
+    def earliestInMigration(migrationId: Long): Future[Option[TimestampWithMigrationId]] = {
+      def minForTable(table: String): SQLActionBuilder =
+        sql"""
+          select min(record_time) as min_record_time
+          from #$table
+          where history_id = $historyId
+          and migration_id = $migrationId
+          and record_time > $after
+        """
+      // The min of the per-table mins. Per table, an index-only scan of
+      // updt_hist_*_hi_mi_rt_di with LIMIT 1: a few pages, also when nothing
+      // matches. No table scan.
+      storage
+        .query(
+          (sql"select min(min_record_time) from (" ++ unionAllUpdateTables(minForTable) ++
+            sql") all_mins").toActionBuilder.as[Option[CantonTimestamp]].head,
+          "getEarliestUpdateAfter",
+        )
+        .map(_.map(TimestampWithMigrationId(_, migrationId)))
+    }
+    // One query per migration, as long as none has an update after `after`;
+    // there are only a few migrations.
+    (0L to domainMigrationId).foldLeft(Future.successful(Option.empty[TimestampWithMigrationId])) {
+      (earlier, migrationId) =>
+        earlier.flatMap {
+          case found @ Some(_) => Future.successful(found)
+          case None => earliestInMigration(migrationId)
+        }
+    }
   }
 
   /** Which of `updateIds` are stored in the given migration with a record time

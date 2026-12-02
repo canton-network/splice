@@ -14,6 +14,8 @@ import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
 import com.digitalasset.canton.util.NoCopy
+import io.circe.Codec
+import io.circe.generic.semiauto.deriveCodec
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
@@ -25,6 +27,7 @@ import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.scan.config.{ScanStorageConfig, UpdateHistoryLoadConfig}
 import org.lfdecentralizedtrust.splice.store.{
   S3BucketConnection,
+  TimestampWithMigrationId,
   TreeUpdateWithMigrationId,
   UpdateHistory,
 }
@@ -92,7 +95,7 @@ final class UpdateHistoryLoadFromBulkStorage(
           progress.readLoadBefore().flatMap {
             case Some(loadBefore) => loadUpTo(loadBefore)
             case None =>
-              updateHistory.getEarliestRecordTimeAfter(historyStart).flatMap {
+              updateHistory.getEarliestUpdateAfter(historyStart).flatMap {
                 case None =>
                   waitFor(
                     s"this Scan to ingest its first update after its history start $historyStart"
@@ -102,7 +105,9 @@ final class UpdateHistoryLoadFromBulkStorage(
                   // own, committed only once its own dump of them matches its
                   // peers'. So they hold no update it lacks: either it
                   // ingested them, or they are never committed.
-                  val loadBefore = earliest min from.firstOwnSegmentStart(storageConfig)
+                  val loadBefore = earliest.copy(timestamp =
+                    earliest.timestamp min from.firstOwnSegmentStart(storageConfig)
+                  )
                   // Recorded before anything is loaded: the loaded updates
                   // after the history start would move it back.
                   progress.persistLoadBefore(loadBefore).flatMap(_ => loadUpTo(loadBefore))
@@ -110,31 +115,35 @@ final class UpdateHistoryLoadFromBulkStorage(
           }
       }
 
+  /** @param loadBefore the record time up to which (exclusive) to load, and
+    *   the migration of the earliest update stored after the history start
+    */
   private def loadUpTo(
-      loadBefore: CantonTimestamp
+      loadBefore: TimestampWithMigrationId
   )(implicit tc: TraceContext): Future[Option[(State, Step)]] =
     progress.readLastLoadedSegment().flatMap {
       case Some(loaded) =>
         logger.info(
-          s"Continuing to load update history from bulk storage after $loaded, up to $loadBefore (exclusive)"
+          s"Continuing to load update history from bulk storage after $loaded, up to ${loadBefore.timestamp} (exclusive)"
         )
-        continueWith(loadBefore, Next.After(loaded))
+        continueWith(loadBefore.timestamp, Next.After(loaded))
       case None =>
         lowerBound() match {
           case None => waitFor("the start of the analyzable time window to be known")
           case Some(lower) =>
             logger.info(
-              s"Replacing the update history before $loadBefore with the one in bulk storage, " +
+              s"Replacing the update history before ${loadBefore.timestamp} with the one in bulk storage, " +
                 s"loaded from the segment containing $lower"
             )
             // What this Scan stored itself before then is not its share of
             // the history: it ingested it before the DSO party was hosted on
             // its participant, with the visibility of the SV party only, and
-            // its ACS import updates. No segment is recorded as loaded yet,
-            // so if this is interrupted, it is deleted and loaded again.
+            // its ACS import updates. Later migrations' ACS import updates
+            // stay. No segment is recorded as loaded yet, so if this is
+            // interrupted, it is deleted and loaded again.
             updateHistory
-              .deleteUpdatesOfAllMigrationsBefore(loadBefore)
-              .flatMap(_ => continueWith(loadBefore, Next.First(lower)))
+              .deleteEarlierUpdates(loadBefore)
+              .flatMap(_ => continueWith(loadBefore.timestamp, Next.First(lower)))
         }
     }
 
@@ -409,15 +418,19 @@ object UpdateHistoryLoadFromBulkStorage {
       override val loggerFactory: NamedLoggerFactory,
   ) extends NamedLogging {
     import ScanKeyValueProvider.updatesSegmentCodec
-    import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+    import Progress.loadBeforeCodec
 
     def readLoadBefore()(implicit
         tc: TraceContext,
         ec: ExecutionContext,
-    ): Future[Option[CantonTimestamp]] =
-      kvProvider.store.readValueAndLogOnDecodingFailure[CantonTimestamp](loadBeforeKvStoreKey).value
+    ): Future[Option[TimestampWithMigrationId]] =
+      kvProvider.store
+        .readValueAndLogOnDecodingFailure[TimestampWithMigrationId](loadBeforeKvStoreKey)
+        .value
 
-    def persistLoadBefore(loadBefore: CantonTimestamp)(implicit tc: TraceContext): Future[Unit] =
+    def persistLoadBefore(loadBefore: TimestampWithMigrationId)(implicit
+        tc: TraceContext
+    ): Future[Unit] =
       kvProvider.store.setValue(loadBeforeKvStoreKey, loadBefore)
 
     def readLastLoadedSegment()(implicit
@@ -445,6 +458,14 @@ object UpdateHistoryLoadFromBulkStorage {
         _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
         _ <- kvProvider.store.deleteKey(loadBeforeKvStoreKey)
       } yield ()
+  }
+
+  object Progress {
+    private[UpdateHistoryLoadFromBulkStorage] implicit val loadBeforeCodec
+        : Codec[TimestampWithMigrationId] = {
+      import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+      deriveCodec[TimestampWithMigrationId]
+    }
   }
 
   private sealed abstract class State extends Product with Serializable
