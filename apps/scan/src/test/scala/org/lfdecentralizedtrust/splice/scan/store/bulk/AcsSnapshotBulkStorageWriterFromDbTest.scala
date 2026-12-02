@@ -58,7 +58,6 @@ import org.lfdecentralizedtrust.splice.store.events.SpliceCreatedEvent
 import org.lfdecentralizedtrust.splice.store.{
   HardLimit,
   HasS3Mock,
-  HistoryMetrics,
   Limit,
   S3BucketConnection,
   StoreTestBase,
@@ -115,7 +114,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
             appConfig,
             store,
             bucketConnection,
-            new HistoryMetrics(metricsFactory)(MetricsContext.Empty),
+            new BulkStorage.BulkStorageMetrics(metricsFactory)(MetricsContext.Empty),
             loggerFactory,
           )
           .runWith(Sink.ignore)
@@ -248,21 +247,22 @@ class AcsSnapshotBulkStorageWriterFromDbTest
       val retryProvider = {
         RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory)
       }
-      val historyMetrics = new HistoryMetrics(metricsFactory)(MetricsContext.Empty)
+      val bulkStorageMetrics =
+        new BulkStorage.BulkStorageMetrics(metricsFactory)(MetricsContext.Empty)
       val acsSnapshotWriter = new AcsSnapshotBulkStorageWriterFromDb(
         bulkStorageTestConfig,
         appConfig,
         store.store,
         store.updateHistory,
         s3BucketConnection,
-        historyMetrics,
+        bulkStorageMetrics,
         loggerFactory,
       )
       val progress = new AcsSnapshotBulkStoragePersistentProgress(
         "latest_acs_snapshot_in_bulk_storage",
         "first_acs_snapshot_in_bulk_storage",
         kvProvider,
-        historyMetrics.BulkStorage.latestAcsSnapshotStaging,
+        bulkStorageMetrics.latestAcsSnapshotStaging,
         loggerFactory,
       )
       val bulkStorage = new AcsSnapshotBulkStorage(
@@ -476,7 +476,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
       store,
       updateHistory,
       mock[S3BucketConnection],
-      new HistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
+      new BulkStorage.BulkStorageMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
       loggerFactory,
     )
 

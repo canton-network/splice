@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import org.lfdecentralizedtrust.splice.data.CantonTimestampExtensions.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
@@ -22,7 +23,7 @@ import org.lfdecentralizedtrust.splice.config.AutomationConfig
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageConfig, ScanStorageConfig}
 import org.lfdecentralizedtrust.splice.scan.store.{ScanKeyValueProvider, ScanKeyValueStore}
-import org.lfdecentralizedtrust.splice.store.{HasS3Mock, HistoryMetrics, StoreTestBase}
+import org.lfdecentralizedtrust.splice.store.{HasS3Mock, StoreTestBase}
 
 import scala.concurrent.Future
 import scala.util.Using
@@ -72,14 +73,18 @@ class AcsSnapshotBulkStorageCommitFromStagingTest
         BulkStorage.acsStagingKvStoreKey,
         BulkStorage.firstAcsSnapshotTimestampKvStoreKey,
         kvProvider,
-        HistoryMetrics(metricsFactory, 0L).BulkStorage.latestAcsSnapshotStaging,
+        new BulkStorage.BulkStorageMetrics(metricsFactory)(
+          MetricsContext.Empty
+        ).latestAcsSnapshotStaging,
         loggerFactory,
       )
       val acsCommittedProgress = new AcsSnapshotBulkStoragePersistentProgress(
         BulkStorage.acsCommittedKvStoreKey,
         BulkStorage.firstAcsSnapshotTimestampKvStoreKey,
         kvProvider,
-        HistoryMetrics(metricsFactory, 0L).BulkStorage.latestAcsSnapshotCommitted,
+        new BulkStorage.BulkStorageMetrics(metricsFactory)(
+          MetricsContext.Empty
+        ).latestAcsSnapshotCommitted,
         loggerFactory,
       )
       val reader = new BulkStorageReader(

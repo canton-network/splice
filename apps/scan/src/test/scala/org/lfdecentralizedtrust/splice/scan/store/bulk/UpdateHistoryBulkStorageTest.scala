@@ -89,7 +89,7 @@ class UpdateHistoryBulkStorageTest
           mockStore.store,
           bucketConnection,
           segment,
-          new HistoryMetrics(metricsFactory)(MetricsContext.Empty),
+          new BulkStorage.BulkStorageMetrics(metricsFactory)(MetricsContext.Empty),
           loggerFactory,
         )
         .toMat(TestSink.probe[Seq[String]])(Keep.right)
@@ -230,7 +230,7 @@ class UpdateHistoryBulkStorageTest
               mockStore.store,
               bucketConnection,
               segment,
-              new HistoryMetrics(metricsFactory)(MetricsContext.Empty),
+              new BulkStorage.BulkStorageMetrics(metricsFactory)(MetricsContext.Empty),
               loggerFactory,
             )
             .toMat(TestSink.probe[Seq[String]])(Keep.right)
@@ -284,7 +284,7 @@ class UpdateHistoryBulkStorageTest
             mockStore.store,
             connection,
             segment,
-            new HistoryMetrics(new InMemoryMetricsFactory)(MetricsContext.Empty),
+            new BulkStorage.BulkStorageMetrics(new InMemoryMetricsFactory)(MetricsContext.Empty),
             loggerFactory,
           )
           .toMat(TestSink.probe[Seq[String]])(Keep.right)
@@ -324,7 +324,7 @@ class UpdateHistoryBulkStorageTest
           SpliceMetrics.MetricsPrefix :+ "history" :+ "bulk-storage" :+ "latest-updates-segment-staging"
         )
         .value
-      val metrics = new HistoryMetrics(metricsFactory)(MetricsContext.Empty)
+      val metrics = new BulkStorage.BulkStorageMetrics(metricsFactory)(MetricsContext.Empty)
 
       val mockStore = new MockUpdateHistoryStore(
         initialStoreSize,
@@ -348,7 +348,7 @@ class UpdateHistoryBulkStorageTest
         val progress = new UpdateHistoryBulkStoragePersistentProgress(
           "latest_updates_segment_in_bulk_storage",
           kvProvider,
-          metrics.BulkStorage.latestUpdatesSegmentStaging,
+          metrics.latestUpdatesSegmentStaging,
           loggerFactory,
         )
         val bulkStorage = new UpdateHistoryBulkStorage(
@@ -461,9 +461,9 @@ class UpdateHistoryBulkStorageTest
       val progress = new UpdateHistoryBulkStoragePersistentProgress(
         "latest_updates_segment_in_bulk_storage_staging",
         mockKvProvider,
-        new HistoryMetrics(new InMemoryMetricsFactory)(
+        new BulkStorage.BulkStorageMetrics(new InMemoryMetricsFactory)(
           MetricsContext.Empty
-        ).BulkStorage.latestUpdatesSegmentStaging,
+        ).latestUpdatesSegmentStaging,
         loggerFactory,
       )
       val reader = new BulkStorageReader(

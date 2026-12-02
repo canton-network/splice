@@ -19,7 +19,7 @@ import org.lfdecentralizedtrust.splice.scan.store.bulk.{
 }
 import org.lfdecentralizedtrust.splice.scan.store.{ScanKeyValueProvider, ScanKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.db.SplicePostgresTest
-import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreTestBase}
+import org.lfdecentralizedtrust.splice.store.StoreTestBase
 
 import java.time.Instant
 import scala.concurrent.Future
@@ -40,19 +40,20 @@ class KvBackfillingProgressTest
       loggerFactory,
     ).map { kvStore =>
       val kvProvider = new ScanKeyValueProvider(kvStore, loggerFactory)
-      val metrics = new HistoryMetrics(new InMemoryMetricsFactory)(MetricsContext.Empty)
+      val metrics =
+        new BulkStorage.BulkStorageMetrics(new InMemoryMetricsFactory)(MetricsContext.Empty)
       new KvBackfillingProgress(
         new UpdateHistoryBulkStoragePersistentProgress(
           BulkStorage.updatesStagingKvStoreKey,
           kvProvider,
-          metrics.BulkStorage.latestUpdatesSegmentStaging,
+          metrics.latestUpdatesSegmentStaging,
           loggerFactory,
         ),
         new AcsSnapshotBulkStoragePersistentProgress(
           BulkStorage.acsStagingKvStoreKey,
           BulkStorage.firstAcsSnapshotTimestampKvStoreKey,
           kvProvider,
-          metrics.BulkStorage.latestAcsSnapshotStaging,
+          metrics.latestAcsSnapshotStaging,
           loggerFactory,
         ),
         kvProvider,

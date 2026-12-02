@@ -4,13 +4,13 @@ import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
 import cats.data.NonEmptyVector
 import com.daml.ledger.javaapi.data.Unit as damlUnit
 import com.daml.ledger.javaapi.data.codegen.ContractId
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import org.lfdecentralizedtrust.splice.environment.DarResources
 import org.lfdecentralizedtrust.splice.environment.ledger.api.TransactionTreeUpdate
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.store.{
   HardLimit,
-  HistoryMetrics,
   PageLimit,
   StoreErrors,
   StoreTestBase,
@@ -1318,7 +1318,7 @@ trait AcsSnapshotStoreTests
         analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
         loggerFactory,
         enableImportUpdateBackfill = true,
-        HistoryMetrics(NoOpMetricsFactory, migrationId),
+        new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
         clock,
       )
       _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())

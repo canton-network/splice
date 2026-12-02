@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.scan.store
 
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.HasExecutionContext
 import com.digitalasset.canton.data.CantonTimestamp
@@ -7,7 +8,6 @@ import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.topology.{ParticipantId, PartyId, SynchronizerId}
 import org.lfdecentralizedtrust.splice.store.{
   HardLimit,
-  HistoryMetrics,
   PageLimit,
   StoreTestBase,
   TimestampWithMigrationId,
@@ -1180,7 +1180,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
         loggerFactory,
         enableImportUpdateBackfill = true,
-        HistoryMetrics(NoOpMetricsFactory, migrationId),
+        new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
         clock,
       )
       _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())

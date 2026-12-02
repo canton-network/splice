@@ -12,7 +12,6 @@ import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageConfig, ScanStora
 import org.apache.pekko.pattern.after
 import org.lfdecentralizedtrust.splice.scan.admin.http.{ScanHttpEncodings, ScanJsonSupport}
 import org.lfdecentralizedtrust.splice.store.{
-  HistoryMetrics,
   PageLimit,
   S3BucketConnection,
   TimestampWithMigrationId,
@@ -49,7 +48,7 @@ class UpdateHistorySegmentBulkStorage(
     updateHistory: UpdateHistory,
     s3Connection: S3BucketConnection,
     segment: UpdatesSegment,
-    historyMetrics: HistoryMetrics,
+    bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
     override val loggerFactory: NamedLoggerFactory,
 )(implicit tc: TraceContext, ec: ExecutionContext)
     extends NamedLogging {
@@ -194,7 +193,7 @@ class UpdateHistorySegmentBulkStorage(
   ): Source[Seq[String], NotUsed] = {
     updatesSource
       .map(updates => {
-        historyMetrics.BulkStorage.incUpdatesCount(updates.length)
+        bulkStorageMetrics.incUpdatesCount(updates.length)
         updates
       })
       .mapConcat(identity)
@@ -215,7 +214,7 @@ class UpdateHistorySegmentBulkStorage(
                 loggerFactory,
               )
             ),
-          encoding => historyMetrics.BulkStorage.incUpdateObjects(encoding.key, "staging"),
+          encoding => bulkStorageMetrics.incUpdateObjects(encoding.key, "staging"),
         )
       )
       .orElse(Source.lazySource { () =>
@@ -232,7 +231,7 @@ object UpdateHistorySegmentBulkStorage {
       appConfig: BulkStorageConfig,
       updateHistory: UpdateHistory,
       s3Connection: S3BucketConnection,
-      historyMetrics: HistoryMetrics,
+      bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       tc: TraceContext,
@@ -246,7 +245,7 @@ object UpdateHistorySegmentBulkStorage {
         updateHistory,
         s3Connection,
         segment,
-        historyMetrics,
+        bulkStorageMetrics,
         loggerFactory,
       ).getSource.map(keys => (segment, keys))
     }
@@ -257,7 +256,7 @@ object UpdateHistorySegmentBulkStorage {
       updateHistory: UpdateHistory,
       s3Connection: S3BucketConnection,
       segment: UpdatesSegment,
-      historyMetrics: HistoryMetrics,
+      bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       tc: TraceContext,
@@ -270,7 +269,7 @@ object UpdateHistorySegmentBulkStorage {
       updateHistory,
       s3Connection,
       segment,
-      historyMetrics,
+      bulkStorageMetrics,
       loggerFactory,
     ).getSource
 

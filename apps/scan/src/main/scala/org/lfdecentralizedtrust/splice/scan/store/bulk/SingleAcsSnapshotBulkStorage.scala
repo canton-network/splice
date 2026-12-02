@@ -10,7 +10,6 @@ import org.apache.pekko.stream.scaladsl.{Flow, Source}
 import org.lfdecentralizedtrust.splice.scan.admin.http.ScanHttpEncodings
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.store.{
-  HistoryMetrics,
   PageLimit,
   S3BucketConnection,
   TimestampWithMigrationId,
@@ -40,7 +39,7 @@ class SingleAcsSnapshotBulkStorage(
     appConfig: BulkStorageConfig,
     acsSnapshotStore: AcsSnapshotStore,
     s3Connection: S3BucketConnection,
-    historyMetrics: HistoryMetrics,
+    bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
     override val loggerFactory: NamedLoggerFactory,
 )(implicit tc: TraceContext, ec: ExecutionContext)
     extends NamedLogging {
@@ -84,7 +83,7 @@ class SingleAcsSnapshotBulkStorage(
         case End => Future.successful(None)
       }
       .map(events => {
-        historyMetrics.BulkStorage.incContractsCount(events.length)
+        bulkStorageMetrics.incContractsCount(events.length)
         events
       })
       .mapConcat(identity)
@@ -101,7 +100,7 @@ class SingleAcsSnapshotBulkStorage(
                     .storageKey("ACS", objIdx)}",
               loggerFactory,
             ),
-          encoding => historyMetrics.BulkStorage.incAcsSnapshotObjects(encoding.key, "staging"),
+          encoding => bulkStorageMetrics.incAcsSnapshotObjects(encoding.key, "staging"),
         )
       )
       .fold(Seq.empty[String])(_ :+ _)
@@ -119,7 +118,7 @@ object SingleAcsSnapshotBulkStorage {
       appConfig: BulkStorageConfig,
       acsSnapshotStore: AcsSnapshotStore,
       s3Connection: S3BucketConnection,
-      historyMetrics: HistoryMetrics,
+      bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       tc: TraceContext,
@@ -132,7 +131,7 @@ object SingleAcsSnapshotBulkStorage {
         appConfig,
         acsSnapshotStore,
         s3Connection,
-        historyMetrics,
+        bulkStorageMetrics,
         loggerFactory,
       ).getSource.map(keys => (ts, keys))
     }
@@ -145,7 +144,7 @@ object SingleAcsSnapshotBulkStorage {
       appConfig: BulkStorageConfig,
       acsSnapshotStore: AcsSnapshotStore,
       s3Connection: S3BucketConnection,
-      historyMetrics: HistoryMetrics,
+      bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       tc: TraceContext,
@@ -157,7 +156,7 @@ object SingleAcsSnapshotBulkStorage {
       appConfig,
       acsSnapshotStore,
       s3Connection,
-      historyMetrics,
+      bulkStorageMetrics,
       loggerFactory,
     ).getSource
 

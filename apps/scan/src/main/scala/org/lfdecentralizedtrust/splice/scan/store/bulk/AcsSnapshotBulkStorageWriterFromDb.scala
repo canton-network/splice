@@ -9,7 +9,6 @@ import com.digitalasset.canton.tracing.{Spanning, TraceContext}
 import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageConfig, ScanStorageConfig}
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.store.{
-  HistoryMetrics,
   S3BucketConnection,
   TimestampWithMigrationId,
   UpdateHistory,
@@ -28,7 +27,7 @@ class AcsSnapshotBulkStorageWriterFromDb(
     acsSnapshotStore: AcsSnapshotStore,
     updateHistory: UpdateHistory,
     s3Connection: S3BucketConnection,
-    historyMetrics: HistoryMetrics,
+    bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
     val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends AcsSnapshotBulkStorageWriter[TimestampWithMigrationId]
@@ -84,7 +83,7 @@ class AcsSnapshotBulkStorageWriterFromDb(
         appConfig,
         acsSnapshotStore,
         s3Connection,
-        historyMetrics,
+        bulkStorageMetrics,
         loggerFactory,
       )
       .map { case (ts, keys) =>

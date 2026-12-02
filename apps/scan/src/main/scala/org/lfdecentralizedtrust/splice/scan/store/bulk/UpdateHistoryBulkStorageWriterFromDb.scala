@@ -10,12 +10,7 @@ import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.stream.scaladsl.Flow
 import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageConfig, ScanStorageConfig}
-import org.lfdecentralizedtrust.splice.store.{
-  HistoryMetrics,
-  PageLimit,
-  S3BucketConnection,
-  UpdateHistory,
-}
+import org.lfdecentralizedtrust.splice.store.{PageLimit, S3BucketConnection, UpdateHistory}
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -24,7 +19,7 @@ class UpdateHistoryBulkStorageWriterFromDb(
     appConfig: BulkStorageConfig,
     updateHistory: UpdateHistory,
     s3Connection: S3BucketConnection,
-    historyMetrics: HistoryMetrics,
+    bulkStorageMetrics: BulkStorage.BulkStorageMetrics,
     val loggerFactory: NamedLoggerFactory,
 )(implicit actorSystem: ActorSystem, ec: ExecutionContext)
     extends UpdateHistoryBulkStorageWriter
@@ -67,7 +62,7 @@ class UpdateHistoryBulkStorageWriterFromDb(
         appConfig,
         updateHistory,
         s3Connection,
-        historyMetrics,
+        bulkStorageMetrics,
         loggerFactory,
       )
       .map { case (segment, keys) =>

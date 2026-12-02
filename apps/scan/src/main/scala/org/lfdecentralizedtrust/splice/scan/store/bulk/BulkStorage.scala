@@ -3,7 +3,10 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
-import com.daml.metrics.api.MetricHandle.LabeledMetricsFactory
+import com.daml.metrics.api.MetricHandle.{Counter, Gauge, LabeledMetricsFactory}
+import com.daml.metrics.api.MetricQualification.Traffic
+import com.daml.metrics.api.{MetricInfo, MetricName, MetricsContext}
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.{
   AsyncOrSyncCloseable,
   FlagCloseableAsync,
@@ -18,14 +21,18 @@ import io.grpc.Status
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.actor.ActorSystem
 import org.lfdecentralizedtrust.splice.config.{AutomationConfig, S3Config, UpgradesConfig}
-import org.lfdecentralizedtrust.splice.environment.{RetryProvider, SpliceLedgerClient}
+import org.lfdecentralizedtrust.splice.environment.{
+  RetryProvider,
+  SpliceLedgerClient,
+  SpliceMetrics,
+}
 import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageConfig, ScanStorageConfig}
 import org.lfdecentralizedtrust.splice.scan.store.{
   AcsSnapshotStore,
   ScanKeyValueProvider,
   ScanStore,
 }
-import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, S3BucketConnection, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.{S3BucketConnection, UpdateHistory}
 
 import scala.concurrent.{ExecutionContextExecutor, Future}
 import com.digitalasset.canton.discard.Implicits.DiscardOps
@@ -84,7 +91,9 @@ class BulkStorage(
 
   val stagingConnection = S3BucketConnection(stagingS3Config, loggerFactory)
   val committedConnection = S3BucketConnection(committedS3Config, loggerFactory)
-  val historyMetrics = HistoryMetrics(metricsFactory, currentMigrationId)
+  val bulkStorageMetrics = new BulkStorage.BulkStorageMetrics(metricsFactory)(
+    MetricsContext("current_migration_id" -> currentMigrationId.toString)
+  )
   val scanConnection = new PeerBftScanConnection(
     store,
     svName,
@@ -100,26 +109,26 @@ class BulkStorage(
     acsStagingKvStoreKey,
     firstAcsSnapshotTimestampKvStoreKey,
     kvProvider,
-    historyMetrics.BulkStorage.latestAcsSnapshotStaging,
+    bulkStorageMetrics.latestAcsSnapshotStaging,
     loggerFactory,
   )
   val acsCommittedProgress = new AcsSnapshotBulkStoragePersistentProgress(
     acsCommittedKvStoreKey,
     firstAcsSnapshotTimestampKvStoreKey,
     kvProvider,
-    historyMetrics.BulkStorage.latestAcsSnapshotCommitted,
+    bulkStorageMetrics.latestAcsSnapshotCommitted,
     loggerFactory,
   )
   private val updatesStagingProgress = new UpdateHistoryBulkStoragePersistentProgress(
     updatesStagingKvStoreKey,
     kvProvider,
-    historyMetrics.BulkStorage.latestUpdatesSegmentStaging,
+    bulkStorageMetrics.latestUpdatesSegmentStaging,
     loggerFactory,
   )
   private val updatesCommittedProgress = new UpdateHistoryBulkStoragePersistentProgress(
     updatesCommittedKvStoreKey,
     kvProvider,
-    historyMetrics.BulkStorage.latestUpdatesSegmentCommitted,
+    bulkStorageMetrics.latestUpdatesSegmentCommitted,
     loggerFactory,
   )
 
@@ -176,7 +185,7 @@ class BulkStorage(
     acsSnapshotStore,
     updateHistory,
     stagingConnection,
-    historyMetrics,
+    bulkStorageMetrics,
     loggerFactory,
   )
   val acsStaging = new AcsSnapshotBulkStorage(
@@ -201,7 +210,7 @@ class BulkStorage(
               enc.key
           }
           .getOrElse("unknown")
-        historyMetrics.BulkStorage.incAcsSnapshotObjects(encoding, "committed")
+        bulkStorageMetrics.incAcsSnapshotObjects(encoding, "committed")
       },
     loggerFactory,
   )
@@ -218,7 +227,7 @@ class BulkStorage(
     appConfig,
     updateHistory,
     stagingConnection,
-    historyMetrics,
+    bulkStorageMetrics,
     loggerFactory,
   )
   val updatesStaging = new UpdateHistoryBulkStorage(
@@ -243,7 +252,7 @@ class BulkStorage(
               enc.key
           }
           .getOrElse("unknown")
-        historyMetrics.BulkStorage.incUpdateObjects(encoding, "committed")
+        bulkStorageMetrics.incUpdateObjects(encoding, "committed")
       },
     loggerFactory,
   )
@@ -292,10 +301,117 @@ class BulkStorage(
 
   final override def closeAsync(): Seq[AsyncOrSyncCloseable] =
     services.flatMap(_.closeAsync()) :+
-      SyncCloseable("peer scan connection", LifeCycle.close(scanConnection)(logger))
+      SyncCloseable("peer scan connection", LifeCycle.close(scanConnection)(logger)) :+
+      SyncCloseable("bulk storage metrics", bulkStorageMetrics.close())
 }
 
 object BulkStorage {
+
+  class BulkStorageMetrics(metricsFactory: LabeledMetricsFactory)(implicit
+      metricsContext: MetricsContext
+  ) extends AutoCloseable {
+    private val prefix: MetricName = SpliceMetrics.MetricsPrefix :+ "history" :+ "bulk-storage"
+
+    val latestUpdatesSegmentStaging: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-updates-segment-staging",
+          summary =
+            "The end timestamp of the latest segment for which all updates have been dumped to the staging bucket of bulk storage",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val latestUpdatesSegmentCommitted: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-updates-segment-committed",
+          summary =
+            "The end timestamp of the latest segment for which all updates have been dumped to the committed bucket of bulk storage",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val latestAcsSnapshotStaging: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-acs-snapshot-staging",
+          summary =
+            "The timestamp of the latest ACS snapshot which has been fully dumped to the staging bucket of bulk storage",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val latestAcsSnapshotCommitted: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-acs-snapshot-committed",
+          summary =
+            "The timestamp of the latest ACS snapshot which has been fully dumped to the committed bucket of bulk storage",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val objectsCount: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = prefix :+ "object-count",
+          summary = "The number of S3 objects created",
+          Traffic,
+        )
+      )(metricsContext)
+
+    val updatesCount: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = prefix :+ "updates-count",
+          summary =
+            "The number of updates processed for bulk storage since the last application restart",
+          Traffic,
+        )
+      )(metricsContext)
+
+    val contractsCount: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = prefix :+ "contracts-count",
+          summary =
+            "The number of active contracts processed for bulk storage since the last application restart",
+          Traffic,
+        )
+      )(metricsContext)
+
+    def incAcsSnapshotObjects(encoding: String, bucket: String): Unit =
+      objectsCount.inc()(
+        MetricsContext("object_type" -> "ACS_snapshots", "encoding" -> encoding, "bucket" -> bucket)
+      )
+
+    def incUpdateObjects(encoding: String, bucket: String): Unit =
+      objectsCount.inc()(
+        MetricsContext("object_type" -> "updates", "encoding" -> encoding, "bucket" -> bucket)
+      )
+
+    def incUpdatesCount(count: Int): Unit =
+      updatesCount.inc(count.toLong)(MetricsContext.Empty)
+
+    def incContractsCount(count: Int): Unit =
+      contractsCount.inc(count.toLong)(MetricsContext.Empty)
+
+    override def close(): Unit = {
+      latestUpdatesSegmentStaging.close()
+      latestUpdatesSegmentCommitted.close()
+      latestAcsSnapshotStaging.close()
+      latestAcsSnapshotCommitted.close()
+    }
+  }
 
   val acsStagingKvStoreKey = "latest_acs_snapshot_in_bulk_storage_staging_v2"
   val acsCommittedKvStoreKey = "latest_acs_snapshot_in_bulk_storage_committed_v2"

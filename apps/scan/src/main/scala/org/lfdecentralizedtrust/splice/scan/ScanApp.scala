@@ -263,7 +263,7 @@ class ScanApp(
         config.analyzableTimeWindow.duration,
         loggerFactory,
         enableImportUpdateBackfill = config.updateHistoryBackfillImportUpdatesEnabled,
-        scanAppMetrics.dbScanStore.history,
+        scanAppMetrics.dbScanStore.updateHistory,
         clock,
         partitionRunwayDays = config.updateHistoryPartitionRunwayDays,
       )
