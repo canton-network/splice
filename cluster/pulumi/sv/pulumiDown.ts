@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { awaitAllOrThrowAllExceptions, Operation, PulumiAbortController } from '../pulumi';
 import { downStack } from '../pulumiOperations';
-import { runSvProjectForAllSvs } from './pulumi';
+import { runSvProjectForAllSvs, svRunbookName } from './pulumi';
 
 export function startDownOperationsForSvStacks(
-  abortController: PulumiAbortController
+  abortController: PulumiAbortController,
+  downOfStacksInSvRunbookNamespace: Operation[] = []
 ): Operation[] {
   return runSvProjectForAllSvs(
     'down',
-    stack => {
+    async (stack, sv) => {
+      if (sv === svRunbookName) {
+        await Promise.allSettled(downOfStacksInSvRunbookNamespace.map(op => op.promise));
+      }
       return downStack(stack, abortController);
     },
     false,

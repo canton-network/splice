@@ -28,6 +28,8 @@ export async function stackForSv(
 
 export const svsToDeploy = allSvNamesToDeploy;
 
+export const svRunbookName = 'sv';
+
 export function runSvProjectForSvs<T>(
   svsToRunFor: string[],
   operation: string,
@@ -56,7 +58,7 @@ export function runSvProjectForAllSvs<T>(
   forceSvRunbook: boolean = false
 ): { name: string; promise: Promise<T> }[] {
   const svsToRunFor = svsToDeploy.concat(
-    !DeploySvRunbook && forceSvRunbook && isDevNet ? ['sv'] : []
+    !DeploySvRunbook && forceSvRunbook && isDevNet ? [svRunbookName] : []
   );
   console.log(`Running for svs ${JSON.stringify(svsToRunFor)}`);
   return runSvProjectForSvs(svsToRunFor, operation, requiresExistingStack, runForStack);

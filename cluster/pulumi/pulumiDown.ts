@@ -19,7 +19,10 @@ async function runStacksDown() {
   operations.push(downOperation(mainStack, abortController));
   const cantonDown = startDownOperationsForCantonStacks(abortController);
   operations = operations.concat(cantonDown);
-  const svsDown = startDownOperationsForSvStacks(abortController);
+  const svRunbookStack = await stack('sv-runbook', 'sv-runbook', true, {});
+  const svRunbookDown = downOperation(svRunbookStack, abortController);
+  operations.push(svRunbookDown);
+  const svsDown = startDownOperationsForSvStacks(abortController, [svRunbookDown, ...cantonDown]);
   operations = operations.concat(svsDown);
   if (mustInstallValidator1) {
     const validator1 = await stack('validator1', 'validator1', true, {});
@@ -31,8 +34,6 @@ async function runStacksDown() {
   }
   const multiValidatorStack = await stack('multi-validator', 'multi-validator', true, {});
   operations.push(downOperation(multiValidatorStack, abortController));
-  const svRunbookStack = await stack('sv-runbook', 'sv-runbook', true, {});
-  operations.push(downOperation(svRunbookStack, abortController));
   const validatorOperations = await startDownOperationsForValidatorStacks(abortController);
   operations = operations.concat(validatorOperations);
   const deploymentStack = await stack('deployment', 'deployment', true, {});
