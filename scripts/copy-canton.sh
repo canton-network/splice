@@ -118,8 +118,22 @@ rsync -av --delete \
     --exclude 'community/daml-lf/upgrades-matrix' \
     --exclude 'community/daml-lf/upgrades-matrix-integration' \
     --exclude 'community/daml-lf/validation' \
+    --exclude-from "$(dirname "$0")/copy-canton-unused-test-files.txt" \
     --exclude 'protobuf-continuity-check' \
     --exclude 'release-notes' \
+    --exclude '/experiments' \
+    --exclude '/.claude' \
+    --exclude 'community/app/src/pack' \
+    --exclude 'community/ledger-api-size-config' \
+    --exclude 'community/size-config-gen' \
+    --exclude 'community/daml-lf/upgrade-check' \
+    --exclude '/AI_POLICY.md' --exclude '/CODEOWNERS' --exclude '/CONTRIBUTING.md' \
+    --exclude '/README-release.md' --exclude '/SECURITY.md' --exclude '/UNRELEASED.md' \
+    --exclude '/VERSION' --exclude '/build.sbt' --exclude '/buf.work.yaml' \
+    --exclude '/shared_dependencies.json' --exclude '/shell.nix' --exclude '/.envrc' \
+    --exclude '/.sbtopts' --exclude '/.scalafix.conf' --exclude '/.scalafmt.conf' \
+    --exclude '/.vale.ini' --exclude '/.yamllint' --exclude '/.editorconfig' \
+    --exclude '/.git-blame-ignore-revs' --exclude '/.proto_snapshot_image.bin.gz' \
     "$1/" \
     canton/
 # remove any broken symlinks after the copy
