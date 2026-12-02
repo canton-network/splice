@@ -208,6 +208,43 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
+    "wait for the start of the analyzable time window after a restart before loading further" in {
+      // With a window of 200 minutes, it starts at 00:50 before the restart.
+      // After it, the destination knows no start until it ingests its next
+      // update, at 06:30, which moves the start to 03:10.
+      val atw = NonNegativeDuration.tryFromDuration(200.minutes)
+      val stepsSoFar = new java.util.concurrent.ConcurrentLinkedQueue[Step]()
+      def segmentsLoaded = stepsSoFar.asScala.toSeq.collect { case loaded: SegmentLoaded =>
+        loaded
+      }
+      for {
+        data <- setupTestData(committedUpTo = Some(at(2, 0)), destinationAtw = atw)
+        firstRun <- data
+          .service()
+          .mksrc()
+          .collectWhile { case loaded: SegmentLoaded => loaded }
+          .runWith(Sink.seq)
+        restarted <- data.restarted(atw)
+        _ = data.segments.commitUpTo(at(5, 0))
+        done = restarted
+          .service()
+          .mksrc()
+          .runWith(Sink.foreach { step => stepsSoFar.add(step); () })
+        _ = eventually() {
+          stepsSoFar.asScala should contain(
+            Waiting("the start of the analyzable time window to be known")
+          )
+        }
+        _ = segmentsLoaded shouldBe empty
+        _ <- restarted.ingestOnDestinationToo(at(6, 30))
+        _ <- done
+      } yield {
+        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
+        segmentsLoaded shouldBe Seq(SegmentLoaded(segment(3, 4), 1))
+        stepsSoFar.asScala.lastOption shouldBe Some(Loaded(firstIngested))
+      }
+    }
+
     "insert nothing twice when a loaded segment is loaded again" in {
       for {
         data <- setupTestData()
@@ -502,6 +539,16 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         HistoryMetrics(NoOpMetricsFactory, migration1).BulkStorage.updateHistoryLoadedUpdates,
         loggerFactory,
       )
+
+    /** As after a restart of the destination's Scan: a new instance of its
+      * update history, which has ingested nothing since.
+      */
+    def restarted(analyzableTimeWindow: NonNegativeDuration): Future[TestData] = {
+      val restartedDestination =
+        mkStore(participantId = participant2, analyzableTimeWindowDuration = analyzableTimeWindow)
+      initStore(restartedDestination, timeStart = at(0, 0), partitionRunwayDays = 1)
+        .map(_ => copy(destination = restartedDestination))
+    }
 
     /** Inserts the source's update at `recordTime` into the destination, as
       * the load does.
