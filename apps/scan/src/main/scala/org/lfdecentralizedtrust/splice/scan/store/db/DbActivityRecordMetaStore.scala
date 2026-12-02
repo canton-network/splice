@@ -320,6 +320,18 @@ class DbActivityRecordMetaStore(
   )(implicit tc: TraceContext): DBIO[MetaCheckResult] =
     ensureAppMetaDBIOImpl(ingestionStart, lastArchivedRoundO, exitOnDowngrade)
 
+  /** Post-commit hook for `ensureAppMetaDBIO`. Setting the "checked"
+    * flag from inside the DBIO would persist across `storage.update_`
+    * retries after rollback, short-circuiting later calls past the
+    * insert and leaving the meta row permanently unwritten. Call this
+    * from the caller's `Future.map` after `storage.queryAndUpdate(...)`
+    * resolves. Idempotent.
+    */
+  def markAppMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
+    case InsertMeta | Resume => appMetaChecked.set(true)
+    case _: DowngradeDetected => ()
+  }
+
   def updateAppLastArchivedRoundDBIO(round: Long) = {
     val codeVersion = ingestionVersions.code
     val userVersion = ingestionVersions.user
@@ -414,18 +426,6 @@ class DbActivityRecordMetaStore(
   private val appStartedIngestingAtRef = new AtomicReference[Option[Long]](None)
   private val appMetaChecked = new AtomicBoolean(false)
 
-  /** Post-commit hook for `ensureAppMetaDBIO`. Setting the "checked"
-    * flag from inside the DBIO would persist across `storage.update_`
-    * retries after rollback, short-circuiting later calls past the
-    * insert and leaving the meta row permanently unwritten. Call this
-    * from the caller's `Future.map` after `storage.queryAndUpdate(...)`
-    * resolves. Idempotent.
-    */
-  def markAppMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
-    case InsertMeta | Resume => appMetaChecked.set(true)
-    case _: DowngradeDetected => ()
-  }
-
   // ============ Extra-side meta ============
 
   /** Idempotent insert-if-absent for the extra-side meta row. One row
@@ -455,6 +455,14 @@ class DbActivityRecordMetaStore(
           }
         }
     }
+  }
+
+  /** Post-commit hook for `ensureExtraMetaDBIO`. Same contract and
+    * rationale as `markAppMetaCheckedIfPositive`. Idempotent.
+    */
+  def markExtraMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
+    case InsertMeta | Resume => extraMetaChecked.set(true)
+    case _: DowngradeDetected => ()
   }
 
   def updateExtraLastArchivedRoundDBIO(round: Long) =
@@ -502,14 +510,6 @@ class DbActivityRecordMetaStore(
 
   private val extraStartedIngestingAtRef = new AtomicReference[Option[Long]](None)
   private val extraMetaChecked = new AtomicBoolean(false)
-
-  /** Post-commit hook for `ensureExtraMetaDBIO`. Same contract and
-    * rationale as `markAppMetaCheckedIfPositive`. Idempotent.
-    */
-  def markExtraMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
-    case InsertMeta | Resume => extraMetaChecked.set(true)
-    case _: DowngradeDetected => ()
-  }
 
   // ============ Shared helpers ============
 
