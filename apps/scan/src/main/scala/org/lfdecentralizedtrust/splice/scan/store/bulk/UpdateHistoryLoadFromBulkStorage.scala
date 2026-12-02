@@ -265,6 +265,17 @@ object UpdateHistoryLoadFromBulkStorage {
 
   val loadBeforeKvStoreKey = "update_history_from_bulk_storage_load_before"
 
+  /** Why the load does not run even when it is enabled, None if it runs.
+    *
+    * Update history from before the cutover to partitioned tables stays in
+    * the legacy tables, and reads look up rows up to the cutover there only;
+    * loaded rows would land in the partitioned tables instead.
+    */
+  def offBecause(hasLegacyUpdateHistory: Boolean): Option[String] =
+    Option.when(hasLegacyUpdateHistory)(
+      "this SV has update history from before the cutover to partitioned tables"
+    )
+
   /** Updates inserted together. One insert is for one migration id and
     * synchronizer, so all updates have the same ones.
     */

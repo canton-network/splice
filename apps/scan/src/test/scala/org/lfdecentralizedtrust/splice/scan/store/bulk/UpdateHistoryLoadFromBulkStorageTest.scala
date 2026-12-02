@@ -240,6 +240,13 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     }
   }
 
+  "UpdateHistoryLoadFromBulkStorage.offBecause" should {
+    "turn the load off on an SV with update history from before the cutover to partitioned tables" in {
+      UpdateHistoryLoadFromBulkStorage.offBecause(hasLegacyUpdateHistory = true) shouldBe defined
+      UpdateHistoryLoadFromBulkStorage.offBecause(hasLegacyUpdateHistory = false) shouldBe None
+    }
+  }
+
   "UpdateHistoryLoadConfig" should {
     "reject values that would stop or spin the loading" in {
       an[IllegalArgumentException] should be thrownBy UpdateHistoryLoadConfig(
