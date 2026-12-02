@@ -58,7 +58,7 @@ class RollForwardLsuIntegrationTest
 
   override implicit val patienceConfig: PatienceConfig = PatienceConfig(scaled(Span(5, Minutes)))
 
-  private val successorPv = ProtocolVersion.v37
+  private val successorPv = ProtocolVersion.v38
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
