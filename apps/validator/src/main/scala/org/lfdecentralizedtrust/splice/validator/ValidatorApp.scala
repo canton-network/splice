@@ -77,6 +77,7 @@ import org.lfdecentralizedtrust.splice.validator.store.{
   ValidatorInternalStore,
   ValidatorStore,
 }
+import org.lfdecentralizedtrust.splice.validator.store.db.DbPartyToParticipantStore
 import org.lfdecentralizedtrust.splice.validator.util.{ValidatorScanConnection, ValidatorUtil}
 import org.lfdecentralizedtrust.splice.wallet.admin.http.{
   HttpExternalWalletHandler,
@@ -676,6 +677,17 @@ class ValidatorApp(
         config.parameters.defaultLimit,
         config.acsStoreDescriptorUserVersion,
       )
+      partyToParticipantStoreOpt <-
+        if (config.automation.topologyMetricsPollingInterval.isDefined)
+          appInitStep("Initialize party to participant store") {
+            DbPartyToParticipantStore(
+              DbPartyToParticipantStore.storeDescriptor(validatorParty, participantId),
+              domainMigrationId,
+              storage,
+              loggerFactory,
+            ).map(Some(_))
+          }
+        else Future.successful(None)
       domainTimeAutomationService = new DomainTimeAutomationService(
         config.domains.global.alias,
         participantAdminConnection,
@@ -769,6 +781,7 @@ class ValidatorApp(
         walletManagerOpt,
         store,
         storage,
+        partyToParticipantStoreOpt,
         scanConnection,
         ledgerClient,
         participantAdminConnection,
