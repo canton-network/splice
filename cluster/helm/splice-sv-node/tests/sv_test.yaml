@@ -484,18 +484,6 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_LEDGER_API_AUTH_USER_NAME')].value
           pattern: "vault:kv/data/sv/auth-user"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL')].value
-          pattern: "vault:kv/data/sv/admin-api-auth-url"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')].value
-          pattern: "vault:kv/data/sv/admin-api-auth-client-id"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')].value
-          pattern: "vault:kv/data/sv/admin-api-auth-client-secret"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')].value
-          pattern: "vault:kv/data/sv/admin-api-auth-aud"
 
   - it: "injects custom serviceAccountName into Deployment when specified"
     set:

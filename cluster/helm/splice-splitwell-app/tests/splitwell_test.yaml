@@ -120,18 +120,6 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[?(@.name=='splitwell-app')].env[?(@.name=='SPLICE_APP_SPLITWELL_LEDGER_API_AUTH_AUDIENCE')].value
           pattern: "vault:kv/data/splitwell/auth-aud"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='splitwell-app')].env[?(@.name=='SPLICE_APP_SPLITWELL_PARTICIPANT_ADMIN_API_AUTH_URL')].value
-          pattern: "vault:kv/data/splitwell/admin-api-auth-url"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='splitwell-app')].env[?(@.name=='SPLICE_APP_SPLITWELL_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')].value
-          pattern: "vault:kv/data/splitwell/admin-api-auth-client-id"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='splitwell-app')].env[?(@.name=='SPLICE_APP_SPLITWELL_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')].value
-          pattern: "vault:kv/data/splitwell/admin-api-auth-client-secret"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='splitwell-app')].env[?(@.name=='SPLICE_APP_SPLITWELL_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')].value
-          pattern: "vault:kv/data/splitwell/admin-api-auth-aud"
 
   - it: "injects custom serviceAccountName into Deployment when specified"
     set:

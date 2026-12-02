@@ -1,0 +1,236 @@
+# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+suite: "participant admin API auth"
+templates:
+  - sv.yaml
+set:
+  # Things we need just to pass the schema
+  domain:
+    sequencerPublicUrl: "https://sequencer.mock.com"
+    sequencerAddress: "sequencer-address"
+    mediatorAddress: "mediator-address"
+    sequencerPruningConfig:
+      enabled: false
+  scan:
+    publicUrl: "https://scan.mock.com"
+    internalUrl: "https://scan-internal.mock.com"
+  nodeIdentifier: "helm-mock-1-validator"
+  onboardingName: "some-sv"
+  participantAddress: "mock-address"
+  spliceInstanceNames:
+    networkName: MockNet
+    networkFaviconUrl: https://mock.net/favicon.ico
+    amuletName: Mocklet
+    amuletNameAcronym: MCK
+    nameServiceName: Mock Name Service
+    nameServiceNameAcronym: MNS
+  auth:
+    jwksUrl: "https://mock.com/.well-known/jwks.json"
+    audience: "mock_audience"
+tests:
+  - it: "uses client credentials from the default secret by default"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN')]
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL
+            valueFrom:
+              secretKeyRef:
+                key: url
+                name: splice-app-sv-participant-admin-api-auth
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID
+            valueFrom:
+              secretKeyRef:
+                key: client-id
+                name: splice-app-sv-participant-admin-api-auth
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                key: client-secret
+                name: splice-app-sv-participant-admin-api-auth
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE
+            valueFrom:
+              secretKeyRef:
+                key: audience
+                name: splice-app-sv-participant-admin-api-auth
+                optional: false
+
+  - it: "reads client credentials from the configured secret"
+    set:
+      participantClient:
+        adminApi:
+          auth:
+            secretName: mock-admin-api-auth-secret
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN')]
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL
+            valueFrom:
+              secretKeyRef:
+                key: url
+                name: mock-admin-api-auth-secret
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID
+            valueFrom:
+              secretKeyRef:
+                key: client-id
+                name: mock-admin-api-auth-secret
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                key: client-secret
+                name: mock-admin-api-auth-secret
+                optional: false
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE
+            valueFrom:
+              secretKeyRef:
+                key: audience
+                name: mock-admin-api-auth-secret
+                optional: false
+
+  - it: "uses client credentials from secret overrides"
+    set:
+      participantClient:
+        adminApi:
+          auth:
+            secretOverrides:
+              url: "vault:kv/data/sv/admin-api-auth-url"
+              clientId: "vault:kv/data/sv/admin-api-auth-client-id"
+              clientSecret: "vault:kv/data/sv/admin-api-auth-client-secret"
+              audience: "vault:kv/data/sv/admin-api-auth-audience"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN')]
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL
+            value: "vault:kv/data/sv/admin-api-auth-url"
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID
+            value: "vault:kv/data/sv/admin-api-auth-client-id"
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET
+            value: "vault:kv/data/sv/admin-api-auth-client-secret"
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE
+            value: "vault:kv/data/sv/admin-api-auth-audience"
+
+  - it: "uses a static token from the default secret when fixedTokens is enabled"
+    set:
+      cluster:
+        fixedTokens: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')]
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')].value
+          pattern: '(?m)^_participant_client_admin_api_auth_config = \{$'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')].value
+          pattern: '(?m)^  type = "static"$'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')].value
+          pattern: '(?m)^  token = \$\{SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN\}$'
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN')]
+          value:
+            name: SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN
+            valueFrom:
+              secretKeyRef:
+                key: token
+                name: splice-app-sv-participant-admin-api-auth
+                optional: false
+
+  - it: "supports disabling participant admin API auth"
+    set:
+      participantClient:
+        adminApi:
+          disableAuth: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')].value
+          pattern: '(?m)^canton\.sv-apps\.sv\.participant-client\.admin-api\.auth-config = \{ type = "none" \}\s*$'
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='ADDITIONAL_CONFIG_FIXED_TOKENS_PARTICIPANT_ADMIN_API_AUTH')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_TOKEN')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_URL')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')]
+      - exists:
+          path: spec.template.spec.containers[?(@.name=='sv-app')].env[?(@.name=='SPLICE_APP_SV_LEDGER_API_AUTH_CLIENT_ID')]

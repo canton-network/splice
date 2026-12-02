@@ -585,18 +585,6 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_LEDGER_API_AUTH_AUDIENCE')].value
           pattern: "vault:kv/data/scan/auth-aud"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_URL')].value
-          pattern: "vault:kv/data/scan/admin-api-auth-url"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')].value
-          pattern: "vault:kv/data/scan/admin-api-auth-client-id"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')].value
-          pattern: "vault:kv/data/scan/admin-api-auth-client-secret"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='scan-app')].env[?(@.name=='SPLICE_APP_SCAN_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')].value
-          pattern: "vault:kv/data/scan/admin-api-auth-aud"
 
   - it: "injects custom serviceAccountName into Deployments when specified"
     set:

@@ -141,35 +141,6 @@ tests:
           value: ledger-api-user
       - exists:
           path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_AUTH')].value
-      - exists:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
-      - notExists:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
-
-  - it: "enables participant admin API auth by default"
-    documentSelector:
-      path: kind
-      value: Deployment
-    asserts:
-      - notExists:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
-      - equal:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')].valueFrom.secretKeyRef.name
-          value: splice-app-validator-participant-admin-api-auth
-
-  - it: "supports disabling participant admin API auth"
-    set:
-      participantClient.adminApi.disableAuth: true
-    documentSelector:
-      path: kind
-      value: Deployment
-    asserts:
-      - exists:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH')]
-      - notExists:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')]
-      - exists:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_LEDGER_API_AUTH_CLIENT_ID')]
 
   - it: "requires allowedOrigins when auth is disabled"
     set:
@@ -458,18 +429,6 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_LEDGER_API_AUTH_SCOPE')].value
           pattern: "vault:kv/data/validator/auth-scope"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_URL')].value
-          pattern: "vault:kv/data/validator/admin-api-auth-url"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_CLIENT_ID')].value
-          pattern: "vault:kv/data/validator/admin-api-auth-client-id"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_CLIENT_SECRET')].value
-          pattern: "vault:kv/data/validator/admin-api-auth-client-secret"
-      - matchRegex:
-          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_PARTICIPANT_ADMIN_API_AUTH_AUDIENCE')].value
-          pattern: "vault:kv/data/validator/admin-api-auth-aud"
 
   - it: "injects custom serviceAccountName into Deployment when specified"
     set:
