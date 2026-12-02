@@ -9,7 +9,6 @@ import com.digitalasset.canton.config.{NonNegativeDuration, NonNegativeFiniteDur
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.nonempty.NonEmpty
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.lfdecentralizedtrust.splice.scan.ScanApp
@@ -275,7 +274,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           migrationId,
         )
       val updates =
-        NonEmpty(Seq, update(1, 1), update(1, 2), update(2, 3), update(2, 4, domain2), update(1, 5))
+        Seq(update(1, 1), update(1, 2), update(2, 3), update(2, 4, domain2), update(1, 5))
       InsertBatch
         .batchesFromUpdates(updates)
         .map(b => (b.migrationId, b.synchronizerId, b.updates.size)) shouldBe Seq(

@@ -199,10 +199,7 @@ final class UpdateHistoryLoadFromBulkStorage(
       .updates(segment)
       .filter(_.update.update.recordTime < loadBefore)
       .grouped(config.batchSize)
-      .mapConcat {
-        case NonEmpty(group) => InsertBatch.batchesFromUpdates(group)
-        case _ => throw new IllegalStateException("grouped emitted an empty group")
-      }
+      .mapConcat(InsertBatch.batchesFromUpdates)
       // The updates of a segment are in record time order, so the partitions
       // from the first one to the end of the segment cover all of them.
       .forFirstElement(first =>
@@ -292,12 +289,12 @@ object UpdateHistoryLoadFromBulkStorage {
     /** Splits updates into runs with the same migration id and synchronizer,
       * keeping their order.
       */
-    def batchesFromUpdates(updates: NonEmpty[Seq[TreeUpdateWithMigrationId]]): Seq[InsertBatch] =
-      Seq.unfold(updates.forgetNE.toVector) { rest =>
-        rest.headOption.map { first =>
-          val (run, others) = rest.drop(1).span(key(_) == key(first))
-          (InsertBatch(first +-: run), others)
-        }
+    def batchesFromUpdates(updates: Seq[TreeUpdateWithMigrationId]): Seq[InsertBatch] =
+      Seq.unfold(updates.toVector) {
+        case first +: rest =>
+          val (run, others) = rest.span(key(_) == key(first))
+          Some((InsertBatch(first +-: run), others))
+        case _ => None
       }
 
     private def key(update: TreeUpdateWithMigrationId): (Long, SynchronizerId) =
