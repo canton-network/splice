@@ -184,42 +184,48 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       } yield steps should contain(SegmentLoaded(segment(2, 3), 2))
     }
 
-    "load up to the first ingested update when it is later than the history start" in {
+    "load up to its first own segment when its first ingested update is later" in {
       // The destination ingested nothing between its history start and 04:10,
-      // e.g. after its participant was pruned.
-      for {
-        data <- setupTestData(destinationIngestsFrom = at(4, 10))
-        steps <- data.service().mksrc().runWith(Sink.seq)
-        _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
-      } yield steps.takeRight(3) shouldBe Seq(
-        SegmentLoaded(segment(3, 4), 2),
-        SegmentLoaded(segment(4, 5), 0),
-        Loaded(at(4, 10)),
-      )
-    }
-
-    "keep loading up to the first ingested update after a restart past loaded updates after the history start" in {
-      // The destination ingests from 04:10 on, so it loads the updates at
-      // 03:30 and 04:05, after its history start. After a restart following
-      // the segment 03:00-04:00, the earliest stored update after the
-      // history start is the loaded one at 03:30, but it still loads 04:05.
+      // e.g. after its participant was pruned. Its own segments start at
+      // 04:00, where the load ends: they are committed only if they hold the
+      // update at 04:05 that it lacks.
       for {
         data <- setupTestData(
-          committedUpTo = Some(at(4, 0)),
           destinationIngestsFrom = at(4, 10),
           sourceOnlyUpdateAt = Some(at(4, 5)),
+        )
+        steps <- data.service().mksrc().runWith(Sink.seq)
+        updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
+      } yield {
+        steps.takeRight(2) shouldBe Seq(SegmentLoaded(segment(3, 4), 2), Loaded(at(4, 0)))
+        updates.map(_.update.update.recordTime) should not contain at(4, 5)
+      }
+    }
+
+    "keep loading up to the recorded end after a restart past loaded updates after the history start" in {
+      // The destination ingests from 04:10 on, so the load ends at 04:00, its
+      // first own segment, and loads the updates at 03:20 and 03:30 after its
+      // history start. With the update at 03:20 loaded before a restart, the
+      // earliest stored update after the history start is that one, but the
+      // load still goes on up to 04:00.
+      for {
+        data <- setupTestData(
+          committedUpTo = Some(at(3, 0)),
+          destinationIngestsFrom = at(4, 10),
+          sourceOnlyUpdateAt = Some(at(3, 20)),
         )
         firstRun <- data
           .service()
           .mksrc()
           .collectWhile { case loaded: SegmentLoaded => loaded }
           .runWith(Sink.seq)
+        _ <- data.loadOnDestination(at(3, 20))
         _ = data.segments.commitUpTo(at(5, 0))
         secondRun <- data.service().mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
       } yield {
-        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(3, 4), 2))
-        secondRun shouldBe Seq(SegmentLoaded(segment(4, 5), 1), Loaded(at(4, 10)))
+        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(2, 3), 2))
+        secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 2), Loaded(at(4, 0)))
       }
     }
 
@@ -406,6 +412,22 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         loggerFactory,
       )
 
+    /** Inserts the source's update at `recordTime` into the destination, as
+      * the load does.
+      */
+    def loadOnDestination(recordTime: CantonTimestamp): Future[Unit] =
+      for {
+        updates <- source.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
+        update = updates
+          .find(_.update.update.recordTime == recordTime)
+          .getOrElse(fail(s"No source update at $recordTime"))
+        _ <- destination.destinationHistory.insert(
+          update.migrationId,
+          update.update.synchronizerId,
+          Seq(update.update),
+        )
+      } yield ()
+
     /** A create on both histories, ingested live by the destination. */
     def ingestOnDestinationToo(recordTime: CantonTimestamp): Future[Unit] =
       createMulti(
@@ -444,8 +466,10 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     *    the destination only, like the import of the ACS when it joined
     *  - 03:15: the destination's history start; a create
     *  - 03:30: a create, the destination's first ingested update
-    *  - `sourceOnlyUpdateAt`: a create, if given
     *  - 04:10: a create
+    *
+    * With `sourceOnlyUpdateAt`, the source also holds a create then, which the
+    * destination does not ingest.
     *
     * The destination holds the updates from `destinationIngestsFrom` on.
     */
@@ -461,18 +485,25 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     val source = mkStore(participantId = participant1)
     val destination =
       mkStore(participantId = participant2, analyzableTimeWindowDuration = destinationAtw)
-    def createOnDestinationToo(i: Int, recordTime: CantonTimestamp) =
+    def createOnDestinationToo(i: Int, offset: Int, recordTime: CantonTimestamp) =
       createMulti(
         domain1,
         validContractId(i),
-        validOffset(i),
+        validOffset(offset),
         party1,
         Seq(source, destination),
         recordTime,
       )
-    def createLive(i: Int, recordTime: CantonTimestamp) =
-      if (recordTime >= destinationIngestsFrom) createOnDestinationToo(i, recordTime)
-      else create(domain1, validContractId(i), validOffset(i), party1, source, recordTime)
+    // Offsets follow record times: 8 before the first ingested update, 11
+    // after it.
+    def createSourceOnly(recordTime: CantonTimestamp) = {
+      val offset = if (recordTime < firstIngested) 8 else 11
+      create(domain1, validContractId(11), validOffset(offset), party1, source, recordTime)
+        .map(_ => ())
+    }
+    def createLive(i: Int, offset: Int, recordTime: CantonTimestamp) =
+      if (recordTime >= destinationIngestsFrom) createOnDestinationToo(i, offset, recordTime)
+      else create(domain1, validContractId(i), validOffset(offset), party1, source, recordTime)
     for {
       // The partitioned tables are shared, so this creates the day's partitions
       // for both histories.
@@ -506,7 +537,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       _ <-
         if (destinationHoldsOwnUpdatesBeforeHistoryStart)
           for {
-            _ <- createOnDestinationToo(6, at(2, 59))
+            _ <- createOnDestinationToo(6, 6, at(2, 59))
             _ <- create(domain1, validContractId(10), validOffset(7), party1, destination, at(3, 5))
           } yield ()
         else
@@ -514,13 +545,10 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
             ()
           )
       _ <- create(domain1, validContractId(7), validOffset(7), party1, source, historyStart)
-      _ <- createLive(8, firstIngested)
-      _ <- sourceOnlyUpdateAt.fold(Future.unit)(recordTime =>
-        create(domain1, validContractId(11), validOffset(11), party1, source, recordTime).map(_ =>
-          ()
-        )
-      )
-      _ <- createLive(12, at(4, 10))
+      _ <- sourceOnlyUpdateAt.filter(_ < firstIngested).fold(Future.unit)(createSourceOnly)
+      _ <- createLive(8, 9, firstIngested)
+      _ <- sourceOnlyUpdateAt.filter(_ >= firstIngested).fold(Future.unit)(createSourceOnly)
+      _ <- createLive(12, 12, at(4, 10))
       kvProvider <- ScanKeyValueStore(
         dsoParty = dsoParty,
         participantId = participant2,

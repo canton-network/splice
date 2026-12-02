@@ -88,7 +88,7 @@ final class UpdateHistoryLoadFromBulkStorage(
           logger
             .info("This Scan holds update history from genesis, nothing to load from bulk storage")
           Future.successful(Some((State.Finished, NothingToLoad)))
-        case Some(HistoryStart.From(historyStart)) =>
+        case Some(from @ HistoryStart.From(historyStart)) =>
           progress.readLoadBefore().flatMap {
             case Some(loadBefore) => loadUpTo(loadBefore)
             case None =>
@@ -97,7 +97,12 @@ final class UpdateHistoryLoadFromBulkStorage(
                   waitFor(
                     s"this Scan to ingest its first update after its history start $historyStart"
                   )
-                case Some(loadBefore) =>
+                case Some(earliest) =>
+                  // The segments from the first own one on are this Scan's
+                  // own, committed only once its own dump of them matches its
+                  // peers'. So they hold no update it lacks: either it
+                  // ingested them, or they are never committed.
+                  val loadBefore = earliest min from.firstOwnSegmentStart(storageConfig)
                   // Recorded before anything is loaded: the loaded updates
                   // after the history start would move it back.
                   progress.persistLoadBefore(loadBefore).flatMap(_ => loadUpTo(loadBefore))
