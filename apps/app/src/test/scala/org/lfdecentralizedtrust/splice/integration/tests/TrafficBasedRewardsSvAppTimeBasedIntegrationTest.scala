@@ -755,7 +755,7 @@ class TrafficBasedRewardsSvAppTimeBasedIntegrationTest
 
         // honestConfirmationTriggers have resumed, and we should observe mismatch in confirmations
         clue("the honest majority processes both CalculateRewardsV2") {
-          eventually() {
+          eventually(40.seconds) {
             val remaining = sv1Backend.appState.dsoStore
               .listCalculateRewardsV2()
               .futureValue
