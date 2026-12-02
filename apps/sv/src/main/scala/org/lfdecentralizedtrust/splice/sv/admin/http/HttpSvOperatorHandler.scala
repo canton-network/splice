@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.sv.admin.http
 
 import cats.syntax.either.*
+import com.digitalasset.canton.config.CantonRequireTypes.String185
 import com.digitalasset.canton.config.{
   NonNegativeDuration,
   NonNegativeFiniteDuration,
@@ -13,7 +14,7 @@ import com.digitalasset.canton.daml.lf.value.json.ApiCodecCompressed
 import com.digitalasset.canton.lifecycle.{AsyncCloseable, AsyncOrSyncCloseable, FlagCloseableAsync}
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
-import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.topology.{PartyId, UniqueIdentifier}
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
 import com.digitalasset.canton.util.{ErrorUtil, Mutex}
 import io.opentelemetry.api.trace.Tracer
@@ -297,8 +298,16 @@ class HttpSvOperatorHandler(
     withSpan(s"$workflowId.prepareValidatorOnboarding") { _ => _ =>
       val secret = generateRandomOnboardingSecret(svStore.key.svParty, body.partyHint)
       val expiresIn = NonNegativeFiniteDuration.ofSeconds(body.expiresIn.toLong)
-      dsoStore
-        .getDsoRules()
+      // The party hint becomes part of the stored onboarding secret, and must match the
+      // identifier of the validator's party, so we reject hints that cannot be one.
+      body.partyHint
+        .map(UniqueIdentifier.verifyValidString(_).flatMap(String185.create(_)))
+        .fold(Future.unit) {
+          case Left(error) =>
+            Future.failed(HttpErrorHandler.badRequest(s"Invalid party hint: $error"))
+          case Right(_) => Future.unit
+        }
+        .flatMap(_ => dsoStore.getDsoRules())
         .flatMap { dsoRules =>
           SvApp
             .prepareValidatorOnboarding(
@@ -600,6 +609,53 @@ class HttpSvOperatorHandler(
           )
         )
       }
+    }
+  }
+
+  /** Intended use: the SV app UI, to reject a duplicate registration and to pick the
+    * registration an update or archive proposal targets. The DSO party signs every
+    * registration, so the SV app's own DSO store holds them.
+    */
+  override def listSynchronizerRegistrations(
+      respond: r0.ListSynchronizerRegistrationsResponse.type
+  )(synchronizerId: String)(
+      extracted: ActAsKnownUserRequest
+  ): Future[r0.ListSynchronizerRegistrationsResponse] = {
+    implicit val ActAsKnownUserRequest(traceContext) = extracted
+    withSpan(s"$workflowId.listSynchronizerRegistrations") { _ => _ =>
+      for {
+        registrations <- dsoStore.listSynchronizerRegistrations(synchronizerId)
+      } yield respond.OK(
+        definitions.ListSynchronizerRegistrationsResponse(
+          registrations.map(_.contract.toHttp).toVector
+        )
+      )
+    }
+  }
+
+  /** Intended use: the SV app UI, to show what an update or archive vote targets and to flag
+    * a vote whose registration is no longer active.
+    */
+  override def lookupSynchronizerRegistrationByContractId(
+      respond: r0.LookupSynchronizerRegistrationByContractIdResponse.type
+  )(contractId: String)(
+      extracted: ActAsKnownUserRequest
+  ): Future[r0.LookupSynchronizerRegistrationByContractIdResponse] = {
+    implicit val ActAsKnownUserRequest(traceContext) = extracted
+    withSpan(s"$workflowId.lookupSynchronizerRegistrationByContractId") { _ => _ =>
+      for {
+        registration <- dsoStore.multiDomainAcsStore.lookupContractById(
+          spliceCodegen.amulet.dedicatedsynchronizer.DedicatedSynchronizer.COMPANION
+        )(
+          new spliceCodegen.amulet.dedicatedsynchronizer.DedicatedSynchronizer.ContractId(
+            contractId
+          )
+        )
+      } yield respond.OK(
+        definitions.LookupSynchronizerRegistrationByContractIdResponse(
+          registration.map(_.contract.toHttp)
+        )
+      )
     }
   }
 

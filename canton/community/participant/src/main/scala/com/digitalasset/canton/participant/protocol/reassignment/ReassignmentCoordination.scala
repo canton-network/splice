@@ -6,18 +6,12 @@ package com.digitalasset.canton.participant.protocol.reassignment
 import cats.data.EitherT
 import cats.instances.future.catsStdInstancesForFuture
 import cats.syntax.functor.*
-import com.digitalasset.canton.LfPackageId
 import com.digitalasset.canton.crypto.{
   SyncCryptoApiParticipantProvider,
   SynchronizerCryptoClient,
   SynchronizerSnapshotSyncCryptoApi,
 }
-import com.digitalasset.canton.data.{
-  CantonTimestamp,
-  ContractsReassignmentBatch,
-  ReassignmentSubmitterMetadata,
-  UnassignmentData,
-}
+import com.digitalasset.canton.data.{CantonTimestamp, ContractsReassignmentBatch, UnassignmentData}
 import com.digitalasset.canton.discard.Implicits.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
@@ -26,7 +20,6 @@ import com.digitalasset.canton.participant.protocol.ReassignmentSynchronizer
 import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentProcessingSteps.{
   ApplicationShutdown,
   ReassignmentProcessorError,
-  ReassignmentStoreFailed,
   UnknownPhysicalSynchronizer,
   UnknownSynchronizer,
 }
@@ -35,6 +28,7 @@ import com.digitalasset.canton.participant.sync.{
   StaticSynchronizerParametersGetter,
   SyncPersistentStateManager,
 }
+import com.digitalasset.canton.platform.apiserver.services.command.SubmissionAccounting
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.time.SynchronizerTimeTracker
 import com.digitalasset.canton.topology.client.TopologySnapshot
@@ -175,9 +169,10 @@ class ReassignmentCoordination(
     */
   private[reassignment] def assign(
       targetSynchronizerId: Target[PhysicalSynchronizerId],
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       reassignmentId: ReassignmentId,
       targetTopology: Target[TopologySnapshot],
+      accounting: SubmissionAccounting,
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, ReassignmentProcessorError, AssignmentProcessingSteps.SubmissionResult] = {
@@ -191,9 +186,10 @@ class ReassignmentCoordination(
       )
       submissionResult <- inSubmission
         .submitAssignments(
-          submitterMetadata,
+          submissionInfo,
           reassignmentId,
           targetTopology,
+          accounting,
         )
         .mapK(FutureUnlessShutdown.outcomeK)
         .semiflatMap(Predef.identity)
@@ -298,11 +294,9 @@ class ReassignmentCoordination(
       reassignmentStore <- EitherT.fromEither[FutureUnlessShutdown](
         reassignmentStoreFor(unassignmentData.targetPsid.map(_.logical))
       )
-      _ <- reassignmentStore
-        .addUnassignmentData(unassignmentData)
-        .leftMap[ReassignmentProcessorError](
-          ReassignmentStoreFailed(unassignmentData.reassignmentId, _)
-        )
+      _ <- EitherT.right[ReassignmentProcessorError](
+        reassignmentStore.addUnassignmentData(unassignmentData)
+      )
     } yield ()
 
   /** Stores the given assignment data on the target synchronizer. */
@@ -324,17 +318,15 @@ class ReassignmentCoordination(
         reassignmentStoreFor(target)
       )
 
-      _ <- reassignmentStore
-        .addAssignmentDataIfAbsent(
+      _ <- EitherT.right[ReassignmentProcessorError](
+        reassignmentStore.addAssignmentDataIfAbsent(
           AssignmentData(
             reassignmentId = reassignmentId,
             sourceSynchronizer = source,
             contracts = contracts,
           )
         )
-        .leftMap[ReassignmentProcessorError](
-          ReassignmentStoreFailed(reassignmentId, _)
-        )
+      )
     } yield ()
 
 }
@@ -369,24 +361,11 @@ object ReassignmentCoordination {
 
 trait ReassignmentSubmissionHandle {
   def timeTracker: SynchronizerTimeTracker
-
-  def submitUnassignments(
-      submitterMetadata: ReassignmentSubmitterMetadata,
-      contractIds: Seq[LfContractId],
-      targetSynchronizer: Target[PhysicalSynchronizerId],
-      sourceTopology: Source[TopologySnapshot],
-      overrideSourceValidationPkgIds: Map[LfContractId, LfPackageId],
-      overrideTargetValidationPkgIds: Map[LfContractId, LfPackageId],
-  )(implicit
-      traceContext: TraceContext
-  ): EitherT[Future, ReassignmentProcessorError, FutureUnlessShutdown[
-    UnassignmentProcessingSteps.SubmissionResult
-  ]]
-
   def submitAssignments(
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       reassignmentId: ReassignmentId,
       targetTopology: Target[TopologySnapshot],
+      accounting: SubmissionAccounting,
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, ReassignmentProcessorError, FutureUnlessShutdown[

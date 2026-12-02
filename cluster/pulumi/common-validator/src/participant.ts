@@ -16,10 +16,9 @@ import {
   SPLICE_ROOT,
   SpliceCustomResourceOptions,
   spliceConfig,
-  getLedgerApiAudience,
   DecentralizedSynchronizerUpgradeConfig,
-  getParticipantAdminApiAudience,
   getClientId,
+  getApiAudience,
 } from '@canton-network/splice-pulumi-common';
 import { ValidatorNodeConfig } from '@canton-network/splice-pulumi-common-validator';
 import { CnChartVersion } from '@canton-network/splice-pulumi-common/src/artifacts';
@@ -41,6 +40,10 @@ export async function installParticipant(
   validatorConfig: ValidatorNodeConfig,
   xns: ExactNamespace,
   auth0Config: Auth0Config,
+  nodeIdentifier: string,
+  // false while the participant restores its identity from a dump: Canton must
+  // not create a fresh one first.
+  enableAutoInit: boolean,
   disableAuth?: boolean,
   version: CnChartVersion = activeVersion,
   defaultPostgres?: postgres.Postgres,
@@ -68,11 +71,12 @@ export async function installParticipant(
       `${SPLICE_ROOT}/apps/app/src/pack/examples/sv-helm/participant-values.yaml`,
       {
         OIDC_AUTHORITY_URL: auth0Config.auth0Domain,
-        OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getLedgerApiAudience(auth0Config, xns.logicalName),
-        OIDC_AUTHORITY_ADMIN_API_AUDIENCE: getParticipantAdminApiAudience(
-          auth0Config,
+        OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getApiAudience('ledgerApi', xns.logicalName),
+        OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE: getApiAudience(
+          'participantAdminApi',
           xns.logicalName
         ),
+        VALIDATOR_CLIENT_ID: getClientId(auth0Config, 'validator', xns.logicalName),
       }
     ),
     ...loadYamlFromFile(
@@ -113,6 +117,8 @@ export async function installParticipant(
       additionalJvmOptions: getAdditionalJvmOptions(
         validatorConfig.participant?.additionalJvmOptions
       ),
+      nodeIdentifier,
+      enableAutoInit,
       additionalEnvVars: (participantValues.additionalEnvVars ?? []).concat(
         validatorConfig.participant?.additionalEnvVars ?? []
       ),
@@ -127,7 +133,6 @@ export async function installParticipant(
           (validatorConfig.participant?.disableParticipantAdminApiAuth ?? false),
         auth: {
           ...participantValues.adminApi?.auth,
-          user: `${getClientId(auth0Config, 'validator', xns.logicalName)}@clients`,
           additionalUsers: extraAdminApiUsers,
         },
       },

@@ -28,7 +28,7 @@ import com.daml.ledger.javaapi.data.Transaction
 
 import java.time.{Instant, LocalDate, ZoneOffset}
 import java.util.Collections
-import scala.concurrent.Future
+import scala.concurrent.{Future, Promise}
 import scala.util.Try
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -86,6 +86,156 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
       }
     }
 
+    "dropPartitions" should {
+
+      val day0 = LocalDate.ofInstant(CantonTimestamp.Epoch.toInstant, ZoneOffset.UTC)
+      def daysAfter(days: Long) = CantonTimestamp.Epoch.plus(java.time.Duration.ofDays(days))
+
+      "drop the updates of that day only, and not recreate the day" in {
+        val store = mkStore()
+        for {
+          _ <- initStore(store, timeStart = CantonTimestamp.Epoch, partitionRunwayDays = 3)
+          _ <- create(domain1, cid1, offset1, party1, store, daysAfter(0).plusSeconds(10))
+          _ <- create(domain1, cid2, offset2, party1, store, daysAfter(1).plusSeconds(10))
+          _ <- store.dropPartitions(day0)
+          _ <- store.dropPartitions(day0)
+          _ <- store.ingestionSink.initialize(mockLedgerConnection())
+          days <- store.listDatesWithAllPartitions()
+          result <- updates(store)
+        } yield {
+          days should not contain day0
+          days should contain(day0.plusDays(1))
+          result.map(_.update.recordTime) shouldBe Seq(daysAfter(1).plusSeconds(10))
+        }
+      }
+
+      "finish a day where only some of its partitions were detached" in {
+        val store = mkStore()
+        for {
+          _ <- initStore(store, timeStart = CantonTimestamp.Epoch, partitionRunwayDays = 3)
+          _ <- storage.underlying
+            .update(
+              sqlu"alter table update_history_creates detach partition update_history_creates_19700101",
+              "detachOnePartition",
+            )
+            .failOnShutdown
+          before <- store.listDatesWithAnyPartition()
+          _ <- store.dropPartitions(day0)
+          after <- store.listDatesWithAnyPartition()
+        } yield {
+          before should contain(day0)
+          after should not contain day0
+          after should contain(day0.plusDays(1))
+        }
+      }
+
+      "finalize a partition whose concurrent detach was interrupted" in {
+        import storage.api.jdbcProfile.api.{DBIO, jdbcActionExtensionMethods}
+        val store = mkStore()
+        val partition = "update_history_creates_19700101"
+        val releaseBlocker = Promise[Unit]()
+        def detachPending() = storage.underlying
+          .query(
+            sql"select inhdetachpending from pg_inherits where inhrelid = to_regclass('#$partition')"
+              .as[Boolean]
+              .headOption,
+            "detachPending",
+          )
+          .failOnShutdown
+        def awaitBlockerLock(): Future[Unit] = storage.underlying
+          .query(
+            sql"""select exists (
+                      select 1 from pg_locks
+                      where relation = 'update_history_creates'::regclass and pid <> pg_backend_pid()
+                    )""".as[Boolean].head,
+            "blockerHoldsLock",
+          )
+          .failOnShutdown
+          .flatMap { held =>
+            if (held) Future.unit
+            else Future(Threading.sleep(50)).flatMap(_ => awaitBlockerLock())
+          }
+        for {
+          _ <- initStore(store, timeStart = CantonTimestamp.Epoch, partitionRunwayDays = 3)
+          // An open transaction holding a lock on the parent table makes the second phase of
+          // DETACH CONCURRENTLY wait; the statement timeout then cancels it after the first phase committed.
+          blocker = storage.underlying
+            .queryAndUpdate(
+              sql"select count(*) from update_history_creates"
+                .as[Int]
+                .head
+                .andThen(DBIO.from(releaseBlocker.future))
+                .transactionally,
+              "blockParentTable",
+            )
+            .failOnShutdown
+          _ <- awaitBlockerLock()
+          detach <- storage.underlying
+            .queryAndUpdate(
+              DBIO
+                .seq(
+                  sqlu"set statement_timeout = '1s'",
+                  sqlu"alter table update_history_creates detach partition #$partition concurrently",
+                )
+                .asTry
+                .flatMap(result => sqlu"reset statement_timeout".map(_ => result))
+                .withPinnedSession,
+              "interruptedDetach",
+            )
+            .failOnShutdown
+          pendingBefore <- detachPending()
+          _ = releaseBlocker.success(())
+          _ <- blocker
+          _ <- store.dropPartitions(day0)
+          pendingAfter <- detachPending()
+          after <- store.listDatesWithAnyPartition()
+        } yield {
+          detach.isFailure shouldBe true
+          pendingBefore shouldBe Some(true)
+          pendingAfter shouldBe None
+          after should not contain day0
+          after should contain(day0.plusDays(1))
+        }
+      }
+    }
+
+    "legacyTablesExist" should {
+
+      "be true while any legacy table exists, and false once all are gone" in {
+        val legacyTables = Seq(
+          "update_history_transactions_legacy",
+          "update_history_creates_legacy",
+          "update_history_exercises_legacy",
+          "update_history_assignments_legacy",
+          "update_history_unassignments_legacy",
+        )
+        def rename(tables: Seq[String], from: String => String, to: String => String) =
+          MonadUtil.sequentialTraverse(tables) { table =>
+            storage.underlying
+              .update(
+                sqlu"alter table #${from(table)} rename to #${to(table)}",
+                "renameLegacyTable",
+              )
+              .failOnShutdown
+          }
+        val hidden = (table: String) => s"${table}_hidden"
+        val store = mkStore()
+        for {
+          _ <- initStore(store)
+          allExist <- store.legacyTablesExist()
+          _ <- rename(legacyTables.drop(1), identity, hidden)
+          oneExists <- store.legacyTablesExist()
+          _ <- rename(legacyTables.take(1), identity, hidden)
+          noneExists <- store.legacyTablesExist()
+          _ <- rename(legacyTables, hidden, identity)
+        } yield {
+          allExist shouldBe true
+          oneExists shouldBe true
+          noneExists shouldBe false
+        }
+      }
+    }
+
     "analyzePartitionedTables" should {
 
       "use ANALYZE ONLY from Postgres 18 and plain ANALYZE before" in {
@@ -100,6 +250,33 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
           _ <- initStore(store)
           _ <- store.analyzePartitionedTables()
         } yield succeed
+      }
+    }
+
+    "partitionRunwayEnd" should {
+
+      val today = LocalDate.of(2026, 11, 24)
+      def startOf(day: LocalDate) =
+        CantonTimestamp.assertFromInstant(day.atStartOfDay(ZoneOffset.UTC).toInstant)
+
+      "be the end of the consecutive days with partitions from today on" in {
+        val days = (0L to 7L).map(today.plusDays).toSet
+        UpdateHistory.partitionRunwayEnd(days, today) shouldBe startOf(today.plusDays(8))
+      }
+
+      "stop at the first day without partitions" in {
+        val days = Set(today, today.plusDays(1), today.plusDays(3))
+        UpdateHistory.partitionRunwayEnd(days, today) shouldBe startOf(today.plusDays(2))
+      }
+
+      "ignore the days before today" in {
+        val days = Set(today.minusDays(2), today.minusDays(1), today)
+        UpdateHistory.partitionRunwayEnd(days, today) shouldBe startOf(today.plusDays(1))
+      }
+
+      "be the start of today if today has no partitions" in {
+        val days = Set(today.minusDays(1), today.plusDays(1))
+        UpdateHistory.partitionRunwayEnd(days, today) shouldBe startOf(today)
       }
     }
 
@@ -1012,6 +1189,36 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
           legacyExercises shouldBe 1
           partitionedExercises shouldBe 2
           uncut._1 should have size 10
+          cut shouldBe uncut
+        }
+      }
+
+      "return the import updates from the legacy tables" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        def readImportUpdates(store: UpdateHistory) = for {
+          importUpdates <- store.getImportUpdates(migration2, "", PageLimit.tryCreate(1000))
+          lastImportUpdateId <- store.getLastImportUpdateId(migration2)
+        } yield (importUpdates, lastImportUpdateId)
+
+        for {
+          _ <- initStore(store1)
+          tx1 <- create(domain1, "c1", validOffset(1), party1, store1, time(1))
+          tx2 <- create(domain1, "c2", validOffset(2), party1, store1, time(2))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx2, validOffset(1), store2)
+          _ <- importUpdate(tx1, validOffset(2), store2)
+          _ <- create(domain1, "c3", validOffset(3), party1, store2, time(3))
+
+          uncut <- readImportUpdates(store2)
+          _ <- moveToLegacyTables(store2.historyId, time(3))
+          _ <- forgetLastLegacyRecordTime(store2.historyId)
+          cutStore = mkStore(party1, migration2, participant1)
+          cut <- readImportUpdates(cutStore)
+        } yield {
+          cutStore.lastLegacyRecordTime shouldBe Some(importUpdateRecordTime)
+          uncut._1.map(_.update.update.updateId) shouldBe Seq("c1", "c2")
+          uncut._2 shouldBe Some("c2")
           cut shouldBe uncut
         }
       }

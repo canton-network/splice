@@ -85,6 +85,8 @@ abstract class NodeBootstrapBase[
     with HasCloseContext
     with NoTracing {
 
+  override def parameters: ParameterConfig = parameterConfig
+
   protected val tracerProvider = TracerProvider.Factory(configuredOpenTelemetry, name.unwrap)
   implicit val tracer: Tracer = tracerProvider.tracer
 
@@ -229,7 +231,7 @@ abstract class NodeBootstrapBase[
         val instances =
           List(httpAdminService) ++ grpcAdminServers ++ getNode.toList ++ stores ++ List(clock)
         LifeCycle.close(instances*)(logger)
-        logger.debug(s"Successfully completed shutdown of $name")
+        logger.info(s"Successfully completed shutdown of $name")
       } else {
         logger.warn(
           s"Unnecessary second close of node $name invoked. Ignoring it.",

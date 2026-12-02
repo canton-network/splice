@@ -13,6 +13,14 @@ import com.digitalasset.nonempty.NonEmpty
 import com.github.blemale.scaffeine.Cache
 import com.google.common.annotations.VisibleForTesting
 import com.google.protobuf.ByteString
+import org.bouncycastle.asn1.edec.EdECObjectIdentifiers
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.asn1.x9.{
+  ECNamedCurveTable,
+  X962Parameters,
+  X9ECParameters,
+  X9ObjectIdentifiers,
+}
 import org.bouncycastle.jcajce.interfaces.{MLDSAPrivateKey, MLDSAPublicKey}
 import org.bouncycastle.jcajce.provider.asymmetric.edec.{BCEdDSAPrivateKey, BCEdDSAPublicKey}
 import org.bouncycastle.jcajce.spec.MLDSAParameterSpec
@@ -29,7 +37,6 @@ import java.security.spec.{
 }
 import java.security.{
   AlgorithmParameters,
-  GeneralSecurityException,
   KeyFactory,
   PrivateKey as JPrivateKey,
   PublicKey as JPublicKey,
@@ -43,10 +50,11 @@ object CryptoKeyValidation {
   )
 
   // Keeps track of the public keys that have been validated.
-  private lazy val validatedPublicKeys: Cache[Fingerprint, Either[KeyParseAndValidateError, Unit]] =
+  // NOTE: Keyed by the whole public key, as keys with the same fingerprint can declare different key specs
+  private lazy val validatedPublicKeys: Cache[PublicKey, Either[KeyParseAndValidateError, Unit]] =
     cacheConfig
       .buildScaffeineWithoutExecutor()
-      .build[Fingerprint, Either[KeyParseAndValidateError, Unit]]()
+      .build[PublicKey, Either[KeyParseAndValidateError, Unit]]()
 
   private lazy val validatedPrivateKeys
       : Cache[Fingerprint, Either[KeyParseAndValidateError, Unit]] =
@@ -154,7 +162,7 @@ object CryptoKeyValidation {
       // validatePublicKeyFull returns false for invalid keys (does NOT throw),
       // so we must check the boolean return value explicitly.
       isValid <- Either
-        .catchOnly[GeneralSecurityException] {
+        .catchNonFatal {
           validatePublicKeyFull(rawKeyBytes, 0)
         }
         .leftMap(err =>
@@ -257,7 +265,7 @@ object CryptoKeyValidation {
 
       // Ensures the point lies on the elliptic curve defined by the given parameters.
       point <- Either
-        .catchOnly[GeneralSecurityException](curve.createPoint(x, y))
+        .catchNonFatal(curve.createPoint(x, y))
         .leftMap(err =>
           KeyParseAndValidateError(
             s"Failed to create point on curve '${ecKeySpec.jcaCurveName}': ${ThrowableUtil.messageWithStacktrace(err)}"
@@ -270,6 +278,73 @@ object CryptoKeyValidation {
         ),
       )
     } yield ()
+
+  /** Whether an EC public key in DER-encoded SPKI format uses the curve of its key spec:
+    *   - ECDSA and ECIES keys use `id-ecPublicKey` with the OID of the named curve (RFC 5480) or,
+    *     if allowed, explicit parameters equal to the named curve's: field, coefficients, base
+    *     point, order and cofactor.
+    *   - Ed25519 keys use `id-Ed25519` without parameters (RFC 8410).
+    *   - Not checked, so always accepted: RSA and ML-DSA keys, which have no curve, and symbolic
+    *     test keys, which are not in SPKI format.
+    *
+    * @param publicKey
+    *   the key to check
+    * @param allowExplicitParameters
+    *   whether explicit parameters equal to the named curve's are accepted
+    */
+  private[crypto] def matchesCurveOfKeySpec(
+      publicKey: PublicKey,
+      allowExplicitParameters: Boolean,
+  ): Boolean = {
+    val ecKeySpecO: Option[EcKeySpec] = publicKey match {
+      case signKey: SigningPublicKey =>
+        signKey.keySpec match {
+          case ks: EcKeySpec => Some(ks)
+          case _ => None
+        }
+      case encKey: EncryptionPublicKey =>
+        encKey.keySpec match {
+          case ks: EcKeySpec => Some(ks)
+          case _ => None
+        }
+      case _ => None
+    }
+    ecKeySpecO.forall { ecKeySpec =>
+      publicKey.format != CryptoKeyFormat.DerX509Spki ||
+      Either
+        .catchNonFatal(SubjectPublicKeyInfo.getInstance(publicKey.key.toByteArray).getAlgorithm)
+        .exists { algorithm =>
+          ecKeySpec match {
+            case SigningKeySpec.EcCurve25519 =>
+              algorithm.getAlgorithm == EdECObjectIdentifiers.id_Ed25519 &&
+              Option(algorithm.getParameters).isEmpty
+            case _ =>
+              algorithm.getAlgorithm == X9ObjectIdentifiers.id_ecPublicKey &&
+              Either
+                .catchNonFatal(X962Parameters.getInstance(algorithm.getParameters))
+                .exists { parameters =>
+                  if (parameters.isNamedCurve)
+                    parameters.getParameters == ECNamedCurveTable.getOID(ecKeySpec.jcaCurveName)
+                  else
+                    // NOTE: a key with explicit parameters is only accepted if all of them equal
+                    // the named curve's; a different base point would let a forged key verify.
+                    allowExplicitParameters && !parameters.isImplicitlyCA &&
+                    // The base point is decoded lazily and throws on an invalid encoding.
+                    Either
+                      .catchNonFatal {
+                        val explicit = X9ECParameters.getInstance(parameters.getParameters)
+                        val named = ECNamedCurveTable.getByName(ecKeySpec.jcaCurveName)
+                        explicit.getCurve.equals(named.getCurve) &&
+                        explicit.getG.equals(named.getG) &&
+                        explicit.getN == named.getN &&
+                        explicit.getH == named.getH
+                      }
+                      .getOrElse(false)
+                }
+          }
+        }
+    }
+  }
 
   private def checkRsaModulus(modulus: BigInteger) =
     EitherUtil.condUnit(
@@ -462,7 +537,7 @@ object CryptoKeyValidation {
 
     // If the result is already in the cache it means the key has already been validated.
     (if (cacheValidation)
-       validatedPublicKeys.get(publicKey.id, _ => parseRes)
+       validatedPublicKeys.get(publicKey, _ => parseRes)
      else parseRes).leftMap(err =>
       errFn(
         s"Failed to deserialize or validate ${publicKey.format} public key [${publicKey.id}]: $err"

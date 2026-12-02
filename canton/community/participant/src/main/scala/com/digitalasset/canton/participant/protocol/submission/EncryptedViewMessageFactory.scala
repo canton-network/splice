@@ -72,7 +72,7 @@ object EncryptedViewMessageFactory {
       protocolVersion,
     ).widen[EncryptedViewMessage[VT]]
 
-  /** Creates a single message with multiple views (for pv35+)
+  /** Creates a single message with multiple views
     *
     * This function assumes that:
     *   - all trees have the same hash signature and physical synchronizer id
@@ -106,7 +106,6 @@ object EncryptedViewMessageFactory {
               cryptoSnapshot.pureCrypto,
               sessionKey,
               viewType,
-              protocolVersion,
             )(
               viewTrees,
               MaxBytesToDecompress(maxRequestSize.value),
@@ -495,7 +494,8 @@ object EncryptedViewMessageFactory {
       .encryptFor(
         randomness,
         participants,
-        cryptoSnapshot.crypto.staticSynchronizerParameters.enableTransparencyChecks,
+        deterministicEncryption =
+          cryptoSnapshot.crypto.staticSynchronizerParameters.enableTransparencyChecks,
       )
       .leftMap { case (member, error) =>
         UnableToDetermineKey(

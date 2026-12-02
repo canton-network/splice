@@ -9,9 +9,8 @@ import {
   DomainMigrationIndex,
   ExactNamespace,
   getAdditionalJvmOptions,
+  getApiAudience,
   getClientId,
-  getLedgerApiAudience,
-  getParticipantAdminApiAudience,
   getParticipantKmsHelmResources,
   InstalledHelmChart,
   installSpliceHelmChart,
@@ -51,6 +50,9 @@ export type ParticipantArgs = {
   disableProtection?: boolean;
   participantAdminUserNameFrom?: k8s.types.input.core.v1.EnvVarSource;
   imagePullServiceAccountName?: string;
+  nodeIdentifier: string;
+  enableAutoInit: boolean;
+  enableTopologyKeyMonitorAccess?: boolean;
 };
 
 export type ParticipantOutput = {
@@ -87,6 +89,9 @@ function installParticipantChart(
     auth0,
     participantAdminUserNameFrom,
     imagePullServiceAccountName,
+    nodeIdentifier,
+    enableAutoInit,
+    enableTopologyKeyMonitorAccess,
   }: ParticipantArgs,
   db: Postgres,
   customOptions?: SpliceCustomResourceOptions
@@ -117,7 +122,6 @@ function installParticipantChart(
       disableAuth: participant?.disableParticipantAdminApiAuth ?? false,
       auth: {
         ...defaultValues.adminApi?.auth,
-        user: `${getClientId(auth0, 'validator', xns.logicalName)}@clients`,
         additionalUsers: [`${getClientId(auth0, 'sv', xns.logicalName)}@clients`],
       },
     },
@@ -138,7 +142,10 @@ function installParticipantChart(
     enableKeyDownload: svParticipantKeyDownloadEnabled(participant),
     serviceAccountName: imagePullServiceAccountName,
     resources: participant?.resources,
+    nodeIdentifier,
+    enableAutoInit,
     pvc: persistentHeapDumpsPvc(),
+    enableTopologyKeyMonitorAccess,
   };
 
   return installSpliceHelmChart(xns, 'participant', 'splice-participant', values, version, {
@@ -157,8 +164,12 @@ function loadDefaultParticipantValues(
     {
       MIGRATION_ID: `${migrationId}`,
       OIDC_AUTHORITY_URL: auth0.auth0Domain,
-      OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getLedgerApiAudience(auth0, xns.logicalName),
-      OIDC_AUTHORITY_ADMIN_API_AUDIENCE: getParticipantAdminApiAudience(auth0, xns.logicalName),
+      OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getApiAudience('ledgerApi', xns.logicalName),
+      OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE: getApiAudience(
+        'participantAdminApi',
+        xns.logicalName
+      ),
+      VALIDATOR_CLIENT_ID: getClientId(auth0, 'validator', xns.logicalName),
     }
   );
 }

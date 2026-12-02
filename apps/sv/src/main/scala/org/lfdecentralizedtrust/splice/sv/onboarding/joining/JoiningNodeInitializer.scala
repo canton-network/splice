@@ -18,7 +18,11 @@ import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.sequencing.{GrpcSequencerConnection, SequencerConnections}
+import com.digitalasset.canton.sequencing.{
+  GrpcSequencerConnection,
+  SequencerConnectionPenaltyConfig,
+  SequencerConnections,
+}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.{
   ParticipantId,
@@ -166,6 +170,7 @@ class JoiningNodeInitializer(
             config.participantClient.sequencerConnectionPoolDelays.toInternal,
           subscriptionLivenessLimits =
             config.participantClient.subscriptionLivenessLimits.toInternal,
+          sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
         ),
         // Set manualConnect = true to avoid any issues with interrupted SV onboardings.
         // This is changed to false after SV onboarding completes.
@@ -304,6 +309,7 @@ class JoiningNodeInitializer(
               retryProvider,
               loggerFactory,
               config.scan,
+              packageVersionSupport,
             )
             dsoAutomation <-
               newSvDsoAutomationService(
@@ -891,6 +897,7 @@ class JoiningNodeInitializer(
                   retryProvider,
                   loggerFactory,
                   config.scan,
+                  packageVersionSupport,
                 )
                 dsoAutomation <- newSvDsoAutomationService(
                   svStore,

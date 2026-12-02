@@ -6,9 +6,16 @@
     "imageRepo",
     "participantAdminUserNameFrom",
     "persistence",
-    "imageName"
+    "imageName",
+    "nodeIdentifier",
+    "enableAutoInit",
+    "enableTopologyKeyMonitorAccess"
   ],
   "properties": {
+    "nodeIdentifier": {
+      "type": "string",
+      "minLength": 1
+    },
     "securityContexts": {
       "type": ["object"],
       "properties": {
@@ -170,6 +177,9 @@
     "enableKeyDownload": {
       "type": "boolean"
     },
+    "enableAutoInit": {
+      "type": "boolean"
+    },
     "enableRepairCommands": {
       "type": "boolean"
     },
@@ -284,6 +294,9 @@
           }
         }
       ]
+    },
+    "enableTopologyKeyMonitorAccess": {
+      "type": "boolean"
     }
   }
 }

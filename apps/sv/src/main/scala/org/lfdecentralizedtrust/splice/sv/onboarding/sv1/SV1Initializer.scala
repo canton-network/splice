@@ -23,7 +23,11 @@ import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionCo
 import com.digitalasset.canton.protocol.DynamicSynchronizerParameters
 import com.digitalasset.canton.protocol.OnboardingRestriction.{RestrictedOpen, UnrestrictedOpen}
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.sequencing.{SequencerConnections, TrafficControlParameters}
+import com.digitalasset.canton.sequencing.{
+  SequencerConnectionPenaltyConfig,
+  SequencerConnections,
+  TrafficControlParameters,
+}
 import com.digitalasset.canton.time.{
   Clock,
   NonNegativeFiniteDuration,
@@ -179,6 +183,7 @@ class SV1Initializer(
               config.participantClient.sequencerConnectionPoolDelays.toInternal,
             subscriptionLivenessLimits =
               config.participantClient.subscriptionLivenessLimits.toInternal,
+            sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
           ),
           psid = Some(psid),
           timeTracker = SynchronizerTimeTrackerConfig(
@@ -232,6 +237,7 @@ class SV1Initializer(
                 psid.logical,
                 sv1Config.initialPackageConfig.toPackageConfig,
                 config.additionalPackagesToUnvet,
+                RetryFor.WaitingOnInitDependency,
               )
               .flatMap { _ =>
                 initConnection.ensureUserMetadataAnnotation(
@@ -329,6 +335,7 @@ class SV1Initializer(
           retryProvider,
           loggerFactory,
           config.scan,
+          packageVersionSupport,
         ),
       )
       _ = dsoAutomation.registerLsuTriggers()
@@ -336,6 +343,7 @@ class SV1Initializer(
       withDsoStore = new WithDsoStore(
         dsoAutomation,
         psid,
+        packageVersionSupport,
       )
       _ <- retryProvider.ensureThatB(
         RetryFor.WaitingOnInitDependency,
@@ -459,7 +467,7 @@ class SV1Initializer(
           mediatorDeduplicationTimeout =
             NonNegativeFiniteDuration.fromConfig(config.mediatorDeduplicationTimeout),
           onboardingRestriction = if (config.permissionedSynchronizer) {
-            logger.debug("Using RestrictedOpen onboarding restriction for the synchronizer")
+            logger.info("Using RestrictedOpen onboarding restriction for the synchronizer")
             RestrictedOpen
           } else {
             UnrestrictedOpen
@@ -505,7 +513,7 @@ class SV1Initializer(
                   )
                 sv1PermissionTx <-
                   if (config.permissionedSynchronizer) {
-                    logger.debug(
+                    logger.info(
                       "Proposing ParticipantSynchronizerPermission topology transaction for the SV1"
                     )
                     participantAdminConnection
@@ -601,6 +609,7 @@ class SV1Initializer(
   private class WithDsoStore(
       dsoStoreWithIngestion: AppStoreWithIngestion[SvDsoStore],
       psid: PhysicalSynchronizerId,
+      packageVersionSupport: PackageVersionSupport,
   ) {
 
     private val synchronizerId = psid.logical
@@ -614,6 +623,7 @@ class SV1Initializer(
       retryProvider = retryProvider,
       scanConfig = config.scan,
       loggerFactory = loggerFactory,
+      packageVersionSupport = packageVersionSupport,
     )
 
     /** The one and only entry-point: found a fresh DSO, given a properly

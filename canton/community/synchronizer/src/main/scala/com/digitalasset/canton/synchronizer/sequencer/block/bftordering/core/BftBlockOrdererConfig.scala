@@ -71,6 +71,16 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.Bft
 }
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.BftOrderingIdentifiers.EpochLength
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.topology.BlacklistLeaderSelectionPolicyConfig
+import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.topology.SequencingParameters.{
+  DefaultLeaderSelectionPolicyConfig,
+  DefaultMaxBatchesPerProposal,
+  DefaultMaxRequestsInBatch,
+  DefaultPbftViewChangeTimeout,
+  DefaultPbftViewChangeTimeoutStep,
+  DefaultPbftViewChangeTimeoutUpperBound,
+  DefaultSegmentLength,
+  DefaultStricterDetectionOfRequestsPotentiallyChangingOrderingTopology,
+}
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.utils.{
   FiniteDurationDistribution,
   Probability,
@@ -85,12 +95,6 @@ import scala.util.Random
 
 /** Configuration class for the BFT Block Orderer.
   *
-  * @param segmentLengthForPv34
-  *   Optionally, the number of blocks per segment (only taken into account in Protocol Version 34).
-  *   If set to [[scala.None]], the default epoch length is used.
-  * @param leaderSelectionPolicyConfigForPv34
-  *   The leader selection policy to enforce in the presence of View Changes of segments (only taken
-  *   into account in Protocol Version 34).
   * @param viewChangeTimeoutOverride
   *   Optionally, the base duration to use for view change timeouts for ISS segments. If specified,
   *   this value will be used instead of the pbftViewChangeTimeout set in the network-wide
@@ -263,8 +267,6 @@ import scala.util.Random
   *   becomes cold.
   */
 final case class BftBlockOrdererConfig(
-    segmentLengthForPv34: Option[Long] = None,
-    leaderSelectionPolicyConfigForPv34: Option[BlacklistLeaderSelectionPolicyConfig] = None,
     viewChangeTimeoutOverride: Option[FiniteDuration] = None,
     maxMempoolQueueSize: Int = DefaultMaxMempoolQueueSize,
     minRequestsInBatch: Short = DefaultMinRequestsInBatch,
@@ -634,15 +636,19 @@ object BftBlockOrdererConfig {
       thisSequencerId: String,
       signingPrivateKeyProtoFile: File,
       signingPublicKeyProtoFile: File,
-      segmentLength: Long,
-      pbftViewChangeTimeout: FiniteDuration,
-      pbftViewChangeTimeoutStep: config.NonNegativeFiniteDuration,
-      pbftViewChangeTimeoutUpperBound: config.NonNegativeFiniteDuration,
-      blacklistLeaderSelectionPolicyConfig: BlacklistLeaderSelectionPolicyConfig,
-      maxRequestsInBatch: Short,
-      maxBatchesPerBlockProposal: Short,
-      stricterDetectionOfRequestsPotentiallyChangingOrderingTopology: Boolean,
+      segmentLength: Long = DefaultSegmentLength.length.value,
       peers: Seq[BftBlockOrderingStandalonePeerConfig],
+      pbftViewChangeTimeout: FiniteDuration = DefaultPbftViewChangeTimeout.toScala,
+      pbftViewChangeTimeoutStep: config.NonNegativeFiniteDuration =
+        DefaultPbftViewChangeTimeoutStep,
+      pbftViewChangeTimeoutUpperBound: config.NonNegativeFiniteDuration =
+        DefaultPbftViewChangeTimeoutUpperBound,
+      blacklistLeaderSelectionPolicyConfig: BlacklistLeaderSelectionPolicyConfig =
+        DefaultLeaderSelectionPolicyConfig,
+      maxRequestsInBatch: Short = DefaultMaxRequestsInBatch,
+      maxBatchesPerBlockProposal: Short = DefaultMaxBatchesPerProposal,
+      stricterDetectionOfRequestsPotentiallyChangingOrderingTopology: Boolean =
+        DefaultStricterDetectionOfRequestsPotentiallyChangingOrderingTopology,
       testSlowdown: Option[BftBlockOrderingStandaloneTestSlowdownConfig] = None,
   )
 

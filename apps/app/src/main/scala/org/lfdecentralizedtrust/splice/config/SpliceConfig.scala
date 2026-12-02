@@ -26,6 +26,7 @@ import org.lfdecentralizedtrust.splice.scan.config.{
   ScanSnapshotPruningConfig,
   ScanSynchronizerConfig,
   ScanSynchronizerNodesConfig,
+  ScanUpdateHistoryPruningConfig,
   TokenStandardConfig,
   CacheConfig as SpliceCacheConfig,
 }
@@ -78,16 +79,18 @@ import com.digitalasset.canton.admin.api.client.data.{
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
   AcsCommitmentLimits,
+  BftOrdererLimits,
   SynchronizerLimits,
   TopologyLimits,
   TransactionProtocolLimits,
 }
 import com.digitalasset.canton.tracing.TraceContext
-import com.typesafe.config.{Config, ConfigRenderOptions}
+import com.typesafe.config.{Config, ConfigRenderOptions, ConfigValue}
 import com.typesafe.config.ConfigException.UnresolvedSubstitution
 import org.slf4j.{Logger, LoggerFactory}
 import pureconfig.configurable.{genericMapReader, genericMapWriter}
-import pureconfig.generic.{CoproductHint, FieldCoproductHint, ProductHint}
+import pureconfig.generic.{CoproductHint, DerivedConfigWriter, FieldCoproductHint, ProductHint}
+import shapeless.Lazy
 import pureconfig.{
   CamelCase,
   ConfigCursor,
@@ -220,7 +223,7 @@ case class SpliceConfig(
         svConfig.sequencerClient,
         dontWarnOnDeprecatedPV = false,
         dbMigrateAndStart = true,
-        batchingConfig = new BatchingConfig(),
+        batchingConfig = SpliceNodeBatchingConfig(),
       )
     }
 
@@ -258,7 +261,7 @@ case class SpliceConfig(
         scanConfig.sequencerClient,
         dontWarnOnDeprecatedPV = false,
         dbMigrateAndStart = true,
-        batchingConfig = new BatchingConfig(),
+        batchingConfig = SpliceNodeBatchingConfig(),
       )
     }
 
@@ -296,7 +299,7 @@ case class SpliceConfig(
         splitwellConfig.sequencerClient,
         dontWarnOnDeprecatedPV = false,
         dbMigrateAndStart = true,
-        batchingConfig = new BatchingConfig(),
+        batchingConfig = SpliceNodeBatchingConfig(),
       )
     }
 
@@ -324,11 +327,14 @@ case class SpliceConfig(
       n.unwrap -> c
     }
 
-  override def dumpString: String = {
+  override protected def maskedDump: ConfigValue = {
     val writers = new SpliceConfig.ConfigWriters(confidential = true)
     import writers.*
-    ConfigWriter[SpliceConfig].to(this).render(SpliceConfig.defaultConfigRenderer)
+    ConfigWriter[SpliceConfig].to(this)
   }
+
+  override def dumpString: String =
+    maskedDump.render(SpliceConfig.defaultConfigRenderer)
 
   override def mergeDynamicChanges(newConfig: SpliceConfig) =
     this // dynamic changes not supported
@@ -457,6 +463,10 @@ object SpliceConfig {
       deriveReader[ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig]
     implicit val spliceCachingConfigs: ConfigReader[SpliceCachingConfigs] =
       deriveReader[SpliceCachingConfigs]
+    implicit val spliceNodeBatchingConfigReader: ConfigReader[SpliceNodeBatchingConfig] =
+      deriveReader[SpliceNodeBatchingConfig]
+    implicit val spliceNodeCachingConfigsReader: ConfigReader[SpliceNodeCachingConfigs] =
+      deriveReader[SpliceNodeCachingConfigs]
     implicit val spliceParametersConfig: ConfigReader[SpliceParametersConfig] =
       deriveReader[SpliceParametersConfig]
     implicit val spliceRateLimiterSimpleConfig: ConfigReader[SpliceRateLimitConfig.Simple] =
@@ -552,7 +562,7 @@ object SpliceConfig {
       }
     implicit val S3ConfigReader: ConfigReader[S3Config] =
       deriveReader[S3Config]
-    implicit val cacheConfigReader: ConfigReader[SpliceCacheConfig] =
+    implicit val scanCacheEntryConfigReader: ConfigReader[SpliceCacheConfig] =
       deriveReader[SpliceCacheConfig]
     implicit val scanSynchronizerNodes: ConfigReader[ScanSynchronizerNodesConfig] =
       deriveReader[ScanSynchronizerNodesConfig]
@@ -562,6 +572,17 @@ object SpliceConfig {
       deriveReader[AnalyzableTimeWindowConfig]
     implicit val scanSnapshotPruningConfigReader: ConfigReader[ScanSnapshotPruningConfig] =
       deriveReader[ScanSnapshotPruningConfig]
+    implicit val scanUpdateHistoryPruningConfigReader
+        : ConfigReader[ScanUpdateHistoryPruningConfig] =
+      deriveReader[ScanUpdateHistoryPruningConfig].emap { conf =>
+        Either.cond(
+          !conf.enabled,
+          conf,
+          ConfigValidationFailed(
+            "pruning.update-history.enabled cannot be set yet: pruning update history must wait for the DsoRules and votes backfills, a serving boundary for pruned data and E6 (see #6462)"
+          ),
+        )
+      }
     implicit val scanPruningConfigReader: ConfigReader[ScanPruningConfig] =
       deriveReader[ScanPruningConfig]
     implicit val scanConfigReader: ConfigReader[ScanAppBackendConfig] =
@@ -680,6 +701,8 @@ object SpliceConfig {
       deriveReader[TopologyLimits]
     implicit val acsCommitmentLimitsReader: ConfigReader[AcsCommitmentLimits] =
       deriveReader[AcsCommitmentLimits]
+    implicit val bftOrdererLimitsReader: ConfigReader[BftOrdererLimits] =
+      deriveReader[BftOrdererLimits]
     implicit val synchronizerLimitsReader: ConfigReader[SynchronizerLimits] =
       deriveReader[SynchronizerLimits]
     implicit val svSynchronizerNodeConfig: ConfigReader[SvSynchronizerNodeConfig] =
@@ -1005,7 +1028,23 @@ object SpliceConfig {
     import writers.*
     import DeprecatedConfigUtils.*
 
-    implicit val dbConfigWriter: ConfigWriter[DbConfig] = deriveWriter[DbConfig]
+    // Mirrors the removed generic `ConfidentialConfigWriter.apply` from Canton.
+    private def confidentialDerivedWriter[A](
+        hide: A => A
+    )(implicit writer: Lazy[DerivedConfigWriter[A]]): ConfigWriter[A] = {
+      val parent = deriveWriter[A]
+      if (confidential) (a: A) => parent.to(hide(a)) else parent
+    }
+
+    implicit val dbConfigWriter: ConfigWriter[DbConfig] = {
+      // the raw database config can contain confidential values (passwords, urls)
+      implicit val rawDbConfigWriter: ConfigWriter[Config] =
+        confidentialWriter.rawConfigWriter(DbConfig.hideConfidential)
+      implicit val h2Writer: ConfigWriter[DbConfig.H2] = deriveWriter[DbConfig.H2]
+      implicit val postgresWriter: ConfigWriter[DbConfig.Postgres] =
+        deriveWriter[DbConfig.Postgres]
+      deriveWriter[DbConfig]
+    }
 
     implicit val configWriter: ConfigWriter[SynchronizerAlias] =
       ConfigWriter.toString(_.toProtoPrimitive)
@@ -1013,7 +1052,7 @@ object SpliceConfig {
     implicit val nonNegativeBigDecimalWriter: ConfigWriter[NonNegativeNumeric[BigDecimal]] =
       ConfigWriter.toString(x => x.unwrap.toString)
 
-    // Use a `confidentialWriter` if a config can contain confidential values!
+    // Use a `confidentialDerivedWriter` if a config can contain confidential values!
     // Also consider revisiting if the "leaked secrets check" in
     // `.circleci/canton-scripts/check-logs.sh` catches the new type of secret.
 
@@ -1025,7 +1064,7 @@ object SpliceConfig {
     implicit val rs256Config: ConfigWriter[AuthConfig.Rs256] =
       deriveWriter[AuthConfig.Rs256]
     implicit val authConfig: ConfigWriter[AuthConfig] =
-      confidentialWriter[AuthConfig](AuthConfig.hideConfidential)
+      confidentialDerivedWriter[AuthConfig](AuthConfig.hideConfidential)
 
     implicit val circuitBreakerConfig: ConfigWriter[CircuitBreakerConfig] =
       deriveWriter[CircuitBreakerConfig]
@@ -1036,6 +1075,10 @@ object SpliceConfig {
       deriveWriter[ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig]
     implicit val spliceCachingConfigs: ConfigWriter[SpliceCachingConfigs] =
       deriveWriter[SpliceCachingConfigs]
+    implicit val spliceNodeBatchingConfigWriter: ConfigWriter[SpliceNodeBatchingConfig] =
+      deriveWriter[SpliceNodeBatchingConfig]
+    implicit val spliceNodeCachingConfigsWriter: ConfigWriter[SpliceNodeCachingConfigs] =
+      deriveWriter[SpliceNodeCachingConfigs]
     implicit val spliceParametersConfig: ConfigWriter[SpliceParametersConfig] =
       deriveWriter[SpliceParametersConfig]
 
@@ -1066,7 +1109,7 @@ object SpliceConfig {
     implicit val authTokenSourceCCWriter: ConfigWriter[AuthTokenSourceConfig.ClientCredentials] =
       deriveWriter[AuthTokenSourceConfig.ClientCredentials]
     implicit val authTokenSourceConfigWriter: ConfigWriter[AuthTokenSourceConfig] =
-      confidentialWriter[AuthTokenSourceConfig](AuthTokenSourceConfig.hideConfidential)
+      confidentialDerivedWriter[AuthTokenSourceConfig](AuthTokenSourceConfig.hideConfidential)
 
     implicit val uriConfigWriter: ConfigWriter[Uri] =
       ConfigWriter.stringConfigWriter.contramap(_.toString())
@@ -1111,6 +1154,9 @@ object SpliceConfig {
       deriveWriter[AnalyzableTimeWindowConfig]
     implicit val scanSnapshotPruningConfigWriter: ConfigWriter[ScanSnapshotPruningConfig] =
       deriveWriter[ScanSnapshotPruningConfig]
+    implicit val scanUpdateHistoryPruningConfigWriter
+        : ConfigWriter[ScanUpdateHistoryPruningConfig] =
+      deriveWriter[ScanUpdateHistoryPruningConfig]
     implicit val scanPruningConfigWriter: ConfigWriter[ScanPruningConfig] =
       deriveWriter[ScanPruningConfig]
     implicit val scanConfigWriter: ConfigWriter[ScanAppBackendConfig] =
@@ -1130,8 +1176,8 @@ object SpliceConfig {
     implicit val BulkStorageConfigWriter: ConfigWriter[BulkStorageConfig] =
       deriveWriter[BulkStorageConfig]
     implicit val S3ConfigWriter: ConfigWriter[S3Config] =
-      confidentialWriter[S3Config](S3Config.hideConfidential)
-    implicit val cacheConfigWriter: ConfigWriter[SpliceCacheConfig] =
+      confidentialDerivedWriter[S3Config](S3Config.hideConfidential)
+    implicit val scanCacheEntryConfigWriter: ConfigWriter[SpliceCacheConfig] =
       deriveWriter[SpliceCacheConfig]
 
     implicit val svClientConfigWriter: ConfigWriter[SvAppClientConfig] =
@@ -1145,7 +1191,7 @@ object SpliceConfig {
         : ConfigWriter[GcpCredentialsConfig.ServiceAccount] =
       deriveWriter[GcpCredentialsConfig.ServiceAccount]
     implicit val gcpCredentialsConfigWriter: ConfigWriter[GcpCredentialsConfig] =
-      confidentialWriter[GcpCredentialsConfig](GcpCredentialsConfig.hideConfidential)
+      confidentialDerivedWriter[GcpCredentialsConfig](GcpCredentialsConfig.hideConfidential)
     implicit val gcpBucketConfig: ConfigWriter[GcpBucketConfig] = deriveWriter[GcpBucketConfig]
     implicit val participantBootstrapDumpConfigHint
         : FieldCoproductHint[ParticipantBootstrapDumpConfig] =
@@ -1195,11 +1241,11 @@ object SpliceConfig {
     implicit val svOnboardingRollForwardLsuWriter: ConfigWriter[SvOnboardingConfig.RollForwardLsu] =
       deriveWriter[SvOnboardingConfig.RollForwardLsu]
     implicit val svOnboardingConfigWriter: ConfigWriter[SvOnboardingConfig] =
-      confidentialWriter[SvOnboardingConfig](SvOnboardingConfig.hideConfidential)
+      confidentialDerivedWriter[SvOnboardingConfig](SvOnboardingConfig.hideConfidential)
 
     implicit val expectedValidatorOnboardingConfigWriter
         : ConfigWriter[ExpectedValidatorOnboardingConfig] =
-      confidentialWriter[ExpectedValidatorOnboardingConfig](
+      confidentialDerivedWriter[ExpectedValidatorOnboardingConfig](
         ExpectedValidatorOnboardingConfig.hideConfidential
       )
     implicit val approvedSvIdentityConfigWriter: ConfigWriter[ApprovedSvIdentityConfig] =
@@ -1225,6 +1271,8 @@ object SpliceConfig {
       deriveWriter[TopologyLimits]
     implicit val acsCommitmentLimitsWriter: ConfigWriter[AcsCommitmentLimits] =
       deriveWriter[AcsCommitmentLimits]
+    implicit val bftOrdererLimitsWriter: ConfigWriter[BftOrdererLimits] =
+      deriveWriter[BftOrdererLimits]
     implicit val synchronizerLimitsWriter: ConfigWriter[SynchronizerLimits] =
       deriveWriter[SynchronizerLimits]
     implicit val svSynchronizerNodeConfig: ConfigWriter[SvSynchronizerNodeConfig] =
@@ -1279,7 +1327,9 @@ object SpliceConfig {
       deriveWriter[SynchronizerConfig]
 
     implicit val validatorOnboardingConfigWriter: ConfigWriter[ValidatorOnboardingConfig] =
-      confidentialWriter[ValidatorOnboardingConfig](ValidatorOnboardingConfig.hideConfidential)
+      confidentialDerivedWriter[ValidatorOnboardingConfig](
+        ValidatorOnboardingConfig.hideConfidential
+      )
     implicit val buyExtraTrafficWriter: ConfigWriter[BuyExtraTrafficConfig] =
       deriveWriter[BuyExtraTrafficConfig]
     implicit val walletSweepConfigWriter: ConfigWriter[WalletSweepConfig] =

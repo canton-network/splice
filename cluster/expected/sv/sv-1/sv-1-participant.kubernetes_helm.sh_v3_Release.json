@@ -22,7 +22,7 @@
             "sv1-sv-client-id@clients"
           ],
           "jwksUrl": "https://canton-network-dev.us.auth0.com/.well-known/jwks.json",
-          "targetAudience": "https://canton.network.global",
+          "targetAudience": "https://participant_admin_api.sv-1.mock.canton.network",
           "user": "sv1-validator-client-id@clients"
         },
         "disableAuth": false
@@ -52,7 +52,7 @@
       },
       "auth": {
         "jwksUrl": "https://canton-network-dev.us.auth0.com/.well-known/jwks.json",
-        "targetAudience": "https://canton.network.global"
+        "targetAudience": "https://ledger_api.sv-1.mock.canton.network"
       },
       "cluster": {
         "dnsName": "mock.global.canton.network.digitalasset.com",
@@ -60,10 +60,12 @@
         "hostname": "mock.global.canton.network.digitalasset.com",
         "name": "cn-mocknet"
       },
+      "enableAutoInit": true,
       "enableHealthProbes": true,
       "enableKeyDownload": true,
       "enablePostgresMetrics": true,
       "enableRepairCommands": true,
+      "enableTopologyKeyMonitorAccess": true,
       "imageRepo": "us-central1-docker.pkg.dev/da-cn-shared/ghcr/digital-asset/decentralized-canton-sync-dev/docker",
       "logAsyncFlush": false,
       "logLevel": "INFO",
@@ -71,6 +73,7 @@
       "metrics": {
         "enable": true
       },
+      "nodeIdentifier": "Digital-Asset-2",
       "participantAdminUserNameFrom": {
         "secretKeyRef": {
           "key": "ledger-api-user",

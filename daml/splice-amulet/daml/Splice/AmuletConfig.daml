@@ -194,7 +194,7 @@ validTransferConfig TransferConfig
     transferFee.initialRate == 0.0 &&
     -- TODO(#4424) Enforce `null transferFee.steps`
     all (\(_step, rate) -> rate == 0.0) transferFee.steps &&
-    positiveRatePerRound holdingFee &&
+    holdingFee.rate > 0.0 &&
     extraFeaturedAppRewardAmount >= 0.0 &&
     maxNumInputs >= 1 &&
     maxNumOutputs >= 1 &&
@@ -211,7 +211,7 @@ validRewardConfig (RewardConfig
   maxExtraFeaturedAssetActivityWeightPerAsset
   dsoAppActivityWeight
   ) =
-    batchSize > 0 &&
+    batchSize > 1 &&
     rewardCouponTimeToLive > hours 0 &&
     appRewardCouponThreshold >= 0.0 &&
     optional True (>= 0.0) extraFeaturedAssetActivityWeight &&

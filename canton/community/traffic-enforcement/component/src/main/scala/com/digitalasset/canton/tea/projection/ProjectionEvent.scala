@@ -11,6 +11,7 @@ import com.digitalasset.canton.config.CantonRequireTypes.{
 import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.tea.AccountId
 import com.digitalasset.nonempty.NonEmpty
 import slick.jdbc.{GetResult, SetParameter}
 
@@ -28,9 +29,9 @@ import slick.jdbc.{GetResult, SetParameter}
   *     completions, Daml top-ups or the TEA API).
   *   - [[AccountDelta]] ties a [[TrafficDelta]] to an [[AccountId]]. Each account delta is
   *     persisted as one event.
-  *   - [[ProjectionEvent]] groups one or more [[AccountDelta]] under the offset and timestamp of
-  *     the input stream element they come from. All its account deltas are persisted in the same
-  *     database transaction as the offset.
+  *   - [[ProjectionEvent]] represents an input stream element with its offset and timestamp.
+  *     Top-ups include [[AccountDelta]]s, which are stored in the same transaction as the offset.
+  *     Completions have no delta because the account comes from the stored submission correlation.
   *   - [[AccountState]] is the derived, cumulative view: total debits, total credits and the last
   *     update time for an account, with `balance = totalCredits - totalDebits`.
   */
@@ -111,41 +112,33 @@ object DeltaEvent {
   */
 final case class AccountDelta(account: AccountId, delta: TrafficDelta)
 
-sealed trait ProjectionEvent {
+sealed trait ProjectionEvent extends Product with Serializable {
 
   /** offset of the event in the input stream */
   def offset: Long
 
   /** timestamp of the event */
   def timestamp: CantonTimestamp
-
-  /** deltas to apply to the account state. Their order must be deterministic for a given offset, as
-    * it determines the event ids (see [[deltasWithEventIds]]).
-    */
-  def deltasWithEventIds(projectionId: String): Seq[(AccountDelta, EventId)]
 }
 
 object ProjectionEvent {
-  final case class Single(
-      offset: Long,
-      timestamp: CantonTimestamp,
-      delta: AccountDelta,
-  ) extends ProjectionEvent {
-    override def deltasWithEventIds(projectionId: String): Seq[(AccountDelta, EventId)] =
-      Seq(delta -> EventId.tryCreate(s"$projectionId-$offset"))
-  }
 
-  final case class Multiple(
+  final case class TopUps(
       offset: Long,
       timestamp: CantonTimestamp,
       deltas: NonEmpty[Map[Int, AccountDelta]],
   ) extends ProjectionEvent {
-    override def deltasWithEventIds(p: String): Seq[(AccountDelta, EventId)] =
+    def deltasWithEventIds(p: String): Seq[(AccountDelta, EventId)] =
       deltas.toSeq.map { case (k, d) => d -> EventId.tryCreate(s"$p-$offset-$k") }
   }
 
-  final case class Checkpoint(offset: Long, timestamp: CantonTimestamp) extends ProjectionEvent {
-    override def deltasWithEventIds(projectionId: String): Seq[(AccountDelta, EventId)] = Seq.empty
+  final case class Checkpoint(offset: Long, timestamp: CantonTimestamp) extends ProjectionEvent
+
+  /** The store looks up the account from the submission correlation when applying the completion.
+    */
+  final case class Completion(offset: Long, timestamp: CantonTimestamp, record: CompletionRecord)
+      extends ProjectionEvent {
+    def debitEventId(projectionId: String): EventId = EventId.tryCreate(s"$projectionId-$offset")
   }
 }
 
@@ -288,18 +281,6 @@ object EventSource {
     GetResult { positionedResult =>
       EventSource.fromCode(positionedResult.nextShort())
     }
-}
-
-/** Account Id wrapper class
-  * @param str
-  *   account Id, limited to 255 characters
-  */
-final case class AccountId(str: String255) extends LengthLimitedStringWrapper
-
-object AccountId extends LengthLimitedStringWrapperCompanion[String255, AccountId] {
-  override def instanceName: String = "AccountId"
-  override protected def companion: String255.type = String255
-  override protected def factoryMethodWrapper(str: String255): AccountId = AccountId(str)
 }
 
 /** Event Id wrapper class

@@ -7,7 +7,9 @@ import type {
   DsoRules_ActionRequiringConfirmation,
   DsoRules_CloseVoteRequestResult,
   DsoRules_CreateFeaturedAppConfigUpdateInstruction,
+  DsoRules_RegisterSynchronizer,
   DsoRules_SetConfig,
+  DsoRules_UpdateSynchronizerRegistration,
   DsoRulesConfig,
   SvInfo,
   Vote,
@@ -34,6 +36,9 @@ import type {
   UnclaimedActivityRecordProposal,
   UnfeatureAppProposal,
   UpdateFeatureAppProposal,
+  RegisterSynchronizerProposal,
+  ArchiveSynchronizerRegistrationProposal,
+  UpdateSynchronizerRegistrationProposal,
   UpdateSvRewardWeightProposal,
   YourVoteStatus,
 } from '../utils/types';
@@ -58,9 +63,11 @@ export const actionTagToTitle = (amuletName: string): Record<SupportedActionTag,
   SRARC_CreateUnallocatedUnclaimedActivityRecord: 'Create Unclaimed Activity Record',
   SRARC_SetConfig: 'Set Decentralized Synchronizer Operations (DSO) Rules Configuration',
   SRARC_UpdateSvRewardWeight: 'Update Super Validator Reward Weight',
+  SRARC_RegisterSynchronizer: 'Register Dedicated Synchronizer',
+  SRARC_ArchiveSynchronizerRegistration: 'Offboard Dedicated Synchronizer',
+  SRARC_UpdateSynchronizerRegistration: 'Update Dedicated Synchronizer Registration',
   SRARC_UpdateFeaturedAppRight: 'Update Featured Application',
-  SRARC_CreateFeaturedAppConfigUpdateInstruction:
-    'Update Featured Application Metadata (use with Splice 0.10.0 and later)',
+  SRARC_CreateFeaturedAppConfigUpdateInstruction: 'Update Featured Application Metadata',
 });
 
 export const createProposalActions: {
@@ -70,13 +77,8 @@ export const createProposalActions: {
   { name: 'Offboard Member', value: 'SRARC_OffboardSv' },
   { name: 'Feature Application', value: 'SRARC_GrantFeaturedAppRight' },
   { name: 'Unfeature Application', value: 'SRARC_RevokeFeaturedAppRight' },
-  // TODO(#8058): remove this legacy option in Splice 0.11.0
   {
-    name: 'Update Featured Application Metadata (use before Splice 0.10.0)',
-    value: 'SRARC_UpdateFeaturedAppRight',
-  },
-  {
-    name: 'Update Featured Application Metadata (use with Splice 0.10.0 and later)',
+    name: 'Update Featured Application Metadata',
     value: 'SRARC_CreateFeaturedAppConfigUpdateInstruction',
   },
   {
@@ -89,6 +91,12 @@ export const createProposalActions: {
   },
   { name: 'Set Amulet Rules Configuration', value: 'CRARC_SetConfig' },
   { name: 'Update Super Validator Reward Weight', value: 'SRARC_UpdateSvRewardWeight' },
+  { name: 'Register Dedicated Synchronizer', value: 'SRARC_RegisterSynchronizer' },
+  { name: 'Offboard Dedicated Synchronizer', value: 'SRARC_ArchiveSynchronizerRegistration' },
+  {
+    name: 'Update Dedicated Synchronizer Registration',
+    value: 'SRARC_UpdateSynchronizerRegistration',
+  },
 ];
 
 export const getVoteResultStatus = (
@@ -202,6 +210,14 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
     switch (dsoAction.tag) {
       case 'SRARC_OffboardSv':
         return createOffboardMemberProposal(dsoAction.value.sv);
+      case 'SRARC_RegisterSynchronizer':
+        return createRegisterSynchronizerProposal(dsoAction.value);
+      case 'SRARC_ArchiveSynchronizerRegistration':
+        return createArchiveSynchronizerRegistrationProposal(
+          dsoAction.value.dedicatedSynchronizerCid
+        );
+      case 'SRARC_UpdateSynchronizerRegistration':
+        return createUpdateSynchronizerRegistrationProposal(dsoAction.value);
       case 'SRARC_UpdateSvRewardWeight': {
         const allSvInfos = dsoInfo?.dsoRules.payload.svs.entriesArray() || [];
         const svToUpdate = dsoAction.value.svParty;
@@ -290,6 +306,31 @@ function createFeatureAppConfigUpdateProposal(
 function createRevokeFeatureAppProposal(rightContractId: string): UnfeatureAppProposal {
   return {
     rightContractId: rightContractId,
+  };
+}
+
+function createRegisterSynchronizerProposal(
+  register: DsoRules_RegisterSynchronizer
+): RegisterSynchronizerProposal {
+  return {
+    synchronizerId: register.synchronizerId,
+    ...register.config,
+  };
+}
+
+function createArchiveSynchronizerRegistrationProposal(
+  dedicatedSynchronizerCid: string
+): ArchiveSynchronizerRegistrationProposal {
+  return { dedicatedSynchronizerCid };
+}
+
+function createUpdateSynchronizerRegistrationProposal({
+  dedicatedSynchronizerCid,
+  update,
+}: DsoRules_UpdateSynchronizerRegistration): UpdateSynchronizerRegistrationProposal {
+  return {
+    dedicatedSynchronizerCid,
+    newFields: update.newConfig,
   };
 }
 

@@ -68,7 +68,7 @@ trait WalletTestUtil extends TestCommon with AnsTestUtil {
       expectedAmountRanges: Seq[(BigDecimal, BigDecimal)],
       holdingFee: BigDecimal = defaultHoldingFeeAmulet.bigDecimal,
       timeUntilSuccess: FiniteDuration = 10.seconds,
-  ): Unit = clue(s"checking wallet with $expectedAmountRanges") {
+  ): Unit = silentClue(s"checking wallet with $expectedAmountRanges") {
     val expectedRatePerRound = new feesCodegen.RatePerRound(
       holdingFee.bigDecimal setScale 10
     )

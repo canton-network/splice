@@ -7,6 +7,7 @@ import cats.syntax.either.*
 import cats.syntax.option.*
 import cats.syntax.traverse.*
 import com.digitalasset.canton.ProtoDeserializationError
+import com.digitalasset.canton.admin.api.client.AdminApiResponseValidation
 import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand.{
   DefaultUnboundedTimeout,
   ServerEnforcedTimeout,
@@ -19,7 +20,7 @@ import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.{Fingerprint, Hash}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.ErrorLoggingContext
-import com.digitalasset.canton.protocol.SynchronizerLimits
+import com.digitalasset.canton.protocol.TopologyLimitsView
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.admin.grpc.{BaseQuery, BaseWriteRequest, TopologyStoreId}
@@ -44,12 +45,7 @@ import com.digitalasset.canton.topology.transaction.{
 import com.digitalasset.canton.util.GrpcStreamingUtils
 import com.digitalasset.canton.validation.ProtoUnvalidated.syntax.*
 import com.digitalasset.canton.validation.ProtoValidation
-import com.digitalasset.canton.version.{
-  ProtoVersion,
-  ProtocolVersion,
-  ProtocolVersionValidation,
-  ReleaseVersion,
-}
+import com.digitalasset.canton.version.{ProtoVersion, ProtocolVersion, ReleaseVersion}
 import com.google.protobuf.ByteString
 import com.google.protobuf.timestamp.Timestamp
 import io.grpc.Context.CancellableContext
@@ -108,8 +104,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListNamespaceDelegationResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -145,8 +141,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListDecentralizedNamespaceDefinitionResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -182,8 +178,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListOwnerToKeyMappingResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -216,8 +212,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListPartyToKeyMappingResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -253,8 +249,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListSynchronizerTrustCertificateResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -290,8 +286,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListParticipantSynchronizerPermissionResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -326,8 +322,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListPartyHostingLimitsResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -362,8 +358,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListVettedPackagesResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -400,8 +396,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListPartyToParticipantResult.fromProtoV30(result))
           .leftMap(_.toString)
 
@@ -438,8 +434,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListSynchronizerParametersStateResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -475,8 +471,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListSequencingParametersStateResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -512,8 +508,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListMediatorSynchronizerStateResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -549,8 +545,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListSequencerSynchronizerStateResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -585,8 +581,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListLsuAnnouncementResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -624,8 +620,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListLsuSequencerConnectionSuccessorResult.fromProtoV30(result))
           .leftMap(_.toString)
     }
@@ -651,8 +647,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.storeIds,
             "store_ids",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((storeId, field) => TopologyStoreId.fromProtoV30(storeId, field))
           .leftMap(_.message)
     }
@@ -933,8 +929,8 @@ object TopologyAdminCommands {
           .parseRequired(
             SignedTopologyTransactions
               .fromProtoV30(
-                ProtocolVersionValidation.AlwaysValidation,
-                TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+                AdminApiResponseValidation.Trusted,
+                TopologyTransactionDeserializationContext(TopologyLimitsView.default),
                 _,
               ),
             "result",
@@ -987,8 +983,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListPartiesResult.fromProtoV30(result))
           .leftMap(_.toString)
 
@@ -1034,8 +1030,8 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.results,
             "results",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((result, _) => ListKeyOwnersResult.fromProtoV30(result))
           .leftMap(_.toString)
 
@@ -1155,6 +1151,17 @@ object TopologyAdminCommands {
         new ProposalMappingSerializer(mapping, Nil)
     }
 
+    /** Adds signed topology transactions to a topology store.
+      *
+      * @param transactions
+      *   The signed topology transactions to add.
+      * @param store
+      *   The topology store to add the transactions to.
+      * @param forceChanges
+      *   Force specific changes even if dangerous.
+      * @param waitToBecomeEffective
+      *   Timeout to wait for the transactions to become effective in the store.
+      */
     final case class AddTransactions(
         transactions: Seq[GenericSignedTopologyTransaction],
         store: TopologyStoreId,
@@ -1287,13 +1294,13 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.transactions,
             "transactions",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           )((tx, _) =>
             SignedTopologyTransaction
               .fromProtoV30(
-                ProtocolVersionValidation.AlwaysValidation,
-                TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+                AdminApiResponseValidation.Trusted,
+                TopologyTransactionDeserializationContext(TopologyLimitsView.default),
                 tx,
               )
           )
@@ -1327,16 +1334,16 @@ object TopologyAdminCommands {
           .validateLengthThen(
             response.generatedTransactions,
             "generated_transactions",
-            ProtocolVersionValidation.AlwaysValidation,
-            ProtoValidation.MaxCollectionSize,
+            AdminApiResponseValidation.Trusted,
+            AdminApiResponseValidation.NoLengthLimit,
           ) { case (generatedTransaction, _) =>
             val serializedTransaction = generatedTransaction.serializedTransaction
             val serializedHash = generatedTransaction.transactionHash
             for {
               parsedTopologyTransaction <-
                 TopologyTransaction.fromByteString(
-                  ProtocolVersionValidation.AlwaysValidation,
-                  TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+                  AdminApiResponseValidation.Trusted,
+                  TopologyTransactionDeserializationContext(TopologyLimitsView.default),
                   serializedTransaction,
                 )
               // We don't really need the hash from the response here because we can re-build it from the deserialized
@@ -1448,8 +1455,8 @@ object TopologyAdminCommands {
         .flatMap(
           SignedTopologyTransaction
             .fromProtoV30(
-              ProtocolVersionValidation.AlwaysValidation,
-              TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+              AdminApiResponseValidation.Trusted,
+              TopologyTransactionDeserializationContext(TopologyLimitsView.default),
               _,
             )
             .leftMap(_.message)
@@ -1525,8 +1532,8 @@ object TopologyAdminCommands {
         .flatMap(
           SignedTopologyTransaction
             .fromProtoV30(
-              ProtocolVersionValidation.AlwaysValidation,
-              TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+              AdminApiResponseValidation.Trusted,
+              TopologyTransactionDeserializationContext(TopologyLimitsView.default),
               _,
             )
             .leftMap(_.message)
@@ -1639,7 +1646,7 @@ object TopologyAdminCommands {
           .validate(
             response.uniqueIdentifier,
             "unique_identifier",
-            ProtocolVersionValidation.AlwaysValidation,
+            AdminApiResponseValidation.Trusted,
           )
           .leftMap(_.message)
           .flatMap { uniqueIdentifier =>

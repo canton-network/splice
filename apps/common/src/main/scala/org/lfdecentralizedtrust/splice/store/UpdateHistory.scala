@@ -72,6 +72,7 @@ import slick.jdbc.canton.SQLActionBuilder
 import java.time.{LocalDate, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicReference
+import scala.annotation.tailrec
 import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
@@ -409,6 +410,58 @@ class UpdateHistory private (
       }
   }
 
+  def dropPartitions(day: LocalDate)(implicit tc: TraceContext): Future[Unit] = {
+    val tableSuffix = day.format(DateTimeFormatter.BASIC_ISO_DATE)
+    storage.queryAndUpdate(
+      AdvisoryLocks.withDdlLock(
+        AdvisoryLocks.withSessionLock(
+          AdvisoryLockIds.createUpdateHistoryPartitionStatement,
+          DBIO.seq(PartitionedTables.map { table =>
+            val partition = s"${table}_$tableSuffix"
+            for {
+              detachPending <-
+                sql"select inhdetachpending from pg_inherits where inhrelid = to_regclass('#$partition')"
+                  .as[Boolean]
+                  .headOption
+              _ <- detachPending match {
+                case Some(false) =>
+                  sqlu"alter table #$table detach partition #$partition concurrently"
+                case Some(true) => sqlu"alter table #$table detach partition #$partition finalize"
+                case None => DBIO.successful(0)
+              }
+              _ <- sqlu"drop table if exists #$partition"
+            } yield ()
+          }*),
+        )
+      ),
+      "dropPartitions",
+    )
+  }
+
+  def listDatesWithAnyPartition()(implicit tc: TraceContext): Future[Set[LocalDate]] = {
+    val partitionName = s"(?:${PartitionedTables.mkString("|")})_(\\d{8})".r
+    storage
+      .query(
+        sql"""
+          select c.relname
+          from pg_class c
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = current_schema
+            and c.relkind = 'r'
+            and c.relname like 'update_history_%'
+        """.as[String],
+        "listDatesWithAnyPartition",
+      )
+      .map(_.collect { case partitionName(day) =>
+        LocalDate.parse(day, DateTimeFormatter.BASIC_ISO_DATE)
+      }.toSet)
+  }
+
+  def legacyTablesExist()(implicit tc: TraceContext): Future[Boolean] =
+    UpdateHistory
+      .filterExistingTables(PartitionedTables.map(UpdateHistory.legacyTableName), storage)
+      .map(_.nonEmpty)
+
   def readLastIngestedRecordTime()(implicit
       tc: TraceContext
   ): Future[Option[CantonTimestamp]] = {
@@ -489,27 +542,32 @@ class UpdateHistory private (
   def missingPartitionDays(now: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[Seq[LocalDate]] =
-    missingPartitionDays(now, Future.successful(now))
+    partitionDays(now, Future.successful(now)).map(_.missing)
 
   def createMissingPartitions(connection: BaseLedgerConnection, now: CantonTimestamp)(implicit
       tc: TraceContext,
       mat: Materializer,
   ): Future[Seq[LocalDate]] =
     for {
-      missing <- missingPartitionDays(now, firstRecordTimeToIngest(connection))
-      _ <- MonadUtil.sequentialTraverse(missing)(createPartitions)
+      days <- partitionDays(now, firstRecordTimeToIngest(connection))
+      _ <- MonadUtil.sequentialTraverse(days.missing)(createPartitions)
       _ <-
-        if (missing.isEmpty) Future.unit
+        if (days.missing.isEmpty) Future.unit
         else {
-          logger.info(s"Created update history partitions for ${missing.mkString(", ")}")
+          logger.info(s"Created update history partitions for ${days.missing.mkString(", ")}")
           analyzePartitionedTables()
         }
-    } yield missing
+    } yield {
+      val runwayEnd =
+        UpdateHistory.partitionRunwayEnd(days.existing ++ days.missing, dayOf(now))
+      metrics.UpdateHistory.partitionRunwayEnd.updateValue(_.max(runwayEnd))
+      days.missing
+    }
 
-  private def missingPartitionDays(
+  private def partitionDays(
       now: CantonTimestamp,
       firstRecordTimeIfNothingIngested: => Future[CantonTimestamp],
-  )(implicit tc: TraceContext): Future[Seq[LocalDate]] =
+  )(implicit tc: TraceContext): Future[UpdateHistory.PartitionDays] =
     for {
       lastRecordTimeIngested <- readLastIngestedRecordTime()
       existing <- listDatesWithAllPartitions()
@@ -519,11 +577,12 @@ class UpdateHistory private (
       }
     } yield {
       val lastDay = dayOf(now.plus(java.time.Duration.ofDays(partitionRunwayDays.toLong)))
-      Iterator
+      val missing = Iterator
         .iterate(dayOf(firstRecordTime))(_.plusDays(1))
         .takeWhile(!_.isAfter(lastDay))
         .filterNot(existing.contains)
         .toSeq
+      UpdateHistory.PartitionDays(existing, missing)
     }
 
   private def firstRecordTimeToIngest(connection: BaseLedgerConnection)(implicit
@@ -1361,14 +1420,16 @@ class UpdateHistory private (
     * Note: HttpScanHandler rewrites event ids in order to make them consistent across SVs.
     * For import updates, we need to implement the rewrite here, as it needs to implemented
     * in the database query.
-    *
-    * Only reads the partitioned tables, not the legacy ones: this is only used by backfilling, which will go away.
     */
   def getImportUpdates(
       migrationId: Long,
       afterUpdateId: String,
       limit: PageLimit,
   )(implicit tc: TraceContext): Future[Seq[TreeUpdateWithMigrationId]] = {
+    val creates =
+      historyTableContainingRecordTime("update_history_creates", CantonTimestamp.MinValue)
+    val transactions =
+      historyTableContainingRecordTime("update_history_transactions", CantonTimestamp.MinValue)
     val query =
       // creates: updt_hist_crea_hi_mi_rt (no contract_id index), transactions: primary key on row_id
       sql"""
@@ -1392,8 +1453,8 @@ class UpdateHistory private (
           c.observers,
           c.contract_key
         from
-          update_history_creates c,
-          update_history_transactions tx
+          #$creates c,
+          #$transactions tx
         where
           c.history_id = $historyId and
           c.migration_id = $migrationId and
@@ -1718,7 +1779,7 @@ class UpdateHistory private (
         /*acsDelta = */ false,
       )
     }
-    val events: Seq[Event] = (createEvents ++ exerciseEvents).sortBy(_.getNodeId)
+    val events: Seq[Event] = (createEvents ++ exerciseEvents).toVector.sortBy(_.getNodeId)
 
     UpdateHistoryResponse(
       update = TransactionTreeUpdate(
@@ -2018,11 +2079,12 @@ class UpdateHistory private (
     }
   }
 
-  // Only reads the partitioned tables, not the legacy ones: this is only used by backfilling, which will go away.
   def getLastImportUpdateId(
       migrationId: Long
   )(implicit tc: TraceContext): Future[Option[String]] = {
     if (enableImportUpdateBackfill) {
+      val creates =
+        historyTableContainingRecordTime("update_history_creates", CantonTimestamp.MinValue)
       storage.query(
         // updt_hist_crea_hi_mi_rt
         sql"""
@@ -2030,7 +2092,7 @@ class UpdateHistory private (
           -- Note: to make update ids consistent across SVs, we use the contract id as the update id.
           max(c.contract_id)
         from
-          update_history_creates c
+          #$creates c
         where
           history_id = $historyId and
           migration_id = $migrationId and
@@ -2791,6 +2853,21 @@ object UpdateHistory {
 
   private[store] def analyzeCommand(serverVersionNum: Int): String =
     if (serverVersionNum >= 180000) "analyze only" else "analyze"
+
+  private final case class PartitionDays(existing: Set[LocalDate], missing: Seq[LocalDate])
+
+  private[store] def partitionRunwayEnd(
+      daysWithPartitions: Set[LocalDate],
+      today: LocalDate,
+  ): CantonTimestamp = {
+    @tailrec
+    def firstDayWithoutPartitions(day: LocalDate): LocalDate =
+      if (daysWithPartitions.contains(day)) firstDayWithoutPartitions(day.plusDays(1)) else day
+
+    CantonTimestamp.assertFromInstant(
+      firstDayWithoutPartitions(today).atStartOfDay(ZoneOffset.UTC).toInstant
+    )
+  }
 
   sealed trait BackfillingRequirement
   object BackfillingRequirement {

@@ -10,8 +10,10 @@ import { OffboardSvForm } from '../components/forms/OffboardSvForm';
 import { SelectAction } from '../components/forms/SelectAction';
 import { SetAmuletConfigRulesForm } from '../components/forms/SetAmuletConfigRulesForm';
 import { SetDsoConfigRulesForm } from '../components/forms/SetDsoConfigRulesForm';
-import { UpdateFeaturedAppForm } from '../components/forms/UpdateFeaturedAppForm';
 import { UpdateSvRewardWeightForm } from '../components/forms/UpdateSvRewardWeightForm';
+import { RegisterSynchronizerForm } from '../components/forms/RegisterSynchronizerForm';
+import { ArchiveSynchronizerRegistrationForm } from '../components/forms/ArchiveSynchronizerRegistrationForm';
+import { UpdateSynchronizerRegistrationForm } from '../components/forms/UpdateSynchronizerRegistrationForm';
 import { InitiateProposalLayout } from '../components/governance/InitiateProposalLayout';
 import { useDsoInfos } from '../contexts/SvContext';
 import { createProposalActions } from '../utils/governance';
@@ -25,6 +27,12 @@ const ProposalForm: React.FC<{ action: SupportedActionTag }> = ({ action }) => {
   switch (action) {
     case 'SRARC_UpdateSvRewardWeight':
       return <UpdateSvRewardWeightForm />;
+    case 'SRARC_RegisterSynchronizer':
+      return <RegisterSynchronizerForm />;
+    case 'SRARC_ArchiveSynchronizerRegistration':
+      return <ArchiveSynchronizerRegistrationForm />;
+    case 'SRARC_UpdateSynchronizerRegistration':
+      return <UpdateSynchronizerRegistrationForm />;
     case 'SRARC_OffboardSv':
       return <OffboardSvForm />;
     case 'SRARC_GrantFeaturedAppRight':
@@ -37,8 +45,6 @@ const ProposalForm: React.FC<{ action: SupportedActionTag }> = ({ action }) => {
       return <SetDsoConfigRulesForm />;
     case 'CRARC_SetConfig':
       return <SetAmuletConfigRulesForm />;
-    case 'SRARC_UpdateFeaturedAppRight':
-      return <UpdateFeaturedAppForm />;
     case 'SRARC_CreateFeaturedAppConfigUpdateInstruction':
       return <CreateFeaturedAppConfigUpdateForm />;
   }
