@@ -192,7 +192,7 @@ class UnavailablePartiesDetector(
         // The parties are not at fault for any other failure (e.g. contention or inactive contracts):
         // the task is recorded as failed and not retried, and the rest of the stack goes on.
         case Failure(reason) =>
-          logger.warn(s"Isolated unexpected failure to a single task, not retrying it: $reason")
+          logger.info(s"Isolated unexpected failure to a single task, not retrying it: $reason")
           processSplitBatches(
             rest,
             partiesOf,
