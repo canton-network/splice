@@ -25,6 +25,7 @@ import UpdateHistoryLoadFromBulkStorage.*
 import historystart.{FakeHistoryReadiness, HistoryStart}
 
 import scala.concurrent.Future
+import scala.jdk.CollectionConverters.*
 import scala.concurrent.duration.*
 
 class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
@@ -149,6 +150,61 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           at(4, 10),
           at(6, 30),
         )
+      }
+    }
+
+    "finish once the start of the analyzable time window passes the end of the load" in {
+      // With a window of 200 minutes, it starts at 00:50 at first. The
+      // destination's next ingested update, at 07:00, moves it to 03:40, past
+      // the end of the load at 03:30.
+      for {
+        data <- setupTestData(
+          committedUpTo = Some(at(2, 0)),
+          destinationAtw = NonNegativeDuration.tryFromDuration(200.minutes),
+        )
+        firstRun <- data
+          .service()
+          .mksrc()
+          .collectWhile { case loaded: SegmentLoaded => loaded }
+          .runWith(Sink.seq)
+        _ <- data.ingestOnDestinationToo(at(7, 0))
+        _ = data.segments.commitUpTo(at(8, 0))
+        secondRun <- data.service().mksrc().runWith(Sink.seq)
+        loaded <- data.progress.readLastLoadedSegment()
+      } yield {
+        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
+        secondRun shouldBe Seq(Loaded(firstIngested))
+        loaded shouldBe Some(segment(1, 2))
+      }
+    }
+
+    "use the current start of the analyzable time window while waiting for the first segment" in {
+      // With a window of 200 minutes, it starts at 00:50 while nothing is
+      // committed. The destination's next ingested update, at 06:30, moves it
+      // to 03:10 before the segments are committed.
+      for {
+        data <- setupTestData(
+          committedUpTo = None,
+          destinationAtw = NonNegativeDuration.tryFromDuration(200.minutes),
+        )
+        stepsSoFar = new java.util.concurrent.ConcurrentLinkedQueue[Step]()
+        done = data.service().mksrc().runWith(Sink.foreach { step => stepsSoFar.add(step); () })
+        _ = eventually() {
+          data.progress.readLoadBefore().futureValue shouldBe defined
+        }
+        _ <- data.ingestOnDestinationToo(at(6, 30))
+        // Committed once it waits with the new start
+        _ = eventually() {
+          stepsSoFar.asScala should contain(WaitingForSegment(at(3, 10)))
+        }
+        _ = data.segments.commitUpTo(at(5, 0))
+        _ <- done
+      } yield {
+        val steps = stepsSoFar.asScala.toSeq
+        steps.collect { case loaded: SegmentLoaded => loaded } shouldBe Seq(
+          SegmentLoaded(segment(3, 4), 1)
+        )
+        steps.lastOption shouldBe Some(Loaded(firstIngested))
       }
     }
 

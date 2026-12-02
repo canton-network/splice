@@ -143,7 +143,7 @@ final class UpdateHistoryLoadFromBulkStorage(
             // interrupted, it is deleted and loaded again.
             updateHistory
               .deleteEarlierUpdates(loadBefore)
-              .flatMap(_ => continueWith(loadBefore.timestamp, Next.First(lower)))
+              .flatMap(_ => continueWith(loadBefore.timestamp, Next.First))
         }
     }
 
@@ -158,21 +158,31 @@ final class UpdateHistoryLoadFromBulkStorage(
       Option.when(updateHistory.analyzableTimeWindowIsUnlimited)(CantonTimestamp.MinValue)
     )
 
-  /** @param loadBefore the earliest record time of an update stored after the
-    *   history start, before anything was loaded; everything older is loaded
+  /** @param loadBefore the record time up to which (exclusive) to load,
+    *   recorded before anything was loaded
     */
   private def continueWith(
       loadBefore: CantonTimestamp,
       next: Next,
-  )(implicit tc: TraceContext): Future[Option[(State, Step)]] =
-    if (next.loadedUpTo >= loadBefore) {
+  )(implicit tc: TraceContext): Future[Option[(State, Step)]] = {
+    def finished = {
       logger.info(s"Update history is loaded from bulk storage up to $loadBefore (exclusive)")
       Future.successful(Some((State.Finished, Loaded(loadBefore))))
-    } else
-      nextSegment(next).flatMap {
+    }
+    val lower = lowerBound()
+    // Nothing before loadBefore is left: either it is all loaded, or it is
+    // all before the start of the analyzable time window.
+    if (next.loadedUpTo.exists(reaches(_, loadBefore)) || lower.exists(_ >= loadBefore))
+      finished
+    else
+      nextSegment(next, lower).flatMap {
         case None =>
-          logger.debug(s"No committed update segment after ${next.loadedUpTo} yet, waiting")
-          waitThen(State.Loading(loadBefore, next), WaitingForSegment(next.loadedUpTo))
+          val after = next.loadedUpTo.orElse(lower).getOrElse(CantonTimestamp.MinValue)
+          logger.debug(s"No committed update segment after $after yet, waiting")
+          waitThen(State.Loading(loadBefore, next), WaitingForSegment(after))
+        // A segment found after skipping segments without objects can start
+        // at or after loadBefore; it holds nothing to load.
+        case Some(segment) if reaches(segment.fromTimestamp, loadBefore) => finished
         case Some(segment) =>
           for {
             inserted <- loadSegment(segment, loadBefore)
@@ -182,6 +192,7 @@ final class UpdateHistoryLoadFromBulkStorage(
             (State.Loading(loadBefore, Next.After(segment)), SegmentLoaded(segment, inserted))
           )
       }
+  }
 
   /** The segment to load next, once it is committed. The first one is found in
     * the bucket: the earliest committed segment ending after the lower bound,
@@ -193,20 +204,27 @@ final class UpdateHistoryLoadFromBulkStorage(
     * of the analyzable time window, so loading them would be undone, and would
     * fail if pruning drops a day while it is loaded.
     */
-  private def nextSegment(next: Next)(implicit tc: TraceContext): Future[Option[UpdatesSegment]] =
+  private def nextSegment(next: Next, lower: Option[CantonTimestamp])(implicit
+      tc: TraceContext
+  ): Future[Option[UpdatesSegment]] =
     next match {
-      case Next.First(lower) => segments.firstSegmentAfter(lower)
+      case Next.First =>
+        lower.fold(Future.successful(Option.empty[UpdatesSegment]))(segments.firstSegmentAfter)
       case Next.After(loaded) =>
         val segment = UpdatesSegment(
           loaded.toTimestamp,
           storageConfig.computeBulkSnapshotTimeAfter(loaded.toTimestamp),
         )
-        lowerBound().filter(_ >= segment.toTimestamp) match {
+        lower.filter(_ >= segment.toTimestamp) match {
           case Some(lower) =>
-            logger.info(
-              s"Skipping the segments after $loaded that end before the start of the analyzable time window $lower"
-            )
-            segments.firstSegmentAfter(lower)
+            segments.firstSegmentAfter(lower).map { found =>
+              found.foreach(next =>
+                logger.info(
+                  s"Skipping from $loaded to $next: the segments in between end before the start of the analyzable time window $lower"
+                )
+              )
+              found
+            }
           case None =>
             segments
               .committedUpTo()
@@ -479,16 +497,24 @@ object UpdateHistoryLoadFromBulkStorage {
     * bound, or after the last loaded segment.
     */
   private sealed abstract class Next extends Product with Serializable {
-    def loadedUpTo: CantonTimestamp
+    def loadedUpTo: Option[CantonTimestamp]
   }
   private object Next {
-    final case class First(lower: CantonTimestamp) extends Next {
-      override def loadedUpTo: CantonTimestamp = lower
+
+    /** The first segment ending after the lower bound, read anew each time. */
+    case object First extends Next {
+      override def loadedUpTo: Option[CantonTimestamp] = None
     }
     final case class After(loaded: UpdatesSegment) extends Next {
-      override def loadedUpTo: CantonTimestamp = loaded.toTimestamp
+      override def loadedUpTo: Option[CantonTimestamp] = Some(loaded.toTimestamp)
     }
   }
+
+  /** Whether everything before `loadBefore` is at or before `upTo`: a segment
+    * holds the updates after its start up to and including its end.
+    */
+  private def reaches(upTo: CantonTimestamp, loadBefore: CantonTimestamp): Boolean =
+    upTo.immediateSuccessor >= loadBefore
 
   sealed abstract class Step extends Product with Serializable
   final case class Waiting(what: String) extends Step
