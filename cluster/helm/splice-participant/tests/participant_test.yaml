@@ -204,6 +204,12 @@ tests:
               type = unsafe-jwt-hmac-256
               target-audience = "https://ledger_api.example.com"
               secret = "unsafe"
+            }, {
+              # The validator API's audience without auth. The Wallet Gateway issues its users a
+              # single token, which the Portfolio UI uses for both the ledger API and the validator API.
+              type = unsafe-jwt-hmac-256
+              target-audience = "https://validator.example.com"
+              secret = "unsafe"
             }]
       - notExists:
           path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='AUTH_JWKS_URL')].value

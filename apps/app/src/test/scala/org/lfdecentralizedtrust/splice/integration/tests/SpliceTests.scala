@@ -310,12 +310,12 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
     )(implicit env: SpliceTestConsoleEnvironment): Unit = {
       val apps = env.fullDsoApps.local.filter(a => !a.name.endsWith("Local") || includeLocal)
       apps.foreach(_.start())
-      apps.foreach(_.waitForInitialization())
+      EnvironmentDefinition.waitForInitialization(apps)
     }
 
     protected def initDsoWithSv1Only()(implicit env: SpliceTestConsoleEnvironment): Unit = {
       env.minimalDsoApps.local.foreach(_.start())
-      env.minimalDsoApps.local.foreach(_.waitForInitialization())
+      EnvironmentDefinition.waitForInitialization(env.minimalDsoApps.local)
     }
 
     def defaultTickDuration(implicit env: SpliceTestConsoleEnvironment): NonNegativeFiniteDuration =
@@ -445,7 +445,7 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     protected def startAllSync(nodes: AppBackendReference*): Unit = {
       nodes.foreach(_.start())
-      nodes.foreach(_.waitForInitialization())
+      EnvironmentDefinition.waitForInitialization(nodes)
     }
 
     protected def stopAllAsync(
