@@ -123,13 +123,6 @@ jobs:
     container:
       image: us-central1-docker.pkg.dev/da-cn-shared/ghcr/digital-asset/decentralized-canton-sync-dev/docker/splice-test-ci:0.3.12
 
-    services:
-      postgres:
-        image: ${{ inputs.postgres_image }} # zizmor: ignore[unpinned-images]
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_INITDB_ARGS: ${{ inputs.postgres_init_args }} --data-checksums
-
     steps:
 
       - name: Check out repository code
