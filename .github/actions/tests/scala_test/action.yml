@@ -135,6 +135,16 @@ runs:
         with_sbt: false # we setup SBT later while canton is starting up
         target: 'default'
 
+    - name: Mount tmpfs on log
+      shell: bash
+      run: |
+        [[ -d log ]] && mv log log.pre
+        mkdir log
+        sudo mount -t tmpfs -o size=24g tmpfs log
+        sudo chown "$(id -u):$(id -g)" log
+        [[ -d log.pre ]] && cp -a log.pre/. log/ && rm -rf log.pre
+        findmnt log
+
     - name: Start Postgres on tmpfs
       uses: ./.github/actions/nix/run
       with:
