@@ -98,11 +98,10 @@ object DbActivityRecordMetaStore {
     case None => RoundIngestionStatus.Undetermined
   }
 
-  /** Four raw `(earliest_ingested, last_archived)` values — app side and
-    * extra side — read in one SQL. Derived accessors apply the merged
-    * completeness rule to the four values in pure Scala; SQL's
-    * `NULL`-eating `least`/`greatest` and per-side-then-combine ordering
-    * both give wrong answers for this rule.
+  /** Four raw `(earliest_ingested, last_archived)` values read in one
+    * SQL. Combine logic is in pure Scala because SQL's `NULL`-eating
+    * `least`/`greatest` and per-side-then-combine ordering both give
+    * wrong answers for this rule.
     */
   final case class CombinedMeta(
       appEarliestIngested: Option[Long],
@@ -169,21 +168,8 @@ object DbActivityRecordMetaStore {
 
 /** The concrete row stores (`DbAppActivityRecordStore`,
   * `DbExtraActivityRecordStore`) do not touch their meta tables; they
-  * consume the per-side meta helpers here.
-  *
-  * Combine semantics (see `CombinedMeta` for the pure form):
-  *   - `earliestRoundWithCompleteAppActivity`: `max(app.earliest_ingested,
-  *     extra.earliest_ingested) + 1`, gated on
-  *     `min(app.last_archived, extra.last_archived)` having reached it.
-  *     None if either side is None.
-  *   - `latestRoundWithCompleteAppActivity`:
-  *     `min(app.last_archived, extra.last_archived)`, gated on the same
-  *     non-empty-range check as `earliestRoundWithCompleteAppActivity`.
-  *     None if either side is None.
-  *   - `ingestionStatusForRound`: `CannotProvide` if either side is
-  *     `CannotProvide` (caller should delegate to BFT); else `Undetermined`.
-  *   - `startedIngestingAt`: the earlier of the two start times when both
-  *     are available; the single non-None value otherwise.
+  * consume the per-side meta helpers here. Combine semantics live in
+  * `CombinedMeta`.
   */
 class DbActivityRecordMetaStore(
     storage: DbStorage,
@@ -207,7 +193,7 @@ class DbActivityRecordMetaStore(
   import DbActivityRecordMetaStore.*
 
   private[store] object Tables {
-    val appActivityRecordMeta = "app_activity_record_meta"
+    val appActivityRecordMeta = DbAppActivityRecordStore.AppActivityRecordMetaTable
     val extraActivityRecordMeta = "extra_app_activity_record_meta"
   }
 
@@ -320,12 +306,10 @@ class DbActivityRecordMetaStore(
   )(implicit tc: TraceContext): DBIO[MetaCheckResult] =
     ensureAppMetaDBIOImpl(ingestionStart, lastArchivedRoundO, exitOnDowngrade)
 
-  /** Post-commit hook for `ensureAppMetaDBIO`. Setting the "checked"
-    * flag from inside the DBIO would persist across `storage.update_`
-    * retries after rollback, short-circuiting later calls past the
-    * insert and leaving the meta row permanently unwritten. Call this
-    * from the caller's `Future.map` after `storage.queryAndUpdate(...)`
-    * resolves. Idempotent.
+  /** Post-commit hook for `ensureAppMetaDBIO` — call from the caller's
+    * `Future.map` after `storage.queryAndUpdate(...)` resolves. Setting
+    * from inside the DBIO survives `storage.update_` retries after
+    * rollback and short-circuits later calls past the insert. Idempotent.
     */
   def markAppMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
     case InsertMeta | Resume => appMetaChecked.set(true)
@@ -432,10 +416,6 @@ class DbActivityRecordMetaStore(
     * per `store_id`; no version check, so the result is always
     * `InsertMeta` (this call wrote the row) or `Resume` (row already
     * present) — never `DowngradeDetected`.
-    *
-    * Short-circuits via `extraMetaChecked` on subsequent calls so this
-    * runs the insert at most once per process lifetime (plus retries
-    * triggered by rollback — see `markExtraMetaCheckedIfPositive`).
     */
   def ensureExtraMetaDBIO(
       ingestionStart: (Long, Long),
@@ -513,10 +493,9 @@ class DbActivityRecordMetaStore(
 
   // ============ Shared helpers ============
 
-  /** Cache-when-non-None helper for `started_ingesting_at`: once `lookup`
-    * observes a Some, the cached value is returned without further lookups
-    * (the column is monotonic-set-once). Cache is instance-scoped; never
-    * reuse a store across a DB reset.
+  /** `started_ingesting_at` is monotonic-set-once, so caching the first
+    * Some is safe. Cache is instance-scoped — never reuse a store across
+    * a DB reset.
     */
   private def cachedStartedIngestingAt(
       cache: AtomicReference[Option[Long]],
@@ -547,10 +526,7 @@ class DbActivityRecordMetaStore(
           ON CONFLICT DO NOTHING
     """.asUpdate
 
-  /** Extra-side meta insert (keyed by `store_id`, idempotent via
-    * `ON CONFLICT DO NOTHING`). Returns the row-count — 1 on insert, 0
-    * on existing row.
-    */
+  /** Returns the row-count — 1 on insert, 0 on existing row. */
   private def insertExtraMetaDBIO(
       startedIngestingAt: Long,
       earliestIngestedRound: Long,
@@ -564,13 +540,8 @@ class DbActivityRecordMetaStore(
           ON CONFLICT DO NOTHING
     """.asUpdate
 
-  /** App-side ensure: version-check + insert; on downgrade,
+  /** App-side ensure: version-check + insert. On downgrade,
     * `sys.exit(1)` when `exitOnDowngrade = true`, else return the result.
-    *
-    * Short-circuits via `appMetaChecked` on subsequent calls so this
-    * runs the version-check SELECT at most once per process lifetime
-    * (plus retries triggered by rollback — see
-    * `markAppMetaCheckedIfPositive`).
     */
   private def ensureAppMetaDBIOImpl(
       ingestionStart: (Long, Long),

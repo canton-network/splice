@@ -16,6 +16,7 @@ import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequiremen
 import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, SplicePostgresTest}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 
+import java.util.concurrent.atomic.AtomicLong
 import scala.concurrent.Future
 
 class DbActivityRecordMetaStoreTest
@@ -125,8 +126,8 @@ class DbActivityRecordMetaStoreTest
     "return None for latestRoundWithCompleteAppActivity when the merged range is empty" in {
       for {
         metaStore <- newStores()
-        // Same inputs as the C1 worked example: merged last_archived = 5 is
-        // below merged earliest_complete = 7, so no complete merged round.
+        // Same inputs as the earlier worked example: merged last_archived = 5
+        // is below merged earliest_complete = 7, so no complete merged round.
         _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 6L, Some(7L))
         combined <- metaStore.latestRoundWithCompleteAppActivity()
@@ -474,7 +475,7 @@ class DbActivityRecordMetaStoreTest
     }
   }
 
-  private val storeCounter = new java.util.concurrent.atomic.AtomicLong(1)
+  private val storeCounter = new AtomicLong(1)
 
   private def newStores(
       versions: DbActivityRecordMetaStore.IngestionVersions =
