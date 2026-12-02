@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.scan.automation
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
   AutomationServiceCompanion,
+  UpdateHistoryPartitionMaintenanceTrigger,
   SpliceAppAutomationService,
   SqlIndexInitializationTrigger,
   TxLogBackfillingTrigger,
@@ -31,6 +32,7 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanStore,
 }
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
+import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageReader
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbScanVerdictStore}
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, ScanHistoryStart}
 import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
@@ -114,7 +116,16 @@ class ScanAutomationService(
       )
     )
 
+  def registerPruneUpdateHistoryTrigger(bulkStorage: BulkStorageReader): Unit =
+    registerTrigger(new PruneUpdateHistoryTrigger(updateHistory, bulkStorage, triggerContext))
+
   registerUpdateHistoryIngestion(updateHistory)
+  registerTrigger(
+    new UpdateHistoryPartitionMaintenanceTrigger(
+      updateHistory,
+      triggerContext,
+    )
+  )
 
   def registerRewardsReferenceStoreIngestion(
       rewardsReferenceStore: ScanRewardsReferenceStore
@@ -184,15 +195,6 @@ class ScanAutomationService(
         snapshotStore,
         updateHistory,
         scanStorageConfigV1,
-        triggerContext,
-      )
-    )
-  }
-  if (config.updateHistoryBackfillImportUpdatesEnabled) {
-    registerTrigger(
-      new DeleteCorruptAcsSnapshotTrigger(
-        snapshotStore,
-        updateHistory,
         triggerContext,
       )
     )

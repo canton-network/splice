@@ -44,6 +44,7 @@ import com.digitalasset.canton.ledger.error.groups.RequestValidationErrors
 import com.digitalasset.canton.ledger.participant.state
 import com.digitalasset.canton.ledger.participant.state.*
 import com.digitalasset.canton.ledger.participant.state.SyncService.{
+  CostEstimateWithReassignments,
   ReassignmentCostEstimation,
   SubmissionCostEstimation,
 }
@@ -66,6 +67,7 @@ import com.digitalasset.canton.participant.admin.repair.{CommitmentsService, Rep
 import com.digitalasset.canton.participant.commitment.AcsCommitmentProcessorManager
 import com.digitalasset.canton.participant.ledger.api.LedgerApiIndexer
 import com.digitalasset.canton.participant.metrics.ParticipantMetrics
+import com.digitalasset.canton.participant.protocol.ProtocolProcessor
 import com.digitalasset.canton.participant.protocol.TransactionProcessor.SubmissionErrors.SubmissionDuringShutdown
 import com.digitalasset.canton.participant.protocol.TransactionProcessor.{
   TransactionSubmissionFailure,
@@ -73,6 +75,7 @@ import com.digitalasset.canton.participant.protocol.TransactionProcessor.{
   TransactionSubmitted,
 }
 import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentProcessingSteps.ReassignmentProcessorError
+import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentSubmissionInfo
 import com.digitalasset.canton.participant.protocol.submission.PartyVettingMapComputation
 import com.digitalasset.canton.participant.protocol.submission.routing.{
   AdmissibleSynchronizersComputation,
@@ -101,17 +104,20 @@ import com.digitalasset.canton.participant.sync.SynchronizerConnectionsManager.{
 import com.digitalasset.canton.participant.synchronizer.*
 import com.digitalasset.canton.participant.topology.*
 import com.digitalasset.canton.platform.apiserver.execution.CommandProgressTracker
-import com.digitalasset.canton.platform.apiserver.services.command.TrafficEnforcementBackend
 import com.digitalasset.canton.platform.apiserver.services.command.interactive.CostEstimationHints
+import com.digitalasset.canton.platform.apiserver.services.command.{
+  SubmissionAccounting,
+  TrafficEnforcementBackend,
+}
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.protocol.WellFormedTransaction.WithoutSuffixes
 import com.digitalasset.canton.replica.ReplicaState
-import com.digitalasset.canton.resource.DbStorage.PassiveInstanceException
 import com.digitalasset.canton.resource.Storage
 import com.digitalasset.canton.scheduler.SafeToPruneCommitmentState
 import com.digitalasset.canton.sequencing.SequencerConnectionValidation
 import com.digitalasset.canton.store.packagemeta.PackageMetadata
 import com.digitalasset.canton.store.{GenericPendingOperationStore, PendingOperationStore}
+import com.digitalasset.canton.tea.{AccountId, TrafficEnforcementErrors}
 import com.digitalasset.canton.time.{Clock, NonNegativeFiniteDuration, SynchronizerTimeTracker}
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.admin.grpc.PsidLookupAt
@@ -340,7 +346,7 @@ class CantonSyncService(
       // vet any packages that have not yet been vetted
       EitherTUtil.toFutureUnlessShutdown(
         AdminWorkflowServices.handleDamlErrorDuringPackageLoading(
-          s"${AdminWorkflowServices.PingDarResourceName}__${AdminWorkflowServices.AcsReplicationDarResourceName}"
+          AdminWorkflowServices.AdminWorkflowNames.mkString("__")
         )(
           packageService
             .vetPackages(
@@ -354,16 +360,13 @@ class CantonSyncService(
     val topologyClientO = connectedSynchronizersLookup.get(lsid).map(_.topologyClient)
     val vettingF = topologyClientO match {
       case Some(topologyClient) =>
-        val acsReplicationPackagesIfShouldVet =
-          if (
-            AdminWorkflowServices.isAcsReplicationWorkflowLoaded(
-              parameters.alphaOnlinePartyReplicationSupport
-            )
-          ) {
-            AdminWorkflowServices.AcsReplicationPackages.keySet
-          } else Set.empty
-        val packagesToVet = AdminWorkflowServices.PingPackages.keySet ++
-          acsReplicationPackagesIfShouldVet
+        val trafficCreditPackagesIfShouldVet =
+          if (parameters.damlTopUpEnabled) AdminWorkflowServices.TrafficCreditPackages.keySet
+          else Set.empty
+        val packagesToVet =
+          AdminWorkflowServices.PingPackages.keySet ++
+            AdminWorkflowServices.AcsReplicationPackages.keySet ++
+            trafficCreditPackagesIfShouldVet
         logger.debug("Checking whether admin workflows need to be vetted still.")
 
         topologyClient.headSnapshot
@@ -436,6 +439,10 @@ class CantonSyncService(
   private[canton] def connectedSynchronizerForAlias(
       alias: SynchronizerAlias
   ): Option[ConnectedSynchronizer] = connectionsManager.connectedSynchronizerForAlias(alias)
+
+  private[canton] def connectedSynchronizerFor(
+      psid: PhysicalSynchronizerId
+  ): Option[ConnectedSynchronizer] = connectionsManager.connectedSynchronizers.get(psid)
 
   private val admissibleSynchronizers =
     new AdmissibleSynchronizersComputation(participantId, loggerFactory)
@@ -625,14 +632,17 @@ class CantonSyncService(
       traceContext: TraceContext
   ): Future[Either[SubmissionResult, FutureUnlessShutdown[?]]] = {
 
-    def processSubmissionError(
-        error: TransactionError
-    ): Either[SubmissionResult, FutureUnlessShutdown[?]] = {
+    def rejected(error: TransactionError): SubmissionResult = {
       error.logWithContext(
         Map("commandId" -> submitterInfo.commandId, "userId" -> submitterInfo.userId)
       )
-      Left(SubmissionResult.SynchronousError(error.rpcStatus()))
+      SubmissionResult.SynchronousError(error.rpcStatus())
     }
+
+    def processSubmissionError(
+        error: TransactionError
+    ): Either[SubmissionResult, FutureUnlessShutdown[?]] =
+      Left(rejected(error))
 
     if (isClosing) {
       Future.successful(processSubmissionError(SubmissionDuringShutdown.Rejection()))
@@ -651,8 +661,16 @@ class CantonSyncService(
         processSubmissionError(SyncServiceInjectionError.NotConnectedToAnySynchronizer.Error())
       )
     } else {
+      val accounting = SubmissionAccounting.forSubmitter(
+        accountId = submitterInfo.accountId,
+        actAs = submitterInfo.actAs.toSet,
+        adminParty = participantId.adminParty.toLf,
+      )
 
-      val submittedFF = for {
+      val validatedTransaction
+          : EitherT[FutureUnlessShutdown, TransactionError, WellFormedTransaction[
+            WithoutSuffixes
+          ]] = for {
         metadata <- EitherT
           .fromEither[FutureUnlessShutdown](
             TransactionMetadata.fromTransactionMeta(
@@ -676,20 +694,34 @@ class CantonSyncService(
         // TODO(#25385):: Consider moving before SyncService, so that the result of command interpretation
         //                      is already sanity checked wrt Canton TX normalization rules
         wfTransaction <- EitherT.fromEither[FutureUnlessShutdown](
-          // Use PathRollbackContextFactory by as we do not currently know the protocol version and
-          // PathRollbackContextFactory has stricter checking than NoPathRollbackContextFactory.
           WellFormedTransaction
-            .check(transaction, metadata, WithoutSuffixes, PathRollbackContextFactory)
+            .check(transaction, metadata, WithoutSuffixes)
             .leftMap(RoutingInternalError.IllformedTransaction.apply)
+            .leftWiden[TransactionError]
         )
-        submitted <- transactionRoutingProcessor.submitTransaction(
-          submitterInfo = submitterInfo,
-          synchronizerRankTarget = synchronizerRank,
-          synchronizerState = routingSynchronizerState,
-          wfTransaction = wfTransaction,
-          transactionMeta = transactionMeta,
-          explicitlyDisclosedContracts = explicitlyDisclosedContracts,
+      } yield wfTransaction
+
+      val submittedFF = for {
+        wfTransaction <- validatedTransaction.leftMap(rejected)
+        routedAccounting <- checkEstimatedCostBeforeRouting(
+          accounting,
+          synchronizerRank,
+          transaction,
+          submitterInfo,
+          transactionMeta,
+          explicitlyDisclosedContracts,
         )
+        submitted <- transactionRoutingProcessor
+          .submitTransaction(
+            submitterInfo = submitterInfo,
+            accounting = routedAccounting,
+            synchronizerRankTarget = synchronizerRank,
+            synchronizerState = routingSynchronizerState,
+            wfTransaction = wfTransaction,
+            transactionMeta = transactionMeta,
+            explicitlyDisclosedContracts = explicitlyDisclosedContracts,
+          )
+          .leftMap(rejected)
       } yield submitted
 
       submittedFF.value.unwrap.transform { result =>
@@ -726,9 +758,8 @@ class CantonSyncService(
             }
             Right(loggedF)
           case Success(UnlessShutdown.Outcome(Left(submissionError))) =>
-            processSubmissionError(submissionError)
-          case Failure(PassiveInstanceException(_)) |
-              Success(UnlessShutdown.AbortedDueToShutdown) =>
+            Left(submissionError)
+          case Success(UnlessShutdown.AbortedDueToShutdown) =>
             val err = SyncServiceInjectionError.PassiveReplica.Error(
               submitterInfo.userId,
               submitterInfo.commandId,
@@ -743,6 +774,51 @@ class CantonSyncService(
       }
     }
   }
+
+  /** Checks the estimated cost of the transaction and reassignments once before sending, so we
+    * don't start reassigning if the account can't cover it. We skip further balance checks, so the
+    * account can go negative.
+    */
+  private def checkEstimatedCostBeforeRouting(
+      accounting: SubmissionAccounting,
+      synchronizerRank: SynchronizerRank,
+      transaction: LfSubmittedTransaction,
+      submitterInfo: SubmitterInfo,
+      transactionMeta: TransactionMeta,
+      explicitlyDisclosedContracts: ImmArray[LfFatContractInst],
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, SubmissionResult, SubmissionAccounting] =
+    trafficEnforcementBackendO.map(_.value) match {
+      case Some(backend)
+          if backend.checksBalance(accounting) && synchronizerRank.reassignments.nonEmpty =>
+        // Start both so that they run in parallel.
+        val transactionCostET = estimateTrafficCost(
+          synchronizerRank.synchronizerId.logical,
+          transaction,
+          transactionMeta,
+          submitterInfo,
+          explicitlyDisclosedContracts.toSeq.map(c => c.contractId -> c).toMap,
+          CostEstimationHints(),
+        )
+        val reassignmentCostsET = estimateReassignmentCosts(
+          synchronizerRank,
+          submitterInfo,
+          synchronizerRank.synchronizerId,
+        )
+        (for {
+          transactionCost <- transactionCostET
+            .leftMap(TrafficEnforcementErrors.CostEstimationFailed.Reject(_))
+          reassignmentCosts <- reassignmentCostsET
+            .leftMap(TrafficEnforcementErrors.CostEstimationFailed.Reject(_))
+          _ <- backend.checkEstimatedCost(
+            accounting,
+            CostEstimateWithReassignments(transactionCost.totalCost, reassignmentCosts),
+          )
+        } yield accounting.copy(checkBalance = false))
+          .leftMap(error => SubmissionResult.SynchronousError(error.asGrpcStatus))
+      case _ => EitherT.rightT(accounting)
+    }
 
   override def physicalSynchronizerIdForSynchronizerId(
       synchronizerId: SynchronizerId
@@ -1010,6 +1086,9 @@ class CantonSyncService(
           )
       )
       _ <- connectionsManager.validateSequencerConnection(config, sequencerConnectionValidation)
+      configToStore = config.copy(disableAuthorizedStoreDispatching =
+        config.disableAuthorizedStoreDispatching || onboardingTransactions.isDefined
+      )
       _ <- EitherT
         .rightT[FutureUnlessShutdown, SyncServiceError](
           synchronizerConnectionConfigStore
@@ -1017,12 +1096,18 @@ class CantonSyncService(
             .fold(_ => Seq.empty[StoredSynchronizerConnectionConfig], _.forgetNE)
         )
         .flatMap { configs =>
-          val activeForAlias = configs.filter(_.status == SynchronizerConnectionConfigStore.Active)
-          activeForAlias match {
+          // A HardMigratingTarget config is the target of a migration that did not complete:
+          // registering the target again updates it, so that the next migration attempt finds a
+          // single config.
+          val activeOrHardMigratingTargetForAlias = configs.filter(stored =>
+            stored.status == SynchronizerConnectionConfigStore.Active ||
+              stored.status == SynchronizerConnectionConfigStore.HardMigratingTarget
+          )
+          activeOrHardMigratingTargetForAlias match {
             case Seq() =>
               synchronizerConnectionConfigStore
                 .put(
-                  config,
+                  configToStore,
                   SynchronizerConnectionConfigStore.Active,
                   configuredPsid = UnknownPhysicalSynchronizerId,
                   synchronizerPredecessor = None,
@@ -1035,7 +1120,7 @@ class CantonSyncService(
             case Seq(storedConfig) =>
               EitherT
                 .fromEither[FutureUnlessShutdown](
-                  config
+                  configToStore
                     .subsumeMerge(storedConfig.config)
                     .leftMap(err =>
                       SyncServiceError.SynchronizerRegistration
@@ -1197,8 +1282,16 @@ class CantonSyncService(
       }
       connectionIdToUpdate <- EitherT.fromEither[FutureUnlessShutdown](connectionIdToUpdateE)
 
+      storedDisableAuthorizedStoreDispatching = synchronizerConnectionConfigStore
+        .get(config.synchronizerAlias, connectionIdToUpdate)
+        .exists(_.config.disableAuthorizedStoreDispatching)
       _ <- synchronizerConnectionConfigStore
-        .replace(connectionIdToUpdate, config)
+        .replace(
+          connectionIdToUpdate,
+          config.copy(disableAuthorizedStoreDispatching =
+            config.disableAuthorizedStoreDispatching || storedDisableAuthorizedStoreDispatching
+          ),
+        )
         .leftMap(_ =>
           SyncServiceError.SyncServiceUnknownSynchronizer
             .Error(config.synchronizerAlias): SyncServiceError
@@ -1239,7 +1332,7 @@ class CantonSyncService(
       target: Target[SynchronizerConnectionConfig],
       force: Boolean,
       forceRepairWhenTopologyTransactionAtLedgerEnd: Boolean,
-      commitmentProcessorManager: Option[AcsCommitmentProcessorManager],
+      commitmentProcessorManager: AcsCommitmentProcessorManager,
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SyncServiceError, Unit] = {
@@ -1279,7 +1372,7 @@ class CantonSyncService(
             .leftMap[SyncServiceError](
               SyncServiceError.SyncServiceMigrationError(source, target.map(_.synchronizerAlias), _)
             ),
-          "migrate synchronizer",
+          s"migrate-synchronizer-$source-$target",
         )
 
       _ <- purgeDeactivatedSynchronizer(source.unwrap)
@@ -1778,6 +1871,7 @@ class CantonSyncService(
       submissionId: Option[SubmissionId],
       workflowId: Option[Ref.WorkflowId],
       reassignmentCommands: Seq[ReassignmentCommand],
+      accountId: Option[AccountId],
   )(implicit
       traceContext: TraceContext
   ): Future[SubmissionResult] = {
@@ -1815,6 +1909,7 @@ class CantonSyncService(
           )
           _ <- reassign(connectedSynchronizer, topologySnapshot)
             .leftMap {
+              case ProtocolProcessor.TrafficEnforcementRejection(reason) => reason
               case rpcError: RpcError =>
                 // Pass Canton errors (like PartyCurrentlyOnboarding) straight through
                 rpcError
@@ -1830,6 +1925,12 @@ class CantonSyncService(
       }
         .leftMap(error => SubmissionResult.SynchronousError(error.asGrpcStatus))
         .merge
+
+      val accounting = SubmissionAccounting.forSubmitter(
+        accountId = accountId,
+        actAs = Set(submitter),
+        adminParty = participantId.adminParty.toLf,
+      )
 
       def lookupPsid(
           synchronizerId: SynchronizerId
@@ -1872,8 +1973,8 @@ class CantonSyncService(
               doReassignment(
                 psid = sourcePsid.unwrap
               ) { case (sourceSynchronizer, sourceTopology) =>
-                sourceSynchronizer.submitUnassignments(
-                  submitterMetadata = ReassignmentSubmitterMetadata(
+                sourceSynchronizer.submitManualUnassignments(
+                  submissionInfo = ReassignmentSubmissionInfo(
                     submitter = submitter,
                     userId = userId,
                     submittingParticipant = participantId,
@@ -1886,6 +1987,7 @@ class CantonSyncService(
                   sourceTopology = Source(sourceTopology),
                   overrideSourceValidationPkgIds = unassigns.overrideSourceValidationPkgIds,
                   overrideTargetValidationPkgIds = unassigns.overrideTargetValidationPkgIds,
+                  accounting = accounting,
                 )
               }
 
@@ -1899,7 +2001,7 @@ class CantonSyncService(
                 psid = targetPsid
               ) { case (targetSynchronizer, targetTopology) =>
                 targetSynchronizer.submitAssignments(
-                  submitterMetadata = ReassignmentSubmitterMetadata(
+                  submissionInfo = ReassignmentSubmissionInfo(
                     submitter = submitter,
                     userId = userId,
                     submittingParticipant = participantId,
@@ -1909,6 +2011,7 @@ class CantonSyncService(
                   ),
                   reassignmentId = assigns.reassignmentId,
                   targetTopology = Target(targetTopology),
+                  accounting = accounting,
                 )
               }
             case Left(err) => Future.failed(err.asGrpcError)

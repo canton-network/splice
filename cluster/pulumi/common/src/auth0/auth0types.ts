@@ -9,6 +9,7 @@ export type Auth0SecretMap = Map<string, Auth0ClientSecret>;
 
 export type Auth0NamespaceAudiences = {
   ledgerApi: string;
+  participantAdminApi: string;
   validatorApi: string;
   svAppApi?: string; // Empty for validator-only namespaces
 };
@@ -28,7 +29,7 @@ export type Auth0NamespaceUiClientIds = {
 };
 
 export type Auth0NamespaceConfig = {
-  // TODO(#2873): Audiences can be fully determined at preview time so they don't need to be passed through the stack output.
+  // TODO(#2873): This is replaced by getApiAudience. Remove after getApiAudience is deemed reliable.
   audiences: Auth0NamespaceAudiences;
   backendClientIds: Auth0NamespaceBackendClientIds;
   uiClientIds: Auth0NamespaceUiClientIds;
@@ -57,7 +58,7 @@ export interface Auth0Client {
     clientId: string,
     clientSecret: string,
     audience: string,
-    api: 'ledgerApi'
+    api: 'ledgerApi' | 'participantAdminApi'
   ) => Promise<string>;
   getCfg: () => Auth0Config;
 }

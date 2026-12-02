@@ -50,7 +50,7 @@ object PasswordBasedEncrypted extends HasVersionedMessageCompanion[PasswordBased
 
   val supportedProtoVersions: SupportedProtoVersions = SupportedProtoVersions(
     ProtoVersion(30) -> ProtoCodec(
-      ProtocolVersion.v36,
+      ProtocolVersion.minimum,
       supportedProtoVersion(v30.PasswordBasedEncrypted)(fromProtoV30),
       _.toProtoV30,
     )
@@ -85,7 +85,7 @@ object PasswordBasedEncrypted extends HasVersionedMessageCompanion[PasswordBased
 }
 
 /** Password-Based Encryption (PBE) */
-trait PasswordBasedEncryptionOps { this: EncryptionOps =>
+trait PasswordBasedEncryptionOps { this: SymmetricEncryptionOps =>
 
   protected[crypto] def defaultPbkdfScheme: PbkdfScheme
 

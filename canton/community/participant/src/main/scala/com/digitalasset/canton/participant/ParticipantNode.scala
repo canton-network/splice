@@ -5,7 +5,6 @@ package com.digitalasset.canton.participant
 
 import cats.Eval
 import cats.data.EitherT
-import cats.syntax.foldable.*
 import cats.syntax.option.*
 import cats.syntax.traverse.*
 import com.daml.grpc.adapter.ExecutionSequencerFactory
@@ -22,14 +21,18 @@ import com.digitalasset.canton.crypto.{
   SyncCryptoApiParticipantProvider,
   SynchronizerCrypto,
 }
-import com.digitalasset.canton.data.{CantonTimestamp, Offset}
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.environment.*
 import com.digitalasset.canton.error.FatalError
 import com.digitalasset.canton.health.*
-import com.digitalasset.canton.health.HealthComponent.AlwaysHealthyComponent
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
-import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, HasCloseContext, UnlessShutdown}
+import com.digitalasset.canton.lifecycle.{
+  FutureUnlessShutdown,
+  HasCloseContext,
+  LifeCycle,
+  UnlessShutdown,
+}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.networking.grpc.{CantonGrpcUtil, CantonMutableHandlerRegistry}
 import com.digitalasset.canton.participant.ParticipantNodeBootstrap.ParticipantServices
@@ -59,7 +62,6 @@ import com.digitalasset.canton.participant.scheduler.{
   ParticipantPurgeStoresAfterLsuScheduler,
 }
 import com.digitalasset.canton.participant.store.*
-import com.digitalasset.canton.participant.store.AcsDigestStore.allCheckpointsFilter
 import com.digitalasset.canton.participant.store.memory.MutablePackageMetadataViewImpl
 import com.digitalasset.canton.participant.sync.*
 import com.digitalasset.canton.participant.sync.ConnectedSynchronizer.SubmissionReady
@@ -82,6 +84,7 @@ import com.digitalasset.canton.sequencing.client.{RecordingConfig, ReplayConfig}
 import com.digitalasset.canton.store.IndexedStringStore
 import com.digitalasset.canton.store.packagemeta.PackageMetadata
 import com.digitalasset.canton.tea.TrafficEnforcementApp
+import com.digitalasset.canton.tea.projection.CompletionAccountingPolicy
 import com.digitalasset.canton.time.*
 import com.digitalasset.canton.time.admin.v30.SynchronizerTimeServiceGrpc
 import com.digitalasset.canton.topology.*
@@ -95,6 +98,7 @@ import com.digitalasset.canton.topology.store.TopologyStore
 import com.digitalasset.canton.topology.store.TopologyStoreId.{AuthorizedStore, SynchronizerStore}
 import com.digitalasset.canton.topology.transaction.HostingParticipant
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.tracing.TraceContext.withNewTraceContext
 import com.digitalasset.canton.util.{
   EitherTUtil,
   FutureUnlessShutdownUtil,
@@ -235,7 +239,7 @@ class ParticipantNodeBootstrap(
       loggerFactory,
     )
     val packageUpgradeValidator = new PackageUpgradeValidator(
-      arguments.parameterConfig.general.cachingConfigs.packageUpgradeCache,
+      parameters.cachingConfigs.packageUpgradeCache,
       loggerFactory,
     )
 
@@ -295,7 +299,6 @@ class ParticipantNodeBootstrap(
           dryRunSnapshot.getOrElse(PackageMetadata()),
           forceFlags,
           disableUpgradeValidation = parameters.disableUpgradeValidation,
-          protocolVersion = authorizedStore.protocolVersion,
         )
 
       override def checkCannotDisablePartyWithActiveContracts(
@@ -486,6 +489,7 @@ class ParticipantNodeBootstrap(
               config.ledgerApi,
               futureSupervisor,
               loggerFactory,
+              Some(scheduler),
             ),
           loggerFactory = loggerFactory,
         )
@@ -575,6 +579,7 @@ class ParticipantNodeBootstrap(
               parameters.commandProgressTracking,
               clock,
               metrics.phase,
+              metrics.ledgerApiServer.commands.completion,
               loggerFactory,
             )
           else CommandProgressTracker.NoOp
@@ -620,7 +625,7 @@ class ParticipantNodeBootstrap(
                     .processPublications(_)(_)
                     .failOnShutdownTo(
                       // This will be thrown in the Indexer pekko-stream pipeline, and handled gracefully there
-                      new RuntimeException("Post processing aborted due to shutdown")
+                      new LedgerApiIndexer.PostProcessingAbortedDueToShutdown
                     ),
                   sequentialPostProcessor = sequentialPostProcessor,
                   loggerFactory = loggerFactory,
@@ -685,15 +690,41 @@ class ParticipantNodeBootstrap(
         trafficEnforcementComponentContainersO = Option.when(config.trafficAccounting.enabled)(
           config.trafficAccounting.trafficEnforcementServer match {
             case internalServerConfig: TrafficEnforcementServerConfig.Internal =>
+              logger.info(s"Traffic accounting is enabled: ${config.trafficAccounting}")
               val trafficEnforcementAppContainer = new LifeCycleContainer(
                 stateName = "traffic-enforcement-app",
                 create = () =>
-                  FutureUnlessShutdown.pure(
+                  withNewTraceContext("upload_traffic_credit_dar") { implicit traceContext =>
+                    // The credit projection subscribes to the TrafficCreditReporter interface, which
+                    // the Ledger API rejects until the package is known, so upload it before
+                    // starting TEA.
+                    MonadUtil.when(parameters.damlTopUpEnabled)(
+                      if (parameters.adminWorkflow.autoLoadDar) {
+                        EitherTUtil.toFutureUnlessShutdown(
+                          AdminWorkflowServices.uploadTrafficCreditDarUnlessRegistered(
+                            packageService
+                          )
+                        )
+                      } else {
+                        if (!AdminWorkflowServices.isTrafficCreditDarRegistered(packageService))
+                          logger.warn(
+                            "Daml top-up is enabled but auto-load of DARs is disabled and the traffic credit DAR is not uploaded. " +
+                              "On-ledger traffic top-ups will not work until it is uploaded."
+                          )
+                        FutureUnlessShutdown.unit
+                      }
+                    )
+                  }.map(_ =>
                     TrafficEnforcementApp(
                       storage = storage,
                       token = () => teaTokenDispenserO.map(_.getCurrentToken.secret),
                       instanceName = name,
                       ledgerApiPort = config.ledgerApi.clientConfig.port,
+                      // Read before the Ledger API server accepts submissions, so that debit
+                      // ingestion doesn't miss completions while it waits for the Ledger API.
+                      ledgerEndAtStart =
+                        ledgerApiIndexerContainer.asEval.value.ledgerApiStore.ledgerEnd
+                          .fold(0L)(_.lastOffset.unwrap),
                       config = internalServerConfig,
                       // If a correlation is pruned before its completion arrives, TEA can't debit
                       // the submission. We use the ledger's pruning floor to keep correlations for
@@ -710,6 +741,11 @@ class ParticipantNodeBootstrap(
                       timeouts = timeouts,
                       clock = clock,
                       metrics = metrics.trafficEnforcement,
+                      completionAccountingPolicy = CompletionAccountingPolicy(
+                        debitRejectedCompletions =
+                          config.trafficAccounting.debitRejectedCompletions,
+                        adminParty = participantId.adminParty.toLf,
+                      ),
                       onEventCommitted =
                         arguments.testingConfig.trafficEnforcementProjectionEventCommitted,
                     )
@@ -726,6 +762,7 @@ class ParticipantNodeBootstrap(
                         config.trafficAccounting.rejectMultiPartySubmissions,
                       allowSubmissionsOnDegradation =
                         config.trafficAccounting.allowSubmissionsOnDegradation,
+                      estimateMultiplier = config.trafficAccounting.estimateMultiplier,
                       trafficEnforcementServerConfig =
                         config.trafficAccounting.trafficEnforcementServer,
                       instanceName = name,
@@ -745,6 +782,12 @@ class ParticipantNodeBootstrap(
 
         (trafficEnforcementAppContainerO, trafficEnforcementBackendContainerO) =
           trafficEnforcementComponentContainersO.unzip
+
+        _ = trafficEnforcementComponentContainersO.foreach {
+          case (trafficEnforcementAppContainer, trafficEnforcementBackendContainer) =>
+            addCloseable(trafficEnforcementAppContainer.currentAutoCloseable())
+            addCloseable(trafficEnforcementBackendContainer.currentAutoCloseable())
+        }
 
         trafficEnforcementBackendO = trafficEnforcementBackendContainerO.map(_.asEval)
 
@@ -786,8 +829,6 @@ class ParticipantNodeBootstrap(
           persistentState.map(_.settingsStore)
         )
 
-        acsDigestProcessorEnabled = parameters.acsCommitments.enableNewAcsCommitmentProcessor
-
         pruningProcessor = new PruningProcessor(
           persistentState,
           syncPersistentStateManager,
@@ -796,8 +837,7 @@ class ParticipantNodeBootstrap(
           exitOnFatalFailures = arguments.parameterConfig.exitOnFatalFailures,
           synchronizerConnectionConfigStore,
           legacyAcsCommitmentProcessorDisabled =
-            parameters.acsCommitments.disableOldAcsCommitmentProcessor,
-          acsDigestProcessorEnabled = acsDigestProcessorEnabled,
+            parameters.acsCommitments.doDisableOldAcsCommitmentProcessor,
           parameters.processingTimeouts,
           futureSupervisor,
           loggerFactory,
@@ -830,7 +870,6 @@ class ParticipantNodeBootstrap(
                 synchronizerConnectionConfigStore,
                 syncPersistentStateManager,
                 parameters.batchingConfig,
-                acsDigestProcessorEnabled = acsDigestProcessorEnabled,
                 timeouts,
                 loggerFactory,
               )
@@ -950,8 +989,8 @@ class ParticipantNodeBootstrap(
             EitherT.right[String](ledgerApiIndexServiceContainer.initializeNext())
           else EitherT.right[String](FutureUnlessShutdown.unit)
 
-        acsReplicatorContainerO = config.parameters.alphaOnlinePartyReplicationSupport.map {
-          config =>
+        acsReplicatorContainerO =
+          config.parameters.alphaAcsReplicationSupport.map { config =>
             new LifeCycleContainer[AcsReplicator](
               stateName = "acs-replicator",
               create = () =>
@@ -975,7 +1014,7 @@ class ParticipantNodeBootstrap(
                 ),
               loggerFactory = loggerFactory,
             )
-        }
+          }
         _ <- acsReplicatorContainerO match {
           // Initialize ACS replicator only if configured and the participant is active
           case Some(acsReplicatorContainer) if sync.isActive() =>
@@ -1014,6 +1053,28 @@ class ParticipantNodeBootstrap(
           case _ => EitherT.right[String](FutureUnlessShutdown.unit)
         }
 
+        // Read once: traffic enforcement, the Ledger API server (which takes the traffic enforcement
+        // backend by value) and the ACS digest processor (which depends on the Ledger API) must start
+        // under the same decision even if the replica becomes active in between.
+        activeAtStartup = sync.isActive()
+
+        // Initialize the traffic enforcement components if traffic enforcement is enabled and if the
+        // participant is active. They start before the Ledger API server, which takes the backend by
+        // value. The app's ingestion retries until the Ledger API is up.
+        _ <- trafficEnforcementComponentContainersO.traverseTap {
+          case (trafficEnforcementAppContainer, trafficEnforcementBackendContainer) =>
+            if (activeAtStartup) {
+              EitherT.right[String](for {
+                _ <- trafficEnforcementAppContainer.initializeNext()
+                // The traffic enforcement backend is initialized after the app to ensure the Ledger APIs requests can be served when started
+                _ <- trafficEnforcementBackendContainer.initializeNext()
+              } yield ())
+            } else {
+              logger.info("Traffic enforcement app is not started due to inactive state")
+              EitherT.rightT[FutureUnlessShutdown, String](())
+            }
+        }
+
         ledgerApiServerContainer = new LifeCycleContainer[LedgerApiServer](
           stateName = "ledger-api-server",
           create = () =>
@@ -1040,12 +1101,9 @@ class ParticipantNodeBootstrap(
                     sync,
                   )
                 ),
-                trafficEnforcementBackendO = trafficEnforcementBackendO.map(
-                  // TODO(i35199): Streamline participant bootstrapping without dynamic loading: we are running here the risk that LAPI Server exposes functionality earlier than a dependency is bootstrapped, which could cause internal errors.
-                  _.dynamic
-                ),
+                trafficEnforcementBackendO =
+                  trafficEnforcementBackendContainerO.map(_.asEval.value),
                 pruningConfig = parameters.stores,
-                warnOnJwtScopeUsage = arguments.testingConfig.warnOnJwtScopeUsage,
                 extensionServiceManagerO = extensionServiceManagerO,
               )
             ),
@@ -1053,126 +1111,85 @@ class ParticipantNodeBootstrap(
         )
         _ <-
           // Initialize the Ledger API server only if the participant is active
-          if (sync.isActive()) EitherT.right[String](ledgerApiServerContainer.initializeNext())
+          if (activeAtStartup) EitherT.right[String](ledgerApiServerContainer.initializeNext())
           else EitherT.right[String](FutureUnlessShutdown.unit)
 
-        acsDigestProcessorManagerO =
-          if (acsDigestProcessorEnabled) {
-            val container = new LifeCycleContainer[AcsCommitmentProcessorManager](
-              "ACS commitment processor manager",
-              create = () => {
-                val ledgerApiStore =
-                  ledgerApiIndexerContainer.asEval.value.ledgerApiStore
+        acsDigestProcessorManager =
+          new LifeCycleContainer[AcsCommitmentProcessorManager](
+            "ACS commitment processor manager",
+            create = () => {
+              val ledgerApiStore =
+                ledgerApiIndexerContainer.asEval.value.ledgerApiStore
 
-                val digestProcessorFactory = new DigestProcessorFactoryImpl(
-                  participantId,
-                  syncPersistentStateManager.acsDigestStore,
-                  syncPersistentStateManager.acsCommitmentPeriodStore,
-                  new DigestProcessorTopologyLookupImpl(
-                    ledgerApiStore,
-                    sync,
-                    parameters.cachingConfigs,
-                    futureSupervisor,
-                    loggerFactory,
-                  ),
-                  ledgerApiIndexServiceContainer.asEval.value.internalIndexService,
+              val digestProcessorFactory = new DigestProcessorFactoryImpl(
+                participantId,
+                syncPersistentStateManager.acsDigestStore,
+                syncPersistentStateManager.acsCommitmentPeriodStore,
+                new DigestProcessorTopologyLookupImpl(
                   ledgerApiStore,
-                  ledgerApiStore.stringInterningView,
-                  parameters.acsCommitments,
+                  sync,
+                  parameters.cachingConfigs,
+                  futureSupervisor,
+                  loggerFactory,
+                ),
+                ledgerApiIndexServiceContainer.asEval.value.internalIndexService,
+                ledgerApiStore,
+                ledgerApiStore.stringInterningView,
+                parameters.acsCommitments,
+                alias => metrics.connectedSynchronizerMetrics(alias, participantId).commitments,
+                enableAdditionalConsistencyChecks = parameters.enableAdditionalConsistencyChecks,
+                timeouts,
+                loggerFactory,
+              )
+
+              val matcherFactory = new ReceivedAcsCommitmentMatcherFactoryImpl(
+                syncPersistentStateManager.acsCommitmentPeriodStore,
+                syncPersistentStateManager.acsDigestStore,
+                ledgerApiIndexServiceContainer.asEval.value.internalIndexService,
+                ledgerApiStore.stringInterningView,
+                parameters.acsCommitments.matchingParallelism,
+                alias => metrics.connectedSynchronizerMetrics(alias, participantId).commitments,
+                loggerFactory,
+              )
+
+              val manager =
+                new AcsCommitmentProcessorManager(
+                  digestProcessorFactory,
+                  matcherFactory,
+                  syncPersistentStateManager.aliasForSynchronizerId,
                   alias => metrics.connectedSynchronizerMetrics(alias, participantId).commitments,
-                  enableAdditionalConsistencyChecks = parameters.enableAdditionalConsistencyChecks,
+                  parameters.exitOnFatalFailures,
+                  futureSupervisor,
                   timeouts,
                   loggerFactory,
                 )
 
-                val matcherFactory = new ReceivedAcsCommitmentMatcherFactoryImpl(
-                  syncPersistentStateManager.acsCommitmentPeriodStore,
-                  syncPersistentStateManager.acsDigestStore,
-                  ledgerApiIndexServiceContainer.asEval.value.internalIndexService,
-                  ledgerApiStore.stringInterningView,
-                  parameters.acsCommitments.matchingParallelism,
-                  alias => metrics.connectedSynchronizerMetrics(alias, participantId).commitments,
-                  loggerFactory,
+              acsCommitmentProcessorPipelineHealth.set(manager.health)
+
+              manager.subscribeToSynchronizerConnections(sync)
+
+              // start digest processors for all known logical synchronizers
+              val startProcessorsF =
+                MonadUtil.sequentialTraverse_(syncPersistentStateManager.getAllLogical.keys)(
+                  synchronizerId =>
+                    manager
+                      .getOrCreate(synchronizerId)
+                      .digestProcessorManager
+                      .reinitializeIfEmptyAndStartRunningDigestProcessor()
                 )
+              FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
+                startProcessorsF,
+                "Failed to start running digest processors for all known logical synchronizers",
+              )
 
-                val manager =
-                  new AcsCommitmentProcessorManager(
-                    digestProcessorFactory,
-                    matcherFactory,
-                    syncPersistentStateManager.aliasForSynchronizerId,
-                    alias => metrics.connectedSynchronizerMetrics(alias, participantId).commitments,
-                    parameters.exitOnFatalFailures,
-                    futureSupervisor,
-                    timeouts,
-                    loggerFactory,
-                  )
+              FutureUnlessShutdown.pure(manager)
+            },
+            loggerFactory,
+          )
 
-                acsCommitmentProcessorPipelineHealth.set(manager.health)
-
-                manager.subscribeToSynchronizerConnections(sync)
-
-                // start digest processors for all known logical synchronizers
-                val startProcessorsF =
-                  MonadUtil.sequentialTraverse_(syncPersistentStateManager.getAllLogical.keys)(
-                    synchronizerId =>
-                      manager
-                        .getOrCreate(synchronizerId)
-                        .digestProcessorManager
-                        .reinitializeIfEmptyAndStartRunningDigestProcessor()
-                  )
-                FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
-                  startProcessorsF,
-                  "Failed to start running digest processors for all known logical synchronizers",
-                )
-
-                FutureUnlessShutdown.pure(manager)
-              },
-              loggerFactory,
-            )
-            Some(container)
-          } else {
-            acsCommitmentProcessorPipelineHealth.set(
-              new AlwaysHealthyComponent(AcsCommitmentProcessorManager.healthName, logger)
-            )
-            None
-          }
-        // If the new pipeline does not run now, it could have run before restart.
-        // So we delete all digests to prevent problems later when the pipeline is re-enabled
-        // (e.g., the last checkpoint offset having already been pruned).
-        cleanDigestStore = !parameters.acsCommitments.enableNewAcsCommitmentProcessor
-        _ <- EitherT.right(MonadUtil.when(cleanDigestStore) {
-          MonadUtil
-            .sequentialTraverse_(syncPersistentStateManager.getAllLogical.values) { state =>
-              // Check whether there are any checkpoints to avoid calling the possibly blocking truncation
-              // only when there actually is something to be truncated.
-              state.acsDigestStore
-                .latestCheckpointUpTo(Offset.MaxValue, allCheckpointsFilter)
-                .flatMap {
-                  case None => FutureUnlessShutdown.unit
-                  case Some(_) => state.acsDigestStore.truncateAllBlocking()
-                }
-            }
-        })
-
-        _ = MonadUtil.when(sync.isActive())(
-          EitherT.right(acsDigestProcessorManagerO.traverse_(_.initializeNext()))
+        _ <- MonadUtil.when(activeAtStartup)(
+          EitherT.right[String](acsDigestProcessorManager.initializeNext())
         )
-
-        // Initialize the traffic enforcement components if traffic enforcement is enabled and if the participant is active
-        _ <- trafficEnforcementComponentContainersO.traverseTap {
-          case (trafficEnforcementAppContainer, trafficEnforcementBackendContainer) =>
-            // only start the traffic enforcement components if participant is becoming active
-            if (isActive) {
-              EitherT.right[String](for {
-                _ <- trafficEnforcementAppContainer.initializeNext()
-                // The traffic enforcement backend is initialized after the app to ensure the Ledger APIs requests can be served when started
-                _ <- trafficEnforcementBackendContainer.initializeNext()
-              } yield ())
-            } else {
-              logger.info("Traffic enforcement app is not started due to inactive state")
-              EitherT.rightT[FutureUnlessShutdown, String](())
-            }
-        }
       } yield {
         val ledgerApiDependentServices =
           new StartableStoppableLedgerApiDependentServices(
@@ -1257,7 +1274,7 @@ class ParticipantNodeBootstrap(
               v30.ParticipantRepairServiceGrpc.bindService(
                 new GrpcParticipantRepairService(
                   sync,
-                  acsDigestProcessorManagerO.map(_.asEval),
+                  acsDigestProcessorManager.asEval,
                   ledgerApiIndexServiceContainer.asEval.map(_.internalIndexService),
                   parameters,
                   loggerFactory,
@@ -1291,16 +1308,11 @@ class ParticipantNodeBootstrap(
         partyReplicatorContainerO.foreach(repl => addCloseable(repl.currentAutoCloseable()))
         acsReplicatorContainerO.foreach(repl => addCloseable(repl.currentAutoCloseable()))
         addCloseable(ledgerApiServerContainer.currentAutoCloseable())
-        acsDigestProcessorManagerO.foreach(mgr => addCloseable(mgr.currentAutoCloseable()))
+        addCloseable(acsDigestProcessorManager.currentAutoCloseable())
         addCloseable(ledgerApiDependentServices)
         addCloseable(mutablePackageMetadataView)
         // Health components owned by the bootstrap, not closed by the health service.
         addCloseable(acsCommitmentProcessorPipelineHealth)
-        trafficEnforcementComponentContainersO.foreach {
-          case (trafficEnforcementAppContainer, trafficEnforcementBackendContainer) =>
-            addCloseable(trafficEnforcementAppContainer.currentAutoCloseable())
-            addCloseable(trafficEnforcementBackendContainer.currentAutoCloseable())
-        }
 
         // return values
         ParticipantServices(
@@ -1317,7 +1329,7 @@ class ParticipantNodeBootstrap(
           participantTopologyDispatcher = topologyDispatcher,
           trafficEnforcementBackendContainerO = trafficEnforcementBackendContainerO,
           trafficEnforcementAppContainerO = trafficEnforcementAppContainerO,
-          acsCommitmentProcessorManagerO = acsDigestProcessorManagerO,
+          acsCommitmentProcessorManager = acsDigestProcessorManager,
         )
       }
     }
@@ -1409,7 +1421,7 @@ object ParticipantNodeBootstrap {
       ledgerApiServerContainer: LifeCycleContainer[LedgerApiServer],
       startableStoppableLedgerApiDependentServices: StartableStoppableLedgerApiDependentServices,
       participantTopologyDispatcher: ParticipantTopologyDispatcher,
-      acsCommitmentProcessorManagerO: Option[LifeCycleContainer[AcsCommitmentProcessorManager]],
+      acsCommitmentProcessorManager: LifeCycleContainer[AcsCommitmentProcessorManager],
   )
 }
 
@@ -1433,7 +1445,14 @@ class ParticipantNode(
 
   override type Status = ParticipantStatus
 
-  override def close(): Unit = () // closing is done in the bootstrap class
+  // Stop ingestion before the bootstrap closes the Ledger API; early registrations own failed startup.
+  override def close(): Unit =
+    LifeCycle.close(
+      participantServices.trafficEnforcementBackendContainerO
+        .map(_.currentAutoCloseable())
+        .toList ++
+        participantServices.trafficEnforcementAppContainerO.map(_.currentAutoCloseable()).toList
+    )(logger)
 
   private[canton] def sync: CantonSyncService = participantServices.cantonSyncService
 

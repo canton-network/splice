@@ -11,7 +11,6 @@ import com.digitalasset.canton.protocol.messages.ProtocolMessage.ProtocolMessage
 import com.digitalasset.canton.protocol.{SynchronizerLimits, v32}
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.topology.transaction.TopologyTransactionDeserializationContext
-import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
 import com.digitalasset.canton.version.*
 import com.google.protobuf.ByteString
 
@@ -37,7 +36,7 @@ object EnvelopeContent
 
   val versioningTable: VersioningTable = VersioningTable(
     ProtoVersion(32) -> VersionedProtoCodec(
-      ProtocolVersion.v36
+      ProtocolVersion.minimum
     )(v32.EnvelopeContent)(
       supportedProtoVersionPVV(_)(fromProtoV32),
       _.toProtoV32,
@@ -75,16 +74,13 @@ object EnvelopeContent
         case Content.EncryptedMultipleViewsMessage(messageP) =>
           EncryptedViewMessage.fromProtoV32(
             pvv,
+            synchronizerLimits.transactionProtocolLimits,
             messageP,
           )
         case Content.UnassignmentMediatorMessage(messageP) =>
-          UnassignmentMediatorMessage.fromProtoV30(
-            (hashOps, Source(pvv))
-          )(messageP)
+          UnassignmentMediatorMessage.fromProtoV30(pvv, hashOps, messageP)
         case Content.AssignmentMediatorMessage(messageP) =>
-          AssignmentMediatorMessage.fromProtoV30(
-            (hashOps, Target(pvv))
-          )(messageP)
+          AssignmentMediatorMessage.fromProtoV30(pvv, hashOps, messageP)
         case Content.RootHashMessage(messageP) =>
           RootHashMessage.fromProtoV30(
             pvv,
@@ -93,7 +89,7 @@ object EnvelopeContent
         case Content.TopologyTransactionsBroadcast(messageP) =>
           TopologyTransactionsBroadcast.fromProtoV30(
             pvv,
-            TopologyTransactionDeserializationContext(synchronizerLimits),
+            TopologyTransactionDeserializationContext(synchronizerLimits.topologyLimitsView),
             messageP,
           )
         case Content.AcsCommitmentProtocolMessage(messageP) =>

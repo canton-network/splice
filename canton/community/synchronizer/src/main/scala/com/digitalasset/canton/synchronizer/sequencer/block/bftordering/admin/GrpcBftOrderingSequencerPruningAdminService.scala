@@ -76,10 +76,7 @@ class GrpcBftOrderingSequencerPruningAdminService(
         request.schedule,
         BftOrdererPruningSchedule.fromProtoV30,
       )
-      _ <- handlePassiveHAStorageError(
-        pruningScheduler.setBftOrdererSchedule(bftOrdererSchedule),
-        "set_bft_orderer_schedule",
-      )
+      _ <- pruningScheduler.setBftOrdererSchedule(bftOrdererSchedule)
     } yield v30.SetBftScheduleResponse()
     fus.asGrpcFuture
   }

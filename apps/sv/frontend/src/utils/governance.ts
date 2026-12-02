@@ -67,8 +67,7 @@ export const actionTagToTitle = (amuletName: string): Record<SupportedActionTag,
   SRARC_ArchiveSynchronizerRegistration: 'Offboard Dedicated Synchronizer',
   SRARC_UpdateSynchronizerRegistration: 'Update Dedicated Synchronizer Registration',
   SRARC_UpdateFeaturedAppRight: 'Update Featured Application',
-  SRARC_CreateFeaturedAppConfigUpdateInstruction:
-    'Update Featured Application Metadata (use with Splice 0.10.0 and later)',
+  SRARC_CreateFeaturedAppConfigUpdateInstruction: 'Update Featured Application Metadata',
 });
 
 export const createProposalActions: {
@@ -78,13 +77,8 @@ export const createProposalActions: {
   { name: 'Offboard Member', value: 'SRARC_OffboardSv' },
   { name: 'Feature Application', value: 'SRARC_GrantFeaturedAppRight' },
   { name: 'Unfeature Application', value: 'SRARC_RevokeFeaturedAppRight' },
-  // TODO(#8058): remove this legacy option in Splice 0.11.0
   {
-    name: 'Update Featured Application Metadata (use before Splice 0.10.0)',
-    value: 'SRARC_UpdateFeaturedAppRight',
-  },
-  {
-    name: 'Update Featured Application Metadata (use with Splice 0.10.0 and later)',
+    name: 'Update Featured Application Metadata',
     value: 'SRARC_CreateFeaturedAppConfigUpdateInstruction',
   },
   {
@@ -220,7 +214,7 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
         return createRegisterSynchronizerProposal(dsoAction.value);
       case 'SRARC_ArchiveSynchronizerRegistration':
         return createArchiveSynchronizerRegistrationProposal(
-          dsoAction.value.registeredSynchronizerCid
+          dsoAction.value.dedicatedSynchronizerCid
         );
       case 'SRARC_UpdateSynchronizerRegistration':
         return createUpdateSynchronizerRegistrationProposal(dsoAction.value);
@@ -320,29 +314,23 @@ function createRegisterSynchronizerProposal(
 ): RegisterSynchronizerProposal {
   return {
     synchronizerId: register.synchronizerId,
-    paymaster: register.paymaster,
-    maxAppActivityWeight: register.maxAppActivityWeight,
-    maxAssetActivityWeight: register.maxAssetActivityWeight,
+    ...register.config,
   };
 }
 
 function createArchiveSynchronizerRegistrationProposal(
-  registeredSynchronizerCid: string
+  dedicatedSynchronizerCid: string
 ): ArchiveSynchronizerRegistrationProposal {
-  return { registeredSynchronizerCid };
+  return { dedicatedSynchronizerCid };
 }
 
 function createUpdateSynchronizerRegistrationProposal({
-  registeredSynchronizerCid,
+  dedicatedSynchronizerCid,
   update,
 }: DsoRules_UpdateSynchronizerRegistration): UpdateSynchronizerRegistrationProposal {
   return {
-    registeredSynchronizerCid,
-    newFields: {
-      paymaster: update.newPaymaster,
-      maxAppActivityWeight: update.newMaxAppActivityWeight,
-      maxAssetActivityWeight: update.newMaxAssetActivityWeight,
-    },
+    dedicatedSynchronizerCid,
+    newFields: update.newConfig,
   };
 }
 

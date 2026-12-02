@@ -33,7 +33,7 @@ import org.lfdecentralizedtrust.splice.util.Contract
 import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponTrigger
 import org.lfdecentralizedtrust.splice.wallet.automation.CollectRewardsAndMergeAmuletsTrigger
 import org.lfdecentralizedtrust.splice.http.v0.definitions
-import definitions.DamlValueEncoding.members.CompactJson
+import definitions.DamlValueEncoding.members.LedgerApiJson
 import definitions.GetRewardAccountingBatchResponse
 import definitions.GetRewardAccountingActivityTotalsResponse
 import definitions.GetRewardAccountingRootHashResponse
@@ -354,7 +354,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
       clue(s"Fetch event $label") {
         eventually() {
           sv1ScanBackend
-            .getEventById(updateId, Some(CompactJson))
+            .getEventById(updateId, Some(LedgerApiJson))
             .getOrElse(fail(s"Expected event for updateId $updateId"))
         }
       }
@@ -690,6 +690,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           filtersByParty = Map(party.toLf -> transaction_filter.Filters(Nil)),
           filtersForAnyParty = None,
           verbose = false,
+          filtersByContractId = None,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -700,6 +701,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
         includeTransactions = Some(txFormat),
         includeReassignments = None,
         includeTopologyEvents = None,
+        includeTransactionsAndReassignments = None,
       ),
       completeAfter = PositiveInt.MaxValue,
       beginOffsetExclusive = beginOffsetExclusive,
@@ -1125,6 +1127,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           filtersByParty = Map(dsoParty.toLf -> transaction_filter.Filters(Nil)),
           filtersForAnyParty = None,
           verbose = true,
+          filtersByContractId = None,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -1135,6 +1138,7 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
         includeTransactions = Some(txFormat),
         includeReassignments = None,
         includeTopologyEvents = None,
+        includeTransactionsAndReassignments = None,
       ),
       completeAfter = PositiveInt.MaxValue,
       beginOffsetExclusive = beginOffsetExclusive,

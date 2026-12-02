@@ -79,6 +79,11 @@ template MintingDelegation
          pure MintingDelegation_MintResult with transferResult
 
     nonconsuming choice MintingDelegation_AssignAndMint : MintingDelegation_AssignAndMintResult
+      -- ^ Assign the beneficiaries of reward coupons and mint the ones assigned to the beneficiary.
+      --
+      -- Note that this choice exercises a 'RewardCoupon' interface contract chosen by the delegate
+      -- with the beneficiary's authority. It thus relies on the confirming participants of the beneficiary
+      -- not vetting packages with wrong implementations of 'RewardCoupon'.
       with
         couponCid : ContractId Api.RewardAssignmentV1.RewardCoupon
           -- ^ Primary coupon to exercise assign on.

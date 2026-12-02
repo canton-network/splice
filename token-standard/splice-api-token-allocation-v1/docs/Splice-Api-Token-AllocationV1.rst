@@ -140,7 +140,7 @@ Data Types
          - The settlement for whose execution the assets are being allocated\.
        * - transferLegId
          - `Text <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - A unique identifer for the transfer leg within the settlement\.
+         - A unique identifer for the transfer leg within the settlement\. MUST be at most 255 characters long\.
        * - transferLeg
          - `TransferLeg <type-splice-api-token-allocationv1-transferleg-71662_>`_
          - The transfer for which the assets are being allocated\.
@@ -376,7 +376,7 @@ Data Types
          - Description
        * - id
          - `Text <https://docs.daml.com/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - The key that identifies the data\. Can be set to the empty string if the contract\-id is provided and is sufficient\.
+         - The key that identifies the data\. Can be set to the empty string if the contract\-id is provided and is sufficient\. MUST be at most 255 characters long\.
        * - cid
          - `Optional <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-prelude-optional-37153>`_ AnyContractId
          - Optional contract\-id to use for referring to contracts\.  This field is there for technical reasons, as contract\-ids cannot be converted to text from within Daml, which is due to their full textual representation being only known after transactions have been prepared\.

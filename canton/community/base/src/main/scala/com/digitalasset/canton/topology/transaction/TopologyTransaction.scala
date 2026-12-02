@@ -14,7 +14,7 @@ import com.digitalasset.canton.logging.pretty.{
   PrettyPrintingCompanion,
   PrettyPrintingFromCompanion,
 }
-import com.digitalasset.canton.protocol.{SynchronizerLimits, v30, v31}
+import com.digitalasset.canton.protocol.{TopologyLimitsView, v30, v31}
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.serialization.{ProtoConverter, ProtocolVersionedMemoizedEvidence}
 import com.digitalasset.canton.topology.TopologyManagerError
@@ -227,11 +227,11 @@ final case class TopologyTransaction[+Op <: TopologyChangeOp, +M <: TopologyMapp
     TopologyTransaction
 }
 
-/** @param synchronizerLimits
+/** @param topologyLimits
   *   bounds the collections inside a mapping: the synchronizer's limits, or
-  *   [[com.digitalasset.canton.protocol.SynchronizerLimits.default]] where no synchronizer is known
+  *   [[com.digitalasset.canton.protocol.TopologyLimitsView.default]] where no synchronizer is known
   */
-final case class TopologyTransactionDeserializationContext(synchronizerLimits: SynchronizerLimits)
+final case class TopologyTransactionDeserializationContext(topologyLimits: TopologyLimitsView)
 
 object TopologyTransaction
     extends VersioningCompanionContextMemoizationE[
@@ -332,11 +332,11 @@ object TopologyTransaction
   )(
       bytes: ByteString
   ): ParsingResult[TopologyTransaction[TopologyChangeOp, TopologyMapping]] = {
-    val TopologyTransactionDeserializationContext(synchronizerLimits) = context
+    val TopologyTransactionDeserializationContext(topologyLimits) = context
     val v30.TopologyTransaction(opP, serialP, mappingP) = transactionP
     for {
       mapping <- ProtoConverter.parseRequired(
-        TopologyMapping.fromProtoV30(pvv, synchronizerLimits, _),
+        TopologyMapping.fromProtoV30(pvv, topologyLimits, _),
         "mapping",
         mappingP,
       )
@@ -362,11 +362,11 @@ object TopologyTransaction
   )(
       bytes: ByteString
   ): ParsingResult[TopologyTransaction[TopologyChangeOp, TopologyMapping]] = {
-    val TopologyTransactionDeserializationContext(synchronizerLimits) = context
+    val TopologyTransactionDeserializationContext(topologyLimits) = context
     val v31.TopologyTransaction(opP, serialP, mappingP) = transactionP
     for {
       mapping <- ProtoConverter.parseRequired(
-        TopologyMapping.fromProtoV31(pvv, synchronizerLimits, _),
+        TopologyMapping.fromProtoV31(pvv, topologyLimits, _),
         "mapping",
         mappingP,
       )

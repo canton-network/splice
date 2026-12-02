@@ -1,7 +1,7 @@
 package org.lfdecentralizedtrust.splice.integration.tests.offlinekey
 
 import com.digitalasset.nonempty.NonEmpty
-import com.digitalasset.canton.config.FullClientConfig
+import com.digitalasset.canton.config.{Confidential, FullClientConfig}
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
 import com.digitalasset.canton.console.InstanceReference
 import com.digitalasset.canton.crypto.{SigningKeyUsage, SigningPublicKey}
@@ -76,7 +76,7 @@ trait OfflineRootNamespaceKeyUtil extends PostgresAroundEach {
             adminApiConfig,
             FullClientConfig(port = Port.tryCreate(27701)),
             adminApiToken = Some(
-              AuthUtil.CantonAdminApi.participantAdminApiTestToken
+              Confidential(AuthUtil.CantonAdminApi.participantAdminApiTestToken)
             ),
           ),
         )

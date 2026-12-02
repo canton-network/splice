@@ -254,7 +254,7 @@ object ProtocolVersion {
     )
 
   val stable: NonEmpty[List[StableProtocolVersion]] =
-    NonEmpty.mk(List, ProtocolVersion.v36, ProtocolVersion.v37)
+    NonEmpty.mk(List, ProtocolVersion.v36, ProtocolVersion.v37, ProtocolVersion.v38)
 
   // LF versions that should only be used with alpha/beta protocol versions
   val alphaOnlyLfVersions: NonEmpty[List[LanguageVersion]] =
@@ -277,8 +277,6 @@ object ProtocolVersion {
     parseFromBuildInfo(BuildInfo.betaProtocolVersions)
       .map(pv => ProtocolVersion.createBeta(pv.v))
 
-  val newBoundsOnPV37: StableProtocolVersion = ProtocolVersion.v37
-
   val supported: NonEmpty[List[ProtocolVersion]] =
     (NonEmpty.mk(List, dev) ++ alpha ++ beta ++ stable).sorted
 
@@ -289,6 +287,9 @@ object ProtocolVersion {
     s"All the protocol versions should be distinct." +
       s"Found: ${Map("deprecated" -> deprecated, "deleted" -> deleted.forgetNE, "beta" -> beta, "alpha" -> alpha, "dev" -> List(dev), "stable" -> stable.forgetNE)}",
   )
+
+  // The earliest stable protocol version
+  val earliest: ProtocolVersion = stable.head1
 
   /** The latest stable protocol version.
     *
@@ -334,6 +335,14 @@ object ProtocolVersion {
   lazy val transparencyAndCiphertextId: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Alpha] =
     dev
 
+  // First protocol version with sequencer channels and the ACS replication over them, i.e. all code
+  // paths of get_remote_acs. Online party replication stays on dev.
+  // TODO(#37839) Move to the stable protocol version that ships get_remote_acs; the proto messages
+  //  then also need to extend `StableProtoVersion`. The compiler checks this only for messages with
+  //  their own codec, e.g. not for PingRequest, PingResponse and the nested messages of
+  //  acs_replication.proto.
+  lazy val sequencerChannel: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Alpha] = dev
+
   /*
   Ensure the list of alpha versions is not empty (required for some tests)
   Very high value that is almost the dev version.
@@ -356,8 +365,11 @@ object ProtocolVersion {
   lazy val v37: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Stable] =
     ProtocolVersion.createStable(37)
 
+  lazy val v38: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Stable] =
+    ProtocolVersion.createStable(38)
+
   // Minimum stable protocol version introduced
-  lazy val minimum: ProtocolVersion = v36
+  lazy val minimum: ProtocolVersionWithStatus[ProtocolVersionAnnotation.Stable] = v36
 
   private def parseFromBuildInfo(pv: Seq[String]): List[ProtocolVersion] =
     pv.map(parseUncheckedS)

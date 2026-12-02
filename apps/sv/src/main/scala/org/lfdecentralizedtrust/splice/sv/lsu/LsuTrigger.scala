@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.sv.lsu
 
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.topology.transaction.{LsuAnnouncement, TopologyChangeOp}
 import com.digitalasset.canton.topology.PhysicalSynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
@@ -78,6 +79,10 @@ class LsuTrigger(
                 Map(
                   successorSequencerId -> initializer.successorConnection
                 ),
+                // The successor comes from the DSO-authorized LsuAnnouncement on the current synchronizer and
+                // has a higher serial than it. Serials can skip a value when an earlier announcement was
+                // cancelled, as the cancelled serial is never reused.
+                forceFlags = Set(LsuForceFlag.AllowNonConsecutiveSerial),
               )
           } yield {
             logger.info("Manual LSU completed")

@@ -8,6 +8,7 @@ import {
   conditionalString,
   config,
 } from '@canton-network/splice-pulumi-common';
+import { legacyMaxStalenessErrorTag } from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
 
 import { slackAlertNotificationChannel, slackToken } from './alertings';
 import { type GcpQuotaAlertsConfig, monitoringConfig, type NatPortUsageConfig } from './config';
@@ -625,6 +626,42 @@ jsonPayload.message:"Topology change has triggered sequencer registration of mem
   });
 }
 
+export function installSequencerForkDetectedAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Sequencer fork detected in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('sequencerForkDetectedAlert', {
+    alertStrategy: {
+      autoClose: '1800s',
+      notificationRateLimit: { period: '7200s' }, //2h
+    },
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    displayName,
+    documentation: {
+      subject: `Sequencer fork detected in ${CLUSTER_BASENAME}`,
+      content: `A sequencer fork (\`SEQUENCER_FORK_DETECTED\`) was reported by \`\${log.extracted_label.container}\` in namespace \`\${log.extracted_label.namespace}\` (pod \`\${log.extracted_label.pod}\`) in ${CLUSTER_BASENAME}. This should never happen in normal operation; restoring from a correctly ordered backup is likely required. See the Canton \`SEQUENCER_FORK_DETECTED\` error documentation for details.`,
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="k8s_container"
+resource.labels.cluster_name="${CLUSTER_NAME}"
+jsonPayload."error-code"="SEQUENCER_FORK_DETECTED"`,
+          labelExtractors: {
+            namespace: 'EXTRACT(resource.labels.namespace_name)',
+            container: 'EXTRACT(resource.labels.container_name)',
+            pod: 'EXTRACT(resource.labels.pod_name)',
+          },
+        },
+      },
+    ],
+  });
+}
+
 export function installCloudSqlTxIdUtilizationAlert(
   notificationChannel: gcp.monitoring.NotificationChannel
 ): void {
@@ -652,6 +689,43 @@ export function installCloudSqlTxIdUtilizationAlert(
             count: 1,
           },
           thresholdValue: 0.8,
+        },
+      },
+    ],
+  });
+}
+
+// Fires while the legacy BigQuery max_staleness check, a scheduled query
+// installed with the legacy Datastream (common-sv bigQuery.ts), fails
+export function installLegacyBqMaxStalenessAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Legacy BigQuery max_staleness below safe value in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('legacyBqMaxStalenessAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // log-match conditions need a rate limit, and do not support
+    // notificationChannelStrategies; this re-notifies at most every 4
+    // hours while the hourly check keeps failing. autoClose spans two
+    // check runs, so incidents don't churn hourly into the limit of 20
+    // incidents a day per log-based policy.
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
+    },
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        `A legacy Datastream table in **${CLUSTER_BASENAME}** has a \`max_staleness\` below the safe value, perhaps lowered for debugging and not raised again; the incident's log entry names the tables.`,
+        'Restore each with e.g. `ALTER TABLE <dataset>.<table> SET OPTIONS (max_staleness = INTERVAL 4 HOUR);`, see https://github.com/canton-network/splice/issues/2011',
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${legacyMaxStalenessErrorTag(CLUSTER_BASENAME)}"`,
         },
       },
     ],

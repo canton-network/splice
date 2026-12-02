@@ -36,7 +36,7 @@ object AcsReplicationSourceParticipantMessage
 
   override val versioningTable: VersioningTable = VersioningTable(
     ProtoVersion(-1) -> UnsupportedProtoCodec(),
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.dev)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.sequencerChannel)(
       v30.AcsReplicationSourceParticipantMessage
     )(
       supportedProtoVersion(_)(fromProtoV30),
@@ -69,7 +69,7 @@ object AcsReplicationSourceParticipantMessage
         for {
           acsDigest <- AcsDigest.fromByteString(expectedProtocolVersion, acsDigestByteString)
           signature <- ProtoConverter.parseRequired(
-            Signature.fromProtoV30,
+            Signature.fromProtoV30(ProtocolVersionValidation(expectedProtocolVersion), _),
             "signature",
             signatureP,
           )
@@ -146,7 +146,7 @@ object AcsReplicationSourceParticipantMessage
 
     override val versioningTable: VersioningTable = VersioningTable(
       ProtoVersion(-1) -> UnsupportedProtoCodec(),
-      ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.dev)(
+      ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.sequencerChannel)(
         v30.AcsDigest
       )(
         supportedProtoVersion(_)(fromProtoV30),

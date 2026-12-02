@@ -38,12 +38,14 @@ object UpdateFormatHelpers {
         filtersByParty = Map.empty,
         filtersForAnyParty = Some(filters),
         verbose = false,
+        filtersByContractId = None,
       )
     else
       EventFormat(
         filtersByParty = partyIds.map(_.toLf -> filters).toMap,
         filtersForAnyParty = None,
         verbose = false,
+        filtersByContractId = None,
       )
   }
 
@@ -53,16 +55,15 @@ object UpdateFormatHelpers {
       transactionShape: TransactionShape = TRANSACTION_SHAPE_ACS_DELTA,
       includeReassignments: Boolean = false,
   ): UpdateFormat = {
-    val eventFormat = getEventFormat(partyIds, filterTemplates)
+    val transactionFormat = TransactionFormat(
+      eventFormat = Some(getEventFormat(partyIds, filterTemplates)),
+      transactionShape = transactionShape,
+    )
     UpdateFormat(
-      includeTransactions = Some(
-        TransactionFormat(
-          eventFormat = Some(eventFormat),
-          transactionShape = transactionShape,
-        )
-      ),
-      includeReassignments = if (includeReassignments) Some(eventFormat) else None,
+      includeTransactions = Option.unless(includeReassignments)(transactionFormat),
+      includeReassignments = None,
       includeTopologyEvents = None,
+      includeTransactionsAndReassignments = Option.when(includeReassignments)(transactionFormat),
     )
   }
 

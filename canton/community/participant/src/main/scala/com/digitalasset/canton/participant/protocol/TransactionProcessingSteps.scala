@@ -15,14 +15,14 @@ import com.digitalasset.canton.data.*
 import com.digitalasset.canton.data.LightTransactionViewTree.ToFullViewTreesResult
 import com.digitalasset.canton.data.ViewType.TransactionViewType
 import com.digitalasset.canton.discard.Implicits.*
-import com.digitalasset.canton.error.TransactionError
+import com.digitalasset.canton.error.{TransactionError, TransactionRoutingError}
 import com.digitalasset.canton.ledger.participant.state.*
 import com.digitalasset.canton.ledger.participant.state.Update.ContractInfo
 import com.digitalasset.canton.ledger.participant.state.Update.TransactionAccepted.RepresentativePackageId.SameAsContractPackageId
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.UnlessShutdown.{AbortedDueToShutdown, Outcome}
 import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, UnlessShutdown}
-import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
+import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.metrics.*
 import com.digitalasset.canton.participant.ParticipantNodeParameters
 import com.digitalasset.canton.participant.metrics.TransactionProcessingMetrics
@@ -60,8 +60,8 @@ import com.digitalasset.canton.participant.protocol.submission.InFlightSubmissio
   SubmissionAlreadyInFlight,
   TimeoutTooLow,
 }
+import com.digitalasset.canton.participant.protocol.submission.SubmissionTrackingData.CauseWithTemplate
 import com.digitalasset.canton.participant.protocol.submission.TransactionConfirmationRequestFactory.*
-import com.digitalasset.canton.participant.protocol.submission.TransactionSubmissionTrackingData.CauseWithTemplate
 import com.digitalasset.canton.participant.protocol.submission.TransactionTreeFactory.{
   ContractInstanceOfId,
   ContractLookupError,
@@ -78,9 +78,11 @@ import com.digitalasset.canton.participant.protocol.validation.ModelConformanceC
 }
 import com.digitalasset.canton.participant.protocol.validation.TimeValidator.TimeCheckFailure
 import com.digitalasset.canton.participant.store.*
+import com.digitalasset.canton.participant.store.ActiveContractStore.ChangeType
 import com.digitalasset.canton.participant.sync.*
 import com.digitalasset.canton.participant.util.DAMLe.{ContractEnricher, TransactionEnricher}
 import com.digitalasset.canton.platform.apiserver.execution.CommandProgressTracker
+import com.digitalasset.canton.platform.apiserver.services.command.SubmissionAccounting
 import com.digitalasset.canton.platform.store.cache.OnlyForTestingTransactionInMemoryStore
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.protocol.ContractIdAbsolutizer.ContractIdAbsolutizationDataV1
@@ -91,7 +93,6 @@ import com.digitalasset.canton.protocol.WellFormedTransaction.{
 }
 import com.digitalasset.canton.protocol.messages.*
 import com.digitalasset.canton.protocol.messages.EncryptedViewMessageError.InvalidContractIdInView
-import com.digitalasset.canton.resource.DbStorage.PassiveInstanceException
 import com.digitalasset.canton.sequencing.client.SendAsyncClientError
 import com.digitalasset.canton.sequencing.protocol.*
 import com.digitalasset.canton.store.{ConfirmationRequestSessionKeyStore, SessionKeyStore}
@@ -101,13 +102,7 @@ import com.digitalasset.canton.topology.client.TopologySnapshot
 import com.digitalasset.canton.topology.{ParticipantId, PhysicalSynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
-import com.digitalasset.canton.util.{
-  EitherTUtil,
-  ErrorUtil,
-  FutureUnlessShutdownUtil,
-  LoggerUtil,
-  RoseTree,
-}
+import com.digitalasset.canton.util.{EitherTUtil, ErrorUtil, FutureUnlessShutdownUtil, RoseTree}
 import com.digitalasset.canton.version.ProtocolVersionValidation
 import com.digitalasset.canton.{
   LedgerSubmissionId,
@@ -118,6 +113,7 @@ import com.digitalasset.canton.{
   checked,
 }
 import com.digitalasset.daml.lf.transaction.CreationTime
+import com.digitalasset.daml.lf.transaction.Transaction.ChildrenRecursion
 import com.digitalasset.nonempty.NonEmpty
 import com.google.rpc.status.Status as RpcStatus
 import monocle.PLens
@@ -161,7 +157,7 @@ class TransactionProcessingSteps(
     with NamedLogging {
   private def protocolVersion = staticSynchronizerParameters.protocolVersion
 
-  override type SubmissionSendError = TransactionProcessor.SubmissionErrors.SequencerRequest.Error
+  override type SubmissionSendError = ProtocolProcessor.SubmissionSendFailure
   override type PendingSubmissions = Unit
   override type PendingSubmissionId = Unit
   override type PendingSubmissionData = None.type
@@ -221,6 +217,8 @@ class TransactionProcessingSteps(
       transactionMeta,
       wfTransaction,
       disclosedContracts,
+      _,
+      reassignContracts,
     ) = submissionParam
 
     val now = clock.now
@@ -242,6 +240,7 @@ class TransactionProcessingSteps(
         recentSnapshot,
         ephemeralState.contractLookup,
         disclosedContracts,
+        reassignContracts,
         now,
         maxSequencingTime,
       )
@@ -299,10 +298,11 @@ class TransactionProcessingSteps(
       recentSnapshot: SynchronizerSnapshotSyncCryptoApi,
       contractLookup: ContractLookup { type ContractsCreatedAtTime <: CreationTime.CreatedAt },
       disclosedContracts: Map[LfContractId, ContractInstance],
+      reassignContracts: () => EitherT[FutureUnlessShutdown, TransactionRoutingError, Unit],
       override val approximateTimestampForSigning: CantonTimestamp,
       override val maxSequencingTime: CantonTimestamp,
   )(implicit traceContext: TraceContext)
-      extends TrackedSubmission {
+      extends TrackedSubmissionWithDeduplication {
 
     private def changeId: ChangeId = submitterInfo.changeId
 
@@ -319,7 +319,7 @@ class TransactionProcessingSteps(
       // but that is not supported in our current architecture as the indexer assigns the global offset at a later stage
       // of processing.
       lazy val emptyDeduplicationPeriod =
-        DeduplicationPeriod.DeduplicationDuration(java.time.Duration.ZERO)
+        DeduplicationPeriod.DeduplicationDuration.Zero
 
       val (error, dedupInfo): (TransactionError, DeduplicationPeriod) = failure match {
         case CommandDeduplicator.AlreadyExists(completionOffset, accepted, submissionId) =>
@@ -352,6 +352,10 @@ class TransactionProcessingSteps(
               )
           }
           error -> emptyDeduplicationPeriod
+        case CommandDeduplicator.InvalidDeduplicationDuration(reason) =>
+          SubmissionInternalError.Failure(
+            new IllegalStateException(s"Invalid calculated deduplication duration: $reason")
+          ) -> emptyDeduplicationPeriod
       }
       mkTransactionSubmissionTrackingData(
         error,
@@ -369,9 +373,10 @@ class TransactionProcessingSteps(
     ): TransactionSubmissionTrackingData =
       TransactionSubmissionTrackingData.create(
         completionInfo,
-        TransactionSubmissionTrackingData.CauseWithTemplate(error),
+        SubmissionTrackingData.CauseWithTemplate(error),
         psid,
         transactionHash = submitterInfo.transactionHash,
+        maxSequencingTime = maxSequencingTime,
       )
 
     override def submissionId: Option[LedgerSubmissionId] = submitterInfo.submissionId
@@ -389,8 +394,8 @@ class TransactionProcessingSteps(
       def causeWithTemplate(
           message: String,
           reason: TransactionConfirmationRequestCreationError,
-      ): TransactionSubmissionTrackingData.CauseWithTemplate =
-        TransactionSubmissionTrackingData.CauseWithTemplate(
+      ): SubmissionTrackingData.CauseWithTemplate =
+        SubmissionTrackingData.CauseWithTemplate(
           SubmissionErrors.MalformedRequest.Error(message, reason)
         )
 
@@ -399,10 +404,16 @@ class TransactionProcessingSteps(
           .parTraverse(rawSubmitter =>
             EitherT
               .fromEither[FutureUnlessShutdown](LfPartyId.fromString(rawSubmitter))
-              .leftMap[TransactionSubmissionTrackingData.RejectionCause](msg =>
+              .leftMap[SubmissionTrackingData.RejectionCause](msg =>
                 causeWithTemplate(msg, MalformedSubmitter(rawSubmitter))
               )
           )
+
+        // The contracts are reassigned only once the submission is in flight and deduplicated,
+        // so that a duplicate submission does not compete for the contracts.
+        _ <- reassignContracts().leftMap[SubmissionTrackingData.RejectionCause](
+          SubmissionTrackingData.CauseWithTemplate(_)
+        )
 
         confirmationRequestTimer = metrics.protocolMessages.confirmationRequestCreation
         protocolLimits = staticSynchronizerParameters.synchronizerLimits.transactionProtocolLimits
@@ -423,12 +434,12 @@ class TransactionProcessingSteps(
               protocolVersion,
               protocolLimits,
             )
-            .leftMap[TransactionSubmissionTrackingData.RejectionCause] {
+            .leftMap[SubmissionTrackingData.RejectionCause] {
               case TransactionTreeFactoryError(UnknownPackageError(unknownTo)) =>
-                TransactionSubmissionTrackingData
+                SubmissionTrackingData
                   .CauseWithTemplate(SubmissionErrors.PackageNotVettedByRecipients.Error(unknownTo))
               case TransactionTreeFactoryError(ContractLookupError(contractId, _)) =>
-                TransactionSubmissionTrackingData
+                SubmissionTrackingData
                   .CauseWithTemplate(SubmissionErrors.UnknownContractSynchronizer.Error(contractId))
               case creationError =>
                 causeWithTemplate("Transaction confirmation request creation failed", creationError)
@@ -436,7 +447,7 @@ class TransactionProcessingSteps(
         )
         _ = logger.debug(s"Generated requestUuid=${request.informeeMessage.requestUuid}")
         batch <- EitherT
-          .right[TransactionSubmissionTrackingData.RejectionCause](
+          .right[SubmissionTrackingData.RejectionCause](
             request.asBatch(recentSnapshot.ipsSnapshot)
           )
       } yield {
@@ -462,11 +473,12 @@ class TransactionProcessingSteps(
           // so no traffic cost has been charged
           submitterInfoWithDedupPeriod.toCompletionInfo(paidTrafficCost = NonNegativeLong.zero),
           transactionHash = submitterInfo.transactionHash,
+          maxSequencingTime = maxSequencingTime,
         ): PreparedBatch
       }
 
       def mkError(
-          rejectionCause: TransactionSubmissionTrackingData.RejectionCause
+          rejectionCause: SubmissionTrackingData.RejectionCause
       ): Success[Outcome[Either[SubmissionTrackingData, PreparedBatch]]] = {
         val trackingData = TransactionSubmissionTrackingData.create(
           // At this stage we're still preparing the batch to be sent,
@@ -475,6 +487,7 @@ class TransactionProcessingSteps(
           rejectionCause,
           psid,
           transactionHash = submitterInfo.transactionHash,
+          maxSequencingTime = maxSequencingTime,
         )
         Success(Outcome(Left(trackingData)))
       }
@@ -484,16 +497,8 @@ class TransactionProcessingSteps(
         case Success(Outcome(Right(preparedBatch))) => Success(Outcome(Right(preparedBatch)))
         case Success(Outcome(Left(rejectionCause))) => mkError(rejectionCause)
         case Success(AbortedDueToShutdown) => Success(AbortedDueToShutdown)
-        case Failure(PassiveInstanceException(_reason)) =>
-          val rejectionCause = TransactionSubmissionTrackingData.CauseWithTemplate(
-            SyncServiceInjectionError.PassiveReplica.Error(
-              userId = submitterInfo.userId,
-              commandId = submitterInfo.commandId,
-            )
-          )
-          mkError(rejectionCause)
         case Failure(exception) =>
-          val rejectionCause = TransactionSubmissionTrackingData.CauseWithTemplate(
+          val rejectionCause = SubmissionTrackingData.CauseWithTemplate(
             SyncServiceInjectionError.InjectionFailure.Failure(exception)
           )
           mkError(rejectionCause)
@@ -505,9 +510,10 @@ class TransactionProcessingSteps(
         // Since we're timing out, we have to assume here the event has not been ordered and therefore
         // no traffic was charged
         submitterInfo.toCompletionInfo(NonNegativeLong.zero).copy(optDeduplicationPeriod = None),
-        TransactionSubmissionTrackingData.TimeoutCause,
+        SubmissionTrackingData.TimeoutCause,
         psid,
         transactionHash = submitterInfo.transactionHash,
+        maxSequencingTime = maxSequencingTime,
       )
 
     override def embedInFlightSubmissionTrackerError(
@@ -523,15 +529,12 @@ class TransactionProcessingSteps(
         TransactionProcessor.SubmissionErrors.TimeoutError.Error()
     }
 
-    override def embedSequencerRequestError(
-        error: ProtocolProcessor.SequencerRequestError
-    ): SubmissionSendError =
-      TransactionProcessor.SubmissionErrors.SequencerRequest.Error(error.sendError)
-
     override def shutdownDuringInFlightRegistration: TransactionSubmissionError =
       TransactionProcessor.SubmissionErrors.SubmissionDuringShutdown.Rejection()
 
-    override def onDefinitiveFailure: TransactionSubmissionResult = TransactionSubmissionFailure
+    override def onDefinitiveFailure(
+        trackingData: Option[SubmissionTrackingData]
+    ): TransactionSubmissionResult = TransactionSubmissionFailure
 
     override def definiteFailureTrackingData(
         failure: UnlessShutdown[Throwable]
@@ -560,43 +563,35 @@ class TransactionProcessingSteps(
       override val rootHash: RootHash,
       completionInfo: CompletionInfo,
       transactionHash: Option[Hash],
+      maxSequencingTime: CantonTimestamp,
   ) extends PreparedBatch {
     override def pendingSubmissionId: Unit = ()
 
-    override def embedSequencerRequestError(
-        error: ProtocolProcessor.SequencerRequestError
-    ): SequencerRequest.Error =
-      TransactionProcessor.SubmissionErrors.SequencerRequest.Error(error.sendError)
-
     override def submissionErrorTrackingData(
-        error: SubmissionSendError
+        error: ProtocolProcessor.SubmissionSendFailure
     )(implicit traceContext: TraceContext): TransactionSubmissionTrackingData = {
-      val rejectionCause = error.sendError match {
-        case refused @ SendAsyncClientError.RequestRefused(refusal) =>
+      val rejectionCause = error match {
+        case ProtocolProcessor.SequencerRequestError(
+              refused @ SendAsyncClientError.RequestRefused(refusal)
+            ) =>
           CauseWithTemplate(
             if (refusal.isOverload) SequencerBackpressure.Rejection(refusal.toString)
             else if (refusal.hasMaxSequencingTimeElapsed) TimeoutError.Error()
             else SequencerRequest.Error(refused): TransactionError
           )
-        case SendAsyncClientError.TrafficEnforcementRejected(reason) =>
+        case ProtocolProcessor.SequencerRequestError(otherSendError) =>
+          CauseWithTemplate(SequencerRequest.Error(otherSendError): TransactionError)
+        case ProtocolProcessor.TrafficEnforcementRejected(reason) =>
           // Traffic enforcement already decided what the client should see, this only renders it.
           CauseWithTemplate(RpcStatus.fromJavaProto(reason.asGrpcStatus))
-        case otherSendError =>
-          CauseWithTemplate(SequencerRequest.Error(otherSendError): TransactionError)
       }
       TransactionSubmissionTrackingData.create(
         completionInfo,
         rejectionCause,
         psid,
         transactionHash = transactionHash,
+        maxSequencingTime = maxSequencingTime,
       )
-    }
-
-    override def logSubmissionSendError(error: SequencerRequest.Error)(implicit
-        errorLoggingContext: ErrorLoggingContext
-    ): Unit = {
-      val logLevel = SendAsyncClientError.logLevel(error.sendError)
-      LoggerUtil.logAtLevel(logLevel, s"Failed to submit transaction due to $error")
     }
   }
 
@@ -811,6 +806,29 @@ class TransactionProcessingSteps(
     def checkReplayedTransaction: Option[String] =
       Option.when(!freshOwnTimelyTx)("View %s belongs to a replayed transaction")
 
+    def activationsDeactivationsOrder(
+        tx: LfVersionedTransaction
+    ): Map[LfContractId, Seq[ChangeType]] = {
+      def append(acc: Map[LfContractId, Seq[ChangeType]], cid: LfContractId, ct: ChangeType) =
+        acc.updated(cid, acc.getOrElse(cid, Vector.empty) :+ ct)
+
+      tx.foldInExecutionOrder(Map.empty[LfContractId, Seq[ChangeType]])(
+        exerciseBegin = (acc, _, exe) =>
+          (
+            if (exe.consuming) append(acc, exe.targetCoid, ChangeType.Deactivation) else acc,
+            ChildrenRecursion.DoRecurse,
+          ),
+        // Nothing under a rollback node takes effect on the ledger.
+        rollbackBegin = (acc, _, _) => (acc, ChildrenRecursion.DoNotRecurse),
+        leaf = {
+          case (acc, _, create: LfNodeCreate) => append(acc, create.coid, ChangeType.Activation)
+          case (acc, _, _) => acc
+        },
+        exerciseEnd = (acc, _, _) => acc,
+        rollbackEnd = (acc, _, _) => acc,
+      )
+    }
+
     def doParallelChecks(): FutureUnlessShutdown[ParallelChecksResult] = {
       val ledgerTime = parsedRequest.ledgerTime
 
@@ -912,6 +930,15 @@ class TransactionProcessingSteps(
             }
         )
 
+        operationsFO = conformanceResultET.value.map {
+          case Right(mcResult) =>
+            Some(activationsDeactivationsOrder(mcResult.suffixedTransaction.unwrap))
+          case Left(error) =>
+            error.validSubTransactionO.map(transaction =>
+              activationsDeactivationsOrder(transaction.unwrap)
+            )
+        }
+
         // The external-call check re-validates recorded external-call results against the
         // extension service. Like the model conformance check, it is kicked off here and only
         // awaited when the confirmation responses are created, so that its network I/O runs
@@ -956,6 +983,7 @@ class TransactionProcessingSteps(
         externalCallCheckResultF,
         timeValidationE,
         replayCheckResult,
+        operationsFO,
       )
     }
 
@@ -1040,6 +1068,7 @@ class TransactionProcessingSteps(
           parallelChecksResult.authenticationValidatorResult.externalHash,
         crashAfterFailedValidation = participantNodeParameters.crashAfterFailedValidation,
         hostedOnboardingPartiesO = usedAndCreated.hostedOnboardingPartiesO,
+        activationsDeactivationsOrderFO = parallelChecksResult.activationsDeactivationsOrderFO,
       )
     }
 
@@ -1263,11 +1292,13 @@ class TransactionProcessingSteps(
       modelConformanceResult: ModelConformanceChecker.Result,
   )(implicit
       traceContext: TraceContext
-  ): CommitAndStoreContractsAndPublishEvent = {
+  ): FutureUnlessShutdown[CommitAndStoreContractsAndPublishEvent] = {
     val txValidationResult = pendingRequestData.transactionValidationResult
-    val commitSet = txValidationResult.commitSet(pendingRequestData.requestId)
+    val commitSetF = txValidationResult.commitSet(pendingRequestData.requestId)
 
-    computeCommitAndContractsAndEvent(
+    for {
+      commitSet <- commitSetF
+    } yield computeCommitAndContractsAndEvent(
       requestTime = pendingRequestData.requestTime,
       updateId = txValidationResult.updateId,
       workflowIdO = txValidationResult.workflowIdO,
@@ -1388,6 +1419,9 @@ class TransactionProcessingSteps(
 
       createdContracts = usedAndCreated.contracts.created
 
+      activationsDeactivationsOrderO <- EitherT
+        .right(pendingRequestData.transactionValidationResult.activationsDeactivationsOrderFO)
+
       commitSet = CommitSet.createForTransaction(
         activenessResult = pendingRequestData.transactionValidationResult.activenessResult,
         requestId = pendingRequestData.requestId,
@@ -1396,6 +1430,7 @@ class TransactionProcessingSteps(
         createdContracts = createdContracts,
         crashAfterFailedValidation = participantNodeParameters.crashAfterFailedValidation,
         hostedOnboardingPartiesO = usedAndCreated.hostedOnboardingPartiesO,
+        activationsDeactivationsOrderO,
       )
 
       commitAndContractsAndEvent = computeCommitAndContractsAndEvent(
@@ -1413,10 +1448,10 @@ class TransactionProcessingSteps(
     } yield commitAndContractsAndEvent
 
   override def getCommitSetAndContractsToBeStoredAndEventFactory(
-      event: WithOpeningErrors[SignedContent[Deliver[Batch[DefaultOpenEnvelope]]]],
+      resultTs: CantonTimestamp,
       verdict: Verdict,
       pendingRequestData: RequestType#PendingRequestData,
-      pendingSubmissionMap: PendingSubmissions,
+      pendingSubmissionDataO: Option[PendingSubmissionData],
       hashOps: HashOps,
   )(implicit
       traceContext: TraceContext
@@ -1425,7 +1460,6 @@ class TransactionProcessingSteps(
     TransactionProcessorError,
     CommitAndStoreContractsAndPublishEvent,
   ] = {
-    val ts = event.event.content.timestamp
     val submitterMetaO = pendingRequestData.transactionValidationResult.submitterMetadataO
     val completionInfoO = submitterMetaO.flatMap(
       completionInfoFromSubmitterMetadataO(
@@ -1508,7 +1542,7 @@ class TransactionProcessingSteps(
             rejectedWithModelConformanceError(error)
         },
         modelConformanceResult =>
-          EitherT.pure(
+          EitherT.right(
             getCommitSetAndContractsToBeStoredAndEventApproveConform(
               pendingRequestData,
               completionInfoO,
@@ -1553,7 +1587,7 @@ class TransactionProcessingSteps(
         .leftMap(SynchronizerParametersError(psid, _))
 
       _ <-
-        (if (ts <= maxDecisionTime) EitherT.pure[Future, TransactionProcessorError](())
+        (if (resultTs <= maxDecisionTime) EitherT.pure[Future, TransactionProcessorError](())
          else
            EitherT.right[TransactionProcessorError](
              Future.failed(new IllegalArgumentException("Timeout message after decision time"))
@@ -1561,7 +1595,7 @@ class TransactionProcessingSteps(
 
       resultTopologySnapshot <- EitherT
         .right[TransactionProcessorError](
-          crypto.ips.awaitSnapshot(ts)
+          crypto.ips.awaitSnapshot(resultTs)
         )
 
       mediatorActiveAtResultTs <- EitherT
@@ -1627,6 +1661,8 @@ object TransactionProcessingSteps {
       transactionMeta: TransactionMeta,
       transaction: WellFormedTransaction[WithoutSuffixes],
       disclosedContracts: Map[LfContractId, ContractInstance],
+      accounting: SubmissionAccounting,
+      reassignContracts: () => EitherT[FutureUnlessShutdown, TransactionRoutingError, Unit],
   )
 
   final case class ParsedTransactionRequest(
@@ -1695,6 +1731,9 @@ object TransactionProcessingSteps {
       externalCallCheckResultF: FutureUnlessShutdown[Map[ViewPosition, ExternalCallCheck.Result]],
       timeValidationResultE: Either[TimeCheckFailure, Unit],
       replayCheckResult: Option[String],
+      activationsDeactivationsOrderFO: FutureUnlessShutdown[
+        Option[Map[LfContractId, Seq[ChangeType]]]
+      ],
   ) {
     val authenticationResult: Map[ViewPosition, AuthenticationError] =
       authenticationValidatorResult.viewAuthenticationErrors

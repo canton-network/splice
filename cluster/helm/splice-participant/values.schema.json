@@ -8,7 +8,8 @@
     "persistence",
     "imageName",
     "nodeIdentifier",
-    "enableAutoInit"
+    "enableAutoInit",
+    "enableTopologyKeyMonitorAccess"
   ],
   "properties": {
     "nodeIdentifier": {
@@ -185,7 +186,7 @@
     "if": {
       "properties": {
         "disableAuth": {
-          "const": "true"
+          "const": true
         }
       }
     },
@@ -247,6 +248,55 @@
     },
     "affinity": {
       "type": "object"
+    },
+    "adminApi": {
+      "type": "object",
+      "description": "Configuration parameters for the participant Admin API",
+      "properties": {
+        "disableAuth": {
+          "type": "boolean"
+        },
+        "auth": {
+          "type": "object",
+          "required": ["jwksUrl", "targetAudience", "user"],
+          "properties": {
+            "jwksUrl": {
+              "type": "string"
+            },
+            "targetAudience": {
+              "type": "string"
+            },
+            "user": {
+              "type": "string"
+            },
+            "additionalUsers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "disableAuth": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "auth"
+            ]
+          }
+        }
+      ]
+    },
+    "enableTopologyKeyMonitorAccess": {
+      "type": "boolean"
     }
   }
 }

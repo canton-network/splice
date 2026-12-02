@@ -10,9 +10,14 @@ import com.digitalasset.canton.config
 import com.digitalasset.canton.config.*
 import com.digitalasset.canton.config.RequireTypes.*
 import com.digitalasset.canton.http.{JsonApiConfig, JsonClientConfig}
+import com.digitalasset.canton.ledger.api.validation.LedgerApiSizeLimitsConfig
 import com.digitalasset.canton.networking.grpc.CantonServerBuilder
 import com.digitalasset.canton.participant.admin.AdminWorkflowConfig
-import com.digitalasset.canton.participant.admin.party.PartyReplicationTestInterceptor
+import com.digitalasset.canton.participant.admin.party.AcsReplicationTestInterceptor
+import com.digitalasset.canton.participant.config.AlphaAcsReplicationConfig.{
+  defaultAcsBatchSizeRequestedByTarget,
+  defaultAcsBatchSizeSentBySource,
+}
 import com.digitalasset.canton.participant.config.LedgerApiServerConfig.DefaultRateLimit
 import com.digitalasset.canton.participant.sync.CommandProgressTrackerConfig
 import com.digitalasset.canton.platform.apiserver.ApiServiceOwner
@@ -41,6 +46,7 @@ import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext
 import monocle.macros.syntax.lens.*
 
 import java.util.concurrent.TimeUnit
+import scala.annotation.nowarn
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 /** Base for all participant configs - both local and remote */
@@ -134,7 +140,7 @@ final case class ParticipantNodeConfig(
 /** Participant features configuration
   *
   * @param deprecated
-  *   Feature flags to disable deprecated endpoints before their removal.
+  *   Feature flags to re-enable deprecated endpoints until their removal.
   */
 final case class ParticipantFeaturesConfig(
     deprecated: DeprecatedApiConfig = DeprecatedApiConfig()
@@ -160,8 +166,8 @@ final case class RemoteParticipantConfig(
     adminApi: FullClientConfig,
     ledgerApi: FullClientConfig,
     ledgerJsonApi: Option[JsonClientConfig] = None,
-    token: Option[String] = None,
-    adminApiToken: Option[String] = None,
+    token: Option[Confidential[String]] = None,
+    adminApiToken: Option[Confidential[String]] = None,
     httpHealth: Option[HttpHealthServerConfig] = None,
 ) extends BaseParticipantConfig {
   override def clientAdminApi: ClientConfig = adminApi
@@ -254,6 +260,7 @@ final case class LedgerApiServerConfig(
     maxTokenLifetime: config.NonNegativeDuration = config.NonNegativeDuration(5.minutes),
     jwksCacheConfig: JwksCacheConfig = JwksCacheConfig(),
     limits: Option[ActiveRequestLimitsConfig] = None,
+    sizeLimits: LedgerApiSizeLimitsConfig = LedgerApiSizeLimitsConfig(),
 ) extends ServerConfig // We can't currently expose enterprise server features at the ledger api anyway
     {
   override val name: String = "ledger-api"
@@ -378,9 +385,9 @@ object TestingTimeServiceConfig {
   *     Assigned/Unassigned events.
   *   - true: All contracts are represented as Assigned/Unassigned events.
   *
-  * Note: If multi-synchronizer is enabled via the EnableMultiSynchronizer flag, then Assigned and
-  * Unassigned event will be emitted when processing reassignments messages from the synchronizer
-  * regardless of the value of enableAllLedgerApiReassignments.
+  * Note: From protocol version 37, Assigned and Unassigned event will be emitted when processing
+  * reassignments messages from the synchronizer regardless of the value of
+  * enableAllLedgerApiReassignments.
   * @param crashAfterFailedValidation
   *   If true (default), the participant crashes when it detects a protocol violation that a correct
   *   node cannot cause, such as an approved request whose activeness check failed locally. The
@@ -394,12 +401,14 @@ object TestingTimeServiceConfig {
   *   Has impact only if manual-start is false.
   * @param acsCommitments
   *   Configuration options for ACS commitments
+  * @param alphaAcsReplicationSupport
+  *   ACS replication alpha config.
   */
 final case class ParticipantNodeParameterConfig(
     adminWorkflow: AdminWorkflowConfig = AdminWorkflowConfig(),
     maxUnzippedDarSize: Int = 1024 * 1024 * 1024,
-    batching: BatchingConfig = BatchingConfig(),
-    caching: CachingConfigs = CachingConfigs(),
+    batching: ParticipantBatchingConfig = ParticipantBatchingConfig(),
+    caching: ParticipantCachingConfigs = ParticipantCachingConfigs(),
     stores: ParticipantStoreConfig = ParticipantStoreConfig(),
     minimumProtocolVersion: Option[ParticipantProtocolVersion] = Some(
       ParticipantProtocolVersion(ProtocolVersion.v36)
@@ -434,21 +443,21 @@ final case class ParticipantNodeParameterConfig(
     commitmentReduceParallelism: NonNegativeInt = NonNegativeInt.one,
     commitmentUseDbSnapshotForParticipantLookup: Boolean = false,
     autoSyncProtocolFeatureFlags: Boolean = true,
+    // TODO(#37616): Update the ScalaDoc note when removing support for PV=36
     enableAllLedgerApiReassignments: Boolean = false,
     crashAfterFailedValidation: Boolean = true,
     lsu: LsuConfig = LsuConfig(),
     validateLegacyContractsV11: Boolean = true,
     connectToSynchronizersOnStartup: Boolean = true,
     acsCommitments: AcsCommitmentConfig = AcsCommitmentConfig(),
+    alphaAcsReplicationSupport: Option[AlphaAcsReplicationConfig] = None,
 ) extends LocalNodeParametersConfig
 
 /** Config for the ACS commitment processing pipeline.
   *
-  * @param enableNewAcsCommitmentProcessor
-  *   whether the new ACS digest processor should be enabled or not. Default is false.
   * @param disableOldAcsCommitmentProcessor
   *   whether the old ACS commitment processor should be disabled. Default is on new protocol
-  *   versions.
+  *   versions. Does not have any effect on protocol versions 38 and above.
   * @param maxNumUpdatesBetweenCheckpoints
   *   the maximum number of acs updates after which a checkpoint should be written. Default is
   *   100000.
@@ -519,10 +528,10 @@ final case class ParticipantNodeParameterConfig(
   *   the number of parallel queries to fetch the contract payload of active contracts. The * higher
   *   the parallelism, the higher the potential load on the DB. Default is 6.
   */
+@nowarn("cat=deprecation")
 final case class AcsCommitmentConfig(
-    enableNewAcsCommitmentProcessor: Boolean = true,
-    disableOldAcsCommitmentProcessor: AcsCommitmentConfig.DisableOldAcsCommitmentProcessor =
-      AcsCommitmentConfig.DisableOldAcsCommitmentProcessor.OnNewProtocolVersions,
+    disableOldAcsCommitmentProcessor: Option[AcsCommitmentConfig.DisableOldAcsCommitmentProcessor] =
+      None,
     maxNumUpdatesBetweenCheckpoints: PositiveInt = PositiveInt.tryCreate(100_000),
     counterpartyBatchSize: PositiveInt = PositiveInt.tryCreate(1000),
     tracing: AcsDigestTracingMode = AcsDigestTracingMode.Disabled,
@@ -545,7 +554,13 @@ final case class AcsCommitmentConfig(
     acsFetchParallelism: PositiveInt = PositiveInt.tryCreate(16),
     maxParallelActiveIdQueries: PositiveInt = PositiveInt.tryCreate(12),
     maxParallelPayloadCreateQueries: PositiveInt = PositiveInt.tryCreate(6),
-)
+) {
+  private[canton] def doDisableOldAcsCommitmentProcessor
+      : AcsCommitmentConfig.DisableOldAcsCommitmentProcessor =
+    disableOldAcsCommitmentProcessor.getOrElse(
+      AcsCommitmentConfig.DisableOldAcsCommitmentProcessor.OnNewProtocolVersions
+    )
+}
 
 object AcsCommitmentConfig {
 
@@ -561,18 +576,20 @@ object AcsCommitmentConfig {
     /** The ACS commitment processor is disabled on protocol versions that support the new
       * commitments.
       */
+    @deprecated("This flag is equivalent to Always.", since = "3.8.0")
     case object OnNewProtocolVersions extends DisableOldAcsCommitmentProcessor
 
-    /** The ACS commitment processor is running on all protocol versions. */
+    /** The ACS commitment processor is running on all protocol versions up to PV 37 inclusive */
     case object Never extends DisableOldAcsCommitmentProcessor
 
+    @nowarn("cat=deprecation")
     private[canton] def isOldProcessorEnabled(
         state: DisableOldAcsCommitmentProcessor,
         protocolVersion: ProtocolVersion,
     ): Boolean =
       state match {
         case Always => false
-        case Never => true
+        case Never => protocolVersion < ProtocolVersion.v38
         case OnNewProtocolVersions => protocolVersion < ProtocolVersion.v36
       }
   }
@@ -817,39 +834,78 @@ object ContractLoaderConfig {
 
 /** Parameters for the Online Party Replication (OnPR) alpha preview feature
   *
-  * @param unsafeSequencerChannelSupport
-  *   enable Sequencer Channel based ACS replication
   * @param target
   *   target participant specific configuration
-  * @param testInterceptor
-  *   test-only configuration to inject ProgrammableSequencer-style behavior during ACS replication
-  *   protocol processing.
+  * @param testFileImportInterceptor
+  *   test-only configuration to inject during ACS file import.
   */
 final case class AlphaOnlinePartyReplicationConfig(
-    unsafeSequencerChannelSupport: Boolean = false,
-    target: OnlinePartyReplicationTargetConfig = OnlinePartyReplicationTargetConfig(),
-    testInterceptor: Option[AlphaOnlinePartyReplicationConfig.TestInterceptor] = None,
+    target: AlphaOnlinePartyReplicationTargetConfig = AlphaOnlinePartyReplicationTargetConfig(),
+    testFileImportInterceptor: Option[AlphaAcsReplicationConfig.TestInterceptor] = None,
 )
-
-object AlphaOnlinePartyReplicationConfig {
-
-  /** The PartyReplicator supports adding a test interceptor for manipulating behavior during tests.
-    * This is used for delaying and/or dropping messages to verify the behavior in abnormal
-    * scenarios in a deterministic way. It is not expected to be used at runtime in any capacity and
-    * is not possible to set through pureconfig.
-    */
-  type TestInterceptor = () => PartyReplicationTestInterceptor
-}
 
 /** Target participant specific online party replication configuration.
   *
   * @param pauseSynchronizerIndexingDuringPartyReplication
   *   whether to pause the indexer during online party replication.
+  */
+final case class AlphaOnlinePartyReplicationTargetConfig(
+    pauseSynchronizerIndexingDuringPartyReplication: Boolean = false
+)
+
+/** Parameters of the ACS Replication alpha preview feature.
+  *
+  * @param source
+  *   source participant specific configuration.
+  * @param target
+  *   target participant specific configuration.
+  * @param testInterceptor
+  *   test-only configuration to inject ProgrammableSequencer-style behavior during ACS replication
+  *   protocol processing.
+  */
+final case class AlphaAcsReplicationConfig(
+    source: AlphaAcsReplicationSourceConfig = AlphaAcsReplicationSourceConfig(),
+    target: AlphaAcsReplicationTargetConfig = AlphaAcsReplicationTargetConfig(),
+    testInterceptor: Option[AlphaAcsReplicationConfig.TestInterceptor] = None,
+)
+
+object AlphaAcsReplicationConfig {
+
+  /** The AcsReplicator supports adding a test interceptor for manipulating behavior during tests.
+    * This is used for delaying and/or dropping messages to verify the behavior in abnormal
+    * scenarios in a deterministic way. It is not expected to be used at runtime in any capacity and
+    * is not possible to set through pureconfig.
+    */
+  type TestInterceptor = () => AcsReplicationTestInterceptor
+
+  val defaultAcsBatchSizeSentBySource: PositiveInt = PositiveInt.tryCreate(10)
+  val defaultAcsBatchSizeRequestedByTarget: PositiveInt = PositiveInt.tryCreate(100)
+}
+
+/** Parameters of the ACS Replication source participant.
+  *
+  * @param acsBatchSize
+  *   the number of ACS contracts sent by the source participant in a single AcsBatch message.
+  * @param acsReaderMaxQueueSize
+  *   the maximum number of ACS contracts prefetched in memory by the source participant ACS reader
+  *   so that they are ready to be sent to the target participant when requested. Must be at least
+  *   as large as acsBatchSize to prevent becoming stuck and preserve to ability to fetch at least
+  *   one ACS batch.
+  */
+final case class AlphaAcsReplicationSourceConfig(
+    acsBatchSize: PositiveInt = defaultAcsBatchSizeSentBySource,
+    acsReaderMaxQueueSize: PositiveInt = defaultAcsBatchSizeRequestedByTarget,
+)
+
+/** Parameters of the ACS Replication target participant.
+  *
+  * @param acsBatchSize
+  *   the number of ACS contracts requested by the target participant at a time.
   * @param disableAcsDigestSourceSignatureValidation
   *   by default the target validates the source participant signature of the ACS digest. This
   *   allows to disable signature verification.
   */
-final case class OnlinePartyReplicationTargetConfig(
-    pauseSynchronizerIndexingDuringPartyReplication: Boolean = false,
+final case class AlphaAcsReplicationTargetConfig(
+    acsBatchSize: PositiveInt = defaultAcsBatchSizeRequestedByTarget,
     disableAcsDigestSourceSignatureValidation: Boolean = false,
 )

@@ -51,6 +51,8 @@ abstract class AutoIgnoreUnresponsivePartiesIntegrationTestBase
 
   protected def reconnectAliceAfterIgnore: Boolean = true
 
+  protected def configuredIgnoredParties: Set[PartyId] = Set.empty
+
   /** Set by the first test so the follow-up tests can query her row. */
   protected val unresponsivePartyRef = new AtomicReference[Option[PartyId]](None)
 
@@ -90,6 +92,11 @@ abstract class AutoIgnoreUnresponsivePartiesIntegrationTestBase
       .addConfigTransforms((_, c) =>
         ConfigTransforms.updateAllSvAppConfigs_(
           _.copy(delegatelessAutomationExpiredAmuletBatchSize = 2)
+        )(c)
+      )
+      .addConfigTransforms((_, c) =>
+        updateAutomationConfig(ConfigurableApp.Sv)(
+          _.copy(ignoredPartyIds = configuredIgnoredParties)
         )(c)
       )
       .addConfigTransforms((_, c) =>
@@ -239,10 +246,14 @@ class AutoIgnoreUnresponsivePartiesWithPersistenceIntegrationTest
 
   override protected def reconnectAliceAfterIgnore: Boolean = false
 
+  private val configuredIgnoredParty = PartyId.tryFromProtoPrimitive("configured-ignored::dummy")
+  override protected def configuredIgnoredParties: Set[PartyId] = Set(configuredIgnoredParty)
+
   override protected def unavailablePartiesBackoffParameters: UnavailablePartiesBackoffParameters =
     UnavailablePartiesBackoffParameters(
       baseIgnoreDuration = NonNegativeFiniteDuration.ofSeconds(15),
       maxIgnoreDuration = NonNegativeFiniteDuration.ofSeconds(30),
+      baseIgnoreDurationJitter = NonNegativeFiniteDuration.Zero,
     )
 
   private def ignoreDurationOf(
@@ -272,6 +283,7 @@ class AutoIgnoreUnresponsivePartiesWithPersistenceIntegrationTest
     sv1Backend.startSync()
     eventually() {
       ignoredParties should not be empty
+      ignoreDurationOf(configuredIgnoredParty) shouldBe Some(Long.MaxValue.nanos.toMicros)
     }
     resumeExpiryTriggers()
   }
@@ -295,7 +307,7 @@ class AutoIgnoreUnresponsivePartiesWithPersistenceIntegrationTest
         }
         clue("Alice is removed from the store once the expiry submission succeeds") {
           eventually(timeUntilSuccess = 60.seconds) {
-            ignoredParties shouldBe empty
+            ignoredParties shouldBe Seq(configuredIgnoredParty)
           }
         }
       },

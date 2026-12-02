@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.config
 
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.*
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.config.{
@@ -18,7 +19,6 @@ import org.lfdecentralizedtrust.splice.config.{
   SpliceParametersConfig,
   SplicePostgresConfig,
 }
-
 import org.lfdecentralizedtrust.splice.store.Limit
 
 import java.time.Instant
@@ -54,6 +54,8 @@ final case class BulkStorageConfig(
     bftRetryInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     // The maximum parallelization for uploading multiple parts of the same object
     maxParallelPartUploads: Int = 4,
+    maxParallelObjectCopy: PositiveInt = PositiveInt.tryCreate(5),
+    maxParallelObjectDelete: PositiveInt = PositiveInt.tryCreate(5),
     staging: Option[S3Config] = None,
     committed: Option[S3Config] = None,
     bftCheckEnabled: Boolean = true,
@@ -107,8 +109,8 @@ case class ScanAppBackendConfig(
       NonNegativeFiniteDuration.ofDays(7),
     miningRoundsCacheTimeToLiveOverride: Option[NonNegativeFiniteDuration] = None,
     enableForcedAcsSnapshots: Boolean = false,
-    // Whether each ACS snapshot should be stored in its own table
-    perAcsSnapshotTablesEnabled: Boolean = false,
+    // TODO(#8518): remove once no SV config sets it anymore
+    perAcsSnapshotTablesEnabled: Boolean = true,
     analyzableTimeWindow: AnalyzableTimeWindowConfig = AnalyzableTimeWindowConfig(),
     pruning: ScanPruningConfig = ScanPruningConfig(),
     // The migration id is normally read from the DB (the highest known migration id in the
@@ -123,8 +125,17 @@ case class ScanAppBackendConfig(
     updateHistoryBackfillBatchSize: Int = 100,
     updateHistoryBackfillImportUpdatesEnabled: Boolean = true,
     updateHistoryMaxPageSize: Int = Limit.DefaultMaxPageSize,
+    updateHistoryPartitionRunwayDays: Int = 7,
     txLogBackfillEnabled: Boolean = true,
     txLogBackfillBatchSize: Int = 100,
+    votesStoreBackfillingEnabled: Boolean = true,
+    votesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofSeconds(10),
+    votesStoreBackfillingPageSize: Int = 100,
+    // A scan whose update history starts with the founding transaction of the network copies the votes
+    // from there instead of from its peers, if that is at most this much history to read.
+    votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofDays(30),
     cache: ScanCacheConfig = ScanCacheConfig(),
     acsStoreDescriptorUserVersion: Option[Long] = None,
     txLogStoreDescriptorUserVersion: Option[Long] = None,
@@ -145,16 +156,29 @@ case class ScanAppBackendConfig(
     instanceLockEnabled: Boolean = true,
 ) extends SpliceBackendConfig
     with BaseScanAppConfig {
+  require(
+    updateHistoryPartitionRunwayDays > 0,
+    "updateHistoryPartitionRunwayDays cannot be below 1 day",
+  )
+  require(
+    updateHistoryPartitionRunwayDays < 365,
+    "Large values of updateHistoryPartitionRunwayDays can delay startup or affect performance by having too many tables.",
+  )
   override val nodeTypeName: String = "scan"
 
   override def clientAdminApi: ClientConfig = adminApi.clientConfig
+
+  require(
+    perAcsSnapshotTablesEnabled,
+    "per-acs-snapshot-tables-enabled can no longer be disabled: ACS snapshots are always stored in per-snapshot tables",
+  )
 }
 
 case class AnalyzableTimeWindowConfig(
     duration: NonNegativeDuration = AnalyzableTimeWindowConfig.UnlimitedAtw
 ) {
   require(
-    duration.duration > AnalyzableTimeWindowConfig.MinimumAtw.duration,
+    duration.duration >= AnalyzableTimeWindowConfig.MinimumAtw.duration,
     s"The analyzable time window must be at least ${AnalyzableTimeWindowConfig.MinimumAtw}",
   )
 }
@@ -166,10 +190,15 @@ object AnalyzableTimeWindowConfig {
 }
 
 final case class ScanPruningConfig(
-    snapshots: ScanSnapshotPruningConfig = ScanSnapshotPruningConfig()
+    snapshots: ScanSnapshotPruningConfig = ScanSnapshotPruningConfig(),
+    updateHistory: ScanUpdateHistoryPruningConfig = ScanUpdateHistoryPruningConfig(),
 )
 
 final case class ScanSnapshotPruningConfig(
+    enabled: Boolean = false
+)
+
+final case class ScanUpdateHistoryPruningConfig(
     enabled: Boolean = false
 )
 
@@ -212,10 +241,6 @@ final case class ScanCacheConfig(
       maxSize = 1,
     ),
     rewardsCollectedInRound: CacheConfig = CacheConfig(
-      ttl = NonNegativeFiniteDuration.ofMinutes(1),
-      maxSize = 1000,
-    ),
-    amuletConfigForRound: CacheConfig = CacheConfig(
       ttl = NonNegativeFiniteDuration.ofMinutes(1),
       maxSize = 1000,
     ),

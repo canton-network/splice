@@ -4,22 +4,20 @@
 package com.digitalasset.canton.synchronizer.sequencer
 
 import cats.syntax.option.*
+import com.digitalasset.canton.ProtoDeserializationError
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveDouble, PositiveInt}
-import com.digitalasset.canton.config.{
-  DbLockedConnectionPoolConfig,
-  NonNegativeFiniteDuration,
-  PositiveDurationSeconds,
-  PositiveFiniteDuration,
-  StorageConfig,
-}
+import com.digitalasset.canton.config.{NonNegativeFiniteDuration, PositiveDurationSeconds}
 import com.digitalasset.canton.sequencer.admin.v30 as adminProto
+import com.digitalasset.canton.sequencing.protocol.SubmissionRequestType
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
-import com.digitalasset.canton.synchronizer.sequencer.BlockSequencerConfig.IndividualThroughputCapConfig.{
+import com.digitalasset.canton.synchronizer.sequencer.BlockSequencerConfig.ThroughputCapByMessageTypeConfig.{
   DefaultGlobalKbpsCap,
   DefaultGlobalTpsCap,
   DefaultPerClientKbpsCap,
+  DefaultPerClientKbpsCommitmentsCap,
   DefaultPerClientTpsCap,
+  DefaultPerClientTpsCommitmentCap,
 }
 import com.digitalasset.canton.synchronizer.sequencer.BlockSequencerConfig.{
   CircuitBreakerConfig,
@@ -31,37 +29,17 @@ import com.digitalasset.canton.synchronizer.sequencer.DatabaseSequencerConfig.{
   TestingInterceptor,
 }
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.BftBlockOrdererConfig
-import com.digitalasset.canton.synchronizer.sequencing.sequencer.reference.{
-  ReferenceSequencerDriver,
-  ReferenceSequencerDriverFactory,
-}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.nonempty.NonEmpty
+import pureconfig.error.CannotConvert
 import pureconfig.generic.semiauto.{deriveReader, deriveWriter}
-import pureconfig.{ConfigCursor, ConfigReader, ConfigWriter}
+import pureconfig.{ConfigReader, ConfigWriter}
 
 import scala.concurrent.ExecutionContext
 
 sealed trait SequencerConfig
 
 object SequencerConfig {
-
-  final case class Database(
-      writer: SequencerWriterConfig = SequencerWriterConfig.LowLatency(),
-      reader: SequencerReaderConfig = SequencerReaderConfig(),
-      highAvailability: Option[SequencerHighAvailabilityConfig] = None,
-      testingInterceptor: Option[DatabaseSequencerConfig.TestingInterceptor] = None,
-      pruning: SequencerPruningConfig = SequencerPruningConfig(),
-  ) extends SequencerConfig
-      with DatabaseSequencerConfig {
-    override def highAvailabilityEnabled: Boolean = highAvailability.exists(_.isEnabled)
-  }
-
-  final case class External(
-      sequencerType: String,
-      block: BlockSequencerConfig,
-      config: ConfigCursor,
-  ) extends SequencerConfig
 
   final case class BftSequencer(
       // To avoid having to include an empty "block" node if defaults are fine
@@ -70,69 +48,9 @@ object SequencerConfig {
       config: BftBlockOrdererConfig = BftBlockOrdererConfig(),
   ) extends SequencerConfig
 
-  def default: SequencerConfig = {
-    val driverFactory = new ReferenceSequencerDriverFactory
-    External(
-      driverFactory.name,
-      BlockSequencerConfig(),
-      ConfigCursor(
-        driverFactory
-          .configWriter(confidential = false)
-          .to(ReferenceSequencerDriver.Config(storage = StorageConfig.Memory())),
-        List(),
-      ),
-    )
-  }
+  def default: SequencerConfig = BftSequencer()
 
-  /** Configuration for how many sequencers are concurrently operating within the synchronizer.
-    * @param enabled
-    *   Set to Some(true) to enable HA for the sequencer. If None it will be enabled if the storage
-    *   supports replication.
-    * @param totalNodeCount
-    *   how many sequencer writers will there ever be in this synchronizer. recommend setting to a
-    *   value larger than the current topology to allow for expansion.
-    * @param keepAliveInterval
-    *   how frequently will we ensure the sequencer watermark is updated to ensure it still appears
-    *   alive
-    * @param onlineCheckInterval
-    *   how frequently should this sequencer check that nodes are still online
-    * @param offlineDuration
-    *   how long should a sequencer watermark be lagging for it to be flagged as offline
-    * @param connectionPool
-    *   configuration of the write connection pool used by an HA sequencer instance.
-    */
-  final case class SequencerHighAvailabilityConfig(
-      // Optional to be able to know if the value has been set in the config file. This is useful to apply
-      // default values later on, based on the type of storage used.
-      enabled: Option[Boolean] = None,
-      totalNodeCount: PositiveInt = PositiveInt.tryCreate(10),
-      keepAliveInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMillis(50L),
-      onlineCheckInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(5L),
-      offlineDuration: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(8L),
-      connectionPool: DbLockedConnectionPoolConfig = DbLockedConnectionPoolConfig(),
-      exclusiveStorage: DatabaseSequencerExclusiveStorageConfig =
-        DatabaseSequencerExclusiveStorageConfig(),
-  ) {
-    lazy val isEnabled: Boolean = enabled.contains(true)
-    def toOnlineSequencerCheckConfig: OnlineSequencerCheckConfig =
-      OnlineSequencerCheckConfig(onlineCheckInterval, offlineDuration)
-  }
-
-  /** Configuration for exclusive database sequencer storage
-    * @param connectionPool
-    *   configuration of the exclusive write connection pool.
-    * @param maxConnections
-    *   maximum read plus write connections.
-    */
-  final case class DatabaseSequencerExclusiveStorageConfig(
-      connectionPool: DbLockedConnectionPoolConfig =
-        DbLockedConnectionPoolConfig(healthCheckPeriod =
-          // high default check period to reduce overhead as liveness is less critical for pruning and config changes
-          PositiveFiniteDuration.ofSeconds(60)
-        ),
-      // by default provide one connection each for reads and writes to keep exclusive storage light-weight.
-      maxConnections: PositiveInt = PositiveInt.tryCreate(2),
-  )
+  final case class DeprecatedSequencerConfig(sequencerType: String) extends SequencerConfig
 
 }
 
@@ -144,7 +62,6 @@ trait DatabaseSequencerConfig {
   val reader: SequencerReaderConfig
   val testingInterceptor: Option[DatabaseSequencerConfig.TestingInterceptor]
   val pruning: SequencerPruningConfig
-  def highAvailabilityEnabled: Boolean
 }
 
 object DatabaseSequencerConfig {
@@ -203,8 +120,6 @@ final case class BlockSequencerConfig(
     override val testingInterceptor: Option[TestingInterceptor] = self.testingInterceptor
     // TODO(#15987): Take pruning config from BlockSequencerConfig once block sequencer supports pruning.
     override val pruning: SequencerPruningConfig = SequencerPruningConfig()
-
-    override def highAvailabilityEnabled: Boolean = false
   }
 }
 
@@ -218,41 +133,131 @@ object BlockSequencerConfig {
     *
     * @param strict
     *   how should the per member rate cap be computed
-    * @param delayedActivation
-    *   If true (default) then the limits will be enforced after an initial grace period equal to
-    *   the observationPeriodSeconds.
     * @param updateEveryMs
     *   how often should the new caps be computed (only used in non-strict mode)
     */
   final case class ThroughputCapConfig(
       enabled: Boolean = false,
-      observationPeriodSeconds: Int = 60,
       clockTickInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMillis(100),
-      messages: ThroughputCapByMessageTypeConfig = ThroughputCapByMessageTypeConfig(),
+      messages: Map[String, ThroughputCapByMessageTypeConfig] = Map(
+        "confirmation-request" -> ThroughputCapByMessageTypeConfig(
+          requestType = SubmissionRequestType.ConfirmationRequest
+        ),
+        "topology" -> ThroughputCapByMessageTypeConfig(
+          requestType = SubmissionRequestType.TopologyTransaction,
+          globalTpsCap = PositiveDouble.tryCreate(2.0),
+          perClientTpsCap = PositiveDouble.tryCreate(1.0),
+        ),
+        "confirmation-response" -> ThroughputCapByMessageTypeConfig(
+          requestType = SubmissionRequestType.ConfirmationResponse,
+          globalTpsCap = DefaultGlobalTpsCap * PositiveDouble.tryCreate(20),
+          perClientTpsCap = DefaultGlobalTpsCap * PositiveDouble.tryCreate(1.3),
+        ),
+        "commitments" -> ThroughputCapByMessageTypeConfig(
+          requestType = SubmissionRequestType.Commitment,
+          globalTpsCap = PositiveDouble.tryCreate(100),
+          perClientTpsCap = DefaultPerClientTpsCommitmentCap,
+          perClientKbpsCap = DefaultPerClientKbpsCommitmentsCap,
+        ),
+        "time-proofs" -> ThroughputCapByMessageTypeConfig(
+          requestType = SubmissionRequestType.TimeProof,
+          perClientTpsCap = PositiveDouble.tryCreate(0.1),
+          observationPeriodSeconds = PositiveInt.tryCreate(60),
+        ),
+      ),
       strict: Boolean = true,
-      delayedActivation: Boolean = true,
       thresholds: NonEmpty[Seq[PositiveDouble]] = NonEmpty.mk(Seq, PositiveDouble.tryCreate(0.9)),
       updateEveryMs: NonNegativeInt = NonNegativeInt.tryCreate(100),
   )
 
-  final case class ThroughputCapByMessageTypeConfig(
-      confirmationRequest: IndividualThroughputCapConfig = IndividualThroughputCapConfig(),
-      topology: IndividualThroughputCapConfig = IndividualThroughputCapConfig(
+  /** Input compatibility for the fixed message-type caps used before named settings. */
+  final case class LegacyThroughputCapConfig(
+      enabled: Boolean = false,
+      observationPeriodSeconds: PositiveInt = PositiveInt.tryCreate(60),
+      clockTickInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMillis(100),
+      messages: LegacyThroughputCapByMessageTypeConfig = LegacyThroughputCapByMessageTypeConfig(),
+      strict: Boolean = true,
+      delayedActivation: Boolean = true,
+      thresholds: NonEmpty[Seq[PositiveDouble]] = NonEmpty.mk(Seq, PositiveDouble.tryCreate(0.9)),
+      updateEveryMs: NonNegativeInt = NonNegativeInt.tryCreate(100),
+  ) {
+    def toThroughputCapConfig: ThroughputCapConfig = {
+      val defaults = ThroughputCapConfig()
+      val legacyMessages = Seq[
+        (String, SubmissionRequestType, LegacyIndividualThroughputCapConfig)
+      ](
+        (
+          "confirmation-request",
+          SubmissionRequestType.ConfirmationRequest,
+          messages.confirmationRequest,
+        ),
+        ("topology", SubmissionRequestType.TopologyTransaction, messages.topology),
+        (
+          "confirmation-response",
+          SubmissionRequestType.ConfirmationResponse,
+          messages.confirmationResponse,
+        ),
+      ).map { case (name, requestType, setting) =>
+        name -> setting.toThroughputCapByMessageTypeConfig(requestType, observationPeriodSeconds)
+      }.toMap
+      defaults.copy(
+        enabled = enabled,
+        clockTickInterval = clockTickInterval,
+        messages = defaults.messages ++ legacyMessages,
+        strict = strict,
+        thresholds = thresholds,
+        updateEveryMs = updateEveryMs,
+      )
+    }
+  }
+
+  final case class LegacyThroughputCapByMessageTypeConfig(
+      confirmationRequest: LegacyIndividualThroughputCapConfig =
+        LegacyIndividualThroughputCapConfig(),
+      topology: LegacyIndividualThroughputCapConfig = LegacyIndividualThroughputCapConfig(
         globalTpsCap = PositiveDouble.tryCreate(2.0),
         perClientTpsCap = PositiveDouble.tryCreate(1.0),
       ),
-      confirmationResponse: IndividualThroughputCapConfig = IndividualThroughputCapConfig(
-        globalTpsCap = DefaultGlobalTpsCap * PositiveDouble.tryCreate(20),
-        perClientTpsCap = DefaultGlobalTpsCap * PositiveDouble.tryCreate(1.3),
-      ),
+      confirmationResponse: LegacyIndividualThroughputCapConfig =
+        LegacyIndividualThroughputCapConfig(
+          globalTpsCap = DefaultGlobalTpsCap * PositiveDouble.tryCreate(20),
+          perClientTpsCap = DefaultGlobalTpsCap * PositiveDouble.tryCreate(1.3),
+        ),
   )
 
-  /** configure an individual cap */
-  final case class IndividualThroughputCapConfig(
+  final case class LegacyIndividualThroughputCapConfig(
       globalTpsCap: PositiveDouble = DefaultGlobalTpsCap,
       globalKbpsCap: PositiveDouble = DefaultGlobalKbpsCap,
       perClientTpsCap: PositiveDouble = DefaultPerClientTpsCap,
       perClientKbpsCap: PositiveDouble = DefaultPerClientKbpsCap,
+  ) {
+    def toThroughputCapByMessageTypeConfig(
+        requestType: SubmissionRequestType,
+        observationPeriodSeconds: PositiveInt,
+    ): ThroughputCapByMessageTypeConfig =
+      ThroughputCapByMessageTypeConfig(
+        requestType = requestType,
+        globalTpsCap = globalTpsCap,
+        globalKbpsCap = globalKbpsCap,
+        perClientTpsCap = perClientTpsCap,
+        perClientKbpsCap = perClientKbpsCap,
+        observationPeriodSeconds = observationPeriodSeconds,
+      )
+  }
+
+  /** Each entry in `messages` is named by its map key and has an independent observation window.
+    *
+    * @param observationPeriodSeconds
+    *   duration of the observation window for this message type. Uses ~ 100 bytes per event (stores
+    *   the member-id).
+    */
+  final case class ThroughputCapByMessageTypeConfig(
+      requestType: SubmissionRequestType,
+      globalTpsCap: PositiveDouble = DefaultGlobalTpsCap,
+      globalKbpsCap: PositiveDouble = DefaultGlobalKbpsCap,
+      perClientTpsCap: PositiveDouble = DefaultPerClientTpsCap,
+      perClientKbpsCap: PositiveDouble = DefaultPerClientKbpsCap,
+      observationPeriodSeconds: PositiveInt = PositiveInt.tryCreate(60),
   ) {
 
     def toAdminProto: adminProto.IndividualThroughputCapConfig =
@@ -261,33 +266,52 @@ object BlockSequencerConfig {
         globalKbpsCap = globalKbpsCap.value,
         perClientTpsCap = perClientTpsCap.value,
         perClientKbpsCap = perClientKbpsCap.value,
+        observationPeriodSeconds = observationPeriodSeconds.value,
+        requestType = requestType.name,
       )
 
   }
 
-  object IndividualThroughputCapConfig {
+  object ThroughputCapByMessageTypeConfig {
 
     private[sequencer] val DefaultGlobalTpsCap: PositiveDouble = PositiveDouble.tryCreate(10.0)
     private[sequencer] val DefaultGlobalKbpsCap: PositiveDouble = PositiveDouble.tryCreate(2000.0)
     private[sequencer] val DefaultPerClientTpsCap: PositiveDouble = PositiveDouble.tryCreate(4.0)
     private[sequencer] val DefaultPerClientKbpsCap: PositiveDouble =
       PositiveDouble.tryCreate(1000.0)
+    private[sequencer] val DefaultPerClientTpsCommitmentCap = PositiveDouble.tryCreate(1.0)
+    private[sequencer] val DefaultPerClientKbpsCommitmentsCap: PositiveDouble =
+      PositiveDouble.tryCreate(100.0)
 
     object ConfigImplicits {
-      final implicit val individualCapConfigReader: ConfigReader[IndividualThroughputCapConfig] =
-        deriveReader[IndividualThroughputCapConfig]
-      final implicit val individualCapConfigWriter: ConfigWriter[IndividualThroughputCapConfig] =
-        deriveWriter[IndividualThroughputCapConfig]
+      private implicit val requestTypeReader: ConfigReader[SubmissionRequestType] =
+        ConfigReader.fromString(str =>
+          SubmissionRequestType
+            .fromStringForCap(str)
+            .toRight(
+              CannotConvert(str, "SubmissionRequestType", "Unsupported throughput cap message type")
+            )
+        )
+      private implicit val requestTypeWriter: ConfigWriter[SubmissionRequestType] =
+        ConfigWriter.toString(_.name)
+      final implicit val throughputCapByMessageTypeConfigReader
+          : ConfigReader[ThroughputCapByMessageTypeConfig] =
+        deriveReader[ThroughputCapByMessageTypeConfig]
+      final implicit val throughputCapByMessageTypeConfigWriter
+          : ConfigWriter[ThroughputCapByMessageTypeConfig] =
+        deriveWriter[ThroughputCapByMessageTypeConfig]
     }
 
     def fromAdminProto(
         value: adminProto.IndividualThroughputCapConfig
-    ): ParsingResult[IndividualThroughputCapConfig] = {
+    ): ParsingResult[ThroughputCapByMessageTypeConfig] = {
       val adminProto.IndividualThroughputCapConfig(
         globalTpsCapP,
         globalKbpsCapP,
         perClientTpsCapP,
         perClientKbpsCapP,
+        observationPeriodSecondsP,
+        requestTypeP,
       ) = value
       for {
         globalTpsCap <- ProtoConverter.parsePositiveDouble("global_tps_cap", globalTpsCapP)
@@ -300,11 +324,25 @@ object BlockSequencerConfig {
           "per_client_kbps_cap",
           perClientKbpsCapP,
         )
-      } yield IndividualThroughputCapConfig(
+        observationPeriodSeconds <- ProtoConverter.parsePositiveInt(
+          "observation_period_seconds",
+          observationPeriodSecondsP,
+        )
+        requestType <- SubmissionRequestType
+          .fromStringForCap(requestTypeP)
+          .toRight(
+            ProtoDeserializationError.ValueConversionError(
+              "request_type",
+              s"Unknown submission type $requestTypeP",
+            )
+          )
+      } yield ThroughputCapByMessageTypeConfig(
         globalTpsCap = globalTpsCap,
         globalKbpsCap = globalKbpsCap,
         perClientTpsCap = perClientTpsCap,
         perClientKbpsCap = perClientKbpsCap,
+        observationPeriodSeconds = observationPeriodSeconds,
+        requestType = requestType,
       )
     }
 

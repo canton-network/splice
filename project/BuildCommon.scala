@@ -230,8 +230,24 @@ object BuildCommon {
           s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; headerCreate",
         ) ++
         addCommandAlias(
+          "lintStaticFormat",
+          "; scalafmtCheck ; Test / scalafmtCheck ; scalafmtSbtCheck",
+        ) ++
+        addCommandAlias(
+          "lintStatic",
+          "; lintStaticFormat ; runShellcheck ; syncpackCheck ; illegalDamlReferencesCheck ; headerCheck",
+        ) ++
+        addCommandAlias(
+          "lintCompiledJvm",
+          "; damlDarsLockFileCheck",
+        ) ++
+        addCommandAlias(
+          "lintCompiled",
+          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint",
+        ) ++
+        addCommandAlias(
           "lint",
-          "; damlDarsLockFileCheck ; scalafmtCheck ; Test / scalafmtCheck ; scalafmtSbtCheck ; scalafixAll ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint ; runShellcheck ; syncpackCheck ; illegalDamlReferencesCheck ; headerCheck",
+          "; lintStatic ; lintCompiled",
         ) ++
         // it might happen that some DARs remain dangling on build config changes,
         // so we explicitly remove all Splice DARs here, just in case
@@ -541,7 +557,7 @@ object BuildCommon {
           // We don't actually care about the damlLibrariesVersion but some of the Canton code needs it to compile.
           // We just set it to the canton version which isn't right but seems less annoying than having to maintain the actual version.
           BuildInfoKey("damlLibrariesVersion" -> CantonDependencies.canton_library_version),
-          BuildInfoKey("stableProtocolVersions" -> List("36", "37")),
+          BuildInfoKey("stableProtocolVersions" -> List("36", "37", "38")),
           BuildInfoKey("betaProtocolVersions" -> List()),
         ),
         buildInfoPackage := "com.digitalasset.canton.buildinfo",
@@ -619,7 +635,6 @@ object BuildCommon {
       .dependsOn(
         `canton-community-app-base`,
         `canton-community-testing`,
-        `canton-community-reference-driver`,
       )
       .settings(
         Compile / unmanagedSources / excludeFilter :=
@@ -651,9 +666,7 @@ object BuildCommon {
     sbt.Project
       .apply("canton-community-synchronizer", file("canton/community/synchronizer"))
       .dependsOn(
-        `canton-community-base`,
-        `canton-sequencer-driver-api`,
-        `canton-community-reference-driver`,
+        `canton-community-base`
       )
       .settings(
         removeTestSources,
@@ -957,37 +970,6 @@ object BuildCommon {
       ),
     )
 
-  lazy val `canton-sequencer-driver-api` = {
-    import CantonDependencies._
-    sbt.Project
-      .apply("canton-sequencer-driver-api", file("canton/community/sequencer-driver"))
-      .settings(
-        sharedCantonSettings,
-        removeTestSources,
-        libraryDependencies ++= Seq(
-          canton_util_external,
-          canton_util_observability,
-          logback_classic,
-          logback_core,
-          scala_logging,
-          scala_collection_contrib,
-          scalatest % Test,
-          mockito_scala % Test,
-          scalatestMockito % Test,
-          better_files,
-          cats,
-          jul_to_slf4j % Test,
-          log4j_core,
-          log4j_api,
-          monocle_macro, // Include it here, even if unused, so that it can be used everywhere
-          pureconfig,
-        ),
-        dependencyOverrides ++= Seq(log4j_core, log4j_api),
-        // commented out from Canton OS repo as settings don't apply to us (yet)
-        // JvmRulesPlugin.damlRepoHeaderSettings,
-      )
-  }
-
   lazy val `canton-traffic-enforcement-component` =
     sbt
       .Project(
@@ -1005,6 +987,19 @@ object BuildCommon {
         Compile / PB.targets := Seq(
           scalapb.gen(flatPackage = false) -> (Compile / sourceManaged).value / "protobuf"
         ),
+        Compile / damlSourceDirectory := (Compile / sourceDirectory).value,
+        // TeaCreditIngestionService loads the DAR from the classpath as `dar/<name>-<version>.dar`
+        Compile / damlDarOutput := (Compile / resourceManaged).value / "dar",
+        Compile / damlCodeGeneration := Seq(
+          (
+            (Compile / sourceDirectory).value / "daml" / "canton-api-traffic-credit-v1",
+            (Compile / damlDarOutput).value / "canton-api-traffic-credit-v1-1.0.0.dar",
+            "com.digitalasset.canton.tea.daml",
+          )
+        ),
+        Compile / damlEnableJavaCodegen := true,
+        Compile / damlCodegenUseProject := false,
+        Test / damlTest := Seq(),
         libraryDependencies ++= {
           import CantonDependencies._
           Seq(
@@ -1035,29 +1030,6 @@ object BuildCommon {
           )
         },
       )
-
-  lazy val `canton-community-reference-driver` = {
-    import CantonDependencies._
-    sbt.Project
-      .apply(
-        "canton-community-reference-driver",
-        file("canton/community/reference-sequencer-driver/"),
-      )
-      .dependsOn(
-        `canton-community-base`,
-        `canton-sequencer-driver-api`,
-        `canton-community-testing` % Test,
-      )
-      .settings(
-        sharedCantonSettings,
-        removeTestSources,
-        dependencyOverrides ++= Seq(log4j_core, log4j_api),
-        libraryDependencies ++= Seq(canton_community_common, canton_util_external),
-        Compile / PB.targets := Seq(
-          scalapb.gen(flatPackage = true) -> (Compile / sourceManaged).value / "protobuf"
-        ),
-      )
-  }
 
   import defs._
 

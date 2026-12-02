@@ -152,6 +152,20 @@ protobufContinuityCheck := {
 }
 protobufContinuityCheck := protobufContinuityCheck.dependsOn(protobufExternalDeps*).value
 
+val sizeConfigUpToDateCheck =
+  taskKey[Unit](
+    "Checks that the checked-in size-config classes match the ones generated from the Ledger API protos"
+  )
+sizeConfigUpToDateCheck := {
+  // the script prints the out-of-date files and how to update them
+  runCommand("scripts/ci/check-size-config-up-to-date.sh", streams.value.log)
+  ()
+}
+// regenerate the classes first, so that the check compares them with the checked-in ones
+sizeConfigUpToDateCheck := sizeConfigUpToDateCheck
+  .dependsOn(CommunityProjects.`ledger-api-size-config` / Compile / PB.generate)
+  .value
+
 def writeClasspathToFile(raw: Seq[Classpath], filename: String): Unit = {
   val cp = raw.flatten.distinct
   val fw = new java.io.FileWriter(filename)
@@ -252,6 +266,8 @@ lazy val root = (project in file("."))
           ++ testLibraries
           ++ Seq(DamlProjects.`bindings-java`)
           ++ transcodeLibraries // Cannot run scaladoc 2.13 on transcode because written in Scala 3
+          // Internal build-time protoc plugin, not part of the published API docs
+          ++ Seq(CommunityProjects.`size-config-gen`)
       ).map(_.project): _*
     ),
     // guava-android.jar does not have the same API surface as guava-jre.jar (eg ValueGraph.edgeValue is missing).
@@ -451,7 +467,6 @@ lazy val `community-participant` = CommunityProjects.`community-participant`
 lazy val `community-admin-api` = CommunityProjects.`community-admin-api`
 lazy val `community-testing` = CommunityProjects.`community-testing`
 lazy val `community-integration-testing` = CommunityProjects.`community-integration-testing`
-lazy val `community-integration-testing-lib` = CommunityProjects.`community-integration-testing-lib`
 lazy val `daml-script-tests` = CommunityProjects.`daml-script-tests`
 lazy val microbench = CommunityProjects.microbench
 lazy val `performance-driver` = CommunityProjects.`performance-driver`
@@ -462,11 +477,6 @@ lazy val `magnolify-addon` = CommunityProjects.`magnolify-addon`
 lazy val `scalatest-addon` = CommunityProjects.`scalatest-addon`
 lazy val `util-external` = CommunityProjects.`util-external`
 lazy val `util-observability` = CommunityProjects.`util-observability`
-lazy val `sequencer-driver-api` = CommunityProjects.`sequencer-driver-api`
-lazy val `sequencer-driver-api-conformance-tests` =
-  CommunityProjects.`sequencer-driver-api-conformance-tests`
-lazy val `sequencer-driver-lib` = CommunityProjects.`sequencer-driver-lib`
-lazy val `reference-sequencer-driver` = CommunityProjects.`reference-sequencer-driver`
 lazy val `wartremover-extension` = CommunityProjects.`wartremover-extension`
 lazy val `wartremover-annotations` = CommunityProjects.`wartremover-annotations`
 lazy val `google-common-protos-scala` = DamlProjects.`google-common-protos-scala`
@@ -494,6 +504,8 @@ lazy val `transcode-codec-proto-scala` = CommunityProjects.`transcode-codec-prot
 lazy val `transcode-daml-examples` = CommunityProjects.`transcode-daml-examples`
 lazy val `transcode-test-conformance` = CommunityProjects.`transcode-test-conformance`
 lazy val `transcode-test-utils` = CommunityProjects.`transcode-test-utils`
+lazy val `ledger-api-size-config` = CommunityProjects.`ledger-api-size-config`
+lazy val `size-config-gen` = CommunityProjects.`size-config-gen`
 lazy val `ledger-api-core` = CommunityProjects.`ledger-api-core`
 lazy val `ledger-json-api` = CommunityProjects.`ledger-json-api`
 lazy val `ledger-json-client` = CommunityProjects.`ledger-json-client`

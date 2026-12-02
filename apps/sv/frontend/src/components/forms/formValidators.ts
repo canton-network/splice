@@ -110,6 +110,7 @@ export const rewardAmountSchema = z
     { message: 'Amount can have at most 10 decimal places' }
   );
 
+// The weights of a dedicated synchronizer's config, which a vote must set.
 export const requiredActivityWeightSchema = z
   .string()
   .min(1, { message: 'Weight is required' })

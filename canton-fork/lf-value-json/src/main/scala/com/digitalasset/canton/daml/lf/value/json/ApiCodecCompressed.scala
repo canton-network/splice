@@ -61,6 +61,7 @@ class ApiCodecCompressed(val encodeDecimalAsString: Boolean, val encodeInt64AsSt
     case V.ValueInt64(v) => if (encodeInt64AsString) JsString((v: Long).toString) else JsNumber(v)
     case V.ValueNumeric(v) =>
       if (encodeDecimalAsString) JsString(LfNumeric.toUnscaledString(v)) else JsNumber(v)
+    case V.ValueUint256(v) => JsString(v.toString)
     case V.ValueBool(v) => JsBoolean(v)
     case V.ValueContractId(v) => apiContractIdToJsValue(v)
     case t: V.ValueTimestamp => JsString(t.toIso8601)
@@ -109,7 +110,7 @@ class ApiCodecCompressed(val encodeDecimalAsString: Boolean, val encodeInt64AsSt
 
   private[this] def apiMapToJsValue(value: V.ValueTextMap): JsValue =
     JsObject(
-      HashMap(value.value .mapValue(apiValueToJsValue).iterator.toSeq:_*)
+      HashMap(value.value.mapValue(apiValueToJsValue).iterator.toSeq*)
     )
 
   private[this] def apiGenMapToJsValue(value: V.ValueGenMap): JsValue =
