@@ -253,6 +253,41 @@ class DbActivityRecordMetaStoreTest
         reloadedAfter.value.lastArchivedRound shouldBe Some(12L)
       }
     }
+
+    // ============ Post-commit memoization hook ============
+    // Verify that the flag is only set via the mark helper, not from
+    // inside the DBIO; after a positive mark, subsequent ensure calls
+    // short-circuit without doing SQL.
+
+    "short-circuit ensureExtraMetaDBIO after markExtraMetaCheckedIfPositive(InsertMeta)" in {
+      for {
+        metaStore <- newStores()
+        // Mark checked WITHOUT first running ensure. If the short-circuit
+        // is honoured, the subsequent ensure returns Resume without
+        // attempting the insert, leaving the DB row absent.
+        _ = metaStore.markExtraMetaCheckedIfPositive(DbActivityRecordMetaStore.InsertMeta)
+        result <- runEnsureExtraMeta(metaStore, (100L, 4L))
+        loaded <- metaStore.lookupExtraActivityRecordMeta()
+      } yield {
+        result shouldBe DbActivityRecordMetaStore.Resume
+        loaded shouldBe None
+      }
+    }
+
+    "not mark checked when markExtraMetaCheckedIfPositive is called with DowngradeDetected" in {
+      for {
+        metaStore <- newStores()
+        _ = metaStore.markExtraMetaCheckedIfPositive(
+          DbActivityRecordMetaStore.DowngradeDetected(0, 0, 1, 0)
+        )
+        // Flag should still be false → next ensure runs the insert.
+        result <- runEnsureExtraMeta(metaStore, (200L, 5L))
+        loaded <- metaStore.lookupExtraActivityRecordMeta()
+      } yield {
+        result shouldBe DbActivityRecordMetaStore.InsertMeta
+        loaded.value.startedIngestingAt shouldBe 200L
+      }
+    }
   }
 
   // ============ combinedMeta() DB reader ============
