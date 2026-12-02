@@ -8,7 +8,7 @@ import com.daml.metrics.api.MetricHandle.LabeledMetricsFactory
 import com.daml.metrics.api.{HistogramInventory, MetricName, MetricsContext}
 import com.digitalasset.canton.environment.BaseMetrics
 import com.digitalasset.canton.logging.NamedLoggerFactory
-import com.digitalasset.canton.metrics.ActiveRequestsMetrics.GrpcServerMetricsX
+import com.daml.metrics.grpc.DamlGrpcServerMetrics
 import com.digitalasset.canton.metrics.{
   DbStorageHistograms,
   DbStorageMetrics,
@@ -25,7 +25,7 @@ trait SpliceMetrics extends BaseMetrics {
   def httpClientMetrics: HttpClientMetrics
 
   // Not used by splice
-  override def grpcMetrics: GrpcServerMetricsX = ???
+  override def grpcMetrics: DamlGrpcServerMetrics = ???
 }
 
 abstract class BaseSpliceMetrics(

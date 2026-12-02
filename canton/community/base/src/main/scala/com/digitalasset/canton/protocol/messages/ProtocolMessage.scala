@@ -211,7 +211,7 @@ object SignedProtocolMessage
 
   val versioningTable: VersioningTable = VersioningTable(
     ProtoVersion(30) -> VersionedProtoCodec(
-      ProtocolVersion.v36
+      ProtocolVersion.minimum
     )(v30.SignedProtocolMessage)(
       supportedProtoVersionPVV(_)(fromProtoV30),
       _.toProtoV30,
@@ -302,7 +302,7 @@ object SignedProtocolMessage
       signaturesSeqP <- ProtoValidation
         .validateLength(signaturesP, "signatures", pvv, ProtoValidation.MaxCollectionSize)
       signatures <- ProtoConverter.parseRequiredNonEmpty(
-        Signature.fromProtoV30,
+        Signature.fromProtoV30(pvv, _),
         "signatures",
         signaturesSeqP,
       )

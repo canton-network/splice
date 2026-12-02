@@ -6,10 +6,11 @@ package com.digitalasset.canton.tea.projection
 import cats.data.EitherT
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.tea.AccountId
 import com.digitalasset.canton.tea.TrafficEnforcementErrors.TrafficEnforcementError
 import com.digitalasset.canton.tracing.TraceContext
 
-final case class PruneCounts(events: Int, correlations: Int)
+final case class PruneCounts(events: Int, correlations: Int, unchargedCompletions: Int)
 
 /** Persistence store for the TEA. Provides methods to update and retrieve traffic for accounts.
   */
@@ -67,13 +68,19 @@ trait TeaTrafficStore {
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, TrafficEnforcementError, Option[SubmissionCorrelation]]
 
-  /** Prune events and correlations at the given timestamp in one transaction. This is used to keep
-    * the tables from growing indefinitely. This does not affect the account balance.
+  /** Deletes only the row with this insert time, so a retry can't delete a newer row. */
+  def deleteCorrelation(key: CorrelationKey, insertedAt: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, TrafficEnforcementError, Unit]
+
+  /** Prune events, correlations and uncharged completions at the given timestamp in one
+    * transaction. This is used to keep the tables from growing indefinitely. This does not affect
+    * the account balance.
     *
     * @param beforeInclusive
-    *   timestamp to prune events and correlations before (inclusive)
+    *   timestamp to prune events, correlations and uncharged completions before (inclusive)
     * @return
-    *   the number of events and correlations pruned
+    *   the number of events, correlations and uncharged completions pruned
     */
   def prune(
       beforeInclusive: CantonTimestamp
@@ -96,4 +103,29 @@ trait TeaTrafficStore {
   def getEvents(accountId: AccountId, fromInclusive: CantonTimestamp)(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[Seq[DeltaEvent]]
+
+  // Note: only used internally for testing
+  /** Return uncharged completions with a timestamp from the given one forward (inclusive), ordered
+    * by offset.
+    */
+  def getUnchargedCompletions(fromInclusive: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Seq[UnchargedCompletion]]
+
+  /** List accounts and their details ordered by account ID.
+    *
+    * @param accountIdPrefix
+    *   only accounts whose ID starts with this prefix are returned, wildcard if None
+    * @param afterExclusive
+    *   only accounts with an ID strictly greater (lexicographically) than this one are returned
+    * @param limit
+    *   maximum number of accounts to return
+    */
+  def listBalances(
+      accountIdPrefix: Option[String],
+      afterExclusive: Option[AccountId],
+      limit: Int,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, TrafficEnforcementError, Seq[AccountState]]
 }

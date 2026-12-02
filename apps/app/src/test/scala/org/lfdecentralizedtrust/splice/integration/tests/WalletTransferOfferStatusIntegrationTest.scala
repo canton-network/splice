@@ -103,6 +103,7 @@ class WalletTransferOfferStatusIntegrationTest
           .toMap,
         filtersForAnyParty = None,
         verbose = false,
+        filtersByContractId = None,
       )
       val txTree = inside(
         aliceValidatorBackend.participantClientWithAdminToken.ledger_api.updates
@@ -117,6 +118,7 @@ class WalletTransferOfferStatusIntegrationTest
               ),
               None,
               None,
+              includeTransactionsAndReassignments = None,
             ),
           )
           .getOrElse(fail("Expected to see the transaction tree in the ledger."))

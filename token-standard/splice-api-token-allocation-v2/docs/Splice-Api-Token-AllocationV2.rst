@@ -789,7 +789,7 @@ Data Types
          - The parties that are responsible for executing the settlement and guarantee atomic settlement across asset admins\.
        * - id
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - Textual identifier of the settlement\.
+         - Textual identifier of the settlement\. MUST be at most 255 characters long\.
        * - cid
          - `Optional <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-da-internal-prelude-optional-37153>`_ AnyContractId
          - Optional contract\-id based identifier of the settlement\.  This field is there for technical reasons, as contract\-ids cannot be converted to text from within Daml, which is due to their full textual representation being only known after transactions have been prepared\.
@@ -845,7 +845,7 @@ Data Types
          - Description
        * - transferLegId
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - An identifier for the transfer leg, unique among the legs settled together\.
+         - An identifier for the transfer leg, unique among the legs settled together\. MUST be at most 255 characters long\.
        * - sender
          - Account
          - The sender of the transfer\.
@@ -915,7 +915,7 @@ Data Types
          - Description
        * - transferLegId
          - `Text <https://docs.digitalasset.com/build/3.4/reference/daml/stdlib/Prelude.html#type-ghc-types-text-51952>`_
-         - An identifier for the transfer leg\.
+         - An identifier for the transfer leg\. MUST be at most 255 characters long\.
        * - side
          - `TransferSide <type-splice-api-token-allocationv2-transferside-67513_>`_
          - The side of the transfer that this leg refers to\.

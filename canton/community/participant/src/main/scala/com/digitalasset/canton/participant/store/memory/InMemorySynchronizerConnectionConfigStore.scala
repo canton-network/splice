@@ -7,7 +7,7 @@ import cats.data.EitherT
 import cats.syntax.bifunctor.*
 import cats.syntax.either.*
 import cats.syntax.foldable.*
-import com.digitalasset.canton.concurrent.DirectExecutionContext
+import com.digitalasset.canton.concurrent.DirectExecutionContext.directExecutionContext
 import com.digitalasset.canton.data.SynchronizerPredecessor
 import com.digitalasset.canton.discard.Implicits.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
@@ -21,6 +21,7 @@ import com.digitalasset.canton.participant.store.SynchronizerConnectionConfigSto
   Error,
   InconsistentLogicalSynchronizerIds,
   InconsistentSequencerIds,
+  LogicalSynchronizerIdAlreadyAdded,
   LsuOngoing,
   LsuSource,
   LsuTarget,
@@ -54,7 +55,7 @@ class InMemorySynchronizerConnectionConfigStore(
 ) extends SynchronizerConnectionConfigStore
     with NamedLogging {
 
-  protected implicit val ec: ExecutionContext = DirectExecutionContext(noTracingLogger)
+  protected implicit val ec: ExecutionContext = directExecutionContext
   private val lock = new Mutex()
 
   private val configuredSynchronizerMap = TrieMap[
@@ -105,6 +106,7 @@ class InMemorySynchronizerConnectionConfigStore(
           for {
             _ <- checkAliasConsistent(psid, alias)
             _ <- checkLogicalIdConsistent(psid, alias)
+            _ <- checkLogicalIdNotUsedByOtherAlias(psid, alias)
           } yield ()
 
         case UnknownPhysicalSynchronizerId => Either.unit
@@ -225,6 +227,19 @@ class InMemorySynchronizerConnectionConfigStore(
       .toLeft(())
       .leftWiden[Error]
   }
+
+  // Ensure the logical synchronizer id of psid is not already registered with another alias
+  private def checkLogicalIdNotUsedByOtherAlias(
+      psid: PhysicalSynchronizerId,
+      alias: SynchronizerAlias,
+  ): Either[Error, Unit] =
+    configuredSynchronizerMap.keySet
+      .collectFirst {
+        case (existingAlias, KnownPhysicalSynchronizerId(existingPsid))
+            if existingAlias != alias && existingPsid.logical == psid.logical =>
+          LogicalSynchronizerIdAlreadyAdded(psid, alias, existingAlias)
+      }
+      .toLeft(())
 
   // Ensure this psid is not already registered with another alias
   private def checkAliasConsistent(
@@ -463,6 +478,7 @@ class InMemorySynchronizerConnectionConfigStore(
         for {
           _ <- checkAliasConsistent(psid, alias)
           _ <- checkLogicalIdConsistent(psid, alias)
+          _ <- checkLogicalIdNotUsedByOtherAlias(psid, alias)
 
           // Check that there exist one entry for this alias without psid
           config <- get(alias, UnknownPhysicalSynchronizerId)

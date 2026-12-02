@@ -92,7 +92,7 @@ class Sv1BootstrapProtocolVersion36IntegrationTest
       clue("The synchronizer nodes are running but have no identity") {
         synchronizerNodeConnections.foreach { connection =>
           // Long timeout because Canton is slow to start up
-          eventually(timeUntilSuccess = 60.seconds) {
+          eventually(timeUntilSuccess = 120.seconds) {
             val idResult = connection.getIdOption().futureValue
             idResult.initialized shouldBe false
             idResult.uniqueIdentifier shouldBe None
@@ -102,7 +102,7 @@ class Sv1BootstrapProtocolVersion36IntegrationTest
 
       clue("The participants have initialized themselves") {
         svs.map(participantConnection).foreach { connection =>
-          eventually(timeUntilSuccess = 60.seconds) {
+          eventually(timeUntilSuccess = 120.seconds) {
             connection.getIdOption().futureValue.uniqueIdentifier shouldBe defined
           }
         }

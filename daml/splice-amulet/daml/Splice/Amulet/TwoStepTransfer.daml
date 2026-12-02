@@ -58,7 +58,9 @@ holdingToTransferInputs forOwner inputHoldingCids =
         -- We assume the lock is expired, and if not then we rely `LockedAmulet_OwnerExpireLockV2` to fail
         result <- exercise lockedAmuletCid LockedAmulet_OwnerExpireLockV2
         pure $ InputAmulet result.amuletCid
-      None -> pure $ InputAmulet $ coerceContractId holdingCid
+      None -> case fromInterface @Amulet holding of
+        Some _ -> pure $ InputAmulet $ fromInterfaceContractId holdingCid
+        None -> fail ("Expected an Amulet or LockedAmulet holding, but got " <> show holdingCid)
 
 -- | Prepare a two-step transfer of amulet by locking the funds.
 prepareTwoStepTransfer : TwoStepTransfer -> Time -> [ContractId Holding] -> ExternalPartyTransferContext -> Update (ContractId LockedAmulet, [ContractId Holding], Metadata)

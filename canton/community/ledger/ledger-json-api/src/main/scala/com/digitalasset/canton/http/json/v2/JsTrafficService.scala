@@ -14,6 +14,8 @@ import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.tea.v1.{
   GetAccountRequest,
   GetAccountResponse,
+  ListAccountsRequest,
+  ListAccountsResponse,
   PruneEventsRequest,
   PruneEventsResponse,
   PruneRequest,
@@ -50,6 +52,10 @@ class JsTrafficService(
         getAccount,
       ),
       withServerLogic(
+        JsTrafficService.listAccountsEndpoint,
+        listAccounts,
+      ),
+      withServerLogic(
         JsTrafficService.updateAccountEndpoint,
         updateAccount,
       ),
@@ -69,6 +75,23 @@ class JsTrafficService(
     implicit val tc: TraceContext = callerContext.traceContext()
     trafficServiceClient(callerContext.token())
       .getAccount(GetAccountRequest(accountId = req.in))
+      .resultToRight
+  }
+
+  private def listAccounts(
+      callerContext: CallerContext
+  ): TracedInput[PagedList[Option[String]]] => Future[
+    Either[JsCantonError, ListAccountsResponse]
+  ] = { req =>
+    implicit val tc: TraceContext = callerContext.traceContext()
+    trafficServiceClient(callerContext.token())
+      .listAccounts(
+        ListAccountsRequest(
+          pageSize = req.in.pageSize,
+          pageToken = req.in.pageToken,
+          accountIdPrefix = req.in.input,
+        )
+      )
       .resultToRight
   }
 
@@ -130,6 +153,24 @@ object JsTrafficService extends DocumentationEndpoints {
                         |$TrafficEndpointEnablementNote
        """.stripMargin.trim)
 
+  private val listAccountsEndpoint =
+    traffic.get
+      .in("accounts")
+      .in(
+        query[Option[String]]("accountIdPrefix").description(
+          "only list accounts whose ID starts with this prefix, leave out to list all accounts"
+        )
+      )
+      .inPagedListParams()
+      .out(jsonBody[ListAccountsResponse])
+      .description(s"""|
+                       |${createProtoRef(
+          com.digitalasset.canton.tea.v1.TrafficServiceGrpc.METHOD_LIST_ACCOUNTS
+        )}
+                       |
+                       |$TrafficEndpointEnablementNote
+       """.stripMargin.trim)
+
   private val updateAccountEndpoint =
     traffic.post
       .in("accounts")
@@ -175,6 +216,7 @@ object JsTrafficService extends DocumentationEndpoints {
 
   override def documentation: Seq[AnyEndpoint] = List(
     getAccountEndpoint,
+    listAccountsEndpoint,
     updateAccountEndpoint,
     pruneEndpoint,
     pruneEventsEndpoint,
@@ -185,6 +227,7 @@ object JsTrafficServiceCodecs {
   import JsSchema.config
 
   implicit val getAccountResponseRW: Codec[GetAccountResponse] = deriveRelaxedCodec
+  implicit val listAccountsResponseRW: Codec[ListAccountsResponse] = deriveRelaxedCodec
   implicit val updateAccountRequestRW: Codec[UpdateAccountRequest] = deriveRelaxedCodec
   implicit val updateAccountResponseRW: Codec[UpdateAccountResponse] = deriveRelaxedCodec
   implicit val pruneRequestRW: Codec[PruneRequest] = deriveRelaxedCodec

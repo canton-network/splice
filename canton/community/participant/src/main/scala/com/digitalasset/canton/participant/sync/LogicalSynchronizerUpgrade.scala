@@ -524,7 +524,7 @@ trait CheckedLogicalSynchronizerUpgrade[Req <: LsuRequest] extends LogicalSynchr
       Handshake and topology copy are useless now: the node is doing the LSU regardless of the outcome.
        Potential issues will be flagged upon connection attempt to the synchronizer.
        */
-      _ <- EitherT.rightT[FutureUnlessShutdown, LsuError](
+      _ <- EitherT.right[LsuError](
         pendingLsuOperationsStore.delete(
           currentPsid,
           PendingLsuOperation.operationKey,
@@ -849,7 +849,16 @@ sealed trait ManualLogicalSynchronizerUpgrade[Req <: ManualLsuRequest]
         )
 
       case LogicalSynchronizerUpgrade.NewConfig(config) =>
-        EitherT.pure(config.copy(psid = Some(successorPsid)))
+        val predecessorDisableAuthorizedStoreDispatching = synchronizerConnectionConfigStore
+          .get(currentPsid)
+          .exists(_.config.disableAuthorizedStoreDispatching)
+        EitherT.pure(
+          config.copy(
+            psid = Some(successorPsid),
+            disableAuthorizedStoreDispatching =
+              config.disableAuthorizedStoreDispatching || predecessorDisableAuthorizedStoreDispatching,
+          )
+        )
     }
 
 }
@@ -1120,7 +1129,7 @@ class UncheckedLateLogicalSynchronizerUpgrade(
       /* Handshake and topology copy are useless now: the node is doing the LSU regardless of the
        * outcome. Potential issues will be flagged upon connection attempt to the synchronizer.
        */
-      _ <- EitherT.rightT[FutureUnlessShutdown, LsuError](
+      _ <- EitherT.right[LsuError](
         pendingLsuOperationsStore.delete(
           currentPsid,
           PendingLsuOperation.operationKey,
@@ -1131,9 +1140,15 @@ class UncheckedLateLogicalSynchronizerUpgrade(
       _ <- synchronizerConnectionConfigStore.get(successorPsid) match {
         case Left(_: UnknownPsid) =>
           logger.info(s"Storing synchronizer connection config for $successorPsid")
+          val predecessorDisableAuthorizedStoreDispatching = synchronizerConnectionConfigStore
+            .get(currentPsid)
+            .exists(_.config.disableAuthorizedStoreDispatching)
           synchronizerConnectionConfigStore
             .put(
-              request.successorConfig,
+              request.successorConfig.copy(disableAuthorizedStoreDispatching =
+                request.successorConfig.disableAuthorizedStoreDispatching ||
+                  predecessorDisableAuthorizedStoreDispatching
+              ),
               SynchronizerConnectionConfigStore.Active,
               KnownPhysicalSynchronizerId(successorPsid),
               Some(

@@ -26,6 +26,7 @@ import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.HexString
 import com.digitalasset.canton.validation.ProtoUnvalidatedSeq
+import com.digitalasset.canton.version.ProtocolVersionValidation
 import io.grpc.{Status, StatusRuntimeException}
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 
@@ -455,13 +456,14 @@ private[validator] object ValidatorUtil {
       )
     SigningPublicKey
       .fromProtoV30(
+        ProtocolVersionValidation.NoValidation,
         v30.SigningPublicKey(
           v30.CryptoKeyFormat.CRYPTO_KEY_FORMAT_RAW,
           publicKeyBytes,
           v30.SigningKeyScheme.SIGNING_KEY_SCHEME_ED25519,
           ProtoUnvalidatedSeq(Seq.empty),
           v30.SigningKeySpec.SIGNING_KEY_SPEC_EC_CURVE25519,
-        )
+        ),
       )
       .valueOr(err =>
         throw Status.INVALID_ARGUMENT

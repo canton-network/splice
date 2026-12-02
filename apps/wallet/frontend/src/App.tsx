@@ -47,20 +47,23 @@ const Providers: React.FC<React.PropsWithChildren> = ({ children }) => {
   const config = useWalletConfig();
   const refetchInterval = useConfigPollInterval();
   const navigate = useNavigate();
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchInterval,
-        structuralSharing: replaceEqualDeep,
-        retry: retryQuery,
-      },
-      mutations: {
-        retry: retrySynchronizerError,
-        // Exponential backoff up to a maximum of 30 seconds
-        retryDelay: attemptIndex => Math.min(1000 * 1.5 ** attemptIndex, 30000),
-      },
-    },
-  });
+  const [queryClient] = React.useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            refetchInterval,
+            structuralSharing: replaceEqualDeep,
+            retry: retryQuery,
+          },
+          mutations: {
+            retry: retrySynchronizerError,
+            // Exponential backoff up to a maximum of 30 seconds
+            retryDelay: attemptIndex => Math.min(1000 * 1.5 ** attemptIndex, 30000),
+          },
+        },
+      })
+  );
 
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>

@@ -656,12 +656,14 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
                             filtersByParty(alice.partyId, interfaces, includeWildcard = true),
                             filtersForAnyParty = None,
                             verbose = false,
+                            filtersByContractId = None,
                           )
                         ),
                       )
                     ),
                     includeReassignments = None,
                     includeTopologyEvents = None,
+                    includeTransactionsAndReassignments = None,
                   )
                 ),
                 beginExclusive = 0,
@@ -914,6 +916,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
                   ),
                   filtersForAnyParty = None,
                   verbose = false,
+                  filtersByContractId = None,
                 )
               ),
             )
@@ -1234,6 +1237,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
             ),
             filtersForAnyParty = None,
             verbose = false,
+            filtersByContractId = None,
           )
         ),
         activeAtOffset =

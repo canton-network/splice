@@ -993,15 +993,19 @@ template AmuletRules
             markerCids <- forA (optionalToList configUsd.featuredAppActivityMarkerAmount) $ \amountUsd -> do
               let amountAmulet = amountUsd / round.amuletPrice
               if amountAmulet > 0.0
-                then
-                  forA (Map.toList groupedMarkers) $ \((provider, beneficiary), weight) ->
-                    create AppRewardCoupon with
-                      dso
-                      provider
-                      beneficiary = Some beneficiary
-                      featured = True
-                      round = round.round
-                      amount = amountAmulet * weight
+                then do
+                  let coupons = do
+                        ((provider, beneficiary), weight) <- Map.toList groupedMarkers
+                        let amount = amountAmulet * weight
+                        guard (amount > 0.0)
+                        pure AppRewardCoupon with
+                          dso
+                          provider
+                          beneficiary = Some beneficiary
+                          featured = True
+                          round = round.round
+                          amount
+                  forA coupons create
                 else pure []
             pure AmuletRules_ConvertFeaturedAppActivityMarkersResult with appRewardCouponCids = concat markerCids
 
@@ -1019,7 +1023,9 @@ template AmuletRules
           let instrView = view instr
 
           require "The controller must be the admin of the transfer instruction's instrument" (instrView.transfer.instrumentId.admin == dso)
-
+          -- Only exercise transfer instructions created with the DSO party's authority, i.e., by Amulet's
+          -- AmuletTransferInstruction. We cannot check the template directly, as its module imports this one.
+          require "The transfer instruction must be signed by the DSO party" (dso `elem` signatory instr)
 
           exercise input.transferInstructionCid TransferInstruction_Update with
             extraActors = []
@@ -1932,8 +1938,18 @@ buyMemberTraffic eventLogCid csum trafficConfig purchase (trafficCostAmulet, tra
     numPurchases = 1
     amuletSpent = trafficCostAmulet
     usdSpent = trafficCostUsd
-  -- TODO(ChainSafe/canton-extending-mainnet#163): Given a paymaster's purchase, record its
-  -- non-zero `appActivity` and `assetActivity` through the CIP-0104 `ActivityRecorder`.
+  -- A paymaster's purchase records its activity through the ActivityRecorder hook of
+  -- https://github.com/canton-foundation/cips/blob/main/cip-0104/cip-0104.md#app-activity-recording-extension-hook.
+  -- Zero activity is left out, so that a purchase that earns none records nothing.
+  whenSome purchase.paymaster $ \receipt -> do
+    let nonZero activity = if activity > 0 then [(receipt.paymaster, activity)] else []
+        appActivity = nonZero receipt.appActivity
+        assetActivity = nonZero receipt.assetActivity
+    unless (null appActivity && null assetActivity) $ do
+      recorderCid <- create ActivityRecorder with dso = csum.dso
+      void $ exercise recorderCid ActivityRecorder_DsoRecordActivity with
+        appActivity
+        assetActivity
   pure MemberTrafficPurchaseResult with ..
 
 data AppTransferContext = AppTransferContext

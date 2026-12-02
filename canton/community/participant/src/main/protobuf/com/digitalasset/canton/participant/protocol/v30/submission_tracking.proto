@@ -32,6 +32,14 @@ message SubmissionTrackingData {
   // using a oneof as an extension point for other tracking types in the future
   oneof tracking {
     TransactionSubmissionTrackingData transaction = 1;
+    ReassignmentSubmissionTrackingData reassignment = 2;
+  }
+}
+
+message RejectionCause {
+  oneof cause {
+    google.protobuf.Empty timeout = 1;
+    CommandRejected.GrpcRejectionReasonTemplate rejection_reason_template = 2;
   }
 }
 
@@ -40,11 +48,16 @@ message TransactionSubmissionTrackingData {
   RejectionCause rejection_cause = 2;
   string physical_synchronizer_id = 3;
   bytes transaction_hash = 4;
+  // Max sequencing time of the submission request, in microseconds since the epoch.
+  // Not set in tracking data written by older versions.
+  optional int64 max_sequencing_time = 5;
+}
 
-  message RejectionCause {
-    oneof cause {
-      google.protobuf.Empty timeout = 1;
-      CommandRejected.GrpcRejectionReasonTemplate rejection_reason_template = 2;
-    }
-  }
+message ReassignmentSubmissionTrackingData {
+  CompletionInfo completion_info = 1;
+  RejectionCause rejection_cause = 2;
+  string physical_synchronizer_id = 3;
+  // Max sequencing time of the submission request, in microseconds since the epoch.
+  // Not set in tracking data written by older versions.
+  optional int64 max_sequencing_time = 4;
 }
