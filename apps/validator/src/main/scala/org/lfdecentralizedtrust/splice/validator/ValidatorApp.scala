@@ -214,7 +214,7 @@ class ValidatorApp(
             // For now this seems acceptable.
             initialSynchronizerTime = Option.when(!domainAlreadyRegistered)(now)
             _ <-
-              if (config.svValidator && config.disableSvValidatorBftSequencerConnection)
+              if (config.svValidator)
                 appInitStep("Ensuring decentralized synchronizer already registered") {
                   domainConnector.waitForDecentralizedSynchronizerIsRegisteredAndConnected()
                 }
@@ -762,7 +762,7 @@ class ValidatorApp(
         validatorTopupConfig,
         config.domains.global.buyExtraTraffic.grpcDeadline,
         config.transferPreapproval,
-        config.domains.global.url.isEmpty && !(config.svValidator && config.disableSvValidatorBftSequencerConnection),
+        config.domains.global.url.isEmpty && !(config.svValidator),
         config.svValidator,
         clock,
         domainTimeAutomationService.domainTimeSync,

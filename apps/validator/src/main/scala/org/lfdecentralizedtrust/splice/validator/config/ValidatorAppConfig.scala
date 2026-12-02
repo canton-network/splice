@@ -208,7 +208,6 @@ case class ValidatorAppBackendConfig(
     deduplicationDuration: PositiveDurationSeconds = PositiveDurationSeconds.ofHours(24),
     txLogBackfillEnabled: Boolean = true,
     txLogBackfillBatchSize: Int = 100,
-    disableSvValidatorBftSequencerConnection: Boolean = false,
     // The maximum delay before submitting a package vetting
     // change. The actual delay will be chosen randomly (uniformly
     // distributed between 0 and the maximum delay) to ensure that not
