@@ -2553,8 +2553,17 @@ updateTestConfigForParallelRuns := {
     ).exists(name.contains)
   def isDockerComposeBasedTest(name: String): Boolean =
     name contains "DockerCompose"
+  // Bulk storage tests that need neither S3 nor Canton
+  val bulkStorageTestsWithoutS3 = Seq(
+    "BulkStorageBackfillingTest",
+    "BulkStorageUpdateDecoderTest",
+    "BulkStorageWritersGateTest",
+    "UpdateHistoryLoadFromBulkStorageTest",
+  )
   def isWithDockerWithoutCantonTest(name: String): Boolean =
-    name.contains("LocalNet") || name.contains("BulkStorage") || name.contains("S3Upload")
+    name.contains("LocalNet") ||
+      (name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))) ||
+      name.contains("S3Upload")
   def isWithDockerWithSimtimeCantonTest(name: String): Boolean =
     Seq("ScanTimeBasedIntegrationTest", "ScanNewNetworkBackfillingTimeBasedIntegrationTest")
       .exists(name.contains)
