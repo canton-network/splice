@@ -253,9 +253,28 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         steps <- data.service().mksrc().runWith(Sink.seq)
         updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
       } yield {
-        steps.takeRight(2) shouldBe Seq(SegmentLoaded(segment(3, 4), 2), Loaded(at(4, 0)))
+        steps.takeRight(2) shouldBe Seq(
+          SegmentLoaded(segment(3, 4), 2),
+          Loaded(at(4, 0).immediateSuccessor),
+        )
         updates.map(_.update.update.recordTime) should not contain at(4, 5)
       }
+    }
+
+    "load an update at the start of its first own segment when its first ingested update is later" in {
+      // The update at 04:00 is in the segment 03:00-04:00, which the
+      // destination's peers committed; its own segments start after it.
+      for {
+        data <- setupTestData(
+          destinationIngestsFrom = at(4, 10),
+          sourceOnlyUpdateAt = Some(at(4, 0)),
+        )
+        steps <- data.service().mksrc().runWith(Sink.seq)
+        _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
+      } yield steps.takeRight(2) shouldBe Seq(
+        SegmentLoaded(segment(3, 4), 3),
+        Loaded(at(4, 0).immediateSuccessor),
+      )
     }
 
     "keep loading up to the recorded end after a restart past loaded updates after the history start" in {
@@ -281,7 +300,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(2, 3), 2))
-        secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 2), Loaded(at(4, 0)))
+        secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 2), Loaded(at(4, 0).immediateSuccessor))
       }
     }
 

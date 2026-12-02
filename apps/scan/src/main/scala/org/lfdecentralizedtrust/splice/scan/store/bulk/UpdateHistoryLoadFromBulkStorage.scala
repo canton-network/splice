@@ -101,12 +101,17 @@ final class UpdateHistoryLoadFromBulkStorage(
                     s"this Scan to ingest its first update after its history start $historyStart"
                   )
                 case Some(earliest) =>
-                  // The segments from the first own one on are this Scan's
-                  // own, committed only once its own dump of them matches its
-                  // peers'. So they hold no update it lacks: either it
-                  // ingested them, or they are never committed.
+                  // The segments after the first own one's start are this
+                  // Scan's own, committed only once its own dump of them
+                  // matches its peers'. So they hold no update it lacks:
+                  // either it ingested them, or they are never committed. An
+                  // update at that start is in the last segment copied from
+                  // the peers, which holds the updates up to and including
+                  // its end.
                   val loadBefore = earliest.copy(timestamp =
-                    earliest.timestamp min from.firstOwnSegmentStart(storageConfig)
+                    earliest.timestamp min from
+                      .firstOwnSegmentStart(storageConfig)
+                      .immediateSuccessor
                   )
                   // Recorded before anything is loaded: the loaded updates
                   // after the history start would move it back.
