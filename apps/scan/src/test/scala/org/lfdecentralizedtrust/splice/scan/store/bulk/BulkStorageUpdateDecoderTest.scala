@@ -1,28 +1,24 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package org.lfdecentralizedtrust.splice.scan.store.bulk
+package org.lfdecentralizedtrust.splice.scan.store
+package bulk
 
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext}
+import com.digitalasset.canton.data.CantonTimestamp
 import com.github.luben.zstd.ZstdOutputStream
-import io.circe.syntax.*
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.apache.pekko.util.ByteString
 import org.lfdecentralizedtrust.splice.environment.ledger.api.{
   ReassignmentUpdate,
   TransactionTreeUpdate,
 }
-import org.lfdecentralizedtrust.splice.scan.admin.http.{
-  ProtobufJsonScanHttpEncodings,
-  ScanHttpEncodings,
-  ScanJsonSupport,
-}
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfig
 import org.lfdecentralizedtrust.splice.store.{StoreTestBase, TreeUpdateWithMigrationId}
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.UpdateHistoryResponse
+import BulkStorageUpdateEncodingTestUtil.{baseRecordTime, encode, roundTripped}
 
 import java.io.ByteArrayOutputStream
-import java.time.Instant
 import scala.concurrent.duration.*
 
 class BulkStorageUpdateDecoderTest
@@ -34,8 +30,10 @@ class BulkStorageUpdateDecoderTest
   private val otherDomain = com.digitalasset.canton.topology.SynchronizerId
     .tryFromString("other::domain")
 
+  private def recordTimeOf(i: Int): CantonTimestamp = baseRecordTime.plusSeconds(i.toLong)
+
   private def transaction(i: Int, migrationId: Long = 0L) = {
-    val recordTime = Instant.parse("2026-01-01T00:00:00Z").plusSeconds(i.toLong)
+    val recordTime = recordTimeOf(i).toInstant
     val tx = mkCreateTx(
       1,
       Seq(appRewardCoupon(round = 0, provider = party, contractId = validContractId(i))),
@@ -63,9 +61,7 @@ class BulkStorageUpdateDecoderTest
         1L,
         Map.empty,
       ),
-      com.digitalasset.canton.data.CantonTimestamp.assertFromInstant(
-        Instant.parse("2026-01-01T00:00:00Z").plusSeconds(i.toLong)
-      ),
+      recordTimeOf(i),
     )
     TreeUpdateWithMigrationId(
       UpdateHistoryResponse(ReassignmentUpdate(reassignment), dummyDomain),
@@ -83,40 +79,13 @@ class BulkStorageUpdateDecoderTest
         otherDomain,
         1L,
       ),
-      com.digitalasset.canton.data.CantonTimestamp.assertFromInstant(
-        Instant.parse("2026-01-01T00:00:00Z").plusSeconds(i.toLong)
-      ),
+      recordTimeOf(i),
     )
     TreeUpdateWithMigrationId(
       UpdateHistoryResponse(ReassignmentUpdate(reassignment), dummyDomain),
       0L,
     )
   }
-
-  /** The line [[UpdateHistorySegmentBulkStorage]] writes for an update. */
-  private def encode(update: TreeUpdateWithMigrationId): String = {
-    import ScanJsonSupport.*
-    ScanHttpEncodings
-      .encodeUpdateV2(
-        update,
-        ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding,
-        ScanHttpEncodings.V1,
-      )
-      .asJson
-      .noSpacesSortKeys
-  }
-
-  /** What bulk storage gives back for an update: its lossless encoding,
-    * decoded.
-    */
-  private def roundTripped(update: TreeUpdateWithMigrationId): TreeUpdateWithMigrationId =
-    ProtobufJsonScanHttpEncodings.httpToLapiUpdate(
-      ScanHttpEncodings.encodeUpdateV2(
-        update,
-        ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding,
-        ScanHttpEncodings.V1,
-      )
-    )
 
   private def zstdFrame(text: String): ByteString = {
     val out = new ByteArrayOutputStream()

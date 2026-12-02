@@ -1,28 +1,19 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package org.lfdecentralizedtrust.splice.scan.store.bulk
+package org.lfdecentralizedtrust.splice.scan.store
+package bulk
 
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.{NonNegativeDuration, NonNegativeFiniteDuration}
-import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
-import io.circe.syntax.*
+import com.digitalasset.nonempty.NonEmpty
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
-import org.lfdecentralizedtrust.splice.http.v0.definitions.UpdateHistoryItemV2
 import org.lfdecentralizedtrust.splice.scan.ScanApp
-import org.lfdecentralizedtrust.splice.scan.admin.http.{
-  ProtobufJsonScanHttpEncodings,
-  ScanHttpEncodings,
-  ScanJsonSupport,
-}
 import org.lfdecentralizedtrust.splice.scan.config.{ScanStorageConfig, UpdateHistoryLoadConfig}
-import org.lfdecentralizedtrust.splice.scan.store.{ScanKeyValueProvider, ScanKeyValueStore}
-import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage.*
-import org.lfdecentralizedtrust.splice.scan.store.historystart.{FakeHistoryReadiness, HistoryStart}
 import org.lfdecentralizedtrust.splice.store.{
   HistoryMetrics,
   PageLimit,
@@ -30,8 +21,10 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
   UpdateHistoryTestBase,
 }
+import BulkStorageUpdateEncodingTestUtil.{baseRecordTime, encode, roundTripped}
+import UpdateHistoryLoadFromBulkStorage.*
+import historystart.{FakeHistoryReadiness, HistoryStart}
 
-import java.time.Instant
 import scala.concurrent.Future
 import scala.concurrent.duration.*
 
@@ -47,9 +40,8 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     zstdCompressionLevel = 3,
   )
 
-  private val base = CantonTimestamp.assertFromInstant(Instant.parse("2026-01-01T00:00:00Z"))
   private def at(hours: Int, minutes: Int): CantonTimestamp =
-    base.plusSeconds(hours * 3600L + minutes * 60L)
+    baseRecordTime add hours.hours add minutes.minutes
 
   // The history start of the destination: the record time of the ACS it
   // imported, in the middle of a segment.
@@ -115,7 +107,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         firstRun <- data
           .service()
           .mksrc()
-          .takeWhile(!_.isInstanceOf[WaitingForSegment])
+          .collectWhile { case loaded: SegmentLoaded => loaded }
           .runWith(Sink.seq)
         _ = data.segments.commitUpTo(at(5, 0))
         secondRun <- data.service().mksrc().runWith(Sink.seq)
@@ -186,7 +178,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         firstRun <- data
           .service()
           .mksrc()
-          .takeWhile(!_.isInstanceOf[WaitingForSegment])
+          .collectWhile { case loaded: SegmentLoaded => loaded }
           .runWith(Sink.seq)
         _ = data.segments.commitUpTo(at(5, 0))
         secondRun <- data.service().mksrc().runWith(Sink.seq)
@@ -293,21 +285,6 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     }
   }
 
-  /** What [[UpdateHistorySegmentBulkStorage]] writes for an update, in the
-    * lossless encoding.
-    */
-  private def encode(update: TreeUpdateWithMigrationId): String = {
-    import ScanJsonSupport.*
-    ScanHttpEncodings
-      .encodeUpdateV2(
-        update,
-        ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding,
-        ScanHttpEncodings.V1,
-      )
-      .asJson
-      .noSpacesSortKeys
-  }
-
   /** The committed segments of the source history, as bulk storage would hold
     * them: the segments that have updates, ending at the bulk snapshot times of
     * `storageConfig`, each update encoded and decoded as when it is read from
@@ -351,7 +328,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       Future.successful(committed)
 
     override def updates(segment: UpdatesSegment)(implicit
-        tc: TraceContext
+        traceContext: TraceContext
     ): Source[TreeUpdateWithMigrationId, NotUsed] =
       Source.future(sourceUpdates).mapConcat { updates =>
         updates
@@ -359,13 +336,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
             val recordTime = u.update.update.recordTime
             recordTime > segment.fromTimestamp && recordTime <= segment.toTimestamp
           }
-          .map(u =>
-            ProtobufJsonScanHttpEncodings.httpToLapiUpdate(
-              io.circe.parser
-                .decode[UpdateHistoryItemV2](encode(u))
-                .fold(err => throw err, identity)
-            )
-          )
+          .map(roundTripped)
       }
   }
 
@@ -407,16 +378,22 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         .map(encode)
   }
 
-  /** The source holds updates from 00:10 on. The destination joins at 03:15 and
-    * ingests from then on, so its segments are: genesis (00:10, 00:40),
-    * 01:00-02:00 (an unassignment and an assignment), 02:00-03:00 (two
-    * creates), 03:00-04:00 (a create at the history start, then the
-    * destination's first own updates at 03:30).
+  /** The updates of the source, and which the destination holds:
     *
-    * @param destinationIngestsFrom the destination ingests the updates from
-    *   this record time on
-    * @param destinationHoldsOwnUpdatesBeforeHistoryStart the destination also
-    *   holds the update at 02:59, and an update of its own at 03:05
+    *  - 00:10, 00:40: creates (the genesis segment)
+    *  - 01:20: an unassignment
+    *  - 01:50: an assignment
+    *  - 02:30: a create
+    *  - 02:59: a create, on the destination too with
+    *    `destinationHoldsOwnUpdatesBeforeHistoryStart`
+    *  - 03:05: with `destinationHoldsOwnUpdatesBeforeHistoryStart`, a create on
+    *    the destination only, like the import of the ACS when it joined
+    *  - 03:15: the destination's history start; a create
+    *  - 03:30: a create, the destination's first ingested update
+    *  - `sourceOnlyUpdateAt`: a create, if given
+    *  - 04:10: a create
+    *
+    * The destination holds the updates from `destinationIngestsFrom` on.
     */
   private def setupTestData(
       start: Option[HistoryStart] = Some(HistoryStart.From(historyStart)),
