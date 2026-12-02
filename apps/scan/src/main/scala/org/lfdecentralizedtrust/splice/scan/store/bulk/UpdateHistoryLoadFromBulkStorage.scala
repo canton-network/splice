@@ -7,6 +7,7 @@ package bulk
 import com.daml.metrics.api.MetricHandle.{Counter, Gauge}
 import com.daml.metrics.api.MetricsContext
 import com.digitalasset.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmptyReturningOps.*
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
@@ -292,7 +293,7 @@ object UpdateHistoryLoadFromBulkStorage {
       * keeping their order.
       */
     def batchesFromUpdates(updates: NonEmpty[Seq[TreeUpdateWithMigrationId]]): Seq[InsertBatch] =
-      Seq.unfold(updates.toVector) { rest =>
+      Seq.unfold(updates.forgetNE.toVector) { rest =>
         rest.headOption.map { first =>
           val (run, others) = rest.drop(1).span(key(_) == key(first))
           (InsertBatch(first +-: run), others)
