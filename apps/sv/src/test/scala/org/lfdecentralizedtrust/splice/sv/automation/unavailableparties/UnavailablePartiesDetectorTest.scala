@@ -295,6 +295,21 @@ class UnavailablePartiesDetectorTest
       }
     }
 
+    "split on unexpected errors, then fail on the isolated task without ignoring anyone" in {
+      val contracts =
+        Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
+      run(
+        contracts,
+        Map(alice -> Some(v1)),
+        Set("c1"),
+        failure = submissionFailure(reason = "LOCAL_VERDICT_INACTIVE_CONTRACTS"),
+      ).failed
+        .map(_ shouldBe a[StatusRuntimeException])
+        .flatMap(_ => mkStore())
+        .flatMap(_.listParties())
+        .map(_ shouldBe empty)
+    }
+
     "fail the whole batch without ignoring anyone on unrelated errors" in {
       val contracts =
         Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))

@@ -186,8 +186,22 @@ class UnavailablePartiesDetector(
                 )
             }
           } yield result
-        // Not a vetting failure (e.g. contention): fail the task so it is retried as a whole.
+        case Failure(reason) if current.size > 1 =>
+          val (left, right) = current.splitAt(current.size / 2)
+          logger.info(
+            s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after unexpected failure: $reason"
+          )
+          processSplitBatches(
+            left :: right :: rest,
+            partiesOf,
+            submit,
+            lowestSupportedVersions,
+            result.addSplit(),
+          )
+        // The parties are not at fault for an unexpected failure (e.g. contention or inactive contracts),
+        // so the batch is only split to isolate the failing task, which is then failed to be retried.
         case Failure(reason) =>
+          logger.warn(s"Isolated unexpected failure to a single task, failing it: $reason")
           Future.failed(reason)
       }
   }
