@@ -53,6 +53,9 @@ proc_line() {
   printf '%s\tnode-cpu-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /proc/pressure/cpu)"
   printf '%s\tnode-dirty\t%s\n' "$now" "$(grep -E '^(Dirty|Writeback):' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
   printf '%s\tnode-vmstat\t%s\n' "$now" "$(grep -E '^(nr_dirty|nr_writeback|nr_dirty_threshold|nr_dirty_background_threshold|nr_dirtied|nr_written|nr_free_pages|allocstall_normal|allocstall_movable|pgsteal_direct|compact_stall) ' /proc/vmstat 2>/dev/null | tr '\n' ' ')"
+  for p in $(pgrep -f CantonCommunityApp); do
+    printf '%s\tjvm-threads\t%s\t%s\n' "$now" "$p" "$(for t in /proc/"$p"/task/*; do read -r s < "$t/stat" 2>/dev/null || continue; s=${s##*) }; w=-; read -r w < "$t/wchan" 2>/dev/null; echo "${s%% *}:${w:--}"; done | sort | uniq -c | tr -s ' \n' ' ')"
+  done
   for f in /proc/fs/jbd2/*/info; do
     [ -r "$f" ] && printf '%s\tjbd2\t%s\t%s\n' "$now" "$(basename "$(dirname "$f")")" "$(tr -s ' ' < "$f" | tr '\n' ' ')"
   done
@@ -71,7 +74,7 @@ while true; do
     timeout 10 psql -X -A -t -F $'\t' -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'db-size', count(*), sum(pg_database_size(oid)) FROM pg_database" -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'settings', current_setting('fsync'), current_setting('synchronous_commit')" >> "$out" 2>/dev/null
   fi
   proc_line >> "$out"
-  awk -v t="$EPOCHREALTIME" '$3 == "nvme0n1" || $3 == "nvme0n1p1" { $1 = ""; $2 = ""; print t "\t" substr($0, 3) }' /proc/diskstats >> "${out%.tsv}-diskstats.tsv"
+  awk -v t="$EPOCHREALTIME" '$3 ~ /^nvme0n[0-9]+(p1)?$/ { $1 = ""; $2 = ""; print t "\t" substr($0, 3) }' /proc/diskstats >> "${out%.tsv}-diskstats.tsv"
   timeout 10 psql -X -A -t -F $'\t' -c "$sample_sql" >> "$out" 2>/dev/null
   status=$?
   timeout 10 psql -X -q -A -t -F $'\t' <<< "$kernel_sql" >> "$out" 2>/dev/null
