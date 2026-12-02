@@ -242,7 +242,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
       ) {
         eventually(timeUntilSuccess = 2.minutes) {
           val sv1Updates = encodedUpdatesUpTo(sv1ScanBackend, sv2HistoryStart.recordTime)
-          sv1Updates should not be empty
+          sv1Updates should not be empty withClue "sv1Updates"
           encodedUpdatesUpTo(sv2ScanBackend, sv2HistoryStart.recordTime) shouldBe sv1Updates
         }
       }
@@ -250,9 +250,8 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
 
   /** The updates of a Scan up to and including `recordTime`, encoded as bulk
     * storage encodes them, which leaves out what differs between participants.
-    * Read from the store, because the update history API of sv2 waits for
-    * #6311.
     */
+  // TODO(#6311): read through the update history API once sv2 serves it
   private def encodedUpdatesUpTo(scan: ScanAppBackendReference, recordTime: CantonTimestamp) = {
     scan.appState.automation.updateHistory
       .getAllUpdates(None, PageLimit.tryCreate(1000))
