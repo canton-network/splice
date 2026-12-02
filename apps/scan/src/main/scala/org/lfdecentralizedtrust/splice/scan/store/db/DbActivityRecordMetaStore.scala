@@ -414,11 +414,28 @@ class DbActivityRecordMetaStore(
   private val appStartedIngestingAtRef = new AtomicReference[Option[Long]](None)
   private val appMetaChecked = new AtomicBoolean(false)
 
+  /** Post-commit hook for `ensureAppMetaDBIO`. Setting the "checked"
+    * flag from inside the DBIO would persist across `storage.update_`
+    * retries after rollback, short-circuiting later calls past the
+    * insert and leaving the meta row permanently unwritten. Call this
+    * from the caller's `Future.map` after `storage.queryAndUpdate(...)`
+    * resolves. Idempotent.
+    */
+  def markAppMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
+    case InsertMeta | Resume => appMetaChecked.set(true)
+    case _: DowngradeDetected => ()
+  }
+
   // ============ Extra-side meta ============
 
   /** Idempotent insert-if-absent for the extra-side meta row. One row
-    * per `store_id`; no version check, so any `MetaCheckResult` other
-    * than `Resume` / `InsertMeta` is not reachable here.
+    * per `store_id`; no version check, so the result is always
+    * `InsertMeta` (this call wrote the row) or `Resume` (row already
+    * present) — never `DowngradeDetected`.
+    *
+    * Short-circuits via `extraMetaChecked` on subsequent calls so this
+    * runs the insert at most once per process lifetime (plus retries
+    * triggered by rollback — see `markExtraMetaCheckedIfPositive`).
     */
   def ensureExtraMetaDBIO(
       ingestionStart: (Long, Long),
@@ -429,7 +446,6 @@ class DbActivityRecordMetaStore(
     else {
       insertExtraMetaDBIO(firstRecordTimeMicros, earliestRound, lastArchivedRoundO)
         .map { inserted =>
-          extraMetaChecked.set(true)
           if (inserted > 0) {
             logger.info("Extra activity ingestion inserted new meta row.")
             InsertMeta: MetaCheckResult
@@ -487,6 +503,14 @@ class DbActivityRecordMetaStore(
   private val extraStartedIngestingAtRef = new AtomicReference[Option[Long]](None)
   private val extraMetaChecked = new AtomicBoolean(false)
 
+  /** Post-commit hook for `ensureExtraMetaDBIO`. Same contract and
+    * rationale as `markAppMetaCheckedIfPositive`. Idempotent.
+    */
+  def markExtraMetaCheckedIfPositive(result: MetaCheckResult): Unit = result match {
+    case InsertMeta | Resume => extraMetaChecked.set(true)
+    case _: DowngradeDetected => ()
+  }
+
   // ============ Shared helpers ============
 
   /** Cache-when-non-None helper for `started_ingesting_at`: once `lookup`
@@ -540,10 +564,13 @@ class DbActivityRecordMetaStore(
           ON CONFLICT DO NOTHING
     """.asUpdate
 
-  /** App-side ensure: version-check + insert; log
-    * `Resume` / `InsertMeta` / `DowngradeDetected`; on downgrade,
+  /** App-side ensure: version-check + insert; on downgrade,
     * `sys.exit(1)` when `exitOnDowngrade = true`, else return the result.
-    * Short-circuits once `appMetaChecked` observes a successful check.
+    *
+    * Short-circuits via `appMetaChecked` on subsequent calls so this
+    * runs the version-check SELECT at most once per process lifetime
+    * (plus retries triggered by rollback — see
+    * `markAppMetaCheckedIfPositive`).
     */
   private def ensureAppMetaDBIOImpl(
       ingestionStart: (Long, Long),
@@ -577,23 +604,27 @@ class DbActivityRecordMetaStore(
               firstRecordTimeMicros,
               earliestRound,
               lastArchivedRoundO,
-            ).map { _ =>
-              logger.info(
-                s"$logPrefix inserted new meta row for " +
-                  s"codeVersion=$codeVersion, userVersion=$userVersion."
-              )
-              appMetaChecked.set(true)
-              InsertMeta: MetaCheckResult
+            ).map { inserted =>
+              if (inserted > 0) {
+                logger.info(
+                  s"$logPrefix inserted new meta row for " +
+                    s"codeVersion=$codeVersion, userVersion=$userVersion."
+                )
+                InsertMeta: MetaCheckResult
+              } else {
+                logger.info(
+                  s"$logPrefix resumed with existing meta row for " +
+                    s"codeVersion=$codeVersion, userVersion=$userVersion (ON CONFLICT no-op)."
+                )
+                Resume: MetaCheckResult
+              }
             }
           case Resume =>
             logger.info(
               s"$logPrefix resumed with existing meta row for " +
                 s"codeVersion=$codeVersion, userVersion=$userVersion."
             )
-            DBIO.successful {
-              appMetaChecked.set(true)
-              Resume: MetaCheckResult
-            }
+            DBIO.successful(Resume: MetaCheckResult)
           case d: DowngradeDetected =>
             logger.error(
               s"$logPrefix version downgrade detected: " +
