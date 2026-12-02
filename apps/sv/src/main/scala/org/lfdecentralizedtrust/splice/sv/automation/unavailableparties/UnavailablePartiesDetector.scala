@@ -26,10 +26,11 @@ import scala.util.{Failure, Success}
   * instead of being spread across halves that would otherwise succeed.
   * If a submission is rejected because some parties were unresponsive, those parties are named by the mediator and
   * are ignored directly. Any other failure is isolated by splitting the batch in half and retrying
-  * the halves in DFS order. Once a batch of size 1 fails, the parties with the
+  * the halves in DFS order. Once a batch of size 1 fails with a vetting failure, the parties with the
   * lowest supported version on that task are marked as unavailable in the
   * [[org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore]], unless they are on the safety
-  * list of protected parties.
+  * list of protected parties. Any other failure of a single task ignores no party: the task is
+  * counted as failed and not retried, and the remaining tasks are still submitted.
   * On success, all parties involved in the submitted batch are removed from the store, resetting
   * their backoff.
   */
@@ -89,7 +90,7 @@ class UnavailablePartiesDetector(
     lowestSupportedVersions.getOrElse(party, None)
 
   /** Submits the batches on top of the stack, one at a time, splitting a batch in two on a
-    * vetting failure and pushing the halves back onto the stack. Tasks involving parties that get
+    * failure and pushing the halves back onto the stack. Tasks involving parties that get
     * ignored are removed from the whole stack right away.
     */
   private def processSplitBatches[C](
@@ -124,7 +125,9 @@ class UnavailablePartiesDetector(
         //  - if the mediator named the unresponsive parties, ignore exactly those: the whole
         //    batch is rejected.
         //  - if the batch has more than one task, split it in half and retry both halves.
-        //  - if the batch has only one task, mark the parties with the lowest supported version as unavailable.
+        //  - if the batch has only one task and it is a vetting failure, mark the parties with the lowest
+        //    supported version as unavailable.
+        //  - if the batch has only one task and it is any other failure, record it and go on with the rest.
         case Failure(reason @ UnresponsivePartiesFailure(unresponsiveParties))
             if shrinks(current, partiesOf, unresponsiveParties) =>
           unavailablePartiesStore.addParties(unresponsiveParties.toSeq).flatMap { toIgnore =>
@@ -148,7 +151,7 @@ class UnavailablePartiesDetector(
               )
             }
           }
-        case Failure(reason @ VettingFailure()) if current.size > 1 =>
+        case Failure(reason) if current.size > 1 =>
           val (left, right) = current.splitAt(current.size / 2)
           logger.info(
             s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after failure: $reason"
@@ -186,23 +189,17 @@ class UnavailablePartiesDetector(
                 )
             }
           } yield result
-        case Failure(reason) if current.size > 1 =>
-          val (left, right) = current.splitAt(current.size / 2)
-          logger.info(
-            s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after unexpected failure: $reason"
-          )
+        // The parties are not at fault for any other failure (e.g. contention or inactive contracts):
+        // the task is recorded as failed and not retried, and the rest of the stack goes on.
+        case Failure(reason) =>
+          logger.warn(s"Isolated unexpected failure to a single task, not retrying it: $reason")
           processSplitBatches(
-            left :: right :: rest,
+            rest,
             partiesOf,
             submit,
             lowestSupportedVersions,
-            result.addSplit(),
+            result.addFailure(),
           )
-        // The parties are not at fault for an unexpected failure (e.g. contention or inactive contracts),
-        // so the batch is only split to isolate the failing task, which is then failed to be retried.
-        case Failure(reason) =>
-          logger.warn(s"Isolated unexpected failure to a single task, failing it: $reason")
-          Future.failed(reason)
       }
   }
 
@@ -309,6 +306,8 @@ object UnavailablePartiesDetector {
         ignoredParties = ignoredParties ++ parties,
         failedTasks = this.failedTasks + failedTasks,
       )
+
+    def addFailure(): Result = copy(failedTasks = failedTasks + 1)
 
     def summary: String =
       s"submitted $submittedTasks tasks, failed $failedTasks, " +
