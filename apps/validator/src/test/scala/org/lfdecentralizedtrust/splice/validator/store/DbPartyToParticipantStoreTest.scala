@@ -40,6 +40,12 @@ class DbPartyToParticipantStoreTest
   private def update(offset: Long, events: TopologyTransactionUpdate.Event*) =
     TopologyTransactionUpdate(offset, dummyDomain, CantonTimestamp.Epoch, events)
 
+  private def ingest(
+      store: PartyToParticipantStore,
+      updates: TopologyTransactionUpdate*
+  ): Future[Unit] =
+    withoutRepeatedIngestionWarning(store.ingest(updates))
+
   private def stats(numParties: Long, numPartiesPerParticipant: (ParticipantId, Long)*) =
     PartyToParticipantStore.TopologyStats(numParties, numPartiesPerParticipant.toMap)
 
@@ -116,22 +122,20 @@ class DbPartyToParticipantStoreTest
       for {
         store <- mkStore()
         _ <- store.initialize(10, Map(alice -> Seq(p1)))
-        _ <- store.ingest(
-          Seq(
-            update(11, ParticipantAuthorizationOnboarding(alice, p2)),
-            update(12, ParticipantAuthorizationAdded(bob, p2)),
-          )
+        _ <- ingest(
+          store,
+          update(11, ParticipantAuthorizationOnboarding(alice, p2)),
+          update(12, ParticipantAuthorizationAdded(bob, p2)),
         )
         afterAdd <- store.topologyStats()
-        _ <- store.ingest(
-          Seq(
-            update(
-              13,
-              ParticipantAuthorizationChanged(alice, p2),
-              ParticipantAuthorizationRevoked(alice, p1),
-            ),
-            update(14, ParticipantAuthorizationRevoked(bob, p2)),
-          )
+        _ <- ingest(
+          store,
+          update(
+            13,
+            ParticipantAuthorizationChanged(alice, p2),
+            ParticipantAuthorizationRevoked(alice, p1),
+          ),
+          update(14, ParticipantAuthorizationRevoked(bob, p2)),
         )
         afterRevoke <- store.topologyStats()
         offset <- store.lastIngestedOffset()
@@ -146,11 +150,10 @@ class DbPartyToParticipantStoreTest
       for {
         store <- mkStore()
         _ <- store.initialize(10, Map(alice -> Seq(p1)))
-        _ <- store.ingest(
-          Seq(
-            update(11, ParticipantAuthorizationAdded(alice, p1)),
-            update(12, ParticipantAuthorizationRevoked(bob, p1)),
-          )
+        _ <- ingest(
+          store,
+          update(11, ParticipantAuthorizationAdded(alice, p1)),
+          update(12, ParticipantAuthorizationRevoked(bob, p1)),
         )
         topologyStats <- store.topologyStats()
       } yield topologyStats shouldBe stats(2, p1 -> 1)
@@ -161,7 +164,7 @@ class DbPartyToParticipantStoreTest
       for {
         store <- mkStore()
         _ <- store.initialize(10, Map(alice -> Seq(p1)))
-        _ <- store.ingest(batch)
+        _ <- ingest(store, batch*)
         // The test storage runs every write twice, so the warning is logged once per run.
         _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
           store.ingest(batch),
@@ -184,15 +187,14 @@ class DbPartyToParticipantStoreTest
       for {
         store <- mkStore()
         _ <- store.initialize(10, Map(alice -> Seq(p1)))
-        _ <- store.ingest(Seq(update(11, ParticipantAuthorizationRevoked(alice, p1))))
+        _ <- ingest(store, update(11, ParticipantAuthorizationRevoked(alice, p1)))
         // Offset 11 was already ingested; replaying an Add at offset 10 or 11 must be skipped,
         // while offset 12 is applied.
-        _ <- store.ingest(
-          Seq(
-            update(10, ParticipantAuthorizationAdded(alice, p1)),
-            update(11, ParticipantAuthorizationAdded(alice, p1)),
-            update(12, ParticipantAuthorizationAdded(bob, p2)),
-          )
+        _ <- ingest(
+          store,
+          update(10, ParticipantAuthorizationAdded(alice, p1)),
+          update(11, ParticipantAuthorizationAdded(alice, p1)),
+          update(12, ParticipantAuthorizationAdded(bob, p2)),
         )
         offset <- store.lastIngestedOffset()
         topologyStats <- store.topologyStats()
@@ -206,7 +208,7 @@ class DbPartyToParticipantStoreTest
       for {
         store <- mkStore()
         _ <- store.initialize(10, Map(alice -> Seq(p1)))
-        _ <- store.ingest(Seq.empty)
+        _ <- ingest(store)
         offset <- store.lastIngestedOffset()
         topologyStats <- store.topologyStats()
       } yield {
@@ -261,7 +263,7 @@ class DbPartyToParticipantStoreTest
         ) { case (acc, batch) =>
           for {
             results <- acc
-            _ <- store.ingest(Seq(batch))
+            _ <- ingest(store, batch)
             topologyStats <- store.topologyStats()
           } yield results :+ topologyStats
         }
