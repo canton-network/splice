@@ -46,7 +46,7 @@ final case class BulkStorageBackfillingConfig(
 )
 
 /** Loading update history from this Scan's own bulk storage into the database,
-  * for the times before its history start (#6253).
+  * for the times before its history start.
   *
   * @param pollingInterval how long to wait when the next segment is not
   *   committed in bulk storage yet

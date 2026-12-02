@@ -2566,9 +2566,9 @@ class UpdateHistory private (
         and migration_id = $domainMigrationId
         and record_time > $after
       """
-    // One statement, the min of the per-table mins. Per table, an
-    // index-only scan of updt_hist_*_hi_mi_rt_di with LIMIT 1: a few
-    // pages, also when nothing matches. No table scan.
+    // The min of the per-table mins. Per table, an index-only scan of
+    // updt_hist_*_hi_mi_rt_di with LIMIT 1: a few pages, also when nothing
+    // matches. No table scan.
     storage.query(
       (sql"select min(min_record_time) from (" ++ unionAllUpdateTables(minForTable) ++
         sql") all_mins").toActionBuilder.as[Option[CantonTimestamp]].head,
@@ -2597,11 +2597,11 @@ class UpdateHistory private (
           and record_time <= $toRecordTime
           and update_id = any(${updateIds.toArray[String]})
         """
-      // One statement over the three tables. Per table, a range scan of
-      // updt_hist_*_hi_mi_rt_di filtering on update_id, or, for wide
-      // ranges and generic plans, one probe per id of an index on
-      // update_id. No table scan; the cost is bounded by the ids and by
-      // the rows in the range, which callers keep to one batch.
+      // Per table, Postgres either scans updt_hist_*_hi_mi_rt_di over the
+      // record time range and filters on update_id, or looks up each id in
+      // an index on update_id, whichever it estimates cheaper. Never a table
+      // scan: the cost is bounded by the number of ids or by the rows in the
+      // range, which callers keep to one batch.
       storage
         .query(
           unionAllUpdateTables(storedInTable).as[String],
@@ -2612,19 +2612,19 @@ class UpdateHistory private (
 
   /** Creates the update history partitions covering record times from
     * `fromRecordTime` to `toRecordTime`, for writers that insert before the
-    * record times of live ingestion (#6253, #8481).
+    * record times of live ingestion.
     */
   def ensurePartitionsFor(
       fromRecordTime: CantonTimestamp,
       toRecordTime: CantonTimestamp,
   )(implicit tc: TraceContext): Future[Unit] = {
-    val days = Iterator
+    val daysRange = Iterator
       .iterate(dayOf(fromRecordTime))(_.plusDays(1))
       .takeWhile(!_.isAfter(dayOf(toRecordTime)))
       .toSeq
     for {
       existing <- listDatesWithAllPartitions()
-      missing = days.filterNot(existing)
+      missing = daysRange.filterNot(existing)
       _ <- MonadUtil.sequentialTraverse(missing)(createPartitions)
       _ <- if (missing.nonEmpty) analyzePartitionedTables() else Future.unit
     } yield ()

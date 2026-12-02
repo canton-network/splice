@@ -280,8 +280,9 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
   }
 
   /** The committed segments of the source history, as bulk storage would hold
-    * them: the segments that have updates, on the grid of `storageConfig`, each
-    * update encoded and decoded as when it is read from bulk storage.
+    * them: the segments that have updates, ending at the bulk snapshot times of
+    * `storageConfig`, each update encoded and decoded as when it is read from
+    * bulk storage.
     */
   private class SourceSegments(
       source: UpdateHistory,

@@ -30,12 +30,12 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.concurrent.duration.*
 
 /** Loads update history from this Scan's own bulk storage into the database,
-  * for the record times before the updates it ingested itself (#6253).
+  * for the record times before the updates it ingested itself.
   *
   * A Scan whose history starts after genesis, at `t`, ingests updates from
   * about `t` on. The update segments before its first own segment are copied
-  * from its peers and committed to its bucket by bulk storage backfilling
-  * (#6252). This loads the updates of those segments that are older than the
+  * from its peers and committed to its bucket by bulk storage backfilling.
+  * This loads the updates of those segments that are older than the
   * earliest update stored after `t`, segment by segment, starting from the
   * segment that contains the start of the analyzable time window (genesis when
   * the window is unlimited). Before loading the first segment, it deletes the
@@ -154,8 +154,9 @@ class UpdateHistoryLoadFromBulkStorage(
 
   /** The segment to load next, once it is committed. The first one is found in
     * the bucket: the earliest committed segment ending after the lower bound,
-    * which is the genesis segment on a new network. The following ones are on
-    * the grid of segments, and those without updates have no objects.
+    * which is the genesis segment on a new network. Each following one ends at
+    * the next bulk snapshot time after the previous one's end
+    * (`computeBulkSnapshotTimeAfter`); those without updates have no objects.
     */
   private def nextSegment(next: Next)(implicit tc: TraceContext): Future[Option[UpdatesSegment]] =
     next match {

@@ -275,12 +275,10 @@ class ScanApp(
       // The config as this Scan applies it. Its update history backfilling
       // flags depend on the update history, so everything from here on reads
       // them from this, not from `config`.
-      effectiveConfig = historyBackfillingOffBecause.fold(config)(_ =>
-        ScanApp.withoutHistoryBackfilling(config)
-      )
-      _ = historyBackfillingOffBecause.foreach(reason =>
+      effectiveConfig = historyBackfillingOffBecause.fold(config) { reason =>
         logger.info(s"Update history backfilling from peers is off: $reason")
-      )
+        ScanApp.withoutHistoryBackfilling(config)
+      }
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,
@@ -730,12 +728,8 @@ object ScanApp {
   /** Why this Scan runs without update history backfilling from peers
     * whatever its config says, None if it follows its config.
     *
-    * Backfilling from peers is off on an SV with update history from before
-    * the cutover to partitioned tables, which it cannot backfill into
-    * (#8481), and on an SV that loads its update history from bulk storage
-    * instead (#6253). The founding SV keeps it, because it marks backfilling
-    * as complete from the founding transaction, which the update history
-    * read APIs wait for; it loads nothing from bulk storage anyway.
+    * The founding SV keeps it, because it marks backfilling as complete from
+    * the founding transaction, which the update history read APIs wait for.
     */
   def historyBackfillingOffBecause(
       isFoundingSv: Boolean,
