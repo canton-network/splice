@@ -26,10 +26,11 @@
       storage. It is optional for now. See [SV Bulk Storage](https://docs.canton.network/global-synchronizer/production-operations/sv-bulk-storage)
       for the buckets, credentials and Helm values, and the commented `bulkStorage` section in the example `scan-values.yaml`.
 
-    - A Scan that joined after the start of the network, with update history backfilling off
-      (`updateHistoryBackfilling.enabled: false`), now serves the update history listing (`/v0/updates`, `/v1/updates`,
-      `/v2/updates`) from its first update after joining. Requests for earlier updates still answer UNAVAILABLE, and the
-      message says from which record time this Scan holds the update history.
+    - A Scan that joined after the first day of the network no longer tries to backfill its update history from its
+      peers, which cannot work since Splice 0.10.4. It now serves the update history listing (`/v0/updates`,
+      `/v1/updates`, `/v2/updates`) from its first update after joining. Requests for earlier updates still answer
+      UNAVAILABLE, and the message says from which record time this Scan holds the update history. No Helm value is
+      needed for this.
 
   - SV App
 

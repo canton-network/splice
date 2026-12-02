@@ -109,6 +109,7 @@ import org.lfdecentralizedtrust.splice.store.{
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.util.{HasHealth, ValueJsonCodecTranscode}
 
+import java.time.{Instant, LocalDate, ZoneOffset}
 import scala.concurrent.{ExecutionContextExecutor, Future, blocking}
 import cats.implicits.*
 import org.apache.pekko.stream.Materializer
@@ -269,12 +270,26 @@ class ScanApp(
         clock,
         partitionRunwayDays = config.updateHistoryPartitionRunwayDays,
       )
-      automationConfig = ScanApp.withoutHistoryBackfillingAfterCutover(config, updateHistory)
-      _ = updateHistory.lastLegacyRecordTime.foreach(_ =>
-        logger.info(
-          "Update history backfilling is off: this SV has update history from before the cutover to partitioned tables"
-        )
+      dsoPartyFirstHostedAt <- appInitStep("Get the time the DSO party was first hosted") {
+        participantAdminConnection.getPartyFirstHostedAt(synchronizerId, dsoParty)
+      }
+      dsoPartyHostedHereAt <- appInitStep(
+        "Get the time this participant started hosting the DSO party"
+      ) {
+        participantAdminConnection
+          .getDsoPartyToParticipantTransaction(synchronizerId, participantId, dsoParty)
+          .map(_.base.validFrom)
+          .value
+      }
+      historyBackfillingOffBecause = ScanApp.historyBackfillingOffBecause(
+        hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
+        joinedAfterFirstDay =
+          ScanApp.joinedAfterFirstDay(dsoPartyFirstHostedAt, dsoPartyHostedHereAt),
       )
+      automationConfig = historyBackfillingOffBecause.fold(config) { reason =>
+        logger.info(s"Update history backfilling from peers is off: $reason")
+        ScanApp.withoutHistoryBackfilling(config)
+      }
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,
@@ -345,7 +360,8 @@ class ScanApp(
         new KvHistoryStartStore(kvProvider),
         new ParticipantHistoryStartSources(
           config.isFirstSv,
-          config.updateHistoryBackfillEnabled && config.updateHistoryBackfillImportUpdatesEnabled,
+          automationConfig.updateHistoryBackfillEnabled &&
+            automationConfig.updateHistoryBackfillImportUpdatesEnabled,
           updateHistory,
           domainMigrationId,
           participantAdminConnection,
@@ -718,18 +734,32 @@ class ScanApp(
 
 object ScanApp {
 
-  def withoutHistoryBackfillingAfterCutover(
-      config: ScanAppBackendConfig,
-      updateHistory: UpdateHistory,
-  ): ScanAppBackendConfig =
-    updateHistory.lastLegacyRecordTime
-      .map(_ =>
-        config.copy(
-          updateHistoryBackfillEnabled = false,
-          updateHistoryBackfillImportUpdatesEnabled = false,
-        )
-      )
-      .getOrElse(config)
+  def historyBackfillingOffBecause(
+      hasLegacyUpdateHistory: Boolean,
+      joinedAfterFirstDay: Boolean,
+  ): Option[String] =
+    if (hasLegacyUpdateHistory)
+      Some("this SV has update history from before the cutover to partitioned tables")
+    else if (joinedAfterFirstDay)
+      Some("this SV joined after the first day of the network, its history starts when it joined")
+    else None
+
+  def joinedAfterFirstDay(
+      dsoPartyFirstHostedAt: Option[Instant],
+      dsoPartyHostedHereAt: Option[Instant],
+  ): Boolean =
+    (dsoPartyFirstHostedAt, dsoPartyHostedHereAt) match {
+      case (Some(first), Some(here)) => utcDay(first).isBefore(utcDay(here))
+      case _ => false
+    }
+
+  private def utcDay(instant: Instant): LocalDate = instant.atZone(ZoneOffset.UTC).toLocalDate
+
+  def withoutHistoryBackfilling(config: ScanAppBackendConfig): ScanAppBackendConfig =
+    config.copy(
+      updateHistoryBackfillEnabled = false,
+      updateHistoryBackfillImportUpdatesEnabled = false,
+    )
 
   case class State(
       participantAdminConnection: ParticipantAdminConnection,

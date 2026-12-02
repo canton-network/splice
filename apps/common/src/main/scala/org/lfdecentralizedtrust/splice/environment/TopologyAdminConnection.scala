@@ -85,6 +85,7 @@ import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.Topol
 }
 
 import java.io.InputStream
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.nowarn
 import scala.concurrent.{ExecutionContext, ExecutionContextExecutor, Future}
@@ -213,6 +214,17 @@ abstract class TopologyAdminConnection(
       )
     )
   }
+
+  def getPartyFirstHostedAt(
+      domain: SynchronizerId,
+      party: PartyId,
+  )(implicit traceContext: TraceContext): Future[Option[Instant]] =
+    listPartyToParticipant(
+      store = TopologyStoreId.Synchronizer(domain).some,
+      operation = Some(TopologyChangeOp.Replace),
+      filterParty = party.toProtoPrimitive,
+      timeQuery = TimeQuery.Range(None, None),
+    ).map(_.minByOption(_.base.serial).map(_.base.validFrom))
 
   /** Return the transaction that first added the participant to PartyToParticipant
     * if the participant is still included in the latest state.
