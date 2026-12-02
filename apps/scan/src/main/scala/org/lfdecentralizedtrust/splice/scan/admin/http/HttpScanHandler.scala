@@ -1070,10 +1070,16 @@ class HttpScanHandler(
           "This scan instance has not yet replicated all data. This process can take an extended period of time to complete. " +
             "Wait until replication is complete, or connect to a different scan instance."
         )
-      case BackfillingState.NotInitialized | BackfillingState.Complete =>
+      case BackfillingState.NotInitialized =>
         unavailable(
           "This scan instance has not yet loaded its updates history. Wait a short time and retry."
         )
+      case BackfillingState.Complete =>
+        Status.INTERNAL
+          .withDescription(
+            "Update history backfilling is complete, the request should have been served."
+          )
+          .asRuntimeException()
     }
 
   private def unavailable(description: String): StatusRuntimeException =

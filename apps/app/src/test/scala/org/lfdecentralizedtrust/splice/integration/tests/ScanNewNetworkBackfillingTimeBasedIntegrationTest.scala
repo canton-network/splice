@@ -11,10 +11,17 @@ import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
 }
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
+import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.LedgerApiJson
+import org.lfdecentralizedtrust.splice.scan.admin.http.LedgerApiJsonScanHttpEncodings
 import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageBackfillingConfig, BulkStorageConfig}
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfigs.scanStorageConfigV1
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryStart
-import org.lfdecentralizedtrust.splice.store.{HasS3Mock, S3BucketConnectionForTests}
+import org.lfdecentralizedtrust.splice.store.{
+  HardLimit,
+  HasS3Mock,
+  S3BucketConnectionForTests,
+  TimestampWithMigrationId,
+}
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.{
   CalculateRewardsTrigger,
   SummarizingMiningRoundTrigger,
@@ -133,15 +140,15 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         sv2ScanBackend.startSync()
       }
 
-      val firstOwnSegmentStart =
+      val historyStart =
         clue("sv2 records the DSO party hosting time as its history start") {
           eventually() {
             inside(sv2ScanBackend.appState.historyStart.get.futureValue) {
-              case Some(start @ HistoryStart.From(_)) =>
-                start.firstOwnSegmentStart(scanStorageConfigV1)
+              case Some(start @ HistoryStart.From(_)) => start
             }
           }
         }
+      val firstOwnSegmentStart = historyStart.firstOwnSegmentStart(scanStorageConfigV1)
 
       def advanceHourlyTo(target: CantonTimestamp): Unit = {
         val hours = Duration.between(getLedgerTime.toInstant, target.toInstant).toHours + 1
@@ -150,6 +157,39 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
 
       clue(s"Advance past sv2's first own segment start $firstOwnSegmentStart") {
         advanceHourlyTo(firstOwnSegmentStart.plus(Duration.ofHours(4)))
+      }
+
+      clue("sv2 serves the update history listing from its first update after its history start") {
+        val sv2UpdateHistory = sv2ScanBackend.appState.automation.updateHistory
+        val firstOwnUpdate = sv2UpdateHistory
+          .getUpdatesWithoutImportUpdates(
+            Some(
+              TimestampWithMigrationId(historyStart.recordTime, sv2UpdateHistory.domainMigrationId)
+            ),
+            HardLimit.tryCreate(1),
+          )
+          .futureValue
+          .loneElement
+        assertThrowsAndLogsCommandFailures(
+          sv2ScanBackend.getUpdateHistory(10, None, encoding = LedgerApiJson),
+          logEntry => {
+            logEntry.errorMessage should include("HTTP 503 Service Unavailable")
+            logEntry.errorMessage should include("only has update history from record time")
+          },
+        )
+        val served = sv2ScanBackend.getUpdateHistory(
+          10,
+          Some(
+            (
+              firstOwnUpdate.migrationId,
+              firstOwnUpdate.update.update.recordTime.immediatePredecessor.toString,
+            )
+          ),
+          encoding = LedgerApiJson,
+        )
+        served.headOption
+          .map(LedgerApiJsonScanHttpEncodings.httpToLapiUpdate(_).update.update.updateId) shouldBe
+          Some(firstOwnUpdate.update.update.updateId)
       }
 
       def toCopyIn(bucketName: String): Map[String, String] =
