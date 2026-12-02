@@ -542,23 +542,22 @@ object SpliceConfig {
       deriveReader[UpdateHistoryLoadConfig]
     implicit val bulkStorageConfigReader: ConfigReader[BulkStorageConfig] =
       deriveReader[BulkStorageConfig].emap { conf =>
-        for {
-          _ <- Either.cond(
-            conf.dbReadChunkSize > 0,
-            (),
-            ConfigValidationFailed(
-              s"dbReadChunkSize must be positive, but was ${conf.dbReadChunkSize}"
-            ),
+        NonEmpty
+          .from(
+            Seq(
+              Option.when(conf.dbReadChunkSize <= 0)(
+                s"dbReadChunkSize must be positive, but was ${conf.dbReadChunkSize}"
+              ),
+              // Only bulk storage with both buckets loads update history.
+              Option.when(
+                conf.updateHistoryLoad.enabled && (conf.staging.isEmpty || conf.committed.isEmpty)
+              )(
+                "update-history-load.enabled needs both the staging and the committed bucket of bulk storage"
+              ),
+            ).flatten
           )
-          // Only bulk storage with both buckets loads update history.
-          _ <- Either.cond(
-            !conf.updateHistoryLoad.enabled || (conf.staging.isDefined && conf.committed.isDefined),
-            (),
-            ConfigValidationFailed(
-              "update-history-load.enabled needs both the staging and the committed bucket of bulk storage"
-            ),
-          )
-        } yield conf
+          .map(failures => ConfigValidationFailed(failures.mkString("\n")))
+          .toLeft(conf)
       }
     implicit val S3ConfigReader: ConfigReader[S3Config] =
       deriveReader[S3Config]
