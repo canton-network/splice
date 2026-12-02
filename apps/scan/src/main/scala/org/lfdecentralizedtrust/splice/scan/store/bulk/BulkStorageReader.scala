@@ -149,9 +149,7 @@ class BulkStorageReader(
         def segmentOf(folder: String): UpdatesSegment =
           storageConfig.getStartAndEndTimestampsForFolder(folder) match {
             case Left(err) =>
-              throw Status.INTERNAL
-                .withDescription(s"Cannot parse folder name $folder, error: $err")
-                .asRuntimeException()
+              throw Status.INTERNAL.withDescription(err).asRuntimeException()
             case Right((from, to)) => UpdatesSegment(from, to)
           }
         committedS3Connection
@@ -173,6 +171,8 @@ class BulkStorageReader(
       encoding: ScanStorageConfig.Encoding,
   ): Future[Seq[String]] = {
     val maxObjects = Limit.DefaultMaxPageSize
+    // A PageLimit cuts the list off silently, so ask for one more key than
+    // accepted to tell a segment with too many objects from a full one.
     committedS3Connection
       .listObjects(
         prefix = storageConfig.getSegmentFolder(segment.fromTimestamp, Some(segment.toTimestamp)),
