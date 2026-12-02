@@ -46,6 +46,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.*
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_RegisterSynchronizer
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_CreateUnclaimedRewardsBurnInstruction
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_CreateUnallocatedUnclaimedActivityRecord
 import org.lfdecentralizedtrust.splice.config.SharedSpliceAppParameters
 import org.lfdecentralizedtrust.splice.environment.*
 import org.lfdecentralizedtrust.splice.environment.BaseLedgerConnection.INITIAL_ROUND_USER_METADATA_KEY
@@ -69,6 +70,8 @@ import org.lfdecentralizedtrust.splice.sv.automation.{
   SvDsoAutomationService,
   SvSvAutomationService,
 }
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.UnclaimedRewardsUtil
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.UnclaimedRewardsUtil.Shortfall
 import org.lfdecentralizedtrust.splice.sv.config.{
   SvAppBackendConfig,
   SvCantonIdentifierConfig,
@@ -907,10 +910,19 @@ object SvApp {
       validateVoteRequestAction(decodedAction) match {
         case Left(reason) => Future.successful(Left(reason))
         case Right(()) =>
-          FeaturedAppRightValidator.validateFeaturedAppRightAction(
-            decodedAction,
-            dsoStoreWithIngestion.store,
-          )
+          FeaturedAppRightValidator
+            .validateFeaturedAppRightAction(
+              decodedAction,
+              dsoStoreWithIngestion.store,
+            )
+            .flatMap {
+              case Left(reason) => Future.successful(Left(reason))
+              case Right(()) =>
+                validateUnclaimedRewardsPoolCovers(decodedAction, dsoStoreWithIngestion.store)
+                  .map(_.leftMap { case Shortfall(missing) =>
+                    s"The unclaimed rewards pool does not cover the requested amount, it is short by $missing."
+                  })
+            }
       }
     validated
       .flatMap {
@@ -982,6 +994,36 @@ object SvApp {
           case _ => Right(())
         }
       case _ => Right(())
+    }
+
+  private def unclaimedRewardsAmountToConsume(
+      action: ActionRequiringConfirmation
+  ): Option[BigDecimal] =
+    action match {
+      case arc: ARC_DsoRules =>
+        arc.dsoAction match {
+          case burn: SRARC_CreateUnclaimedRewardsBurnInstruction =>
+            Some(BigDecimal(burn.dsoRules_CreateUnclaimedRewardsBurnInstructionValue.amount))
+          case allocate: SRARC_CreateUnallocatedUnclaimedActivityRecord =>
+            Some(BigDecimal(allocate.dsoRules_CreateUnallocatedUnclaimedActivityRecordValue.amount))
+          case _ => None
+        }
+      case _ => None
+    }
+
+  private def validateUnclaimedRewardsPoolCovers(
+      action: ActionRequiringConfirmation,
+      store: SvDsoStore,
+  )(implicit
+      ec: ExecutionContext,
+      traceContext: TraceContext,
+  ): Future[Either[Shortfall, Unit]] =
+    unclaimedRewardsAmountToConsume(action) match {
+      case None => Future.successful(Right(()))
+      case Some(amount) =>
+        UnclaimedRewardsUtil
+          .collectSufficientUnclaimedRewards(store, amount)
+          .map(_.map(_ => ()))
     }
 
   def archiveDryRunRewardAccountingContracts(
