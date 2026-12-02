@@ -133,10 +133,9 @@ final class UpdateHistoryLoadFromBulkStorage(
         }
     }
 
-  /** Where to start loading when nothing is loaded yet: the start of the
-    * analyzable time window, or genesis if the window is unlimited. It moves
-    * forward with ingestion, but only matters until the first segment is
-    * loaded.
+  /** The start of the analyzable time window, or genesis if the window is
+    * unlimited: where to start loading, and which segments to skip later on.
+    * It moves forward with ingestion.
     */
   private def lowerBound(): Option[CantonTimestamp] =
     // startAnalyzableTimeWindow is also None while nothing was ingested since
@@ -175,6 +174,10 @@ final class UpdateHistoryLoadFromBulkStorage(
     * which is the genesis segment on a new network. Each following one ends at
     * the next bulk snapshot time after the previous one's end
     * (`computeBulkSnapshotTimeAfter`); those without updates have no objects.
+    * When the lower bound has moved past that end, the next one is found in
+    * the bucket again: update history pruning drops the days before the start
+    * of the analyzable time window, so loading them would be undone, and would
+    * fail if pruning drops a day while it is loaded.
     */
   private def nextSegment(next: Next)(implicit tc: TraceContext): Future[Option[UpdatesSegment]] =
     next match {
@@ -184,9 +187,17 @@ final class UpdateHistoryLoadFromBulkStorage(
           loaded.toTimestamp,
           storageConfig.computeBulkSnapshotTimeAfter(loaded.toTimestamp),
         )
-        segments
-          .committedUpTo()
-          .map(committed => Option.when(committed.exists(_ >= segment.toTimestamp))(segment))
+        lowerBound().filter(_ >= segment.toTimestamp) match {
+          case Some(lower) =>
+            logger.info(
+              s"Skipping the segments after $loaded that end before the start of the analyzable time window $lower"
+            )
+            segments.firstSegmentAfter(lower)
+          case None =>
+            segments
+              .committedUpTo()
+              .map(committed => Option.when(committed.exists(_ >= segment.toTimestamp))(segment))
+        }
     }
 
   /** Inserts the updates of a segment that are older than `loadBefore` and not

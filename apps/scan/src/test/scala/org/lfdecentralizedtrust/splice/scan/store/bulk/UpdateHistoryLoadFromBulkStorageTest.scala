@@ -117,6 +117,41 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
+    "skip the segments that end before the start of the analyzable time window when restarted" in {
+      // With a window of 200 minutes, the destination's window starts at
+      // 00:50 at first. Its next ingested update, at 06:30, moves it to 03:10,
+      // past the end of the segment after the last loaded one.
+      for {
+        data <- setupTestData(
+          committedUpTo = Some(at(2, 0)),
+          destinationAtw = NonNegativeDuration.tryFromDuration(200.minutes),
+        )
+        firstRun <- data
+          .service()
+          .mksrc()
+          .collectWhile { case loaded: SegmentLoaded => loaded }
+          .runWith(Sink.seq)
+        _ <- data.ingestOnDestinationToo(at(6, 30))
+        _ = data.segments.commitUpTo(at(7, 0))
+        secondRun <- data.service().mksrc().runWith(Sink.seq)
+        updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
+      } yield {
+        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
+        secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 1), Loaded(firstIngested))
+        // Without the updates of the skipped segment, at 02:30 and 02:59
+        updates.map(_.update.update.recordTime) shouldBe Seq(
+          at(0, 10),
+          at(0, 40),
+          at(1, 20),
+          at(1, 50),
+          historyStart,
+          firstIngested,
+          at(4, 10),
+          at(6, 30),
+        )
+      }
+    }
+
     "insert nothing twice when a loaded segment is loaded again" in {
       for {
         data <- setupTestData()
@@ -370,6 +405,17 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         HistoryMetrics(NoOpMetricsFactory, migration1).BulkStorage.updateHistoryLoadedUpdates,
         loggerFactory,
       )
+
+    /** A create on both histories, ingested live by the destination. */
+    def ingestOnDestinationToo(recordTime: CantonTimestamp): Future[Unit] =
+      createMulti(
+        domain1,
+        validContractId(13),
+        validOffset(13),
+        party1,
+        Seq(source, destination),
+        recordTime,
+      ).map(_ => ())
 
     /** The destination holds the source's updates with record times after
       * `after`, and nothing else.
