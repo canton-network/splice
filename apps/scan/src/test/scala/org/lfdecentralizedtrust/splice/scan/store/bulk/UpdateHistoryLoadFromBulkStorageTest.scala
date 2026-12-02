@@ -276,7 +276,9 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         )
       val updates =
         NonEmpty(Seq, update(1, 1), update(1, 2), update(2, 3), update(2, 4, domain2), update(1, 5))
-      insertBatches(updates).map(b => (b.migrationId, b.synchronizerId, b.updates.size)) shouldBe Seq(
+      insertBatches(updates).map(b =>
+        (b.migrationId, b.synchronizerId, b.updates.size)
+      ) shouldBe Seq(
         (1L, domain1, 2),
         (2L, domain1, 1),
         (2L, domain2, 1),

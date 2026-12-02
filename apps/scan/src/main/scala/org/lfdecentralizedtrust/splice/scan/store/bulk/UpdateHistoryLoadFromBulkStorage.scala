@@ -182,9 +182,9 @@ final class UpdateHistoryLoadFromBulkStorage(
           loaded.toTimestamp,
           storageConfig.computeBulkSnapshotTimeAfter(loaded.toTimestamp),
         )
-        segments.committedUpTo().map(committed =>
-          Option.when(committed.exists(_ >= segment.toTimestamp))(segment)
-        )
+        segments
+          .committedUpTo()
+          .map(committed => Option.when(committed.exists(_ >= segment.toTimestamp))(segment))
     }
 
   /** Inserts the updates of a segment that are older than `loadBefore` and not
