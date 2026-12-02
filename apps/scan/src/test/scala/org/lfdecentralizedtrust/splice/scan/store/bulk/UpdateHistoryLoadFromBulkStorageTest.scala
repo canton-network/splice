@@ -172,6 +172,31 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       )
     }
 
+    "keep loading up to the first ingested update after a restart past loaded updates after the history start" in {
+      // The destination ingests from 04:10 on, so it loads the updates at
+      // 03:30 and 04:05, after its history start. After a restart following
+      // the segment 03:00-04:00, the earliest stored update after the
+      // history start is the loaded one at 03:30, but it still loads 04:05.
+      for {
+        data <- setupTestData(
+          committedUpTo = Some(at(4, 0)),
+          destinationIngestsFrom = at(4, 10),
+          sourceOnlyUpdateAt = Some(at(4, 5)),
+        )
+        firstRun <- data
+          .service()
+          .mksrc()
+          .takeWhile(!_.isInstanceOf[WaitingForSegment])
+          .runWith(Sink.seq)
+        _ = data.segments.commitUpTo(at(5, 0))
+        secondRun <- data.service().mksrc().runWith(Sink.seq)
+        _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
+      } yield {
+        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(3, 4), 2))
+        secondRun shouldBe Seq(SegmentLoaded(segment(4, 5), 1), Loaded(at(4, 10)))
+      }
+    }
+
     "wait for the first ingested update after the history start" in {
       for {
         data <- setupTestData(destinationIngestsFrom = at(6, 0))
@@ -400,6 +425,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         NonNegativeDuration.tryFromDuration(scala.concurrent.duration.Duration.Inf),
       destinationIngestsFrom: CantonTimestamp = firstIngested,
       destinationHoldsOwnUpdatesBeforeHistoryStart: Boolean = false,
+      sourceOnlyUpdateAt: Option[CantonTimestamp] = None,
   ): Future[TestData] = {
     val source = mkStore(participantId = participant1)
     val destination =
@@ -458,7 +484,12 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           )
       _ <- create(domain1, validContractId(7), validOffset(7), party1, source, historyStart)
       _ <- createLive(8, firstIngested)
-      _ <- createLive(9, at(4, 10))
+      _ <- sourceOnlyUpdateAt.fold(Future.unit)(recordTime =>
+        create(domain1, validContractId(11), validOffset(11), party1, source, recordTime).map(_ =>
+          ()
+        )
+      )
+      _ <- createLive(12, at(4, 10))
       kvProvider <- ScanKeyValueStore(
         dsoParty = dsoParty,
         participantId = participant2,
