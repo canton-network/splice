@@ -170,7 +170,7 @@ runs:
             exit 0
           fi
           mkdir -p log/jfr
-          export ADDITIONAL_JAVA_TOOLS_OPTIONS="-Xlog:gc*,safepoint:file=$PWD/log/canton-gc-%p.log:time,uptime,level,tags -XX:FlightRecorderOptions=repository=$PWD/log/jfr -XX:StartFlightRecording=settings=profile,disk=true,maxsize=4g,dumponexit=true,filename=$PWD/log/canton.jfr"
+          export ADDITIONAL_JAVA_TOOLS_OPTIONS="-Dscala.concurrent.context.numThreads=32 -Xlog:gc*,safepoint:file=$PWD/log/canton-gc-%p.log:time,uptime,level,tags -XX:FlightRecorderOptions=repository=$PWD/log/jfr -XX:StartFlightRecording=settings=profile,disk=true,maxsize=4g,dumponexit=true,filename=$PWD/log/canton.jfr"
           ./start-canton.sh -p external -D ${{ inputs.start_canton_options }}
         additional_nix_args: "--keep POSTGRES_HOST --keep POSTGRES_PORT --keep POSTGRES_USER --keep POSTGRES_PASSWORD ${{ inputs.additional_nix_args }}"
 
