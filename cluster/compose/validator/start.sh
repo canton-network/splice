@@ -58,9 +58,9 @@ function usage() {
   echo ""
   echo "Testing flags:"
   echo "The following flags are usually used only for testing:"
-  echo "  -b: Disable BFT reads&writes and trust a single SV."
+  echo "  -b: Deprecated, use -B with a single SV and -T 1 instead. Disable BFT reads&writes and trust a single SV."
   echo "  -c <scan_address>: The full URL of a Scan app. If not provided, it will be derived from the sponsor SV address."
-  echo "  -q <sequencer_address>: The full URL of the sequencer. Must be provided if BFT reads&writes are disabled."
+  echo "  -q <sequencer_address>: Deprecated together with -b. The full URL of the sequencer. Must be provided if BFT reads&writes are disabled."
   echo "  -E: Use this flag to bind the Nginx proxy to 0.0.0.0 (external access) instead of 127.0.0.1 (default)."
 }
 
@@ -207,6 +207,10 @@ if [ $trust_single -eq 1 ] && [ $bft_custom -eq 1 ]; then
   _error_msg "Cannot use -b (trust-single) and -B (bft-custom) together. Please choose one."
   usage
   exit 1
+fi
+
+if [ $trust_single -eq 1 ]; then
+  _info "-b and -q are deprecated and will be removed in Splice 0.12.0, as the static sequencer URL may cause issues around logical synchronizer upgrades.\nUse -B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1 instead."
 fi
 
 if [ $bft_custom -eq 1 ]; then

@@ -148,7 +148,7 @@ function _start_validator {
   if [ -n "$participant_id" ]; then
     extra_flags+=("-P" "$participant_id")
   fi
-  # TODO(#8730) remove -b and -q for 0.12.0
+  # TODO(#8730) remove -b and -q (deprecated in start.sh) for 0.12.0
   if [ "$trust_single" -eq 1 ]; then
     extra_flags+=("-b")
   fi
