@@ -535,6 +535,16 @@ class UpdateHistoryBulkStorageTest
         )
       }
 
+      clue("A listing with more keys than its HardLimit fails") {
+        val ex = bucketConnection
+          .listObjects("2015-10-21", _ => true, HardLimit.tryCreate(d21.size - 1))
+          .failed
+          .futureValue
+        inside(ex) { case e: StatusRuntimeException =>
+          e.getStatus.getCode shouldBe io.grpc.Status.Code.FAILED_PRECONDITION
+        }
+      }
+
       // A wider range than the data
       val res1 = getCommitted("2015-10-10T00:00:00Z", "2015-10-30T00:00:00Z", 20, None).futureValue
       res1.objects.map(_.key) should contain theSameElementsInOrderAs d20 ++ d21 ++ d22 ++ d23
