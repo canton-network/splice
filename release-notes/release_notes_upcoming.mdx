@@ -72,6 +72,14 @@
       global synchronizer afterwards. Set `fail-on-startup-vetting-failure = true` in the validator app config to
       fail the startup instead.
 
+    - **Deprecation** Connecting a validator to the global synchronizer through a static sequencer URL
+      (Helm `synchronizer.connectionType: "trust-single"`, or `domains.global.url` in the validator app config) is deprecated,
+      as the URL breaks on logical synchronizer upgrades. The validator app now logs a warning on startup if it is set.
+      To trust a single SV, use `synchronizer.connectionType: "bft-custom"` with that SV's name in `svNames` and `threshold: 1`
+      (`domains.global.trusted-synchronizer-config` with `sv-names` and `threshold = 1` in the app config).
+      `bft-custom` is available since Splice 0.5.6; switch before the next logical synchronizer upgrade.
+      SV validators are not affected.
+
 ## Upcoming for next minor release (template):
 
   - Helm charts and Docker images

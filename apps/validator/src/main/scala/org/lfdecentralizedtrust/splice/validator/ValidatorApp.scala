@@ -162,6 +162,15 @@ class ValidatorApp(
       ledgerClient: SpliceLedgerClient,
   )(implicit traceContext: TraceContext): scala.concurrent.Future[Option[CantonTimestamp]] =
     for {
+      _ <- Future.unit
+      _ = if (!config.svValidator) config.domains.global.url.foreach { url =>
+        logger.warn(
+          s"domains.global.url ($url) is deprecated: a static sequencer URL breaks on logical synchronizer upgrades. " +
+            "Remove it to use the sequencers published in Scan, or set domains.global.trusted-synchronizer-config " +
+            "with sv-names = [\"<SV name>\"] and threshold = 1 to trust a single SV " +
+            "(Helm: synchronizer.connectionType \"bft-custom\")."
+        )
+      }
       initialSynchronizerTime <-
         withParticipantAdminConnection { participantAdminConnection =>
           for {
