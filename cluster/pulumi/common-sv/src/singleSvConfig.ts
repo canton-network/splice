@@ -75,16 +75,20 @@ const SvAppConfigSchema = z
     resources: K8sResourceSchema,
   })
   .strict();
-const BulkStorageConfigSchema = z.object({
-  enabled: z.boolean(),
-  // load the update history before the Scan's history start from its bulk
-  // storage
-  updateHistoryLoad: z
-    .object({
-      enabled: z.boolean(),
-    })
-    .optional(),
-});
+const BulkStorageConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    // load the update history before the Scan's history start from its bulk
+    // storage
+    updateHistoryLoad: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+  })
+  .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
+    message: 'updateHistoryLoad.enabled needs bulk storage enabled',
+  });
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
 
