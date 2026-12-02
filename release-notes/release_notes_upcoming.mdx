@@ -78,9 +78,8 @@
       It is strongly recommended to switch to using an equivalent `bft-custom` configuration with a threshold of 1 as soon as possible.
       To trust a single SV's sequencer when deploying via Helm,
       use `synchronizer.connectionType: "bft-custom"` with that SV's name in `svNames` and `threshold: 1`.
-      When deploying via Docker Compose, use `-B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1`,
-      or keep using `-b` but drop the now optional `-q` to read the sequencer connections from the trusted Scan.
-      The `trust-single` synchronizer connection type and the `-q` flag to Docker Compose will be removed in Splice 0.12.0.
+      When deploying via Docker Compose, use `start.sh -B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1` instead of `-b -q`.
+      The `trust-single` synchronizer connection type and the `-b` and `-q` flags of Docker Compose's `start.sh` will be removed in Splice 0.12.0.
 
 ## Upcoming for next minor release (template):
 

@@ -58,10 +58,9 @@ function usage() {
   echo ""
   echo "Testing flags:"
   echo "The following flags are usually used only for testing:"
-  echo "  -b: Disable BFT reads from Scan and trust a single Scan (-c, or derived from the sponsor SV address)."
+  echo "  -b: Deprecated, use -B with a single SV and -T 1 instead. Disable BFT reads&writes and trust a single SV."
   echo "  -c <scan_address>: The full URL of a Scan app. If not provided, it will be derived from the sponsor SV address."
-  echo "  -q <sequencer_address>: Deprecated. Optional with -b: connect only to this sequencer URL, which breaks on logical synchronizer upgrades."
-  echo "      Without it, the sequencer connections are read from the trusted Scan."
+  echo "  -q <sequencer_address>: Deprecated together with -b. The full URL of the sequencer. Must be provided if BFT reads&writes are disabled."
   echo "  -E: Use this flag to bind the Nginx proxy to 0.0.0.0 (external access) instead of 127.0.0.1 (default)."
 }
 
@@ -126,7 +125,7 @@ while getopts 'has:c:C:t:o:n:bq:m:p:P:i:wlEBu:S:T:kgG' arg; do
     C)
       host_scan_address="${OPTARG}"
       ;;
-    # TODO(#8730) remove me for 0.12.0
+    # TODO(#8730) remove -q and -b for 0.12.0
     q)
       SEQUENCER_ADDRESS="${OPTARG}"
       ;;
@@ -210,6 +209,10 @@ if [ $trust_single -eq 1 ] && [ $bft_custom -eq 1 ]; then
   exit 1
 fi
 
+if [ $trust_single -eq 1 ]; then
+  _info "-b and -q are deprecated and will be removed in Splice 0.12.0, as the static sequencer URL may cause issues around logical synchronizer upgrades.\nUse -B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1 instead."
+fi
+
 if [ $bft_custom -eq 1 ]; then
   if [ -z "${bft_custom_urls}" ] || [ -z "${bft_custom_svs}" ] || [ -z "${bft_custom_threshold}" ]; then
     _error_msg "When using -B (bft-custom), you must provide -u (urls), -S (sv names), and -T (threshold)"
@@ -244,6 +247,12 @@ fi
 if [ -z "${SCAN_ADDRESS}" ]; then
   SCAN_ADDRESS=${SPONSOR_SV_ADDRESS//https:\/\/sv/https:\/\/scan}
   _info "SCAN address not provided, deriving it from the sponsor SV address: ${SCAN_ADDRESS}"
+fi
+
+if [ $trust_single -eq 1 ] && [ -z "${SEQUENCER_ADDRESS}" ]; then
+  _error_msg "Please provide the sequencer address when BFT reads&writes are disabled"
+  usage
+  exit 1
 fi
 
 if [ -z "${migration_id}" ]; then
@@ -340,9 +349,6 @@ if [ $auth -ne 1 ]; then
 fi
 if [ $trust_single -eq 1 ]; then
   extra_compose_files+=("-f" "${script_dir}/compose-trust-single.yaml")
-  if [ -n "${SEQUENCER_ADDRESS}" ]; then
-    extra_compose_files+=("-f" "${script_dir}/compose-trust-single-sequencer.yaml")
-  fi
 fi
 if [ -n "${network_name}" ]; then
   export DOCKER_NETWORK="${network_name}"

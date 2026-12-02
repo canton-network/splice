@@ -118,7 +118,7 @@ function _start_validator {
   sv_from_docker=$1
   sv_from_script=$2
   scan=$3
-  sequencer=${4:-}
+  sequencer=$4
 
   LEDGER_API_AUTH_AUDIENCE="$DEFAULT_AUDIENCE"
   export LEDGER_API_AUTH_AUDIENCE
@@ -148,11 +148,9 @@ function _start_validator {
   if [ -n "$participant_id" ]; then
     extra_flags+=("-P" "$participant_id")
   fi
+  # TODO(#8730) remove -b and -q (deprecated in start.sh) for 0.12.0
   if [ "$trust_single" -eq 1 ]; then
     extra_flags+=("-b")
-  fi
-  if [ -n "$sequencer" ]; then
-    extra_flags+=("-q" "$sequencer")
   fi
   if [ "${external_access:-0}" -eq 1 ]; then
      extra_flags+=("-E")
@@ -181,6 +179,7 @@ function _start_validator {
   args=( \
     "-s" "${sv_from_docker}" \
     "-c" "${scan}" \
+    "-q" "${sequencer}" \
     "-o" "${secret}" \
     "-m" "${migration_id}" \
     "-p" "${party_hint}" \
@@ -323,14 +322,13 @@ function subcmd_start {
 
   if [ $local_sv -eq 1 ]; then
     docker_gateway=$(docker network inspect bridge -f "{{range .IPAM.Config}}{{.Gateway}}{{end}}")
-    # TODO(#8730) drop the sequencer URL (-q); the local test SV publishes http://localhost:5108, which the validator container cannot reach
     _start_validator "http://${docker_gateway}:5114" "http://127.0.0.1:5114" "http://${docker_gateway}:5012" "http://${docker_gateway}:5108"
   else
     if [ -z "$GCP_CLUSTER_HOSTNAME" ]; then
       _error_msg "GCP_CLUSTER_HOSTNAME is not set, please run from a cluster directory or set the variable manually."
       exit 1
     fi
-      _start_validator "https://sv.sv-2.$GCP_CLUSTER_HOSTNAME" "https://sv.sv-2.$GCP_CLUSTER_HOSTNAME" "https://scan.sv-2.$GCP_CLUSTER_HOSTNAME"
+      _start_validator "https://sv.sv-2.$GCP_CLUSTER_HOSTNAME" "https://sv.sv-2.$GCP_CLUSTER_HOSTNAME" "https://scan.sv-2.$GCP_CLUSTER_HOSTNAME" "https://sequencer-${migration_id}.sv-2.$GCP_CLUSTER_HOSTNAME"
   fi
 }
 function usage_start {
