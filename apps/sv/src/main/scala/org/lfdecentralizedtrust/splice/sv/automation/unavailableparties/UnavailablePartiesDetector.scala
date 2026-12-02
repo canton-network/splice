@@ -38,6 +38,7 @@ class UnavailablePartiesDetector(
     lookupSupportedVersion: PartyId => TraceContext => Future[Option[PackageVersion]],
     unavailablePartiesStore: UnavailablePartiesStore,
     metrics: UnavailablePartiesMetrics,
+    triggerName: String,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -137,7 +138,11 @@ class UnavailablePartiesDetector(
               )
               Future.failed(reason)
             } else {
-              metrics.recordExclusions(UnavailablePartiesMetrics.Unresponsiveness, added.affected)
+              metrics.recordExclusions(
+                triggerName,
+                UnavailablePartiesMetrics.Unresponsiveness,
+                added.affected,
+              )
               logger.info(
                 s"Batch of ${current.size} tasks was rejected due to unresponsive parties, ignoring $toIgnore"
               )
@@ -157,7 +162,7 @@ class UnavailablePartiesDetector(
           logger.info(
             s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after failure: $reason"
           )
-          metrics.recordBatchSplit()
+          metrics.recordBatchSplit(triggerName)
           processSplitBatches(
             left :: right :: rest,
             partiesOf,
@@ -181,7 +186,11 @@ class UnavailablePartiesDetector(
                 )
                 Future.failed(reason)
               } else {
-                metrics.recordExclusions(UnavailablePartiesMetrics.VettingError, added.affected)
+                metrics.recordExclusions(
+                  triggerName,
+                  UnavailablePartiesMetrics.VettingError,
+                  added.affected,
+                )
                 processRemaining(
                   toIgnore,
                   rest,

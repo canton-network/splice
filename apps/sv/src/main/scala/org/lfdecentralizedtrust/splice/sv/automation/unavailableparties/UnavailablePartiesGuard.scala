@@ -28,6 +28,8 @@ trait UnavailablePartiesGuard extends NamedLogging {
 
   private def metrics: UnavailablePartiesMetrics = svTaskContext.unavailablePartiesMetrics
 
+  private def triggerName: String = getClass.getSimpleName
+
   // the in-memory store has no backoff and holds the manually ignored parties, which must not be restored
   private def batchSplittingEnabled: Boolean = {
     val features = svConfig.parameters.enabledFeatures
@@ -59,7 +61,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
         ignoreUnresponsiveParties = true,
       )(complete(task))
     else if (amuletVersionIgnored(vettedVersion))
-      ignoreAmuletVersion(vettedVersion, stakeholders)
+      ignoreAmuletVersion(vettedVersion, stakeholders, contracts.size)
     else
       new UnavailablePartiesDetector(
         party =>
@@ -70,6 +72,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
             )(traceContext),
         unavailablePartiesStore,
         metrics,
+        triggerName,
         loggerFactory,
       )
         .processBatch[C](
@@ -78,7 +81,8 @@ trait UnavailablePartiesGuard extends NamedLogging {
           (subBatch: Seq[C]) => complete(narrow(task, subBatch)).map(_ => ()),
         )
         .map { result =>
-          if (result.failedTasks > 0) metrics.recordUnproductiveAttempt()
+          if (result.failedTasks > 0)
+            metrics.recordUnproductiveAttempt(triggerName, result.failedTasks)
           TaskSuccess(result.summary)
         }
   }
@@ -114,7 +118,11 @@ trait UnavailablePartiesGuard extends NamedLogging {
     svConfig.allIgnoredAmuletVersions.contains(vettedVersion) &&
       svConfig.parameters.enabledFeatures.ignorePartyIdWithIgnoredAmulet
 
-  private def ignoreAmuletVersion(vettedVersion: String, stakeholders: Set[PartyId])(implicit
+  private def ignoreAmuletVersion(
+      vettedVersion: String,
+      stakeholders: Set[PartyId],
+      unprocessed: Int,
+  )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[TaskOutcome] =
@@ -122,7 +130,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
       .addParties(stakeholders.toSeq)
       .map { added =>
         val ignoredParties = added.toIgnore
-        recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected)
+        recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected, unprocessed)
         TaskSuccess(
           s"Skipped batch with ignored version $vettedVersion: added ${ignoredParties.size} parties to ignore list: $ignoredParties"
         )
@@ -132,15 +140,17 @@ trait UnavailablePartiesGuard extends NamedLogging {
       vettedVersion: String,
       stakeholders: Set[PartyId],
       ignoreUnresponsiveParties: Boolean,
+      unprocessed: Int = 1,
   )(task: => Future[TaskOutcome])(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[TaskOutcome] =
-    if (amuletVersionIgnored(vettedVersion)) ignoreAmuletVersion(vettedVersion, stakeholders)
+    if (amuletVersionIgnored(vettedVersion))
+      ignoreAmuletVersion(vettedVersion, stakeholders, unprocessed)
     else
       task
         .flatMap(recoverUnavailableParties(stakeholders))
-        .recoverWith(recoverUnresponsiveParties(ignoreUnresponsiveParties))
+        .recoverWith(recoverUnresponsiveParties(ignoreUnresponsiveParties, unprocessed))
 
   /** Provisional retry reset: once a submission involving previously unavailable parties
     * succeeds, they are removed from the store so that their backoff starts from the base
@@ -183,6 +193,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
             vettedVersion.toString,
             stakeholders,
             ignoreUnresponsiveParties,
+            contractIds.size,
           )(task)
         case None =>
           ignorePartiesWithoutVettedAmulet(stakeholders, contractIds).map(TaskSuccess(_))
@@ -196,13 +207,18 @@ trait UnavailablePartiesGuard extends NamedLogging {
       .addParties(informees.toSeq)
       .map { added =>
         val ignoredParties = added.toIgnore
-        recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected)
+        recordUnproductive(
+          UnavailablePartiesMetrics.VettingError,
+          added.affected,
+          contractIds.size,
+        )
         s"No vetted Amulet version for $contractIds; ignoring ${ignoredParties.size} parties: $ignoredParties"
       }
   }
 
   private def recoverUnresponsiveParties(
-      enabled: Boolean
+      enabled: Boolean,
+      unprocessed: Int,
   )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
@@ -216,7 +232,11 @@ trait UnavailablePartiesGuard extends NamedLogging {
         unavailablePartiesStore
           .addParties(toIgnore.toSeq)
           .map { added =>
-            recordUnproductive(UnavailablePartiesMetrics.Unresponsiveness, added.affected)
+            recordUnproductive(
+              UnavailablePartiesMetrics.Unresponsiveness,
+              added.affected,
+              unprocessed,
+            )
             TaskSuccess(
               s"Batch failed due to unresponsive parties, added ${toIgnore.size} to ignore list: $toIgnore"
             )
@@ -224,9 +244,9 @@ trait UnavailablePartiesGuard extends NamedLogging {
       }
   }
 
-  private def recordUnproductive(reason: String, excluded: Int): Unit = {
-    metrics.recordExclusions(reason, excluded)
-    metrics.recordUnproductiveAttempt()
+  private def recordUnproductive(reason: String, excluded: Int, unprocessed: Int): Unit = {
+    metrics.recordExclusions(triggerName, reason, excluded)
+    metrics.recordUnproductiveAttempt(triggerName, unprocessed)
   }
 
 }

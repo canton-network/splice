@@ -22,6 +22,7 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
         description =
           "The number of times a failing batch was split in two while isolating a vetting failure.",
         qualification = Debug,
+        labelsWithDescription = Map(TriggerNameLabel -> TriggerNameDescription),
       )
     )(MetricsContext.Empty)
 
@@ -33,7 +34,8 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
         description = "The number of parties added to the unavailable parties, per reason.",
         qualification = Debug,
         labelsWithDescription = Map(
-          ReasonLabel -> s"Why the party was excluded: $Unresponsiveness or $VettingError"
+          ReasonLabel -> s"Why the party was excluded: $Unresponsiveness or $VettingError",
+          TriggerNameLabel -> TriggerNameDescription,
         ),
       )
     )(MetricsContext.Empty)
@@ -46,18 +48,41 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
         description =
           "The number of trigger attempts in which at least one task failed or was skipped because of unavailable parties.",
         qualification = Errors,
+        labelsWithDescription = Map(TriggerNameLabel -> TriggerNameDescription),
       )
     )(MetricsContext.Empty)
 
-  def recordBatchSplit(): Unit = batchSplits.inc()(MetricsContext.Empty)
+  val unprocessedContracts: Counter =
+    metricsFactory.counter(
+      MetricInfo(
+        name = prefix :+ "unprocessed_contracts",
+        summary = "The number of contracts not processed because of unavailable parties",
+        description =
+          "The number of contracts in batches that failed or were skipped because of unavailable parties, incremented together with the unproductive trigger attempts.",
+        qualification = Errors,
+        labelsWithDescription = Map(TriggerNameLabel -> TriggerNameDescription),
+      )
+    )(MetricsContext.Empty)
 
-  def recordExclusions(reason: String, count: Int): Unit =
-    if (count > 0) partyExclusions.inc(count.toLong)(MetricsContext(ReasonLabel -> reason))
+  def recordBatchSplit(triggerName: String): Unit =
+    batchSplits.inc()(MetricsContext(TriggerNameLabel -> triggerName))
 
-  def recordUnproductiveAttempt(): Unit = unproductiveTriggerAttempts.inc()(MetricsContext.Empty)
+  def recordExclusions(triggerName: String, reason: String, count: Int): Unit =
+    if (count > 0)
+      partyExclusions.inc(count.toLong)(
+        MetricsContext(TriggerNameLabel -> triggerName, ReasonLabel -> reason)
+      )
+
+  def recordUnproductiveAttempt(triggerName: String, unprocessed: Int): Unit = {
+    val context = MetricsContext(TriggerNameLabel -> triggerName)
+    unproductiveTriggerAttempts.inc()(context)
+    unprocessedContracts.inc(unprocessed.toLong)(context)
+  }
 }
 
 object UnavailablePartiesMetrics {
+  val TriggerNameLabel = "trigger_name"
+  private val TriggerNameDescription = "The name of the trigger that hit unavailable parties"
   val ReasonLabel = "reason"
   val Unresponsiveness = "unresponsiveness"
   val VettingError = "vetting_error"

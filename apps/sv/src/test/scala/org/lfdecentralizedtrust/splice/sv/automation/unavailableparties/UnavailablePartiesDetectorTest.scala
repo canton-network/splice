@@ -121,6 +121,7 @@ class UnavailablePartiesDetectorTest
       p => _ => Future.successful(versions.getOrElse(p, Some(v2))),
       store,
       metrics,
+      "TestTrigger",
       loggerFactory,
     )
 
@@ -209,7 +210,7 @@ class UnavailablePartiesDetectorTest
       val versions =
         Map(alice -> Some(v2), bob -> Some(v2), charlie -> Some(v1), dso -> Some(v2))
       run(contracts, versions, Set("c3"), metrics = metrics).map { _ =>
-        metrics.batchSplits.value shouldBe 2
+        metrics.batchSplits.valuesWithContext.values.sum shouldBe 2
         exclusions(metrics, UnavailablePartiesMetrics.VettingError) shouldBe 1
         exclusions(metrics, UnavailablePartiesMetrics.Unresponsiveness) shouldBe 0
       }
