@@ -1,8 +1,8 @@
 package org.lfdecentralizedtrust.splice.integration.tests.runbook
 
-import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.FrontendIntegrationTest
+import org.lfdecentralizedtrust.splice.integration.tests.runbook.WalletGatewayPreflightIntegrationTestBase.*
 import org.lfdecentralizedtrust.splice.util.*
 import org.lfdecentralizedtrust.splice.util.Auth0Util.WithAuth0Support
 
@@ -10,12 +10,12 @@ import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.time.Duration
 import scala.util.{Failure, Random, Success, Try}
-import scala.util.control.NonFatal
 
 abstract class WalletGatewayPreflightIntegrationTestBase
     extends FrontendIntegrationTest("wallet-gateway-user")
     with PreflightIntegrationTestUtil
     with WalletGatewayFrontendTestUtil
+    with FrontendLoginUtil
     with WithAuth0Support {
 
   override lazy val resetRequiredTopologyState: Boolean = false
@@ -24,7 +24,8 @@ abstract class WalletGatewayPreflightIntegrationTestBase
   protected val auth0: Auth0Util
   protected val isDevNet: Boolean = true
 
-  private var auth0User: Option[Auth0User] = None
+  // Set once the test knows whether the validator is deployed with auth
+  private var gatewayUser: Option[GatewayUser] = None
 
   protected def validatorName: String
 
@@ -58,50 +59,65 @@ abstract class WalletGatewayPreflightIntegrationTestBase
     }
   }
 
-  protected def onboardUserToValidatorWallet(user: Auth0User)(implicit
+  // A validator deployed without auth (`disableAuth`) asks for a user name on its wallet UI instead
+  // of offering the OAuth2 login
+  private def isWalletUiUsingAuth0()(implicit webDriver: WebDriverType): Boolean = {
+    go to walletUiUrl
+    eventually() {
+      val oauth2Login = find(id("oidc-login-button")).isDefined
+      val userNameLogin = find(id("user-id-field")).isDefined
+      (oauth2Login || userNameLogin) shouldBe true withClue "wallet UI login page"
+      oauth2Login
+    }
+  }
+
+  private def onboardUserToValidatorWallet(user: GatewayUser)(implicit
       webDriver: WebDriverType
   ): Unit = {
     // The gateway only allocates parties for an existing ledger user, which the wallet onboarding creates
-    clue(s"Onboarding ${user.email} to the validator wallet at $walletUiUrl") {
-      completeAuth0LoginWithAuthorization(
-        walletUiUrl,
-        user.email,
-        user.password,
-        () =>
-          (find(id("onboard-button")).isDefined || find(
-            className("party-id")
-          ).isDefined) shouldBe true withClue "wallet UI onboarding page",
-      )
+    clue(s"Onboarding ${user.name} to the validator wallet at $walletUiUrl") {
+      user match {
+        case Auth0GatewayUser(auth0User) =>
+          completeAuth0LoginWithAuthorization(
+            walletUiUrl,
+            auth0User.email,
+            auth0User.password,
+            () =>
+              (find(id("onboard-button")).isDefined || find(
+                className("party-id")
+              ).isDefined) shouldBe true withClue "wallet UI onboarding page",
+          )
+        case NoAuthGatewayUser(ledgerApiUser) =>
+          go to walletUiUrl
+          waitForQuery(id("user-id-field"))
+          loginOnceConfirmedToBeAtUrl(ledgerApiUser)
+      }
       onboardUserAfterLogin()
     }
   }
 
   override protected def loginToWalletGatewayInCurrentWindow()(implicit
       webDriver: WebDriverType
-  ): Unit = {
-    val user = auth0User.value
-    loginToWalletGatewayViaAuth0(user.email, user.password)
-  }
-
-  override def beforeEach() = {
-    super.beforeEach()
-    TraceContext.withNewTraceContext("beforeEach")(implicit traceContext => {
-      try {
-        auth0User = Some(auth0.createUser())
-      } catch {
-        case NonFatal(e) =>
-          // Logging the error, as an exception in this method will abort the test suite with no log output.
-          logger.error("Creating the Auth0 user in beforeEach failed", e)
-          throw e
-      }
-    })
-  }
+  ): Unit =
+    gatewayUser.value match {
+      case Auth0GatewayUser(auth0User) =>
+        loginToWalletGatewayViaAuth0(auth0User.email, auth0User.password)
+      case NoAuthGatewayUser(ledgerApiUser) =>
+        clue(s"Logging in to the wallet gateway as $ledgerApiUser") {
+          // Without auth, the gateway issues self-signed tokens for any ledger API user
+          submitWalletGatewayLoginForm(Some((ledgerApiUser, noAuthClientSecret)))
+          waitForGatewayPartiesPage()
+        }
+    }
 
   override def afterEach() = {
     try super.afterEach()
     finally {
-      auth0User.foreach(_.close())
-      auth0User = None
+      gatewayUser.foreach {
+        case Auth0GatewayUser(auth0User) => auth0User.close()
+        case NoAuthGatewayUser(_) => ()
+      }
+      gatewayUser = None
     }
   }
 
@@ -120,10 +136,18 @@ abstract class WalletGatewayPreflightIntegrationTestBase
   }
 
   private def runThroughWalletGatewayAndPortfolio(): Unit = {
-    val user = auth0User.value
     val partyHint = s"wg-preflight-${Random.alphanumeric.take(8).mkString.toLowerCase}"
 
     withFrontEnd("wallet-gateway-user") { implicit webDriver =>
+      val user: GatewayUser =
+        if (isWalletUiUsingAuth0()) {
+          Auth0GatewayUser(auth0.createUser())
+        } else {
+          // A fixed user, so that repeated runs against a long-lived cluster do not pile up users
+          NoAuthGatewayUser(noAuthLedgerApiUser)
+        }
+      gatewayUser = Some(user)
+
       clue("Onboard the user to the validator through the wallet UI") {
         onboardUserToValidatorWallet(user)
       }
@@ -149,6 +173,24 @@ abstract class WalletGatewayPreflightIntegrationTestBase
       loginAndLogoutFromWalletGateway()
     }
   }
+}
+
+object WalletGatewayPreflightIntegrationTestBase {
+  // The user logging in to the validator's wallet UI and to the gateway
+  sealed trait GatewayUser {
+    def name: String
+  }
+  final case class Auth0GatewayUser(auth0User: Auth0User) extends GatewayUser {
+    override def name: String = auth0User.email
+  }
+  // The user of a validator without auth: just a ledger API user ID
+  final case class NoAuthGatewayUser(ledgerApiUser: String) extends GatewayUser {
+    override def name: String = ledgerApiUser
+  }
+
+  // What the splice-participant and splice-validator Helm charts hardcode for `disableAuth`
+  val noAuthClientSecret = "unsafe"
+  val noAuthLedgerApiUser = "wg-preflight-user"
 }
 
 class WalletGatewayValidator1PreflightIntegrationTest
