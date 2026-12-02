@@ -240,7 +240,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         s"sv2 loads the update history up to its history start ${sv2HistoryStart.recordTime} " +
           "from bulk storage, equal to sv1's"
       ) {
-        eventually(timeUntilSuccess = 2.minutes) {
+        eventually() {
           val sv1Updates = encodedUpdatesUpTo(sv1ScanBackend, sv2HistoryStart.recordTime)
           sv1Updates should not be empty withClue "sv1Updates"
           encodedUpdatesUpTo(sv2ScanBackend, sv2HistoryStart.recordTime) shouldBe sv1Updates

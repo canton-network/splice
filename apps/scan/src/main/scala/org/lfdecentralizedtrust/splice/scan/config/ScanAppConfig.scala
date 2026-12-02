@@ -57,7 +57,7 @@ final case class BulkStorageBackfillingConfig(
 final case class UpdateHistoryLoadConfig(
     enabled: Boolean = false,
     pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
-    batchSize: Int = 500,
+    batchSize: Int = ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     maxLineBytes: Int = 64 * 1024 * 1024,
 ) {
   require(pollingInterval.underlying.toMillis > 0, "pollingInterval must be positive")
@@ -143,7 +143,8 @@ case class ScanAppBackendConfig(
     parameters: SpliceParametersConfig = SpliceParametersConfig(),
     spliceInstanceNames: SpliceInstanceNamesConfig,
     updateHistoryBackfillEnabled: Boolean = true,
-    updateHistoryBackfillBatchSize: Int = 100,
+    updateHistoryBackfillBatchSize: Int =
+      ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     updateHistoryBackfillImportUpdatesEnabled: Boolean = true,
     updateHistoryMaxPageSize: Int = Limit.DefaultMaxPageSize,
     updateHistoryPartitionRunwayDays: Int = 7,
@@ -230,6 +231,12 @@ final case class ScanRollForwardLsuConfig(
 )
 
 object ScanAppBackendConfig {
+
+  /** Updates inserted per database transaction when filling in update
+    * history, from peers or from bulk storage.
+    */
+  val DefaultUpdateHistoryBackfillBatchSize: Int = 100
+
   val DefaultExternalTransactionHashThresholdTime: Option[Instant] =
     Some(java.time.Instant.parse("2030-01-01T00:00:00Z"))
 }
