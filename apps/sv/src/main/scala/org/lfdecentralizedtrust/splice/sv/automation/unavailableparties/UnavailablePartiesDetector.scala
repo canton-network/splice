@@ -205,6 +205,7 @@ class UnavailablePartiesDetector(
           } yield result
         // Not a vetting failure (e.g. contention): fail the task so it is retried as a whole.
         case Failure(reason) =>
+          metrics.recordTaskFailure(triggerName, errorCodeOf(reason))
           Future.failed(reason)
       }
   }
@@ -287,6 +288,15 @@ object UnavailablePartiesDetector {
         }
       case _ => false
     }
+  }
+
+  private def errorCodeOf(t: Throwable): String = t match {
+    case ex: StatusRuntimeException =>
+      ErrorDetails
+        .from(ex)
+        .collectFirst { case ErrorDetails.ErrorInfoDetail(errorCodeId, _) => errorCodeId }
+        .getOrElse(ex.getStatus.getCode.name)
+    case _ => t.getClass.getSimpleName
   }
 
   /** Ignoring the given parties only pays off if it actually removes tasks from the batch,

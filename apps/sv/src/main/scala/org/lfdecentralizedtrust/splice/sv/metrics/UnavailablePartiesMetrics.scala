@@ -64,6 +64,24 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
       )
     )(MetricsContext.Empty)
 
+  val taskFailures: Counter =
+    metricsFactory.counter(
+      MetricInfo(
+        name = prefix :+ "task_failures",
+        summary = "The number of tasks that failed for a reason unrelated to unavailable parties",
+        description =
+          "The number of single tasks that failed with an unexpected error, e.g. due to contention.",
+        qualification = Errors,
+        labelsWithDescription = Map(
+          TriggerNameLabel -> TriggerNameDescription,
+          ErrorCodeLabel -> "The error code of the failure",
+        ),
+      )
+    )(MetricsContext.Empty)
+
+  def recordTaskFailure(triggerName: String, errorCode: String): Unit =
+    taskFailures.inc()(MetricsContext(TriggerNameLabel -> triggerName, ErrorCodeLabel -> errorCode))
+
   def recordBatchSplit(triggerName: String): Unit =
     batchSplits.inc()(MetricsContext(TriggerNameLabel -> triggerName))
 
@@ -84,6 +102,7 @@ object UnavailablePartiesMetrics {
   val TriggerNameLabel = "trigger_name"
   private val TriggerNameDescription = "The name of the trigger that hit unavailable parties"
   val ReasonLabel = "reason"
+  val ErrorCodeLabel = "error_code"
   val Unresponsiveness = "unresponsiveness"
   val VettingError = "vetting_error"
 }
