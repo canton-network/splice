@@ -17,6 +17,8 @@ adminApi:
     targetAudience: "OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE"
     # replace VALIDATOR_CLIENT_ID with the client ID of your Auth0 validator app application
     user: "VALIDATOR_CLIENT_ID@clients"
+    # uncomment for an SV participant and replace SV_CLIENT_ID with the client ID of your Auth0 SV app application
+    # additionalUsers: ["SV_CLIENT_ID@clients"]
 enableHealthProbes: true
 # Required for SVs: Scan serves ACS snapshots for validator recovery through the participant's repair service.
 enableRepairCommands: true
