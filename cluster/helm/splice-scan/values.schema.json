@@ -228,7 +228,7 @@
         },
         "bulkStorage": {
           "type": "object",
-          "$comment": "TODO(#NUM): declare staging and committed (endpoint, region, bucketName, secretName, secretOverrides)",
+          "$comment": "TODO(#8877): declare staging and committed (endpoint, region, bucketName, secretName, secretOverrides)",
           "properties": {
             "updateHistoryLoad": {
               "type": "object",
