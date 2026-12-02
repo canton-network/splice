@@ -74,6 +74,7 @@ class S3BucketConnection(
       )
       .fold(Seq.empty[String])((acc, page) => {
         val content = namesFromPage(page)
+        // TODO(#NUM) stop at limit.maxKeys names, then applyLimit once
         applyLimit(
           "listObjects",
           limit,
@@ -94,6 +95,7 @@ class S3BucketConnection(
         .builder()
         .bucket(bucketName)
         .prefix(prefix)
+        // TODO(#NUM) limit.maxKeys
         .maxKeys(limit.limit)
         .build(),
       _.contents().asScala.map(_.key()).filter(keyFilter),
@@ -109,6 +111,7 @@ class S3BucketConnection(
         .builder()
         .bucket(bucketName)
         .delimiter("/")
+        // TODO(#NUM) limit.maxKeys
         .maxKeys(limit.limit)
         .build(),
       _.commonPrefixes().asScala.map(_.prefix()).filter(folderFilter),

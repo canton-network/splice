@@ -164,31 +164,17 @@ class BulkStorageReader(
     }
 
   /** The keys of the objects of a committed update segment in the given
-    * encoding. Fails rather than returning only some of them.
+    * encoding.
     */
   def getCommittedUpdateObjectsInSegment(
       segment: UpdatesSegment,
       encoding: ScanStorageConfig.Encoding,
-  ): Future[Seq[String]] = {
-    val maxObjects = Limit.DefaultMaxPageSize
-    // A PageLimit cuts the list off silently, so ask for one more key than
-    // accepted to tell a segment with too many objects from a full one.
-    committedS3Connection
-      .listObjects(
-        prefix = storageConfig.getSegmentFolder(segment.fromTimestamp, Some(segment.toTimestamp)),
-        keyMatchesStorageEncodings("updates", NonEmptyList.one(encoding)),
-        PageLimit.tryCreate(maxObjects + 1, maxObjects + 1),
-      )
-      .map { keys =>
-        if (keys.sizeIs > maxObjects)
-          throw Status.INTERNAL
-            .withDescription(
-              s"The committed update segment $segment has more than $maxObjects ${encoding.key} objects"
-            )
-            .asRuntimeException()
-        keys
-      }
-  }
+  ): Future[Seq[String]] =
+    committedS3Connection.listObjects(
+      prefix = storageConfig.getSegmentFolder(segment.fromTimestamp, Some(segment.toTimestamp)),
+      keyMatchesStorageEncodings("updates", NonEmptyList.one(encoding)),
+      HardLimit.tryCreate(Limit.DefaultMaxPageSize),
+    )
 
   def getStagingSegmentStartingAt(
       startTimestamp: Option[CantonTimestamp]
