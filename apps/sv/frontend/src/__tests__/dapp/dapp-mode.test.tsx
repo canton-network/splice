@@ -31,11 +31,6 @@ describe('SV UI in dApp mode', () => {
     expect(window.location.pathname).toBe('/governance/proposals');
     expect(screen.queryByText('Validator Onboarding Secrets')).not.toBeInTheDocument();
   });
-  test('hides Initiate Proposal', async () => {
-    renderDappApp('/');
-    await screen.findByTestId('governance-page-header-title');
-    expect(screen.queryByText('Initiate Proposal')).not.toBeInTheDocument();
-  });
   test('never calls the SV app', async () => {
     const svCalls: string[] = [];
     const listener = ({ request }: { request: Request }) => {
@@ -100,11 +95,6 @@ describe('SV UI in dApp mode', () => {
     expect(screen.queryByTestId('your-vote-edit-button')).not.toBeInTheDocument();
     expect(screen.queryByTestId('your-vote-form')).not.toBeInTheDocument();
     expect(screen.getByText('Voting is read-only in this view.')).toBeInTheDocument();
-  });
-  test('redirects the create-proposal page to governance', async () => {
-    renderDappApp('/governance/proposals/create');
-    expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/governance/proposals');
   });
   test('shows an error instead of a spinner when Scan is unreachable', async () => {
     server.use(http.get(`${scanUrl}/v0/feature-support`, () => HttpResponse.error()));

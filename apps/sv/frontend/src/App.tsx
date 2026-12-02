@@ -165,9 +165,9 @@ const createRouter = (config: SvConfig) => {
 
           <Route path="governance" element={toGovernance} />
           <Route path="governance/proposals" element={<Governance />} />
-          {/* TODO(#8298): open the create forms in dApp mode once vote requests go through the
-              delegation; the DSO rules configuration form is already read-only there. */}
-          <Route path="governance/proposals/create" element={operatorOnly(<CreateProposal />)} />
+          {/* In dApp mode the forms can be filled in and reviewed but not submitted yet, see
+              useCanSubmitProposal; the DSO rules configuration form is read-only there. */}
+          <Route path="governance/proposals/create" element={<CreateProposal />} />
           <Route path="governance/proposals/:contractId" element={<VoteRequestDetails />} />
           {/* Operator mode keeps the router's default not-found error page for unknown paths. */}
           {dappMode && <Route path="*" element={toGovernance} />}

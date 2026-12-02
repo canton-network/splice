@@ -7,8 +7,9 @@ import App from '../../App';
 import { SvConfigProvider } from '../../utils';
 import { renderDappApp } from '../helpers';
 
-// '/validator-onboarding' and '/governance/proposals/create' are covered in dapp-mode.test.tsx,
-// the read-only '/dso' and '/amulet-price' pages in dapp-read-only-pages.test.tsx.
+// '/validator-onboarding' is covered in dapp-mode.test.tsx, '/governance/proposals/create' in
+// dapp-create-proposal.test.tsx, the read-only '/dso' and '/amulet-price' pages in
+// dapp-read-only-pages.test.tsx.
 describe('SV UI routing in dApp mode', () => {
   test.each(['/', '/delegate-election', '/votes', '/governance', '/no-such-page'])(
     'redirects %s to the governance proposals page',

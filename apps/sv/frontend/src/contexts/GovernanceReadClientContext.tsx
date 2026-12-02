@@ -19,10 +19,15 @@ export type GovernanceReadClient = Pick<
   | 'listVoteRequestsByTrackingCid'
   | 'getPreviousSvRewardWeight'
   | 'lookupFeaturedAppRightByContractId'
+  | 'listFeaturedAppRightsByProvider'
   | 'listAmuletPriceVotes'
   | 'listOpenMiningRounds'
   | 'featureSupport'
-> & { getDsoInfo: () => Promise<GovernanceDsoInfoResponse> };
+> & {
+  getDsoInfo: () => Promise<GovernanceDsoInfoResponse>;
+  // Rejects if no participant hosts the party.
+  checkPartyIsHosted: (partyId: string) => Promise<void>;
+};
 
 export type GovernanceDsoInfoResponse = Omit<GetDsoInfoResponse, 'sv_user' | 'sv_party_id'> &
   Partial<Pick<GetDsoInfoResponse, 'sv_user' | 'sv_party_id'>>;
@@ -62,6 +67,10 @@ export const SvAppGovernanceReadClientProvider: React.FC<React.PropsWithChildren
       listVoteRequestsByTrackingCid: svAdminClient.listVoteRequestsByTrackingCid,
       getPreviousSvRewardWeight: svAdminClient.getPreviousSvRewardWeight,
       lookupFeaturedAppRightByContractId: svAdminClient.lookupFeaturedAppRightByContractId,
+      listFeaturedAppRightsByProvider: svAdminClient.listFeaturedAppRightsByProvider,
+      checkPartyIsHosted: async partyId => {
+        await svAdminClient.getPartyToParticipant(partyId);
+      },
       listAmuletPriceVotes: svAdminClient.listAmuletPriceVotes,
       listOpenMiningRounds: svAdminClient.listOpenMiningRounds,
       featureSupport: svAdminClient.featureSupport,

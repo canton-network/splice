@@ -1,6 +1,7 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 import * as openapi from '@canton-network/scan-openapi';
+import { DsoRules } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules/module';
 
 import { GovernanceReadClient } from '../contexts/GovernanceReadClientContext';
 
@@ -38,6 +39,16 @@ export const scanGovernanceReadClient = (scan: openapi.ScanApi): GovernanceReadC
     scan.getPreviousSvRewardWeight({ svParty, effectiveBefore }),
   lookupFeaturedAppRightByContractId: contractId =>
     scan.lookupFeaturedAppRightByContractId(contractId),
+  listFeaturedAppRightsByProvider: async providerPartyId => {
+    const { featured_apps } = await scan.listFeaturedAppRightsByProvider(providerPartyId);
+    return { featured_app_rights: featured_apps };
+  },
+  checkPartyIsHosted: async partyId => {
+    const dsoInfo = await scan.getDsoInfoV1();
+    const dsoRules = dsoInfo.dso_rules.contract.payload as DsoRules;
+    const synchronizerId = dsoRules.config.decentralizedSynchronizer.activeSynchronizerId;
+    await scan.getPartyToParticipantV1(synchronizerId, partyId);
+  },
   listAmuletPriceVotes: () => scan.listAmuletPriceVotes(),
   // Unlike the SV app, Scan fails this request while the network has no mining rounds at all, so
   // the page then shows an error instead of an empty table.

@@ -5,8 +5,10 @@ import { http, HttpHandler, HttpResponse } from 'msw';
 import {
   FeatureSupportResponse,
   GetOpenAndIssuingMiningRoundsResponse,
+  GetPartyToParticipantResponseV1,
   ListAmuletPriceVotesResponse,
   ListDsoRulesVoteRequestsResponse,
+  ListFeaturedAppRightsResponse,
   ListVoteRequestByTrackingCidResponse,
   LookupDsoRulesVoteRequestResponse,
   LookupFeaturedAppRightResponse,
@@ -58,5 +60,27 @@ export const buildScanMock = (scanUrl: string): HttpHandler[] => [
 
   http.get(`${scanUrl}/v0/featured-apps/by-contract-id/:contractId`, () => {
     return HttpResponse.json<LookupFeaturedAppRightResponse>({});
+  }),
+
+  http.get(`${scanUrl}/v0/featured-apps/by-provider/:providerPartyId`, () => {
+    return HttpResponse.json<ListFeaturedAppRightsResponse>({
+      featured_apps: [
+        {
+          template_id: 'pkg:Splice.Amulet:FeaturedAppRight',
+          contract_id: 'featured-app-right-cid',
+          payload: {},
+          created_event_blob: '',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
+  }),
+
+  http.get(`${scanUrl}/v1/domains/:domainId/parties/:partyId/participant-id`, ({ params }) => {
+    return String(params.partyId).startsWith('unknown')
+      ? HttpResponse.json({ error: 'No participant id found' }, { status: 404 })
+      : HttpResponse.json<GetPartyToParticipantResponseV1>({
+          participant_ids: ['PAR::participant::1220abc'],
+        });
   }),
 ];

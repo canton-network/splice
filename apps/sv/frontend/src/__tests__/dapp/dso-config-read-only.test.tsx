@@ -7,8 +7,8 @@ import { SetDsoConfigRulesForm } from '../../components/forms/SetDsoConfigRulesF
 import { Wrapper } from '../helpers';
 import { scanUrl } from '../setup/setup';
 
-// The create forms still submit through the SV app (the wallet write path is not there yet), so
-// they are rendered with the operator providers and only the mode switch is set to dApp mode.
+// The forms are rendered on their own with the operator providers and only the mode switch set to
+// dApp mode; dapp-create-proposal.test.tsx covers them inside the dApp-mode app.
 const dappMode = vi.hoisted(() => ({ enabled: false }));
 vi.mock('../../utils', async importOriginal => ({
   ...(await importOriginal<typeof import('../../utils')>()),
@@ -41,6 +41,7 @@ describe('Set DSO Config Rules Form', () => {
       within(screen.getByTestId('switchover-allow-non-future')).getByRole('checkbox')
     ).toBeDisabled();
     expect(screen.getByTestId('dso-config-read-only-info')).toBeInTheDocument();
+    expect(screen.getByTestId('submit-button')).toBeDisabled();
   });
 
   test('stays editable in operator mode', async () => {

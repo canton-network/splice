@@ -456,6 +456,7 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
         <form.FormControls
           showConfirmation={showConfirmation}
           onEdit={() => setShowConfirmation(false)}
+          disabled={isReadOnly}
         />
       </form.AppForm>
     </FormLayout>
