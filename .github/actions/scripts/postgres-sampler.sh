@@ -49,6 +49,7 @@ proc_line() {
   printf '%s\tjob-cpu-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/cpu.pressure)"
   printf '%s\tjob-memory-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/memory.pressure)"
   printf '%s\tjob-cpu-stat\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/cpu.stat)"
+  printf '%s\tnode-stat\t%s\n' "$now" "$(grep -E '^(cpu|procs_blocked|procs_running|ctxt) ' /proc/stat | tr '\n' ' ')"
   printf '%s\tnode-cpu-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /proc/pressure/cpu)"
   printf '%s\tnode-dirty\t%s\n' "$now" "$(grep -E '^(Dirty|Writeback):' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
   printf '%s\tnode-vmstat\t%s\n' "$now" "$(grep -E '^(nr_dirty|nr_writeback|nr_dirty_threshold|nr_dirty_background_threshold|nr_dirtied|nr_written|nr_free_pages|allocstall_normal|allocstall_movable|pgsteal_direct|compact_stall) ' /proc/vmstat 2>/dev/null | tr '\n' ' ')"
