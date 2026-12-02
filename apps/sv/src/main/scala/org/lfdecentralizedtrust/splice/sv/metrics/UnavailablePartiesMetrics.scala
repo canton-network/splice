@@ -18,9 +18,9 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
     metricsFactory.counter(
       MetricInfo(
         name = prefix :+ "batch_splits",
-        summary = "The number of batch splits made to isolate unavailable parties",
+        summary = "The total number of batch splits",
         description =
-          "The number of times a failing batch was split in two while isolating a vetting failure.",
+          "The total number of times a failing batch was split in two while isolating a vetting failure, summed over all batches. It does not show how many splits a single batch needed.",
         qualification = Debug,
         labelsWithDescription = Map(TriggerNameLabel -> TriggerNameDescription),
       )
