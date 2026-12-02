@@ -10,7 +10,7 @@ interval="${2:-1}"
 
 export PGHOST="${POSTGRES_HOST:-localhost}" PGPORT="${POSTGRES_PORT:-5432}" PGUSER="${POSTGRES_USER:-postgres}" PGPASSWORD="${POSTGRES_PASSWORD:-postgres}" PGDATABASE=postgres PGCONNECT_TIMEOUT=5 PGAPPNAME=postgres-sampler PGOPTIONS="-c statement_timeout=5000"
 
-psql -X -q -c "ALTER SYSTEM SET track_io_timing = on" -c "ALTER SYSTEM SET track_wal_io_timing = on" -c "SELECT pg_reload_conf()" > /dev/null 2>&1
+psql -X -q -c "ALTER SYSTEM SET track_io_timing = on" -c "ALTER SYSTEM SET track_wal_io_timing = on" -c "ALTER SYSTEM SET log_lock_waits = on" -c "ALTER SYSTEM SET log_min_duration_statement = 500" -c "ALTER SYSTEM SET log_checkpoints = on" -c "ALTER SYSTEM SET log_autovacuum_min_duration = 500" -c "SELECT pg_reload_conf()" > /dev/null 2>&1
 
 read -r -d '' sample_sql <<'SQL'
 SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'activity', backend_type, state, coalesce(wait_event_type, 'CPU'), coalesce(wait_event, '-'), count(*)::text, round(max(extract(epoch FROM clock_timestamp() - coalesce(query_start, backend_start)))::numeric, 3)::text

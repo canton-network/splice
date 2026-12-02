@@ -135,17 +135,6 @@ runs:
         with_sbt: false # we setup SBT later while canton is starting up
         target: 'default'
 
-    - name: Start Postgres on tmpfs
-      uses: ./.github/actions/nix/run
-      with:
-        cmd: |
-          mkdir -p log /tmp/pgdata
-          /usr/bin/sudo mount -t tmpfs -o size=16g tmpfs /tmp/pgdata
-          /usr/bin/sudo chown "$(id -u):$(id -g)" /tmp/pgdata
-          findmnt /tmp/pgdata
-          initdb -D /tmp/pgdata/data -U postgres --data-checksums -c max_connections=16000 > /dev/null
-          pg_ctl -D /tmp/pgdata/data -l "$PWD/log/postgres.log" -o "-k /tmp -c listen_addresses=localhost -c port=5432" start
-
     - name: Wait for postgres
       uses: ./.github/actions/nix/run
       env:
