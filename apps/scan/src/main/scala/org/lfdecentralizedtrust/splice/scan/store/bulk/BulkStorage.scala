@@ -301,7 +301,7 @@ class BulkStorage(
           _ <- updatesStagingProgress.reset
           _ <- updatesCommittedProgress.reset
           _ <- backfillingProgress.resetCompletion()
-          _ <- updateHistoryLoadProgress.reset
+          _ <- updateHistoryLoadProgress.reset()
           _ <- deleteLegacyKeys()
         } yield ()
       } else Future.unit

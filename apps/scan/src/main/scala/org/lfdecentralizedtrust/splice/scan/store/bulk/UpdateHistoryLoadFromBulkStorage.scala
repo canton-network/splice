@@ -1,30 +1,32 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package org.lfdecentralizedtrust.splice.scan.store.bulk
+package org.lfdecentralizedtrust.splice.scan.store
+package bulk
 
 import com.daml.metrics.api.MetricHandle.{Counter, Gauge}
 import com.daml.metrics.api.MetricsContext
+import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
+import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.pattern.after
-import org.apache.pekko.stream.scaladsl.{Sink, Source}
+import org.apache.pekko.stream.scaladsl.{Flow, Sink, Source}
 import org.lfdecentralizedtrust.splice.{PekkoRetryableService, PekkoRetryingService}
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.scan.config.{ScanStorageConfig, UpdateHistoryLoadConfig}
-import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueProvider
-import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, HistoryStart}
 import org.lfdecentralizedtrust.splice.store.{
   S3BucketConnection,
   TreeUpdateWithMigrationId,
   UpdateHistory,
 }
+import historystart.{HistoryReadiness, HistoryStart}
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.concurrent.duration.*
@@ -46,7 +48,7 @@ import scala.concurrent.duration.*
   * each loaded segment, the last loaded segment is recorded, so a restart
   * continues with the segment after it.
   */
-class UpdateHistoryLoadFromBulkStorage(
+final class UpdateHistoryLoadFromBulkStorage(
     config: UpdateHistoryLoadConfig,
     storageConfig: ScanStorageConfig,
     updateHistory: UpdateHistory,
@@ -61,9 +63,6 @@ class UpdateHistoryLoadFromBulkStorage(
     with PekkoRetryableService[UpdateHistoryLoadFromBulkStorage.Step] {
 
   import UpdateHistoryLoadFromBulkStorage.*
-
-  private[bulk] def serviceSource()(implicit tc: TraceContext): Source[Step, NotUsed] =
-    mksrc().concat(Source.never)
 
   /** The steps of the load; completes when everything up to the history start
     * is loaded, or nothing is to be loaded. Progress is read again each time
@@ -90,7 +89,7 @@ class UpdateHistoryLoadFromBulkStorage(
             case None =>
               waitFor(s"this Scan to ingest its first update after its history start $historyStart")
             case Some(loadBefore) =>
-              progress.readLastLoadedSegment.flatMap {
+              progress.readLastLoadedSegment().flatMap {
                 case Some(loaded) =>
                   logger.info(
                     s"Continuing to load update history from bulk storage after $loaded, up to $loadBefore (exclusive)"
@@ -124,8 +123,11 @@ class UpdateHistoryLoadFromBulkStorage(
     * loaded.
     */
   private def lowerBound(): Option[CantonTimestamp] =
-    if (updateHistory.analyzableTimeWindowIsUnlimited) Some(CantonTimestamp.MinValue)
-    else updateHistory.startAnalyzableTimeWindow
+    // startAnalyzableTimeWindow is also None while nothing was ingested since
+    // the start of this Scan, so it alone does not tell an unlimited window.
+    updateHistory.startAnalyzableTimeWindow.orElse(
+      Option.when(updateHistory.analyzableTimeWindowIsUnlimited)(CantonTimestamp.MinValue)
+    )
 
   /** @param loadBefore the earliest record time of an update stored after the
     *   history start; everything older is loaded
@@ -166,7 +168,7 @@ class UpdateHistoryLoadFromBulkStorage(
           loaded.toTimestamp,
           storageConfig.computeBulkSnapshotTimeAfter(loaded.toTimestamp),
         )
-        segments.committedUpTo.map(committed =>
+        segments.committedUpTo().map(committed =>
           Option.when(committed.exists(_ >= segment.toTimestamp))(segment)
         )
     }
@@ -181,45 +183,36 @@ class UpdateHistoryLoadFromBulkStorage(
       .updates(segment)
       .filter(_.update.update.recordTime < loadBefore)
       .grouped(config.batchSize)
-      .mapConcat(sameMigrationRuns)
-      .prefixAndTail(1)
-      .flatMapConcat { case (firstBatch, otherBatches) =>
-        // The updates of a segment are in record time order, so the partitions
-        // from the first one to the end of the segment cover all of them.
-        firstBatch.headOption.flatMap(_.headOption) match {
-          case None => Source.empty
-          case Some(first) =>
-            val last =
-              if (segment.toTimestamp < loadBefore) segment.toTimestamp else loadBefore
-            Source
-              .future(updateHistory.ensurePartitionsFor(first.update.update.recordTime, last))
-              .flatMapConcat(_ => Source(firstBatch).concat(otherBatches))
-        }
+      .mapConcat {
+        case NonEmpty(group) => insertBatches(group)
+        case _ => throw new IllegalStateException("grouped emitted an empty group")
       }
+      // The updates of a segment are in record time order, so the partitions
+      // from the first one to the end of the segment cover all of them.
+      .forFirstElement(first =>
+        updateHistory.ensurePartitionsFor(
+          first.recordTimeRange._1,
+          segment.toTimestamp min loadBefore,
+        )
+      )
       .mapAsync(1)(insertNotStored)
       .runWith(Sink.fold(0)(_ + _))
 
-  private def insertNotStored(batch: Vector[TreeUpdateWithMigrationId])(implicit
+  private def insertNotStored(batch: InsertBatch)(implicit
       tc: TraceContext
-  ): Future[Int] =
-    batch.headOption.fold(Future.successful(0)) { first =>
-      val recordTimes = batch.map(_.update.update.recordTime)
-      for {
-        stored <- updateHistory.getStoredUpdateIds(
-          first.migrationId,
-          recordTimes.minOption.getOrElse(first.update.update.recordTime),
-          recordTimes.maxOption.getOrElse(first.update.update.recordTime),
-          batch.map(_.update.update.updateId),
-        )
-        notStored = batch.filterNot(u => stored.contains(u.update.update.updateId))
-        _ <-
-          if (notStored.isEmpty) Future.unit
-          else
-            updateHistory.destinationHistory
-              .insert(first.migrationId, first.update.synchronizerId, notStored.map(_.update))
-              .map(_ => loadedUpdates.inc(notStored.size.toLong)(MetricsContext.Empty))
-      } yield notStored.size
-    }
+  ): Future[Int] = {
+    val (from, to) = batch.recordTimeRange
+    for {
+      stored <- updateHistory.getStoredUpdateIds(batch.migrationId, from, to, batch.updateIds)
+      notStored = batch.updates.filterNot(u => stored.contains(u.update.update.updateId))
+      _ <-
+        if (notStored.isEmpty) Future.unit
+        else
+          updateHistory.destinationHistory
+            .insert(batch.migrationId, batch.synchronizerId, notStored.map(_.update))
+            .map(_ => loadedUpdates.inc(notStored.size.toLong)(MetricsContext.Empty))
+    } yield notStored.size
+  }
 
   private def waitFor(what: String)(implicit tc: TraceContext): Future[Option[(State, Step)]] = {
     logger.debug(s"Waiting for $what before loading update history from bulk storage")
@@ -238,7 +231,10 @@ class UpdateHistoryLoadFromBulkStorage(
   )(implicit tracer: Tracer): PekkoRetryingService[Step] =
     withNewTrace(description) { implicit traceContext => _ =>
       new PekkoRetryingService(
-        serviceSource(),
+        // RetryingService takes a source that completes for a failure: it
+        // restarts it and reports the service as unhealthy meanwhile. So
+        // once the load is done, wait instead of completing.
+        mksrc().concat(Source.never),
         Sink.ignore,
         automationConfig,
         backoffClock,
@@ -254,17 +250,61 @@ object UpdateHistoryLoadFromBulkStorage {
 
   val lastLoadedSegmentKvStoreKey = "update_history_from_bulk_storage_cursor"
 
-  /** Splits a batch into runs of updates with the same migration id, keeping
-    * their order, because one insert is for one migration id.
+  /** Splits updates into runs with the same migration id and synchronizer,
+    * keeping their order.
     */
-  private[bulk] def sameMigrationRuns(
-      batch: Seq[TreeUpdateWithMigrationId]
-  ): Seq[Vector[TreeUpdateWithMigrationId]] =
-    batch.foldLeft(Vector.empty[Vector[TreeUpdateWithMigrationId]]) {
-      case (done :+ (run @ (first +: _)), update) if first.migrationId == update.migrationId =>
-        done :+ (run :+ update)
-      case (runs, update) => runs :+ Vector(update)
+  private[bulk] def insertBatches(
+      updates: NonEmpty[Seq[TreeUpdateWithMigrationId]]
+  ): Seq[InsertBatch] =
+    Iterator
+      .unfold(updates: Seq[TreeUpdateWithMigrationId]) { rest =>
+        rest.headOption.map { first =>
+          val (run, others) = rest.drop(1).span(InsertBatch.key(_) == InsertBatch.key(first))
+          (InsertBatch(NonEmpty(Vector, first, run*)), others)
+        }
+      }
+      .toSeq
+
+  /** Updates inserted together. One insert is for one migration id and
+    * synchronizer, so all updates have the same ones.
+    */
+  private[bulk] final case class InsertBatch(updates: NonEmpty[Vector[TreeUpdateWithMigrationId]]) {
+    require(
+      updates.forall(InsertBatch.key(_) == InsertBatch.key(updates.head1)),
+      "the updates of a batch must have the same migration id and synchronizer",
+    )
+
+    def migrationId: Long = updates.head1.migrationId
+
+    def synchronizerId: SynchronizerId = updates.head1.update.synchronizerId
+
+    /** The earliest and the latest record time. */
+    def recordTimeRange: (CantonTimestamp, CantonTimestamp) = {
+      val recordTimes = updates.map(_.update.update.recordTime)
+      (recordTimes.min1, recordTimes.max1)
     }
+
+    def updateIds: NonEmpty[Vector[String]] = updates.map(_.update.update.updateId)
+  }
+
+  private[bulk] object InsertBatch {
+    private[bulk] def key(update: TreeUpdateWithMigrationId): (Long, SynchronizerId) =
+      (update.migrationId, update.update.synchronizerId)
+  }
+
+  private implicit final class ForFirstElement[T, M](val self: Source[T, M]) {
+
+    /** Runs `f` on the first element before passing it and the others on. */
+    def forFirstElement(f: T => Future[Unit])(implicit ec: ExecutionContext): Source[T, M] =
+      self.flatMapPrefix(1) {
+        case Seq(first) =>
+          Flow
+            .futureFlow(f(first).map(_ => Flow[T].prepend(Source.single(first))))
+            .mapMaterializedValue(_ => NotUsed)
+        // Only reached when the upstream completes without any element
+        case _ => Flow[T]
+      }
+  }
 
   /** The update segments in this Scan's committed bucket. */
   trait CommittedSegments {
@@ -277,7 +317,7 @@ object UpdateHistoryLoadFromBulkStorage {
     ): Future[Option[UpdatesSegment]]
 
     /** The end of the latest committed segment. */
-    def committedUpTo(implicit tc: TraceContext): Future[Option[CantonTimestamp]]
+    def committedUpTo()(implicit tc: TraceContext): Future[Option[CantonTimestamp]]
 
     /** The updates of a committed segment, in the order they were written. */
     def updates(segment: UpdatesSegment)(implicit
@@ -285,7 +325,7 @@ object UpdateHistoryLoadFromBulkStorage {
     ): Source[TreeUpdateWithMigrationId, NotUsed]
   }
 
-  class BucketCommittedSegments(
+  final class BucketCommittedSegments(
       reader: BulkStorageReader,
       committedConnection: S3BucketConnection,
       config: UpdateHistoryLoadConfig,
@@ -297,7 +337,7 @@ object UpdateHistoryLoadFromBulkStorage {
     ): Future[Option[UpdatesSegment]] =
       reader.getCommittedSegmentAfter(after)
 
-    override def committedUpTo(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
+    override def committedUpTo()(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
       reader.updateHistoryCommittedProgress.readLatestProcessedSegment.map(_.map(_.toTimestamp))
 
     override def updates(segment: UpdatesSegment)(implicit
@@ -325,14 +365,14 @@ object UpdateHistoryLoadFromBulkStorage {
   private val readTimeout: FiniteDuration = 1.minute
 
   /** The last loaded segment, kept in the key-value store. */
-  class Progress(
+  final class Progress(
       kvProvider: ScanKeyValueProvider,
       loadedUpTo: Gauge[CantonTimestamp],
       override val loggerFactory: NamedLoggerFactory,
   ) extends NamedLogging {
     import ScanKeyValueProvider.updatesSegmentCodec
 
-    def readLastLoadedSegment(implicit
+    def readLastLoadedSegment()(implicit
         tc: TraceContext,
         ec: ExecutionContext,
     ): Future[Option[UpdatesSegment]] =
@@ -352,21 +392,21 @@ object UpdateHistoryLoadFromBulkStorage {
         .setValue(lastLoadedSegmentKvStoreKey, segment)
         .map(_ => loadedUpTo.updateValue(segment.toTimestamp))
 
-    def reset(implicit tc: TraceContext): Future[Unit] =
+    def reset()(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
   }
 
-  private sealed trait State
+  private sealed abstract class State extends Product with Serializable
   private object State {
     case object Starting extends State
-    final case class Loading(historyStart: CantonTimestamp, next: Next) extends State
+    final case class Loading(loadBefore: CantonTimestamp, next: Next) extends State
     case object Finished extends State
   }
 
   /** Where loading continues: with the first segment ending after a lower
     * bound, or after the last loaded segment.
     */
-  private sealed trait Next {
+  private sealed abstract class Next extends Product with Serializable {
     def loadedUpTo: CantonTimestamp
   }
   private object Next {
@@ -378,7 +418,7 @@ object UpdateHistoryLoadFromBulkStorage {
     }
   }
 
-  sealed trait Step extends Product with Serializable
+  sealed abstract class Step extends Product with Serializable
   final case class Waiting(what: String) extends Step
   final case class WaitingForSegment(after: CantonTimestamp) extends Step
   final case class SegmentLoaded(segment: UpdatesSegment, updates: Int) extends Step

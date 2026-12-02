@@ -5,7 +5,9 @@ package org.lfdecentralizedtrust.splice.scan.store.bulk
 
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.{NonNegativeDuration, NonNegativeFiniteDuration}
+import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import io.circe.syntax.*
 import org.apache.pekko.NotUsed
@@ -65,7 +67,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         data <- setupTestData()
         steps <- data.service().mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
-        loaded <- data.progress.readLastLoadedSegment
+        loaded <- data.progress.readLastLoadedSegment()
       } yield {
         steps shouldBe Seq(
           SegmentLoaded(genesisSegment, 2),
@@ -95,7 +97,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         data <- setupTestData(committedUpTo = Some(at(2, 0)))
         done = data.service().mksrc().runWith(Sink.seq)
         _ = eventually() {
-          data.progress.readLastLoadedSegment.futureValue shouldBe Some(segment(1, 2))
+          data.progress.readLastLoadedSegment().futureValue shouldBe Some(segment(1, 2))
         }
         _ = done.isCompleted shouldBe false
         _ = data.segments.commitUpTo(at(5, 0))
@@ -140,7 +142,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       for {
         data <- setupTestData()
         _ <- data.service(batchSize = 1).mksrc().runWith(Sink.seq)
-        _ <- data.progress.reset
+        _ <- data.progress.reset()
         steps <- data.service(batchSize = 3).mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
       } yield steps.collect { case SegmentLoaded(_, inserted) => inserted }.sum shouldBe 7
@@ -236,9 +238,9 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     }
   }
 
-  "sameMigrationRuns" should {
-    "split a batch where the migration id changes, keeping the order" in {
-      def update(migrationId: Long, contract: Int) =
+  "insertBatches" should {
+    "split updates where the migration id or the synchronizer changes, keeping the order" in {
+      def update(migrationId: Long, contract: Int, synchronizer: SynchronizerId = domain1) =
         TreeUpdateWithMigrationId(
           UpdateHistory.UpdateHistoryResponse(
             org.lfdecentralizedtrust.splice.environment.ledger.api.TransactionTreeUpdate(
@@ -247,19 +249,21 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
                 Seq(appRewardCoupon(0, party1, contractId = validContractId(contract))),
                 defaultEffectiveAt,
                 Seq(party1),
-                domain1,
+                synchronizer,
                 "",
               )
             ),
-            domain1,
+            synchronizer,
           ),
           migrationId,
         )
-      val batch = Seq(update(1, 1), update(1, 2), update(2, 3), update(1, 4))
-      sameMigrationRuns(batch).map(_.map(_.migrationId)) shouldBe Seq(
-        Vector(1L, 1L),
-        Vector(2L),
-        Vector(1L),
+      val updates =
+        NonEmpty(Seq, update(1, 1), update(1, 2), update(2, 3), update(2, 4, domain2), update(1, 5))
+      insertBatches(updates).map(b => (b.migrationId, b.synchronizerId, b.updates.size)) shouldBe Seq(
+        (1L, domain1, 2),
+        (2L, domain1, 1),
+        (2L, domain2, 1),
+        (1L, domain1, 1),
       )
     }
   }
@@ -284,7 +288,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     * `storageConfig`, each update encoded and decoded as when it is read from
     * bulk storage.
     */
-  private class SourceSegments(
+  private final class SourceSegments(
       source: UpdateHistory,
       initiallyCommittedUpTo: Option[CantonTimestamp],
   ) extends CommittedSegments {
@@ -318,7 +322,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         }
       }
 
-    override def committedUpTo(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
+    override def committedUpTo()(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
       Future.successful(committed)
 
     override def updates(segment: UpdatesSegment)(implicit

@@ -2583,32 +2583,30 @@ class UpdateHistory private (
       migrationId: Long,
       fromRecordTime: CantonTimestamp,
       toRecordTime: CantonTimestamp,
-      updateIds: Seq[String],
-  )(implicit tc: TraceContext): Future[Set[String]] =
-    if (updateIds.isEmpty) Future.successful(Set.empty)
-    else {
-      def storedInTable(table: String): SQLActionBuilder =
-        sql"""
-          select update_id
-          from #$table
-          where history_id = $historyId
-          and migration_id = $migrationId
-          and record_time >= $fromRecordTime
-          and record_time <= $toRecordTime
-          and update_id = any(${updateIds.toArray[String]})
-        """
-      // Per table, Postgres either scans updt_hist_*_hi_mi_rt_di over the
-      // record time range and filters on update_id, or looks up each id in
-      // an index on update_id, whichever it estimates cheaper. Never a table
-      // scan: the cost is bounded by the number of ids or by the rows in the
-      // range, which callers keep to one batch.
-      storage
-        .query(
-          unionAllUpdateTables(storedInTable).as[String],
-          "getStoredUpdateIds",
-        )
-        .map(_.toSet)
-    }
+      updateIds: NonEmpty[Seq[String]],
+  )(implicit tc: TraceContext): Future[Set[String]] = {
+    def storedInTable(table: String): SQLActionBuilder =
+      sql"""
+        select update_id
+        from #$table
+        where history_id = $historyId
+        and migration_id = $migrationId
+        and record_time >= $fromRecordTime
+        and record_time <= $toRecordTime
+        and update_id = any(${updateIds.toArray[String]})
+      """
+    // Per table, Postgres either scans updt_hist_*_hi_mi_rt_di over the
+    // record time range and filters on update_id, or looks up each id in
+    // an index on update_id, whichever it estimates cheaper. Never a table
+    // scan: the cost is bounded by the number of ids or by the rows in the
+    // range, which callers keep to one batch.
+    storage
+      .query(
+        unionAllUpdateTables(storedInTable).as[String],
+        "getStoredUpdateIds",
+      )
+      .map(_.toSet)
+  }
 
   /** Creates the update history partitions covering record times from
     * `fromRecordTime` to `toRecordTime`, for writers that insert before the
