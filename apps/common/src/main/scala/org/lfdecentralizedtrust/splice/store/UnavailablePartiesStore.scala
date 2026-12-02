@@ -10,11 +10,7 @@ import scala.concurrent.{ExecutionContext, Future}
 
 trait UnavailablePartiesStore {
 
-  // Adds or updates parties as of now
-  def addParties(parties: Seq[PartyId])(implicit tc: TraceContext): Future[Set[PartyId]] =
-    addParties(parties).map(_.toIgnore)(ExecutionContext.parasitic)
-
-  // Like addParties, also returning how many parties were actually added or had their backoff extended
+  // Add parties to the unavailable parties store. Returns the number of parties that were added.
   def addParties(parties: Seq[PartyId])(implicit
       tc: TraceContext
   ): Future[UnavailablePartiesStore.Added]
