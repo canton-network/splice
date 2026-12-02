@@ -602,21 +602,26 @@ class DbScanVerdictStore(
       resolvedAppActivityRecords = appActivityRecords.flatMap { case (sequencingTime, record) =>
         rowIdByTime.get(sequencingTime).map(rowId => record.copy(verdictRowId = rowId))
       }
-      _ <- insertAppActivityRecordsDBIO(
+      ensureResult <- insertAppActivityRecordsDBIO(
         resolvedAppActivityRecords,
         items.head._1.recordTime.toMicros,
         hasTrafficSummaries,
         firstActiveRoundO,
         lastArchivedRoundO,
       )
-    } yield ()
+    } yield ensureResult
 
     futureUnlessShutdownToFuture(
       storage.queryAndUpdate(
         combinedAction.transactionally,
         "scanVerdict.insertVerdictsWithAppActivityRecords",
       )
-    ).map { _ =>
+    ).map { ensureResultO =>
+      // Post-commit: flip the meta-checked flag only if the ensure
+      // actually ran (None means the batch skipped it, e.g. no traffic
+      // summaries — flipping on a synthetic result would short-circuit
+      // the next batch and leave the meta row permanently unwritten).
+      ensureResultO.foreach(appActivityRecordStore.metaStore.markAppMetaCheckedIfPositive)
       // items is NonEmptyList so maxOption always returns Some
       items.toList.map(_._1.recordTime).maxOption.foreach(advanceLastIngestedRecordTime)
     }
@@ -658,7 +663,7 @@ class DbScanVerdictStore(
       hasTrafficSummaries: Boolean,
       firstActiveRoundO: Option[Long],
       lastArchivedRoundO: Option[Long],
-  )(implicit tc: TraceContext): DBIO[Unit] =
+  )(implicit tc: TraceContext): DBIO[Option[DbActivityRecordMetaStore.MetaCheckResult]] =
     appActivityRecordStore.insertAppActivityRecordsDBIO(
       items,
       firstRecordTimeMicros,

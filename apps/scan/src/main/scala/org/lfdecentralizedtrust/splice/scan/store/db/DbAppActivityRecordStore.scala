@@ -17,6 +17,8 @@ import slick.jdbc.{GetResult, PostgresProfile}
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import slick.dbio.DBIO
 
+import org.lfdecentralizedtrust.splice.scan.store.db.DbActivityRecordMetaStore.MetaCheckResult
+
 import scala.concurrent.{ExecutionContext, Future}
 
 object DbAppActivityRecordStore {
@@ -157,6 +159,13 @@ class DbAppActivityRecordStore(
     * but only if traffic-summaries could be obtained for this batch.
     * On a fresh firstSV with no archived rounds, bootstraps round 0
     * as complete.
+    *
+    * Yields `Some(result)` when the meta ensure actually ran, so the
+    * caller can flip the post-commit memoization flag via
+    * `metaStore.markAppMetaCheckedIfPositive`. Yields `None` when the
+    * ensure was skipped (missing traffic summaries, no earliest round)
+    * so the caller does not mark checked for a batch that didn't
+    * attempt the insert.
     */
   def insertAppActivityRecordsDBIO(
       items: Seq[AppAndAssetActivityRecordT],
@@ -164,8 +173,8 @@ class DbAppActivityRecordStore(
       hasTrafficSummaries: Boolean,
       firstActiveRoundO: Option[Long] = None,
       lastArchivedRoundO: Option[Long] = None,
-  )(implicit tc: TraceContext): DBIO[Unit] = {
-    import DbActivityRecordMetaStore.{MetaCheckResult, Resume}
+  )(implicit tc: TraceContext): DBIO[Option[MetaCheckResult]] = {
+    import DbActivityRecordMetaStore.Resume
 
     val insertRecords =
       if (items.isEmpty) DBIO.successful(())
@@ -179,16 +188,16 @@ class DbAppActivityRecordStore(
 
     for {
       _ <- insertRecords
-      ensureResult <- earliestRound match {
+      ensureResultO <- earliestRound match {
         case Some(earliest) if hasTrafficSummaries =>
-          metaStore.ensureAppMetaDBIO((firstRecordTimeMicros, earliest), lastArchived)
-        case _ => DBIO.successful(Resume: MetaCheckResult)
+          metaStore.ensureAppMetaDBIO((firstRecordTimeMicros, earliest), lastArchived).map(Some(_))
+        case _ => DBIO.successful(None)
       }
-      _ <- (ensureResult, lastArchivedRoundO) match {
-        case (Resume, Some(round)) => metaStore.updateAppLastArchivedRoundDBIO(round)
+      _ <- (ensureResultO, lastArchivedRoundO) match {
+        case (Some(Resume), Some(round)) => metaStore.updateAppLastArchivedRoundDBIO(round)
         case _ => DBIO.successful(0)
       }
-    } yield ()
+    } yield ensureResultO
   }
 
   @VisibleForTesting
