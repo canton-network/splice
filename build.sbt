@@ -2560,10 +2560,10 @@ updateTestConfigForParallelRuns := {
     "BulkStorageWritersGateTest",
     "UpdateHistoryLoadFromBulkStorageTest",
   )
+  def isBulkStorageTestWithS3(name: String): Boolean =
+    name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))
   def isWithDockerWithoutCantonTest(name: String): Boolean =
-    name.contains("LocalNet") ||
-      (name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))) ||
-      name.contains("S3Upload")
+    name.contains("LocalNet") || isBulkStorageTestWithS3(name) || name.contains("S3Upload")
   def isWithDockerWithSimtimeCantonTest(name: String): Boolean =
     Seq("ScanTimeBasedIntegrationTest", "ScanNewNetworkBackfillingTimeBasedIntegrationTest")
       .exists(name.contains)
