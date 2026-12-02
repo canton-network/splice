@@ -58,9 +58,10 @@ function usage() {
   echo ""
   echo "Testing flags:"
   echo "The following flags are usually used only for testing:"
-  echo "  -b: Disable BFT reads&writes and trust a single SV."
+  echo "  -b: Disable BFT reads from Scan and trust a single Scan (-c, or derived from the sponsor SV address)."
   echo "  -c <scan_address>: The full URL of a Scan app. If not provided, it will be derived from the sponsor SV address."
-  echo "  -q <sequencer_address>: The full URL of the sequencer. Must be provided if BFT reads&writes are disabled."
+  echo "  -q <sequencer_address>: Deprecated. Optional with -b: connect only to this sequencer URL, which breaks on logical synchronizer upgrades."
+  echo "      Without it, the sequencer connections are read from the trusted Scan."
   echo "  -E: Use this flag to bind the Nginx proxy to 0.0.0.0 (external access) instead of 127.0.0.1 (default)."
 }
 
@@ -245,12 +246,6 @@ if [ -z "${SCAN_ADDRESS}" ]; then
   _info "SCAN address not provided, deriving it from the sponsor SV address: ${SCAN_ADDRESS}"
 fi
 
-if [ $trust_single -eq 1 ] && [ -z "${SEQUENCER_ADDRESS}" ]; then
-  _error_msg "Please provide the sequencer address when BFT reads&writes are disabled"
-  usage
-  exit 1
-fi
-
 if [ -z "${migration_id}" ]; then
   PARTICIPANT_DB_NAME="participant"
   if [ $wait -ne 1 ]; then
@@ -345,6 +340,9 @@ if [ $auth -ne 1 ]; then
 fi
 if [ $trust_single -eq 1 ]; then
   extra_compose_files+=("-f" "${script_dir}/compose-trust-single.yaml")
+  if [ -n "${SEQUENCER_ADDRESS}" ]; then
+    extra_compose_files+=("-f" "${script_dir}/compose-trust-single-sequencer.yaml")
+  fi
 fi
 if [ -n "${network_name}" ]; then
   export DOCKER_NETWORK="${network_name}"

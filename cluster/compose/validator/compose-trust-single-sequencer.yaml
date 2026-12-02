@@ -1,0 +1,7 @@
+# TODO(#8730) remove for 0.12.0
+services:
+  validator:
+    environment:
+      - |
+        ADDITIONAL_CONFIG_TRUST_SINGLE_SEQUENCER=
+            canton.validator-apps.validator_backend.domains.global.url = "${SEQUENCER_ADDRESS}"
