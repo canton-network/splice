@@ -5,7 +5,6 @@ import {
   Auth0Config,
   ChartValues,
   CnChartVersion,
-  DecentralizedSynchronizerUpgradeConfig,
   DomainMigrationIndex,
   ExactNamespace,
   getAdditionalJvmOptions,
@@ -20,8 +19,9 @@ import {
   spliceConfig,
   SpliceCustomResourceOptions,
 } from '@canton-network/splice-pulumi-common';
-import { SingleSvConfiguration } from '@canton-network/splice-pulumi-common-sv';
 import { installPostgres, Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
+
+import { SingleSvConfiguration } from './singleSvConfig';
 
 export async function installParticipant(
   args: ParticipantArgs,
@@ -45,6 +45,7 @@ export type ParticipantArgs = {
   participant: SingleSvConfiguration['participant'];
   logging: SingleSvConfiguration['logging'];
   version: CnChartVersion;
+  migrationId: DomainMigrationIndex;
   auth0: Auth0Config;
   existingDb?: Postgres;
   disableProtection?: boolean;
@@ -53,6 +54,8 @@ export type ParticipantArgs = {
   nodeIdentifier: string;
   enableAutoInit: boolean;
   enableTopologyKeyMonitorAccess?: boolean;
+  // Auth0 clients allowed to use the admin API: the first is the main user, the rest are additional users.
+  adminApiClients: ['validator' | 'sv' | 'dsync', ...('validator' | 'sv' | 'dsync')[]];
 };
 
 export type ParticipantOutput = {
@@ -86,21 +89,19 @@ function installParticipantChart(
     participant,
     logging,
     version,
+    migrationId,
     auth0,
     participantAdminUserNameFrom,
     imagePullServiceAccountName,
     nodeIdentifier,
     enableAutoInit,
     enableTopologyKeyMonitorAccess,
+    adminApiClients,
   }: ParticipantArgs,
   db: Postgres,
   customOptions?: SpliceCustomResourceOptions
 ): InstalledHelmChart {
-  const defaultValues: ChartValues = loadDefaultParticipantValues(
-    xns,
-    auth0,
-    DecentralizedSynchronizerUpgradeConfig.activeMigrationId
-  );
+  const defaultValues: ChartValues = loadDefaultParticipantValues(xns, auth0, migrationId);
 
   const { kmsValues, kmsDependencies } = participant?.kms
     ? getParticipantKmsHelmResources(xns, participant.kms)
@@ -114,7 +115,7 @@ function installParticipantChart(
       host: db.address,
       secretName: db.secretName,
       // the following will not be needed when the MIGRATION_ID gets removed from defaults
-      databaseName: `participant_${DecentralizedSynchronizerUpgradeConfig.frozenMigrationId}`,
+      databaseName: `participant_${migrationId}`,
     },
     adminApi: {
       ...defaultValues.adminApi,
@@ -122,7 +123,10 @@ function installParticipantChart(
       disableAuth: participant?.disableParticipantAdminApiAuth ?? false,
       auth: {
         ...defaultValues.adminApi?.auth,
-        additionalUsers: [`${getClientId(auth0, 'sv', xns.logicalName)}@clients`],
+        user: `${getClientId(auth0, adminApiClients[0], xns.logicalName)}@clients`,
+        additionalUsers: adminApiClients
+          .slice(1)
+          .map(client => `${getClientId(auth0, client, xns.logicalName)}@clients`),
       },
     },
     ...kmsValues,
