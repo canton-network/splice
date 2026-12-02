@@ -12,6 +12,7 @@ import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
+import com.digitalasset.canton.util.NoCopy
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.NotUsed
 import org.apache.pekko.actor.ActorSystem
@@ -198,7 +199,7 @@ final class UpdateHistoryLoadFromBulkStorage(
       .filter(_.update.update.recordTime < loadBefore)
       .grouped(config.batchSize)
       .mapConcat {
-        case NonEmpty(group) => insertBatches(group)
+        case NonEmpty(group) => InsertBatch.batchesFromUpdates(group)
         case _ => throw new IllegalStateException("grouped emitted an empty group")
       }
       // The updates of a segment are in record time order, so the partitions
@@ -266,36 +267,18 @@ object UpdateHistoryLoadFromBulkStorage {
 
   val loadBeforeKvStoreKey = "update_history_from_bulk_storage_load_before"
 
-  /** Splits updates into runs with the same migration id and synchronizer,
-    * keeping their order.
-    */
-  private[bulk] def insertBatches(
-      updates: NonEmpty[Seq[TreeUpdateWithMigrationId]]
-  ): Seq[InsertBatch] =
-    Iterator
-      .unfold(updates: Seq[TreeUpdateWithMigrationId]) { rest =>
-        rest.headOption.map { first =>
-          val (run, others) = rest.drop(1).span(InsertBatch.key(_) == InsertBatch.key(first))
-          (InsertBatch(NonEmpty(Vector, first, run*)), others)
-        }
-      }
-      .toSeq
-
   /** Updates inserted together. One insert is for one migration id and
     * synchronizer, so all updates have the same ones.
     */
-  private[bulk] final case class InsertBatch(updates: NonEmpty[Vector[TreeUpdateWithMigrationId]]) {
-    require(
-      updates.forall(InsertBatch.key(_) == InsertBatch.key(updates.head1)),
-      "the updates of a batch must have the same migration id and synchronizer",
-    )
-
+  private[bulk] final case class InsertBatch private (
+      updates: NonEmpty[Vector[TreeUpdateWithMigrationId]]
+  ) extends NoCopy {
     def migrationId: Long = updates.head1.migrationId
 
     def synchronizerId: SynchronizerId = updates.head1.update.synchronizerId
 
     /** The earliest and the latest record time. */
-    def recordTimeRange: (CantonTimestamp, CantonTimestamp) = {
+    val recordTimeRange: (CantonTimestamp, CantonTimestamp) = {
       val recordTimes = updates.map(_.update.update.recordTime)
       (recordTimes.min1, recordTimes.max1)
     }
@@ -304,7 +287,19 @@ object UpdateHistoryLoadFromBulkStorage {
   }
 
   private[bulk] object InsertBatch {
-    private[bulk] def key(update: TreeUpdateWithMigrationId): (Long, SynchronizerId) =
+
+    /** Splits updates into runs with the same migration id and synchronizer,
+      * keeping their order.
+      */
+    def batchesFromUpdates(updates: NonEmpty[Seq[TreeUpdateWithMigrationId]]): Seq[InsertBatch] =
+      Seq.unfold(updates.toVector) { rest =>
+        rest.headOption.map { first =>
+          val (run, others) = rest.drop(1).span(key(_) == key(first))
+          (InsertBatch(first +-: run), others)
+        }
+      }
+
+    private def key(update: TreeUpdateWithMigrationId): (Long, SynchronizerId) =
       (update.migrationId, update.update.synchronizerId)
   }
 
