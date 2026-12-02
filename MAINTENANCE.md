@@ -76,7 +76,8 @@ Current Canton commit: `4e829de501adb3f6b4d09a459121741b59d0f2c7`
    - In case you run into issues with missing classes, or you find that some code is using a different class to the one defined in the Canton OSS repo,
      then:
      - If the file defining the class exists in the OSS repo but not in our fork, copy it over manually. You should also fix `copy-canton.sh` to ensure it gets
-       copied over correctly in the future.
+       copied over correctly in the future. In particular, check whether the file is listed in `scripts/copy-canton-unused-test-files.txt`,
+       which excludes test-support files that Splice does not use; remove it from that list if it is needed now.
      - If the file already exists in our fork, you may need to [update the build dependencies](#updating-canton-build-dependencies).
 8. Step 5 may have made changes to `package-lock.json` files; commit all of these changes.
    Note that you might need to fix the file formatting or dars.lock files (see the next points), due to the usage of `--no-verify` when committing in steps 1-4.
