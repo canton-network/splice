@@ -11652,7 +11652,7 @@ object DarResources {
   )
   lazy val splitwell_0_1_27 = DarResource(
     "splitwell-0.1.27.dar",
-    "d8a692c5147c8fe62364ddd141305680acdaeaeb95ea80690b6aa7861f437ac8",
+    "726f3e8784b88406ce26f3de7f4da250492da1c09f767ccc8180a2a65bc20316",
     PackageMetadata(
       PackageName.assertFromString("splitwell"),
       PackageVersion.assertFromString("0.1.27"),
@@ -11717,7 +11717,7 @@ object DarResources {
   )
   lazy val splitwell_current = DarResource(
     "splitwell-current.dar",
-    "d8a692c5147c8fe62364ddd141305680acdaeaeb95ea80690b6aa7861f437ac8",
+    "726f3e8784b88406ce26f3de7f4da250492da1c09f767ccc8180a2a65bc20316",
     PackageMetadata(
       PackageName.assertFromString("splitwell"),
       PackageVersion.assertFromString("0.1.27"),
