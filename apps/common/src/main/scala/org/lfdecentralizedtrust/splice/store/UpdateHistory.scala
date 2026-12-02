@@ -2238,8 +2238,12 @@ class UpdateHistory private (
             case Some((updatesComplete, importUpdatesComplete)) =>
               if (updatesComplete && importUpdatesComplete) {
                 BackfillingState.Complete
-              } else if (updatesComplete && !enableImportUpdateBackfill) {
-                // If import update backfilling is disabled, behave as if it was not implemented
+              } else if (
+                updatesComplete && (!enableImportUpdateBackfill || lastLegacyRecordTime.isDefined)
+              ) {
+                // If import update backfilling is disabled, behave as if it was not implemented.
+                // Update history from before the cutover to partitioned tables turns it off;
+                // the import updates this history holds are still served to peers.
                 BackfillingState.Complete
               } else {
                 BackfillingState.InProgress(

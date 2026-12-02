@@ -262,7 +262,10 @@ class ScanApp(
         kvStore,
         config.analyzableTimeWindow.duration,
         loggerFactory,
-        enableImportUpdateBackfill = config.updateHistoryBackfillImportUpdatesEnabled,
+        // As in the effective config below, without its legacy update
+        // history part, which UpdateHistory applies itself.
+        enableImportUpdateBackfill = config.updateHistoryBackfillImportUpdatesEnabled &&
+          !(config.bulkStorage.updateHistoryLoad.enabled && !config.isFirstSv),
         scanAppMetrics.dbScanStore.history,
         clock,
         partitionRunwayDays = config.updateHistoryPartitionRunwayDays,

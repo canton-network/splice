@@ -86,6 +86,31 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
       }
     }
 
+    "getBackfillingState" should {
+
+      "treat the import updates as backfilled on a store with legacy update history" in {
+        val store = mkStore()
+        for {
+          _ <- initStore(store)
+          tx <- create(domain1, validContractId(1), validOffset(1), party1, store, time(1))
+          _ <- store.initializeBackfilling(migration1, domain1, tx.getUpdateId, complete = false)
+          _ <- store.destinationHistory.markBackfillingComplete()
+          before <- store.getBackfillingState()
+          _ <- moveToLegacyTables(store.historyId, time(2))
+          _ <- forgetLastLegacyRecordTime(store.historyId)
+          legacyStore = mkStore()
+          after <- legacyStore.getBackfillingState()
+        } yield {
+          legacyStore.lastLegacyRecordTime shouldBe Some(time(1))
+          before shouldBe UpdateHistory.BackfillingState.InProgress(
+            updatesComplete = true,
+            importUpdatesComplete = false,
+          )
+          after shouldBe UpdateHistory.BackfillingState.Complete
+        }
+      }
+    }
+
     "getEarliestUpdateAfter and deleteEarlierUpdates" should {
 
       "find the earliest update in an earlier migration, and keep the import updates of later ones" in {
