@@ -189,8 +189,9 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         )
         stepsSoFar = new java.util.concurrent.ConcurrentLinkedQueue[Step]()
         done = data.service().mksrc().runWith(Sink.foreach { step => stepsSoFar.add(step); () })
+        // Waiting with the start before the update below
         _ = eventually() {
-          data.progress.readLoadBefore().futureValue shouldBe defined
+          stepsSoFar.asScala should contain(WaitingForSegment(at(0, 50)))
         }
         _ <- data.ingestOnDestinationToo(at(6, 30))
         // Committed once it waits with the new start
