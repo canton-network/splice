@@ -10,7 +10,7 @@ Checks:
   updates         - /v2/updates (within a record time window)
   import_updates  - /v0/backfilling/import-updates (limited by number of contracts)
   acs             - /v2/state/acs on the latest snapshot available on all scans (limited by number of contracts)
-  votes           - /v0/admin/sv/voteresults and /v1/admin/sv/voteresults: all vote results completed before a
+  votes           - /v0/admin/sv/voteresults and /v1/vote-results: all vote results completed before a
                     cutoff, compared across scans for each version, and between the two versions on each scan.
                     Scans that do not serve v1 yet (older version, or still backfilling) are skipped for v1.
 
@@ -104,7 +104,7 @@ class ScanUnavailable(ScanError):
     """The scan cannot serve the request yet, e.g., because it is still backfilling."""
 
 
-# In the 503 of /v1/admin/sv/voteresults for a vote result that the scan could not convert, which is a bug
+# In the 503 of /v1/vote-results for a vote result that the scan could not convert, which is a bug
 VOTE_CONVERSION_FAILED = "could not convert the vote result"
 
 # The requester of the placeholder that older scan versions stored for a vote result that they could not decode
@@ -362,7 +362,7 @@ def completed_before(result: dict[str, Any], cutoff: datetime) -> bool:
 
 
 def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Votes:
-    """All vote results completed before `cutoff`, from /v0/admin/sv/voteresults and /v1/admin/sv/voteresults.
+    """All vote results completed before `cutoff`, from /v0/admin/sv/voteresults and /v1/vote-results.
     Votes completed later are ignored, so that votes closed while this script runs do not cause differences."""
     prog = Progress(c.url, "votes", args.progress_interval)
     votes = Votes(v0=Digest(args.max_tracked_ids), v1=Digest(args.max_tracked_ids))
@@ -387,15 +387,20 @@ def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Vo
 
     assert votes.v1 is not None
     v1_token: Optional[int] = None
+    # Served at /v1/admin/sv/voteresults before it became public
+    v1_paths = ["/v1/vote-results", "/v1/admin/sv/voteresults"]
     try:
         while True:
             body = {"page_size": args.page_size}
             if v1_token is not None:
                 body["page_token"] = v1_token
             # Fail fast while the scan is still backfilling its votes, instead of retrying.
-            page = c.request("POST", "/v1/admin/sv/voteresults", fail_fast=[503], json=body)
+            page = c.request("POST", v1_paths[0], fail_fast=[503], json=body)
+            while page is None and v1_token is None and len(v1_paths) > 1:
+                v1_paths.pop(0)
+                page = c.request("POST", v1_paths[0], fail_fast=[503], json=body)
             if page is None:
-                raise ScanUnavailable("/v1/admin/sv/voteresults not found, the scan is probably on an older version")
+                raise ScanUnavailable("/v1/vote-results not found, the scan is probably on an older version")
             items = page.get("vote_results", [])
             for item in items:
                 if item["vote_result"].get("request", {}).get("requester") == VOTE_PLACEHOLDER_REQUESTER:

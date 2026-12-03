@@ -47,9 +47,10 @@ class FakeScan:
     """Serves the vote results endpoints from fixed lists of vote results, paged by index."""
 
     def __init__(self, module: Any, v0: list[dict[str, Any]], v1: Optional[list[dict[str, Any]]],
-                 v1_status: int = 200, v1_error: str = "backfilling") -> None:
+                 v1_status: int = 200, v1_error: str = "backfilling",
+                 v1_paths: tuple[str, ...] = ("/v1/vote-results",)) -> None:
         self.module, self.url, self.v0, self.v1, self.v1_status = module, "https://fake", v0, v1, v1_status
-        self.v1_error = v1_error
+        self.v1_error, self.v1_paths = v1_error, v1_paths
 
     def request(self, method: str, path: str, fail_fast: Any = (), **kwargs: Any) -> Optional[dict[str, Any]]:
         body = kwargs["json"]
@@ -57,7 +58,8 @@ class FakeScan:
             start, limit = body.get("pageToken", 0), body["limit"]
             page = self.v0[start:start + limit]
             return {"dso_rules_vote_results": page, "next_page_token": start + len(page) if page else None}
-        assert path == "/v1/admin/sv/voteresults"
+        if path not in self.v1_paths:
+            return None
         if self.v1_status in fail_fast:
             raise self.module.ScanUnavailable(f"HTTP {self.v1_status}: {self.v1_error}")
         if self.v1 is None:
@@ -148,6 +150,13 @@ class CheckAcsSnapshotsVotesTest(unittest.TestCase):
         path, in_a, in_b = first_difference({"a": 1}, {"a": 1, "c": 2})
         self.assertEqual((path, in_b), (".c", 2))
         self.assertEqual(self.module.short_json(in_a), "nothing")
+
+    def test_falls_back_to_the_path_of_older_scan_versions(self) -> None:
+        old = FakeScan(self.module, self.results, self.results, v1_paths=("/v1/admin/sv/voteresults",))
+        votes = self.fetch(old)
+        assert votes.v1 is not None
+        self.assertEqual(votes.v1.count, 5)
+        self.assertTrue(self.module.compare_vote_versions({"scan": votes}))
 
     def test_reports_placeholders(self) -> None:
         placeholder = vote_result("00cid1", "2026-01-01T00:00:00Z")
