@@ -230,7 +230,9 @@ trait UnavailablePartiesGuard extends NamedLogging {
       ec: ExecutionContext,
       tc: TraceContext,
   ): PartialFunction[Throwable, Future[TaskOutcome]] = {
-    case UnavailablePartiesDetector.VettingFailure() if enabled && batchSplittingEnabled =>
+    case e
+        if enabled && batchSplittingEnabled && UnavailablePartiesDetector.VettingFailure
+          .matches(e, svConfig.additionalUnavailablePartiesErrorIds) =>
       unavailablePartiesStore
         .addParties(stakeholders.toSeq)
         .map { added =>
