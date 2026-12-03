@@ -936,6 +936,7 @@ object SvApp {
                         reason,
                         java.util.Optional.of(decodedExpiration),
                         effectiveTime,
+                        java.util.Optional.empty(), // voterParty: none, the operator acts
                       )
                       cmd = dsoRules.exercise(_.exerciseDsoRules_RequestVote(request))
                       res <- dsoStoreWithIngestion
@@ -1065,6 +1066,7 @@ object SvApp {
                     reason,
                     Optional.empty(), // optCastAt
                   ),
+                  Optional.empty(), // voterParty: the operator votes for itself
                 )
               )
               res <- dsoStoreWithIngestion
