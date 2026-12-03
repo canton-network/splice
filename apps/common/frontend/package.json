@@ -14,7 +14,7 @@
     ]
   },
   "dependencies": {
-    "@daml/types": "^3.7.3",
+    "@daml/types": "^3.7.4",
     "@js-temporal/polyfill": "^0.5.1",
     "@canton-network/splice-common-frontend-utils": "0.1.0",
     "@dmsnell/diff-match-patch": "^1.1.0",
@@ -26,7 +26,7 @@
     "html-react-parser": "6.1.10",
     "jose": "^6.2.18",
     "jsondiffpatch": "^0.7.7",
-    "msw": "^3.0.7",
+    "msw": "^3.0.8",
     "react-intersection-observer": "^11.0.1",
     "oidc-client-ts": "3.5.0",
     "react-oidc-context": "3.3.1",
