@@ -6,6 +6,7 @@ import org.lfdecentralizedtrust.splice.store.StoreTestBase.testTxLogConfig
 import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
 import com.digitalasset.canton.HasActorSystem
 import com.digitalasset.canton.concurrent.FutureSupervisor
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.NonNegativeDuration
 import com.digitalasset.canton.data.CantonTimestamp
@@ -591,7 +592,7 @@ class TxLogBackfillingStoreTest
           NonNegativeDuration.tryFromDuration(scala.concurrent.duration.Duration.Inf),
         loggerFactory,
         enableImportUpdateBackfill = true,
-        HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
+        new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
         clock,
       )
       .futureValue

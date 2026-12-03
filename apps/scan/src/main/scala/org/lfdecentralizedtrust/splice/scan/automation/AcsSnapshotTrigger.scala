@@ -13,14 +13,14 @@ import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
   IncrementalAcsSnapshot,
   IncrementalAcsSnapshotTable,
 }
-import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.UpdateHistory
 import com.digitalasset.canton.tracing.TraceContext
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerBase.RetrieveTaskForMigrationResult
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfig
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
-import org.lfdecentralizedtrust.splice.store.HistoryMetrics.AcsSnapshotsMetrics
+import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerBase.AcsSnapshotsMetrics
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -44,9 +44,8 @@ class AcsSnapshotTrigger(
       AcsSnapshotStore.IncrementalAcsSnapshotTable.Next
     }
 
-  override val snapshotMetrics: AcsSnapshotsMetrics = new HistoryMetrics(context.metricsFactory)(
-    MetricsContext.Empty
-  ).AcsSnapshots
+  override val snapshotMetrics: AcsSnapshotsMetrics =
+    new AcsSnapshotsMetrics(context.metricsFactory, backfilling = false)(MetricsContext.Empty)
 
   override def retrieveTasks()(implicit
       tc: TraceContext

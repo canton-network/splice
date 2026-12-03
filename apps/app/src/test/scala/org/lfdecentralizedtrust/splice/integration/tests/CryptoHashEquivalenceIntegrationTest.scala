@@ -16,6 +16,7 @@ import com.daml.ledger.javaapi.data.{
   Text,
   Value,
 }
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.{ParticipantId, PartyId}
@@ -40,7 +41,7 @@ import org.lfdecentralizedtrust.splice.scan.store.db.DbScanAppRewardsStore.{
   AppActivityPartyTotalT,
   AppRewardPartyTotalT,
 }
-import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.UpdateHistory
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.InternedStringStore
@@ -156,7 +157,7 @@ class CryptoHashEquivalenceIntegrationTest extends IntegrationTest with WalletTe
           AnalyzableTimeWindowConfig.UnlimitedAtw,
           loggerFactory,
           enableImportUpdateBackfill = false,
-          HistoryMetrics(NoOpMetricsFactory, 0L),
+          new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
           env.environment.clock,
         )
         .futureValue

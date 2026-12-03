@@ -11,7 +11,7 @@ import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
   IncrementalAcsSnapshot,
   IncrementalAcsSnapshotTable,
 }
-import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.UpdateHistory
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.TracedLogger
 import com.digitalasset.canton.tracing.TraceContext
@@ -20,7 +20,7 @@ import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotBackfillingTrigger.RetrieveTaskForBackfillingMigrationResult
 import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerBase.RetrieveTaskForMigrationResult
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfig
-import org.lfdecentralizedtrust.splice.store.HistoryMetrics.AcsSnapshotsMetrics
+import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerBase.AcsSnapshotsMetrics
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -38,9 +38,8 @@ class AcsSnapshotBackfillingTrigger(
   override val snapshotTable: IncrementalAcsSnapshotTable =
     AcsSnapshotStore.IncrementalAcsSnapshotTable.Backfill
 
-  override val snapshotMetrics: AcsSnapshotsMetrics = new HistoryMetrics(context.metricsFactory)(
-    MetricsContext.Empty
-  ).AcsSnapshotsBackfilling
+  override val snapshotMetrics: AcsSnapshotsMetrics =
+    new AcsSnapshotsMetrics(context.metricsFactory, backfilling = true)(MetricsContext.Empty)
 
   @volatile
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

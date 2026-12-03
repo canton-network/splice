@@ -4,6 +4,9 @@
 package org.lfdecentralizedtrust.splice.scan.automation
 
 import com.daml.metrics.Timed
+import com.daml.metrics.api.MetricHandle.{Counter, Gauge, LabeledMetricsFactory, Timer}
+import com.daml.metrics.api.MetricQualification.{Debug, Errors, Latency, Traffic}
+import com.daml.metrics.api.{MetricInfo, MetricName, MetricsContext}
 import org.lfdecentralizedtrust.splice.automation.{
   PollingParallelTaskExecutionTrigger,
   TaskNoop,
@@ -18,6 +21,7 @@ import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
   IncrementalAcsSnapshotTable,
 }
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.lifecycle.{AsyncOrSyncCloseable, LifeCycle}
 import com.digitalasset.canton.logging.TracedLogger
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.tracing.TraceContext
@@ -25,7 +29,8 @@ import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfig
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
-import org.lfdecentralizedtrust.splice.store.HistoryMetrics.AcsSnapshotsMetrics
+import org.lfdecentralizedtrust.splice.environment.SpliceMetrics
+import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerBase.AcsSnapshotsMetrics
 import org.lfdecentralizedtrust.splice.store.db.AdvisoryLocks
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -45,6 +50,11 @@ abstract class AcsSnapshotTriggerBase(
   protected val snapshotTable: IncrementalAcsSnapshotTable
 
   protected def snapshotMetrics: AcsSnapshotsMetrics
+
+  override def closeAsync(): Seq[AsyncOrSyncCloseable] = {
+    LifeCycle.close(snapshotMetrics)(logger)
+    super.closeAsync()
+  }
 
   // The time interval to process per trigger invocation.
   // Setting this to a large value allows snapshot generation to catch up faster when it's behind,
@@ -199,6 +209,139 @@ abstract class AcsSnapshotTriggerBase(
 }
 
 object AcsSnapshotTriggerBase {
+
+  private val historyPrefix: MetricName = SpliceMetrics.MetricsPrefix :+ "history"
+
+  /** Metrics of [[AcsSnapshotTrigger]] (`backfilling = false`) and [[AcsSnapshotBackfillingTrigger]] (`backfilling = true`). */
+  class AcsSnapshotsMetrics(metricsFactory: LabeledMetricsFactory, backfilling: Boolean)(implicit
+      metricsContext: MetricsContext
+  ) extends AutoCloseable {
+    private val prefix: MetricName =
+      historyPrefix :+ (if (backfilling) "acs-snapshots-backfilling" else "acs-snapshots")
+    private val snapshot = if (backfilling) "backfilled acs snapshot" else "acs snapshot"
+    private val task = if (backfilling) "acs snapshot backfilling task" else "acs snapshot task"
+    private val forBackfilling = if (backfilling) " for backfilling" else ""
+
+    val latestRecordTimeSave: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-record-time-save",
+          summary = s"The record time of the latest $snapshot",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val latestRecordTimeUpdate: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-record-time-update",
+          summary = s"The record time of the latest incremental acs snapshot$forBackfilling",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val latencyUpdate: Timer =
+      metricsFactory.timer(
+        MetricInfo(
+          name = prefix :+ "latency-update",
+          summary = s"How long it takes to update an incremental snapshot$forBackfilling",
+          qualification = Latency,
+        )
+      )(metricsContext)
+
+    val latencySave: Timer =
+      metricsFactory.timer(
+        MetricInfo(
+          name = prefix :+ "latency-save",
+          summary = s"How long it takes to save an incremental snapshot$forBackfilling",
+          qualification = Latency,
+        )
+      )(metricsContext)
+
+    val waitingForLock: Gauge[Int] = metricsFactory.gauge(
+      MetricInfo(
+        name = prefix :+ "waiting-for-lock",
+        summary = s"Whether the last $task had to be skipped because it could not acquire a lock",
+        qualification = Errors,
+      ),
+      -1,
+    )(metricsContext)
+
+    val snapshotSize: Gauge[Int] = metricsFactory.gauge(
+      MetricInfo(
+        name = prefix :+ "snapshot-size",
+        summary = s"Number of create rows copied in the latest $snapshot. " +
+          "For legacy snapshots this increases by ACS size and stakeholders per contract. " +
+          "For new snapshots, this is strictly equal to the ACS size.",
+        Traffic,
+      ),
+      0,
+    )(metricsContext)
+
+    val snapshotStakeholdersSize: Gauge[Int] = metricsFactory.gauge(
+      MetricInfo(
+        name = prefix :+ "snapshot-stakeholders-size",
+        summary = s"Number of stakeholder rows copied in the latest $snapshot. " +
+          "This increases by ACS size and stakeholders per contract.",
+        Traffic,
+      ),
+      0,
+    )(metricsContext)
+
+    override def close(): Unit = {
+      latestRecordTimeSave.close()
+      latestRecordTimeUpdate.close()
+      waitingForLock.close()
+      snapshotSize.close()
+      snapshotStakeholdersSize.close()
+    }
+  }
+
+  // shortcut: no owner since DeleteCorruptAcsSnapshotTrigger was removed in #7770, so never instantiated; kept to not drop metric definitions.
+  class CorruptAcsSnapshotsMetrics(metricsFactory: LabeledMetricsFactory)(implicit
+      metricsContext: MetricsContext
+  ) extends AutoCloseable {
+    private val prefix: MetricName = historyPrefix :+ "corrupt-acs-snapshots"
+
+    val latestRecordTime: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-record-time",
+          summary = "The record time of the latest corrupt snapshot that has been deleted",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val count: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = prefix :+ "count",
+          summary = "The number of corrupt ACS snapshots deleted",
+          Traffic,
+        )
+      )(metricsContext)
+
+    val completed: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = prefix :+ "completed",
+          summary = "Whether all corrupt snapshots are deleted (1) or not (0)",
+          Debug,
+        ),
+        initial = 0,
+      )(metricsContext)
+
+    override def close(): Unit = {
+      latestRecordTime.close()
+      completed.close()
+    }
+  }
 
   sealed trait RetrieveTaskForMigrationResult
   object RetrieveTaskForMigrationResult {

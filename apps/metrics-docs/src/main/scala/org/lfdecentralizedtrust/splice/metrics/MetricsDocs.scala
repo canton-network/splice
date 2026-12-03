@@ -11,7 +11,12 @@ import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.metrics.{MetricDoc, MetricsDocGenerator}
 import com.digitalasset.canton.topology.{ParticipantId, PartyId}
 import org.lfdecentralizedtrust.splice.admin.api.client.DamlGrpcClientMetrics
-import org.lfdecentralizedtrust.splice.automation.TriggerMetrics
+import org.lfdecentralizedtrust.splice.automation.{TriggerMetrics, TxLogBackfillingTrigger}
+import org.lfdecentralizedtrust.splice.scan.automation.{
+  AcsSnapshotTriggerBase,
+  ScanHistoryBackfillingTrigger,
+}
+import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorage
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanStoreMetrics
 import org.lfdecentralizedtrust.splice.scan.metrics.{
   RewardAccountingPruningMetrics,
@@ -28,7 +33,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.{
 }
 import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.store.db.DbSvDsoStoreMetrics
-import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreMetrics}
+import org.lfdecentralizedtrust.splice.store.StoreMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.{
   CalculateRewardsTriggerBase,
   SummarizingMiningRoundTrigger,
@@ -104,7 +109,7 @@ object MetricsDocs {
     val svParty = PartyId.tryFromProtoPrimitive("sv::namespace")
     val generator = new MetricsDocGenerator()
     // common
-    new HistoryMetrics(generator)(MetricsContext.Empty)
+    new TxLogBackfillingTrigger.TxLogBackfillingMetrics(generator)(MetricsContext.Empty)
     new StoreMetrics(generator)(MetricsContext.Empty)
     new DamlGrpcClientMetrics(generator, "")
     new TriggerMetrics(generator)
@@ -143,6 +148,19 @@ object MetricsDocs {
       ProcessingTimeout(),
     )
     new ScanMediatorVerdictIngestionMetrics(generator)
+    new ScanHistoryBackfillingTrigger.UpdateHistoryBackfillingMetrics(generator)(
+      MetricsContext.Empty
+    )
+    new ScanHistoryBackfillingTrigger.ImportUpdatesBackfillingMetrics(generator)(
+      MetricsContext.Empty
+    )
+    new AcsSnapshotTriggerBase.AcsSnapshotsMetrics(generator, backfilling = false)(
+      MetricsContext.Empty
+    )
+    new AcsSnapshotTriggerBase.AcsSnapshotsMetrics(generator, backfilling = true)(
+      MetricsContext.Empty
+    )
+    new BulkStorage.BulkStorageMetrics(generator)(MetricsContext.Empty)
     new RewardComputationMetrics(generator)(MetricsContext.Empty)
     new RewardAccountingPruningMetrics(generator)(MetricsContext.Empty)
     new VotesStoreConversionMetrics(generator)(MetricsContext.Empty)

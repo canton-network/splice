@@ -8,7 +8,9 @@ import cats.syntax.foldable.*
 import com.daml.ledger.api.v2.TraceContextOuterClass
 import com.daml.ledger.javaapi.data.codegen.{ContractId, DamlRecord}
 import com.daml.ledger.javaapi.data.{CreatedEvent, Event, ExercisedEvent, Identifier, Transaction}
-import com.daml.metrics.api.MetricsContext
+import com.daml.metrics.api.MetricHandle.{Counter, Gauge, LabeledMetricsFactory, Meter, Timer}
+import com.daml.metrics.api.MetricQualification.{Errors, Latency, Traffic}
+import com.daml.metrics.api.{MetricInfo, MetricName, MetricsContext}
 import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.nonempty.NonEmptyReturningOps.*
 import com.google.protobuf.ByteString
@@ -23,6 +25,7 @@ import org.lfdecentralizedtrust.splice.environment.ledger.api.{
   TreeUpdateOrOffsetCheckpoint,
 }
 import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection.IMPORT_ACS_WORKFLOW_ID_PREFIX
+import org.lfdecentralizedtrust.splice.environment.SpliceMetrics
 import org.lfdecentralizedtrust.splice.store.HistoryBackfilling.{
   DestinationBackfillingInfo,
   DestinationHistory,
@@ -112,7 +115,7 @@ class UpdateHistory private (
     analyzableTimeWindowDuration: NonNegativeDuration,
     override protected val loggerFactory: NamedLoggerFactory,
     enableImportUpdateBackfill: Boolean,
-    metrics: HistoryMetrics,
+    metrics: UpdateHistory.UpdateHistoryMetrics,
     clock: Clock,
     partitionRunwayDays: Int,
     // After this record time, updates are stored in the partitioned table instead of legacy
@@ -149,7 +152,7 @@ class UpdateHistory private (
     }
     (for {
       lastIngestedRecordTime <- newState.lastIngestedRecordTime
-    } yield metrics.UpdateHistory.latestRecordTime.updateValue(lastIngestedRecordTime)(
+    } yield metrics.latestRecordTime.updateValue(lastIngestedRecordTime)(
       MetricsContext(
         "update_stream_party" -> updateStreamParty.toProtoPrimitive,
         "store_name" -> storeName,
@@ -279,7 +282,7 @@ class UpdateHistory private (
             }
 
             val timeIngestion = (future: Future[Unit]) =>
-              metrics.UpdateHistory.latency
+              metrics.latency
                 .timeFuture(future)(
                   metrics.metricsContextFromUpdate(updateOrCheckpoint, backfilling = false)
                 )
@@ -345,10 +348,10 @@ class UpdateHistory private (
                 .queryAndUpdate(action, "ingestUpdate")
                 .map { ingestedEvents =>
                   recordTime.foreach(advanceLastIngestedRecordTime)
-                  metrics.UpdateHistory.eventCount.inc(ingestedEvents.numCreatedEvents)(
+                  metrics.eventCount.inc(ingestedEvents.numCreatedEvents)(
                     MetricsContext("event_type" -> "created")
                   )
-                  metrics.UpdateHistory.eventCount.inc(ingestedEvents.numExercisedEvents)(
+                  metrics.eventCount.inc(ingestedEvents.numExercisedEvents)(
                     MetricsContext("event_type" -> "exercised")
                   )
                 }
@@ -405,7 +408,7 @@ class UpdateHistory private (
         "createPartitions",
       )
       .map { _ =>
-        metrics.UpdateHistory.partitionRunwayEnd.updateValue(_.max(end))
+        metrics.partitionRunwayEnd.updateValue(_.max(end))
       }
   }
 
@@ -559,7 +562,7 @@ class UpdateHistory private (
     } yield {
       val runwayEnd =
         UpdateHistory.partitionRunwayEnd(days.existing ++ days.missing, dayOf(now))
-      metrics.UpdateHistory.partitionRunwayEnd.updateValue(_.max(runwayEnd))
+      metrics.partitionRunwayEnd.updateValue(_.max(runwayEnd))
       days.missing
     }
 
@@ -651,7 +654,7 @@ class UpdateHistory private (
     val safeParticipantOffset = lengthLimited(LegacyOffset.Api.fromLong(reassignment.offset))
     val safeUnassignId = lengthLimited(event.unassignId)
     val safeContractId = lengthLimited(event.contractId.contractId)
-    metrics.UpdateHistory.unassignments.mark()
+    metrics.unassignments.mark()
     // insert, deduplicated by updt_hist_unas_hi_mi_ui_u
     sqlu"""
       insert into update_history_unassignments(
@@ -698,7 +701,7 @@ class UpdateHistory private (
     val safeCreatedAt = CantonTimestamp.assertFromInstant(event.createdEvent.createdAt)
     val safeSignatories = event.createdEvent.getSignatories.asScala.toSeq.map(lengthLimited)
     val safeObservers = event.createdEvent.getObservers.asScala.toSeq.map(lengthLimited)
-    metrics.UpdateHistory.assignments.mark()
+    metrics.assignments.mark()
     for {
       interned <- DBIO.from(internEventStrings(templateId, event.createdEvent.getPackageName))
       // insert, deduplicated by updt_hist_assi_hi_mi_ui_u
@@ -735,7 +738,7 @@ class UpdateHistory private (
       tree: Transaction,
       migrationId: Long,
   )(implicit tc: TraceContext): DBIOAction[IngestedEvents, NoStream, Effect.Read & Effect.Write] = {
-    metrics.UpdateHistory.transactionsTrees.mark()
+    metrics.transactionsTrees.mark()
     insertTransactionUpdateRow(tree, migrationId)
       .flatMap(updateRowId => {
         // Note: the order of elements in the eventsById map doesn't matter, and is not preserved here.
@@ -2538,6 +2541,107 @@ class UpdateHistory private (
 
 object UpdateHistory {
 
+  class UpdateHistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
+      metricsContext: MetricsContext
+  ) extends AutoCloseable {
+    private val prefix: MetricName = SpliceMetrics.MetricsPrefix :+ "history" :+ "updates"
+
+    val assignments: Meter = metricsFactory.meter(
+      MetricInfo(
+        name = prefix :+ "assignments",
+        summary =
+          "Total number of assignments in update history (note that this should be used only for tracking the delta over time, the absolute value may be wrong)",
+        Traffic,
+      )
+    )(metricsContext)
+
+    val unassignments: Meter = metricsFactory.meter(
+      MetricInfo(
+        name = prefix :+ "unassignments",
+        summary = "Total number of unassignments in update history",
+        Traffic,
+      )
+    )(metricsContext)
+
+    val transactionsTrees: Meter = metricsFactory.meter(
+      MetricInfo(
+        name = prefix :+ "transactions",
+        summary = "Total number of transaction trees in update history",
+        Traffic,
+      )
+    )(metricsContext)
+
+    val eventCount: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = prefix :+ "event-count",
+          summary = "The number of events that have been ingested",
+          Traffic,
+        )
+      )(metricsContext)
+
+    val latestRecordTime: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "latest-record-time",
+          summary = "The latest record time that has been ingested",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val partitionRunwayEnd: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = prefix :+ "partition-runway-end",
+          summary =
+            "The end of the consecutive daily update history partitions. Ingestion fails once the record time reaches it.",
+          Errors,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val latency: Timer =
+      metricsFactory.timer(
+        MetricInfo(
+          name = prefix :+ "latency",
+          summary = "How long it takes to ingest a single update history entry",
+          qualification = Latency,
+        )
+      )(metricsContext)
+
+    def metricsContextFromUpdate(
+        treeUpdateOrOffsetCheckpoint: TreeUpdateOrOffsetCheckpoint,
+        backfilling: Boolean,
+    ): MetricsContext =
+      treeUpdateOrOffsetCheckpoint match {
+        case TreeUpdateOrOffsetCheckpoint.Update(treeUpdate, _) =>
+          metricsContextFromUpdate(treeUpdate, backfilling)
+        case TreeUpdateOrOffsetCheckpoint.Checkpoint(_) =>
+          MetricsContext("update_type" -> "Checkpoint", "backfilling" -> backfilling.toString)
+      }
+
+    def metricsContextFromUpdate(
+        treeUpdate: TreeUpdate,
+        backfilling: Boolean,
+    ): MetricsContext = {
+      val updateType = treeUpdate match {
+        case ReassignmentUpdate(_) =>
+          "ReassignmentUpdate"
+        case TransactionTreeUpdate(_) =>
+          "TransactionTreeUpdate"
+      }
+      MetricsContext("update_type" -> updateType, "backfilling" -> backfilling.toString)
+    }
+
+    override def close(): Unit = {
+      latestRecordTime.close()
+      partitionRunwayEnd.close()
+    }
+  }
+
   def create(
       storage: DbStorage,
       domainMigrationId: Long,
@@ -2550,7 +2654,7 @@ object UpdateHistory {
       analyzableTimeWindowDuration: NonNegativeDuration,
       loggerFactory: NamedLoggerFactory,
       enableImportUpdateBackfill: Boolean,
-      metrics: HistoryMetrics,
+      metrics: UpdateHistory.UpdateHistoryMetrics,
       clock: Clock,
       partitionRunwayDays: Int = 7,
   )(implicit

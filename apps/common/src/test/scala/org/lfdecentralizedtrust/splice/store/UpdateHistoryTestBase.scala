@@ -34,6 +34,7 @@ import java.time.{LocalDate, ZoneOffset}
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
 import UpdateHistory.UpdateHistoryResponse
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.NonNegativeDuration
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
@@ -294,7 +295,7 @@ abstract class UpdateHistoryTestBase
         analyzableTimeWindowDuration,
         loggerFactory,
         enableImportUpdateBackfill = true,
-        HistoryMetrics.apply(NoOpMetricsFactory, domainMigrationId),
+        new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
         clock,
       )
       .futureValue

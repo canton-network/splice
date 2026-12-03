@@ -2,6 +2,7 @@ package org.lfdecentralizedtrust.splice.store.db
 
 import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
 import com.daml.ledger.javaapi.data.{DamlRecord, Unit as damlUnit}
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.crypto.Fingerprint
@@ -1522,7 +1523,7 @@ class DbScanStoreTest
         analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
         loggerFactory,
         enableImportUpdateBackfill = true,
-        HistoryMetrics(NoOpMetricsFactory, migrationId),
+        new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
         clock,
       )
       _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())

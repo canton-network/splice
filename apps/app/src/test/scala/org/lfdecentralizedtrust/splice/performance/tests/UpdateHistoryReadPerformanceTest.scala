@@ -3,6 +3,7 @@ package org.lfdecentralizedtrust.splice.performance.tests
 import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
 import com.digitalasset.canton.time.WallClock
 
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.{
@@ -31,11 +32,7 @@ import org.lfdecentralizedtrust.splice.scan.config.{
 }
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.InternedStringStore
-import org.lfdecentralizedtrust.splice.store.{
-  HistoryMetrics,
-  TreeUpdateWithMigrationId,
-  UpdateHistory,
-}
+import org.lfdecentralizedtrust.splice.store.{TreeUpdateWithMigrationId, UpdateHistory}
 import pureconfig.ConfigReader
 import pureconfig.generic.semiauto.deriveReader
 
@@ -98,7 +95,7 @@ class UpdateHistoryReadPerformanceTest(
         analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
         loggerFactory = loggerFactory,
         enableImportUpdateBackfill = false,
-        metrics = HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
+        metrics = new UpdateHistory.UpdateHistoryMetrics(NoOpMetricsFactory)(MetricsContext.Empty),
         new WallClock(timeouts, loggerFactory),
       )
     } yield updateHistory
