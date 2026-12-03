@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.topology.PartyId
+import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1 as tiv1
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock
 import org.lfdecentralizedtrust.splice.console.LedgerApiExtensions.RichPartyId
 import org.lfdecentralizedtrust.splice.console.{
@@ -13,15 +14,17 @@ import org.lfdecentralizedtrust.splice.console.{
 }
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
-  IntegrationTestWithIsolatedEnvironment,
+  IntegrationTest,
   SpliceTestConsoleEnvironment,
 }
 import org.lfdecentralizedtrust.splice.util.{GovernanceLockUtil, WalletTestUtil}
 import org.lfdecentralizedtrust.splice.wallet.store.{BalanceChangeTxLogEntry, TransferTxLogEntry}
 
+import scala.jdk.OptionConverters.*
+
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25
 class GovernanceLockIntegrationTest
-    extends IntegrationTestWithIsolatedEnvironment
+    extends IntegrationTest
     with WalletTestUtil
     with WalletTxLogTestUtil
     with GovernanceLockTest {
@@ -47,7 +50,6 @@ class GovernanceLockIntegrationTest
         owner,
         predicate = c => c.data.owner == owner.toProtoPrimitive && !isVestingLock(c.data),
       )
-      .map(_.data)
 
   private def vestingLocksFor(participant: ParticipantClientReference, owner: PartyId) =
     participant.ledger_api_extensions.acs
@@ -55,7 +57,6 @@ class GovernanceLockIntegrationTest
         owner,
         predicate = c => c.data.owner == owner.toProtoPrimitive && isVestingLock(c.data),
       )
-      .map(_.data)
 
   private def latestEventId(wallet: WalletAppClientReference): Option[String] =
     wallet.listTransactions(None, pageSize = 1).headOption.map(_.eventId)
@@ -114,7 +115,7 @@ class GovernanceLockIntegrationTest
         lockSubject,
         amount = targetLockAmount,
       )
-      val targetLock = governanceLocksFor(aliceParticipant, aliceParty).loneElement
+      val targetLock = governanceLocksFor(aliceParticipant, aliceParty).loneElement.data
       eventually() {
         aliceWalletClient.balance().lockedQty shouldBe targetLockAmount
         bobWalletClient.balance().unlockedQty should be > BigDecimal(0)
@@ -197,12 +198,12 @@ class GovernanceLockIntegrationTest
               GovernanceLockUtil.lockManagerParty.toProtoPrimitive
             )
 
-            val bobLock = governanceLocksFor(bobParticipant, bob.partyId).loneElement
+            val bobLock = governanceLocksFor(bobParticipant, bob.partyId).loneElement.data
             BigDecimal(bobLock.amount) shouldBe partialSubstitutionAmount
             GovernanceLockUtil.getGovernanceLockKind(bobLock) shouldBe
               GovernanceLockUtil.getGovernanceLockKind(targetLock)
 
-            val aliceLock = governanceLocksFor(aliceParticipant, alice.partyId).loneElement
+            val aliceLock = governanceLocksFor(aliceParticipant, alice.partyId).loneElement.data
             BigDecimal(aliceLock.amount) shouldBe targetLockAmount - partialSubstitutionAmount
 
             aliceWalletClient
@@ -254,7 +255,7 @@ class GovernanceLockIntegrationTest
             bobWalletClient.balance().unlockedQty shouldBe bobUnlockedBefore
             governanceLocksFor(bobParticipant, bob.partyId) shouldBe empty
             BigDecimal(
-              governanceLocksFor(aliceParticipant, alice.partyId).loneElement.amount
+              governanceLocksFor(aliceParticipant, alice.partyId).loneElement.data.amount
             ) shouldBe targetLockAmount
           },
         )
@@ -298,7 +299,7 @@ class GovernanceLockIntegrationTest
             bobWalletClient.balance().unlockedQty shouldBe bobUnlockedBefore
             governanceLocksFor(bobParticipant, bob.partyId) shouldBe empty
             BigDecimal(
-              governanceLocksFor(aliceParticipant, alice.partyId).loneElement.amount
+              governanceLocksFor(aliceParticipant, alice.partyId).loneElement.data.amount
             ) shouldBe targetLockAmount
           },
         )
@@ -325,7 +326,7 @@ class GovernanceLockIntegrationTest
             vestingStartTime = env.environment.clock.now.plusSeconds(30).toInstant,
           )
           .value
-        val vestingLock = vestingLocksFor(aliceParticipant, alice.partyId).loneElement
+        val vestingLock = vestingLocksFor(aliceParticipant, alice.partyId).loneElement.data
 
         val substitutionCid = ops.substituteVestingLock(vestingLock)(
           bobParticipant,
@@ -371,7 +372,7 @@ class GovernanceLockIntegrationTest
               GovernanceLockUtil.lockManagerParty.toProtoPrimitive
             )
 
-            val bobLock = vestingLocksFor(bobParticipant, bob.partyId).loneElement
+            val bobLock = vestingLocksFor(bobParticipant, bob.partyId).loneElement.data
             BigDecimal(bobLock.amount) shouldBe BigDecimal(vestingLock.amount)
             vestingLockSpecification(bobLock).vestingPeriod shouldBe
               vestingLockSpecification(vestingLock).vestingPeriod
@@ -403,4 +404,101 @@ class GovernanceLockIntegrationTest
 
   testTokenStandardCompat(tsv1Operations)
   testTokenStandardCompat(tsv2Operations)
+
+  "rejected and withdrawn transfers leave the lock unchanged, and a vesting lock can be transferred" in {
+    implicit env =>
+      val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      val bobParty = onboardWalletUser(bobWalletClient, bobValidatorBackend)
+      val alice = RichPartyId.local(aliceParty)
+      val bob = RichPartyId.local(bobParty)
+      val tapAmount = BigDecimal(100000)
+      val initialLockAmount = BigDecimal(40000)
+      val vestingTransferAmount = BigDecimal(10000)
+
+      aliceWalletClient.tap(walletAmuletToUsd(tapAmount))
+      val lockCid = tsv1Operations.createGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        lockSubject,
+        initialLockAmount,
+      )
+
+      def proposeFullTransfer() = tsv1Operations.transferGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        lockSubject,
+        bobParty,
+        transferAmount = initialLockAmount,
+      )
+
+      def checkClosedAndLockUnchanged(
+          proposalCid: tiv1.TransferInstruction.ContractId
+      ) = {
+        listTransferInstructions(aliceParticipant, aliceParty).map(_._1) should not contain
+          proposalCid
+        governanceLocksFor(aliceParticipant, aliceParty).map(_.id.contractId) shouldBe
+          Seq(lockCid.contractId)
+        governanceLocksFor(bobParticipant, bobParty) shouldBe empty
+      }
+
+      val rejectedCid = proposeFullTransfer()
+      actAndCheck(
+        "bob rejects the transfer",
+        rejectTransferInstructionV1(bobParticipant, bob, rejectedCid),
+      )(
+        "the proposal is archived and alice's lock is unchanged",
+        _ => checkClosedAndLockUnchanged(rejectedCid),
+      )
+
+      val withdrawnCid = proposeFullTransfer()
+      actAndCheck(
+        "alice withdraws the transfer",
+        withdrawTransferInstructionV1(aliceParticipant, alice, withdrawnCid),
+      )(
+        "the proposal is archived and alice's lock is unchanged",
+        _ => checkClosedAndLockUnchanged(withdrawnCid),
+      )
+
+      val (vestingLockCid, _) = tsv1Operations
+        .unlockGovernanceLock(
+          aliceParticipant,
+          alice,
+          lockKind,
+          lockSubject,
+          unlockAmount = initialLockAmount,
+          vestingStartTime = env.environment.clock.now.plusSeconds(30).toInstant,
+          isValid = _.originalInstructionCid.toScala.exists(
+            _.contractId == lockCid.contractId
+          ),
+        )
+        .value
+      val vestingLock = vestingLocksFor(aliceParticipant, aliceParty).loneElement.data
+
+      val vestingTransferCid = tsv1Operations.transferVestingLock(vestingLock)(
+        aliceParticipant,
+        alice,
+        lockKind,
+        lockSubject,
+        bobParty,
+        transferAmount = vestingTransferAmount,
+      )
+
+      actAndCheck(
+        "bob accepts the transfer of part of the vesting lock",
+        acceptTransferInstructionV1(bobParticipant, bob, vestingTransferCid),
+      )(
+        "alice and bob own vesting locks with the same vesting schedule",
+        _ => {
+          val aliceRemainder = vestingLocksFor(aliceParticipant, aliceParty).loneElement
+          aliceRemainder.id.contractId should not be vestingLockCid.contractId
+          BigDecimal(aliceRemainder.data.amount) shouldBe initialLockAmount - vestingTransferAmount
+          aliceRemainder.data.specification shouldBe vestingLock.specification
+          val bobLock = vestingLocksFor(bobParticipant, bobParty).loneElement.data
+          BigDecimal(bobLock.amount) shouldBe vestingTransferAmount
+          bobLock.specification shouldBe vestingLock.specification
+        },
+      )
+  }
 }
