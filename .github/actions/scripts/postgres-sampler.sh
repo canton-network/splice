@@ -40,15 +40,18 @@ utc_now() {
   date -u +%Y-%m-%dT%H:%M:%S.%N | cut -c1-23
 }
 
+job_cgroup="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)"
+
 proc_line() {
   local now
   now="$(utc_now)Z"
   printf '%s\tnode-io-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /proc/pressure/io)"
   printf '%s\tnode-memory-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /proc/pressure/memory)"
-  printf '%s\tjob-io-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/io.pressure)"
-  printf '%s\tjob-cpu-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/cpu.pressure)"
-  printf '%s\tjob-memory-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/memory.pressure)"
-  printf '%s\tjob-cpu-stat\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/cpu.stat)"
+  printf '%s\tjob-io-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < "$job_cgroup/io.pressure")"
+  printf '%s\tjob-cpu-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < "$job_cgroup/cpu.pressure")"
+  printf '%s\tjob-memory-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < "$job_cgroup/memory.pressure")"
+  printf '%s\tjob-cpu-stat\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < "$job_cgroup/cpu.stat")"
+  printf '%s\tjob-cgroup\t%s\t%s\n' "$now" "$job_cgroup" "$(tr '\n' ' ' 2>/dev/null < "$job_cgroup/cpu.max")"
   printf '%s\tnode-stat\t%s\n' "$now" "$(grep -E '^(cpu|procs_blocked|procs_running|ctxt) ' /proc/stat | tr '\n' ' ')"
   printf '%s\tnode-cpu-pressure\t%s\n' "$now" "$(tr '\n' ' ' 2>/dev/null < /proc/pressure/cpu)"
   printf '%s\tnode-dirty\t%s\n' "$now" "$(grep -E '^(Dirty|Writeback):' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
