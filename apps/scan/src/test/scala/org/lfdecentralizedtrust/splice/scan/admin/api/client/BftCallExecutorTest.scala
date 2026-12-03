@@ -391,13 +391,21 @@ class BftCallExecutorTest
       val connections = BftScanConnection.ScanConnections(scans, failed = 0)
       val callConfig = BftCallConfig(scans, requestsToDo = 3, targetSuccess = 2)
 
-      // scan 0 reports that it has the data on the first hasData round only (e.g. the operator then deletes the data),
-      // and fails all getData calls from then on.
-      val scan0HasDataCalls = new java.util.concurrent.atomic.AtomicInteger(0)
-      def hasData(scan: SingleScanConnection): Future[DataAvailabilityResponse] =
-        if (scan.url == url(0) && scan0HasDataCalls.getAndIncrement() > 0)
-          Future.successful(NotYet)
-        else Future.successful(Available)
+      // The scans picked in the first round must not depend on the order in which hasData responses arrive, so:
+      // - scan 3 reports "not yet" in the first hasData round only, so the first round picks exactly scans 0, 1, 2
+      // - scan 0 reports that it has the data in the first hasData round only (e.g. the operator then deletes the
+      //   data), and fails all getData calls.
+      // From the second round on, the scans picked are 1, 2 and 3, regardless of response order.
+      val hasDataCalls = (0 until 4).map(_ => new java.util.concurrent.atomic.AtomicInteger(0))
+      def hasData(scan: SingleScanConnection): Future[DataAvailabilityResponse] = {
+        val idx = scans.indexOf(scan)
+        val firstRound = hasDataCalls(idx).getAndIncrement() == 0
+        val response: DataAvailabilityResponse =
+          if (idx == 0) (if (firstRound) Available else NotYet)
+          else if (idx == 3) (if (firstRound) NotYet else Available)
+          else Available
+        Future.successful(response)
+      }
       def getData(scan: SingleScanConnection): Future[String] =
         if (scan.url == url(0)) Future.failed(new RuntimeException("scan 0 lost its data"))
         else if (scan.url == url(2)) Future.successful("b") // always disagrees
