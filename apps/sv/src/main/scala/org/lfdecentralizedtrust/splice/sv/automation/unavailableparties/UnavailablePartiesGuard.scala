@@ -8,18 +8,15 @@ import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import io.grpc.StatusRuntimeException
-import org.lfdecentralizedtrust.splice.automation.{
-  BatchedMultiDomainExpiredContractTrigger,
-  ScheduledTaskTrigger,
-  TaskOutcome,
-  TaskSuccess,
-}
+import org.lfdecentralizedtrust.splice.automation.{BatchedMultiDomainExpiredContractTrigger, ScheduledTaskTrigger, TaskOutcome, TaskSuccess}
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
 import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.util.{AssignedContract, UnresponsiveParties}
 import org.lfdecentralizedtrust.splice.environment.PackageIdResolver
+
 import scala.concurrent.{ExecutionContext, Future}
+import scala.util.control.NonFatal
 
 trait UnavailablePartiesGuard extends NamedLogging {
   protected def svConfig: SvAppBackendConfig
@@ -230,7 +227,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
       ec: ExecutionContext,
       tc: TraceContext,
   ): PartialFunction[Throwable, Future[TaskOutcome]] = {
-    case e
+    case NonFatal(e)
         if enabled && batchSplittingEnabled && UnavailablePartiesDetector.VettingFailure
           .matches(e, svConfig.additionalUnavailablePartiesErrorIds) =>
       unavailablePartiesStore
