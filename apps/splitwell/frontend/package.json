@@ -14,7 +14,7 @@
     ]
   },
   "dependencies": {
-    "@daml/types": "^3.7.3",
+    "@daml/types": "^3.7.4",
     "@emotion/react": "^11.11.1",
     "@emotion/styled": "^11.14.1",
     "@canton-network/splice-common-frontend": "0.1.0",
@@ -50,7 +50,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "happy-dom": "^21.0.4",
-    "msw": "^3.0.7",
+    "msw": "^3.0.8",
     "prettier": "3.10.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
