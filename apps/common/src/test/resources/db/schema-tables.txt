@@ -143,6 +143,10 @@ app_activity_party_totals
   num_app_activity_records bigint not null
   total_asset_activity_weight bigint not null default 0
   num_asset_activity_records bigint not null default 0
+  total_extra_app_activity_weight bigint not null default 0
+  total_extra_asset_activity_weight bigint not null default 0
+  num_extra_app_activity_records bigint not null default 0
+  num_extra_asset_activity_records bigint not null default 0
   constraint app_activity_party_totals_pkey PRIMARY KEY (history_id, round_number, app_provider_party)
 
 app_activity_record_meta
@@ -174,6 +178,8 @@ app_activity_round_totals
   active_app_provider_parties_count bigint not null
   activity_records_count bigint not null
   total_round_asset_activity_weight bigint not null default 0
+  total_round_extra_app_activity_weight bigint not null default 0
+  total_round_extra_asset_activity_weight bigint not null default 0
   constraint app_activity_round_totals_pkey PRIMARY KEY (history_id, round_number)
 
 app_reward_batch_hashes
@@ -305,6 +311,24 @@ external_party_wallet_acs_store
   governance_lock_subject text
   constraint external_party_wallet_acs_store_pkey PRIMARY KEY (event_number)
   constraint external_party_wallet_acs_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
+extra_app_activity_record_meta
+  store_id integer not null
+  started_ingesting_at bigint not null
+  earliest_ingested_round bigint not null
+  last_archived_round bigint
+  last_updated_at timestamp with time zone default now()
+  constraint extra_app_activity_record_meta_pkey PRIMARY KEY (store_id)
+
+extra_app_activity_record_store
+  store_id integer not null
+  record_time bigint not null
+  round_number bigint not null
+  app_provider_parties text[] not null
+  app_activity_weights bigint[] not null
+  asset_activity_provider_parties text[] not null
+  asset_activity_weights bigint[] not null
+  constraint extra_app_activity_record_store_pkey PRIMARY KEY (store_id, record_time)
 
 interface_views_template
   acs_event_number bigint not null
