@@ -194,7 +194,6 @@ object RefinedNonNegativeDuration {
 
     def log(level: Level, message: String): Unit = LoggerUtil.logAtLevel(level, message)
 
-    // TODO(i4008) increase the log level to WARN
     val res =
       noisyAwaitResultForTesting(
         future,
@@ -461,6 +460,10 @@ object PositiveFiniteDuration extends RefinedNonNegativeDurationCompanion[Positi
     _.asJava
   implicit val forgetRefinementFDuration: Transformer[PositiveFiniteDuration, FiniteDuration] =
     _.underlying
+
+  implicit val toInternalTransformer
+      : Transformer[PositiveFiniteDuration, PositiveFiniteDurationInternal] =
+    _.toInternal
 }
 
 /** Duration class used for positive durations that are rounded to the second. */

@@ -16,8 +16,7 @@ rules:
       - build.wallclock_pg14.yml
       - cimain.yml
       - daml_compat_test.yml
+      - nightly_pv38.yml
       - post_merge.yml
-      - pr_auto_upgrade_test.yml
-      - pr_cluster_test.yml
       - pr_contributors.yml
       - pr_non_contributors.yml

@@ -25,7 +25,11 @@ import com.digitalasset.canton.sequencing.client.pool.{
   SequencerConnectionPool,
 }
 import com.digitalasset.canton.sequencing.client.transports.replay.ReplayClientImpl
-import com.digitalasset.canton.sequencing.protocol.{GetTrafficStateForMemberRequest, TrafficState}
+import com.digitalasset.canton.sequencing.protocol.{
+  DecompressionPolicy,
+  GetTrafficStateForMemberRequest,
+  TrafficState,
+}
 import com.digitalasset.canton.sequencing.traffic.{EventCostCalculator, TrafficStateController}
 import com.digitalasset.canton.store.*
 import com.digitalasset.canton.time.Clock
@@ -327,8 +331,13 @@ object SequencerClientFactory {
                 traceContext: TraceContext
             ): SequencedEventValidator =
               if (config.skipSequencedEventValidation) {
-                SequencedEventValidator.noValidation(psid)(
-                  NamedLoggingContext(loggerFactory, traceContext)
+                SequencedEventValidator.noValidation(
+                  psid,
+                  SequencedEventValidator.DecompressionPolicyProvider
+                    .fixed(DecompressionPolicy.MaxValueUnsafe),
+                )(
+                  NamedLoggingContext(loggerFactory, traceContext),
+                  executionContext,
                 )
               } else {
                 new SequencedEventValidatorImpl(

@@ -148,7 +148,7 @@ final case class SubmissionRequest private (
     *     [[com.digitalasset.canton.sequencing.protocol.ClosedUncompressedEnvelope.bytes]] are
     *     interpreted.
     *   - The [[sender]] and the [[messageId]], as they are specific to the sender of a particular
-    *     submission request (except if the aggregation rule is SenderDedup starting with PV35)
+    *     submission request (except if the aggregation rule is SenderDedup)
     *   - The [[isConfirmationRequest]] flag because it is irrelevant for delivery or aggregation
     */
   def aggregationId(
@@ -221,7 +221,7 @@ object SubmissionRequest
   val versioningTable: VersioningTable = VersioningTable(
     // TODO(#36148) When introducing a new proto version after v32, please drop the old aggregation rule
     ProtoVersion(32) -> VersionedProtoCodec.withDependency(
-      ProtocolVersion.v36
+      ProtocolVersion.minimum
     )(v32.SubmissionRequest)(
       supportedProtoVersionMemoizedPVV(_)(fromProtoV32),
       _.toProtoV32, // Serialization of SubmissionRequest

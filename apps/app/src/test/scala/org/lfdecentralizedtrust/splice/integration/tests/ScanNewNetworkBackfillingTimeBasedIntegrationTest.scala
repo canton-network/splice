@@ -169,12 +169,17 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         }
       }
 
+      def stagedOrCommittedBySv2: Map[String, String] =
+        objectsIn(bucket("sv2Scan", "staging")) ++ objectsIn(bucket("sv2Scan", "committed"))
+
       clue(
-        "sv2 copies exactly the objects sv1 committed into its staging bucket and marks the backfill complete"
+        "sv2 copies exactly the objects sv1 committed, into staging or already committed, and marks the backfill complete"
       ) {
         eventually(timeUntilSuccess = 2.minutes) {
           sv2ScanBackend.appState.bulkStorage.value.backfillingProgress.isComplete.futureValue shouldBe true
-          toCopyIn(bucket("sv2Scan", "staging")) shouldBe toCopyIn(bucket("sv1Scan", "committed"))
+          stagedOrCommittedBySv2.filter { case (key, _) =>
+            copiedByBackfill(firstOwnSegmentStart)(key)
+          } shouldBe toCopyIn(bucket("sv1Scan", "committed"))
         }
       }
 
@@ -213,7 +218,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
       clue(
         "sv2 writes no update segment that starts before and ends after its first own segment start"
       ) {
-        val crossing = objectsIn(bucket("sv2Scan", "staging")).keys.filter { key =>
+        val crossing = stagedOrCommittedBySv2.keys.filter { key =>
           val (start, end) = folderRange(key)
           !isSnapshot(key) && start < firstOwnSegmentStart && end > firstOwnSegmentStart
         }

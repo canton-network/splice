@@ -97,6 +97,8 @@ class ScanEventHistoryIntegrationTest
       lastRtAfter should be >= lastRtBefore
       errorsAfter shouldBe errorsBefore
     }
+    scanVerdictMaxBatchSizeMetric() shouldBe
+      sv1ScanBackend.config.mediatorVerdictIngestion.batchSize.toLong
 
     // Basic checks for page limit and encoding
     val smallerLimit = math.max(1, eventHistory.size - 1)
@@ -446,6 +448,9 @@ class ScanEventHistoryIntegrationTest
       env: SpliceTestConsoleEnvironment
   ): Long =
     getLongMetricOr0(s"$MetricsPrefix.scan.verdict_ingestion.last_record_time_us")
+
+  private def scanVerdictMaxBatchSizeMetric()(implicit env: SpliceTestConsoleEnvironment): Long =
+    getLongMetricOr0(s"$MetricsPrefix.scan.verdict_ingestion.max_batch_size")
 
   private def scanVerdictErrorsMetric()(implicit env: SpliceTestConsoleEnvironment): Long =
     getLongMetricOr0(s"$MetricsPrefix.scan.verdict_ingestion.errors")

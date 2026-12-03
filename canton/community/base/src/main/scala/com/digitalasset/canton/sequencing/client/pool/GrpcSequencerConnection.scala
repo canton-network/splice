@@ -24,6 +24,7 @@ import com.digitalasset.canton.networking.grpc.{CantonGrpcUtil, GrpcError}
 import com.digitalasset.canton.sequencing.MaybeCompressedSequencedEventHandler
 import com.digitalasset.canton.sequencing.client.SendAsyncClientError.SendAsyncClientResponseError
 import com.digitalasset.canton.sequencing.client.pool.Connection.{ConnectionConfig, ConnectionError}
+import com.digitalasset.canton.sequencing.client.pool.SequencerPenalties.PenaltyKind
 import com.digitalasset.canton.sequencing.client.transports.{
   GrpcClientTransportHelpers,
   GrpcSequencerClientAuth,
@@ -67,6 +68,7 @@ class GrpcSequencerConnection(
     override val name: String,
     stub: UserSequencerConnectionStub,
     clientAuth: GrpcSequencerClientAuth,
+    penaltyModifier: SequencerPenaltyModifier,
     override val timeouts: ProcessingTimeout,
     protected override val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContextExecutor)
@@ -85,6 +87,11 @@ class GrpcSequencerConnection(
 
   override def fatal(reason: String)(implicit traceContext: TraceContext): Unit =
     underlying.fatal(reason)
+
+  override def increasePenalty(kind: PenaltyKind, reason: String)(implicit
+      traceContext: TraceContext
+  ): Unit =
+    penaltyModifier.increase(kind, reason)
 
   override def onClosed(): Unit =
     LifeCycle.close(clientAuth)(logger)

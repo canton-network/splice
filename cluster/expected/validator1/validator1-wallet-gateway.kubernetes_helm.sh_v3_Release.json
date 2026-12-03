@@ -36,30 +36,32 @@
         "bootstrap": {
           "idps": [
             {
-              "configUrl": "https://canton-network-dev.us.auth0.com/.well-known/openid-configuration",
-              "id": "idp-auth0",
-              "issuer": "https://canton-network-dev.us.auth0.com/",
-              "type": "oauth"
+              "id": "idp-self-signed",
+              "issuer": "self-signed",
+              "type": "self_signed"
             }
           ],
           "networks": [
             {
               "adminAuth": {
-                "audience": "https://canton.network.global",
-                "clientId": "validator1-client-id",
-                "clientSecretEnv": "OAUTH2_ADMIN_CLIENT_SECRET",
-                "method": "client_credentials",
+                "audience": "https://validator.example.com",
+                "clientId": "ledger-api-user",
+                "clientSecret": "unsafe",
+                "issuer": "self-signed",
+                "method": "self_signed",
                 "scope": "daml_ledger_api"
               },
               "auth": {
-                "audience": "https://canton.network.global",
-                "clientId": "validator1-wallet-gateway-ui-client-id",
-                "method": "authorization_code",
-                "scope": "openid daml_ledger_api offline_access"
+                "audience": "https://validator.example.com",
+                "clientId": "wallet-user",
+                "clientSecret": "unsafe",
+                "issuer": "self-signed",
+                "method": "self_signed",
+                "scope": "daml_ledger_api"
               },
               "description": "Splice validator1 wallet gateway network",
               "id": "canton:validator1",
-              "identityProviderId": "idp-auth0",
+              "identityProviderId": "idp-self-signed",
               "ledgerApi": {
                 "baseUrl": "http://participant:7575"
               },
@@ -119,14 +121,7 @@
           }
         }
       ],
-      "oauthSecrets": {
-        "OAUTH2_ADMIN_CLIENT_SECRET": {
-          "secretRef": {
-            "key": "client-secret",
-            "name": "splice-app-wallet-gateway-admin-oauth"
-          }
-        }
-      },
+      "oauthSecrets": {},
       "tolerations": [
         {
           "effect": "NoSchedule",
@@ -135,7 +130,7 @@
         }
       ]
     },
-    "version": "1.13.0"
+    "version": "1.16.0"
   },
   "name": "validator1-wallet-gateway",
   "provider": "",

@@ -71,14 +71,22 @@ trait ParticipantAdminDarsConnection {
       dars: Seq[DarResource],
       fromDate: Option[Instant],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor = RetryFor.Automation,
   )(implicit
       tc: TraceContext
   ): Future[Unit] = {
     val cantonFromDate = fromDate.map(CantonTimestamp.assertFromInstant)
-    lookupVettingState(
-      Some(synchronizerId),
-      TopologyAdminConnection.TopologyTransactionType.AuthorizedState,
-    ).flatMap {
+    val vettingState = retryProvider.retry(
+      retryFor,
+      "lookup_vetting_state",
+      s"Lookup vetting state on $synchronizerId",
+      lookupVettingState(
+        Some(synchronizerId),
+        TopologyAdminConnection.TopologyTransactionType.AuthorizedState,
+      ),
+      logger,
+    )
+    vettingState.flatMap {
       case None =>
         for {
           participantId <- getParticipantId()
@@ -123,7 +131,7 @@ trait ParticipantAdminDarsConnection {
                 currentVetting = currentVettingState,
               )
             ),
-          RetryFor.Automation,
+          retryFor,
           maxSubmissionDelay = maxVettingDelay,
         ).map(_ => ())
     }

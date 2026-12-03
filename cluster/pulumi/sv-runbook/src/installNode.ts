@@ -42,12 +42,12 @@ import {
   getAdditionalJvmOptions,
   persistentHeapDumpsPvc,
   installSvAppSecrets,
-  getSvAppApiAudience,
-  getValidatorAppApiAudience,
   externalIpRangesFile,
   clusterNetwork,
   CnChartVersion,
   envoyClientIpHeaderEnvVar,
+  getApiAudience,
+  supportsSvRunbookReset,
 } from '@canton-network/splice-pulumi-common';
 import {
   approvedSvIdentities,
@@ -55,6 +55,9 @@ import {
   CantonBftSynchronizerNode,
   configForSv,
   installLoopback,
+  installScanBulkStorage,
+  scanBulkStorageDependencies,
+  scanBulkStorageValues,
   svsConfig,
   svRunbookConfig,
   SynchronizerNodes,
@@ -318,7 +321,7 @@ async function installSvAndValidator(
     ...persistenceForPostgres(appsPg, svValues),
     auth: {
       ...svValues.auth,
-      audience: getSvAppApiAudience(auth0Config, xns.logicalName),
+      audience: getApiAudience('svAppApi', xns.logicalName),
     },
   };
 
@@ -391,6 +394,9 @@ async function installSvAndValidator(
         : {}),
     },
   };
+  const bulkStorageBuckets = svConfig.scanApp?.bulkStorage
+    ? installScanBulkStorage(xns, svConfig.scanApp.bulkStorage, supportsSvRunbookReset)
+    : undefined;
   const scanValues: ChartValues = {
     ...defaultScanValues,
     ...persistenceForPostgres(appsPg, defaultScanValues),
@@ -405,6 +411,7 @@ async function installSvAndValidator(
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: svConfig.scanApp?.resources,
+    ...scanBulkStorageValues(bulkStorageBuckets),
     pvc: persistentHeapDumpsPvc(),
     participantClient: {
       adminApi: {
@@ -426,7 +433,12 @@ async function installSvAndValidator(
     fixedTokens() ? scanValuesWithFixedTokens : scanValues,
     activeVersion,
     {
-      dependsOn: imagePullDeps.concat(svAppSecrets).concat([appsPg]),
+      dependsOn: [
+        ...imagePullDeps,
+        ...svAppSecrets,
+        appsPg,
+        ...scanBulkStorageDependencies(bulkStorageBuckets),
+      ],
     }
   );
 
@@ -480,7 +492,7 @@ async function installSvAndValidator(
     ...persistenceForPostgres(appsPg, validatorValues),
     auth: {
       ...validatorValues.auth,
-      audience: getValidatorAppApiAudience(auth0Config, xns.logicalName),
+      audience: getApiAudience('validatorApi', xns.logicalName),
     },
   };
 

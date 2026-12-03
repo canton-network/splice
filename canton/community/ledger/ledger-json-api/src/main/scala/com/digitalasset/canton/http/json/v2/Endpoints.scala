@@ -7,8 +7,13 @@ import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.daml.grpc.adapter.client.pekko.ClientAdapter
 import com.digitalasset.base.error.utils.DecodedCantonError
 import com.digitalasset.canton.auth.{AuthInterceptor, ClaimSet}
-import com.digitalasset.canton.http.WebsocketConfig
 import com.digitalasset.canton.http.json.v2.JsSchema.JsCantonError
+import com.digitalasset.canton.http.{
+  RequestTimeoutDirective,
+  ServerRequestTimeout,
+  WebSocketMessageSizeLimit,
+  WebsocketConfig,
+}
 import com.digitalasset.canton.ledger.error.groups.CommandExecutionErrors
 import com.digitalasset.canton.ledger.error.groups.RequestValidationErrors.InvalidArgument
 import com.digitalasset.canton.ledger.error.{JsonApiErrors, LedgerApiErrors}
@@ -30,7 +35,11 @@ import io.grpc.stub.StreamObserver
 import io.grpc.{Status, StatusRuntimeException}
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.{Flow, Sink, Source}
-import org.apache.pekko.stream.{AbruptStageTerminationException, Materializer}
+import org.apache.pekko.stream.{
+  AbruptStageTerminationException,
+  CompletionTimeoutException,
+  Materializer,
+}
 import sttp.capabilities.WebSockets
 import sttp.capabilities.pekko.PekkoStreams
 import sttp.model.{Header, StatusCode}
@@ -39,6 +48,7 @@ import sttp.tapir.generic.auto.*
 import sttp.tapir.json.circe.*
 import sttp.tapir.server.ServerEndpoint.Full
 
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.{ExecutionContext, Future, TimeoutException}
@@ -121,7 +131,8 @@ trait Endpoints extends NamedLogging {
       ],
       service: CallerContext => TracedInput[HI] => Flow[I, O, Any],
   )(implicit
-      authInterceptor: AuthInterceptor
+      authInterceptor: AuthInterceptor,
+      wsConfig: WebsocketConfig,
   ): Full[CallerContext, CallerContext, HI, CustomError, Flow[
     I,
     Either[JsCantonError, O],
@@ -130,7 +141,7 @@ trait Endpoints extends NamedLogging {
     endpoint
       // .in(header(wsSubprotocol))  We send wsSubprotocol header, but we do not enforce it
       .out(header(wsSubprotocol))
-      .serverSecurityLogic(validateJwtToken(endpoint))
+      .serverSecurityLogic(validateWebsocketCaller(endpoint))
       .serverLogicSuccess { jwt => i =>
         val errorHandlingService =
           service(jwt)(
@@ -160,6 +171,7 @@ trait Endpoints extends NamedLogging {
       timeoutOpenEndedStream: Input => Boolean = (_: Input) => false,
   )(implicit
       wsConfig: WebsocketConfig,
+      serverRequestTimeout: ServerRequestTimeout,
       materializer: Materializer,
       authInterceptor: AuthInterceptor,
   ) =
@@ -173,13 +185,22 @@ trait Endpoints extends NamedLogging {
           val limit = tracedInput.in.limit
           val elementsLimit = maxRowsToReturn(limit)
           val systemListElementsLimit = wsConfig.httpListMaxElementsLimit
-          val idleWaitTime = tracedInput.in.waitTime
+          val requestedIdleWaitTime = tracedInput.in.waitTime
             .map(FiniteDuration.apply(_, TimeUnit.MILLISECONDS))
             .getOrElse(wsConfig.httpListWaitTime)
+          val idleWaitTime = requestedIdleWaitTime.min(wsConfig.httpListMaxWaitTime)
+          if (requestedIdleWaitTime > wsConfig.httpListMaxWaitTime) {
+            logger.info(
+              s"Requested idle wait time ${requestedIdleWaitTime.toMillis} ms exceeds the configured " +
+                s"maximum ${wsConfig.httpListMaxWaitTime.toMillis} ms; capping to the maximum."
+            )
+          }
           val source = Source
             .single(tracedInput.in.input)
             .via(flow)
             .take(elementsLimit)
+          val streamCompletionTimeout =
+            caller.validatedRequestTimeout.getOrElse(serverRequestTimeout.duration)
           (if (timeoutOpenEndedStream(tracedInput.in.input) || tracedInput.in.waitTime.isDefined) {
              source
                .map(Some(_))
@@ -193,6 +214,7 @@ trait Endpoints extends NamedLogging {
            } else {
              source
            })
+            .completionTimeout(streamCompletionTimeout)
             .runWith(Sink.seq)
             .map(
               handleListLimit(systemListElementsLimit, _)
@@ -260,13 +282,61 @@ trait Endpoints extends NamedLogging {
         }
       )
 
+  /** Like [[withServerLogic]], but for endpoints that must be reachable without a token, such as
+    * health checks. The token, if any, is passed on to the service logic unverified.
+    */
+  def withPublicServerLogic[Input, Output, R](
+      endpoint: Endpoint[CallerContext, Input, CustomError, Output, R],
+      service: CallerContext => TracedInput[Input] => Future[Either[JsCantonError, Output]],
+  ): Full[CallerContext, CallerContext, TracedInput[Input], CustomError, Output, R, Future] =
+    endpoint
+      .mapIn(traceHeadersMapping[Input]())
+      .serverSecurityLogic(caller =>
+        Future.successful[Either[CustomError, CallerContext]](Right(caller))
+      )
+      .serverLogic(caller =>
+        tracedInput => {
+          Future
+            .delegate(service(caller)(tracedInput))
+            .transform(handleErrorResponse(caller.traceContext()))
+        }
+      )
+
+  /** Security logic of websocket endpoints. Websockets additionally accept the JWT from the
+    * [[Endpoints.jwtCookieName]] cookie, which browsers attach to handshakes started by any web
+    * site. To prevent cross-site websocket hijacking, a cookie-authenticated handshake is only
+    * accepted when its `Origin` is in [[WebsocketConfig.cookieAuthAllowedOrigins]]. When no origins
+    * are allowed, the cookie is ignored and the request is treated as carrying no token.
+    */
+  private def validateWebsocketCaller(endpointInfo: EndpointMetaOps)(caller: CallerContext)(implicit
+      authInterceptor: AuthInterceptor,
+      wsConfig: WebsocketConfig,
+  ): Future[Either[CustomError, CallerContext]] =
+    caller.cookieAuth match {
+      case None => validateJwtToken(endpointInfo)(caller)
+      case Some(cookieAuth) =>
+        checkCookieAuthOrigin(wsConfig.cookieAuthAllowedOrigins, cookieAuth.origin) match {
+          case CookieAuthDecision.Allowed =>
+            validateJwtToken(endpointInfo)(caller)
+          case CookieAuthDecision.Disabled =>
+            validateJwtToken(endpointInfo)(caller.copy(jwt = None, cookieAuth = None))
+          case CookieAuthDecision.Rejected(reason) =>
+            implicit val traceContext: TraceContext = caller.traceContext()
+            val rejection = JsonApiErrors.CookieAuthOriginNotAllowed.Reject(reason)
+            requestLogger.logAuthError(caller.call, rejection.asGrpcError)
+            Future.successful(
+              Left((StatusCode.Forbidden, JsCantonError.fromErrorCode(rejection)))
+            )
+        }
+    }
+
   private def validateJwtToken(endpointInfo: EndpointMetaOps)(caller: CallerContext)(implicit
       authInterceptor: AuthInterceptor
   ): Future[Either[CustomError, CallerContext]] = {
     implicit val traceContext = caller.traceContext()
     implicit val lc = LoggingContextWithTrace(loggerFactory)
     authInterceptor
-      .extractClaims(
+      .extractAuthenticatedClaims(
         caller.token().map(token => s"Bearer $token"),
         endpointInfo.showShort,
       )
@@ -383,6 +453,24 @@ trait Endpoints extends NamedLogging {
           ),
         )
       )
+    case tooLarge: WebSocketMessageSizeLimit.MessageTooLargeException =>
+      Left(
+        (
+          StatusCode.PayloadTooLarge,
+          JsCantonError.fromErrorCode(
+            JsonApiErrors.WebsocketMessageTooLarge.Reject(tooLarge.maxMessageSizeBytes)
+          ),
+        )
+      )
+    case _: WebSocketMessageSizeLimit.MessageBinaryNotSupportedException =>
+      Left(
+        (
+          StatusCode.BadRequest,
+          JsCantonError.fromErrorCode(
+            JsonApiErrors.WebsocketMessageBinaryNotSupported.Reject()
+          ),
+        )
+      )
     case illegalArgument: IllegalArgumentException =>
       Left(
         (
@@ -394,6 +482,18 @@ trait Endpoints extends NamedLogging {
       )
     // Special case for timed out requests
     case _: AbruptStageTerminationException =>
+      Left(
+        (
+          StatusCode.RequestTimeout,
+          JsCantonError.fromUnstructuredError(
+            code = "REQUEST_TIMEOUT",
+            cause = "The request timed out before it completed.",
+          ),
+        )
+      )
+    // The backing stream exceeded its maximum allowed duration (see WebsocketConfig.httpListMaxStreamDuration)
+    // and was cancelled, tearing down the upstream gRPC stream.
+    case _: CompletionTimeoutException =>
       Left(
         (
           StatusCode.RequestTimeout,
@@ -424,17 +524,63 @@ object Endpoints {
       call: CallMetadata,
       claimSet: Option[ClaimSet] = None,
       optTraceContext: Option[TraceContext] = None,
+      // set when `jwt` was taken from the `jwtCookieName` cookie (websocket endpoints only)
+      cookieAuth: Option[CookieAuth] = None,
+      validatedRequestTimeout: Option[FiniteDuration] = None,
   ) {
     def token(): Option[String] = jwt.map(_.token)
 
     def traceContext(): TraceContext = optTraceContext.getOrElse(TraceContext.empty)
   }
 
+  final case class CookieAuth(origin: Option[String])
+
+  sealed trait CookieAuthDecision extends Product with Serializable
+  object CookieAuthDecision {
+
+    /** No origins are allowed, hence the cookie must be ignored. */
+    case object Disabled extends CookieAuthDecision
+    case object Allowed extends CookieAuthDecision
+    final case class Rejected(reason: String) extends CookieAuthDecision
+  }
+
+  /** Decides whether a cookie-authenticated request from `origin` may proceed given the configured
+    * `allowedOrigins`. Origins are compared after trimming, removing a trailing slash and
+    * lowercasing (scheme and host are case-insensitive). A missing `Origin` header or the opaque
+    * `null` origin is always rejected, as browsers always send a proper `Origin` on websocket
+    * handshakes. A `*` entry allows any (non-null) origin.
+    */
+  private[v2] def checkCookieAuthOrigin(
+      allowedOrigins: Seq[String],
+      origin: Option[String],
+  ): CookieAuthDecision = {
+    val allowed = allowedOrigins.map(normalizeOrigin).filter(_.nonEmpty)
+    if (allowed.isEmpty) CookieAuthDecision.Disabled
+    else
+      origin.map(normalizeOrigin) match {
+        case None | Some("") => CookieAuthDecision.Rejected("the Origin header is missing")
+        case Some("null") => CookieAuthDecision.Rejected("the opaque 'null' Origin is not allowed")
+        case Some(requestOrigin) if allowed.contains("*") || allowed.contains(requestOrigin) =>
+          CookieAuthDecision.Allowed
+        case Some(requestOrigin) =>
+          CookieAuthDecision.Rejected(s"Origin '$requestOrigin' is not an allowed origin")
+      }
+  }
+
+  private def normalizeOrigin(origin: String): String =
+    origin.trim.stripSuffix("/").toLowerCase(Locale.ROOT)
+
   // TODO (i28204) remove this class - it was once a wrapper over Input and TraceContext - but TraceContext is now part of  Caller
   final case class TracedInput[A](in: A)
 
   val wsSubprotocol: Header =
     sttp.model.Header("Sec-WebSocket-Protocol", "daml.ws.auth")
+
+  /** Name of the cookie that browser clients may use to pass the JWT instead of using the
+    * `Sec-WebSocket-Protocol` workaround. It is only read by websocket endpoints (see
+    * [[baseWebsocketEndpoint]]).
+    */
+  val jwtCookieName: String = "jwt.token"
 
   // RFC 6455 clients send comma-space separated subprotocol values (e.g.
   // "daml.ws.auth, jwt.token.<TOKEN>"), so each element must be trimmed before
@@ -499,9 +645,47 @@ object Endpoints {
           CallerContext(httpToken.orElse(wsToken), call, None, traceContext)
         }(cc => (cc.jwt, cc.jwt, cc.optTraceContext, cc.call))
     )
+    .securityIn(extractFromRequest(_.header(RequestTimeoutDirective.RequestTimeoutHeaderName)))
+    .mapSecurityIn { case (callerContext, rawRequestTimeout) =>
+      callerContext
+        .copy(validatedRequestTimeout = rawRequestTimeout.flatMap(RequestTimeoutDirective.parse))
+    }(callerContext =>
+      (callerContext, callerContext.validatedRequestTimeout.map(_.toMillis.toString))
+    )
 
   lazy val v2Endpoint: Endpoint[CallerContext, Unit, (StatusCode, JsCantonError), Unit, Any] =
     baseEndpoint
+      .errorOut(statusCode.and(jsonBody[JsCantonError]))
+      .in("v2")
+
+  /** Base for websocket endpoints. In addition to the inputs of [[baseEndpoint]], the JWT may be
+    * provided in the [[jwtCookieName]] cookie, which is consulted only when neither the
+    * `Authorization` nor the `Sec-WebSocket-Protocol` header carries a token. A token taken from
+    * the cookie is marked in [[CallerContext.cookieAuth]] together with the request's `Origin`, so
+    * that the security logic can enforce [[WebsocketConfig.cookieAuthAllowedOrigins]].
+    */
+  lazy val baseWebsocketEndpoint: Endpoint[CallerContext, Unit, Unit, Unit, Any] =
+    baseEndpoint
+      .securityIn(
+        auth
+          .apiKey(cookie[Option[String]](jwtCookieName))
+          .map(_.map(Jwt.apply))(_.map(_.token))
+          .description("Ledger API standard JWT token (websocket cookie)")
+      )
+      .securityIn(extractFromRequest(_.header(sttp.model.HeaderNames.Origin)))
+      .mapSecurityIn {
+        case (cc, Some(cookieJwt), origin) if cc.jwt.isEmpty =>
+          cc.copy(jwt = Some(cookieJwt), cookieAuth = Some(CookieAuth(origin)))
+        case (cc, _, _) => cc
+      } {
+        case cc @ CallerContext(jwt, _, _, _, Some(cookieAuth), _) =>
+          (cc.copy(jwt = None, cookieAuth = None), jwt, cookieAuth.origin)
+        case cc => (cc, None, None)
+      }
+
+  lazy val v2WebsocketEndpoint
+      : Endpoint[CallerContext, Unit, (StatusCode, JsCantonError), Unit, Any] =
+    baseWebsocketEndpoint
       .errorOut(statusCode.and(jsonBody[JsCantonError]))
       .in("v2")
 

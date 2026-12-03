@@ -3,11 +3,13 @@
 
 package com.digitalasset.canton.config
 
+import cats.syntax.traverse.*
 import com.daml.jwt.JwtTimestampLeeway
 import com.daml.tls.{TlsClientConfig, TlsClientConfigOnlyTrustFile, TlsServerConfig}
 import com.digitalasset.canton.SequencerAlias
 import com.digitalasset.canton.config.AdminServerConfig.defaultAddress
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, Port, PositiveInt}
+import com.digitalasset.canton.crypto.ValidatedPemCertificate
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.networking.grpc.{CantonServerBuilder, ClientChannelParams}
 import com.digitalasset.canton.sequencing.GrpcSequencerConnection
@@ -205,6 +207,7 @@ object AdminServerConfig {
         TopologyManagerReadServiceGrpc.METHOD_SEQUENCER_LSU_STATE.getFullMethodName,
         ParticipantRepairServiceGrpc.METHOD_EXPORT_ACS.getFullMethodName,
         PartyManagementServiceGrpc.METHOD_EXPORT_PARTY_ACS.getFullMethodName,
+        PartyManagementServiceGrpc.METHOD_GET_REMOTE_ACS.getFullMethodName,
         ParticipantInspectionServiceGrpc.METHOD_OPEN_COMMITMENT.getFullMethodName,
         ParticipantInspectionServiceGrpc.METHOD_INSPECT_COMMITMENT_CONTRACTS.getFullMethodName,
         StatusServiceGrpc.METHOD_HEALTH_DUMP.getFullMethodName,
@@ -339,19 +342,42 @@ final case class SequencerApiClientConfig(
   def asSequencerConnection(
       sequencerAlias: SequencerAlias,
       sequencerId: Option[SequencerId],
-  ): GrpcSequencerConnection = {
+  ): Either[String, GrpcSequencerConnection] = {
     val endpoint = Endpoint(address, port)
-    GrpcSequencerConnection(
-      NonEmpty(Set, endpoint),
-      tls.exists(_.enabled),
-      tls.flatMap(_.trustCollectionFile).map(_.pemBytes),
-      sequencerAlias,
-      sequencerId = sequencerId,
-    )
+
+    tls
+      .flatMap(_.trustCollectionFile)
+      .map(_.pemBytes)
+      .traverse(ValidatedPemCertificate.create)
+      .map { customTrustCertificates =>
+        GrpcSequencerConnection(
+          NonEmpty(Set, endpoint),
+          tls.exists(_.enabled),
+          customTrustCertificates,
+          sequencerAlias,
+          sequencerId = sequencerId,
+        )
+      }
   }
 }
 
 /** Configuration for jwks cache underpinning JWT token validation.
+  *
+  * @param cacheMaxSize
+  *   Maximum number of JWKS URLs whose JWKS documents are cached.
+  * @param cacheExpiration
+  *   Maximum time to keep a fetched JWKS document in the cache.
+  * @param connectionTimeout
+  *   Timeout for connecting to a JWKS URL.
+  * @param readTimeout
+  *   Timeout for reading from a JWKS URL.
+  * @param autoRefreshAfter
+  *   When greater than zero, a cached JWKS document is refreshed in the background this long after
+  *   it was fetched, while the old keys are still served.
+  * @param minRefreshInterval
+  *   Minimum time between two fetches of the same JWKS URL, be it for a token with an unknown key
+  *   id, a background refresh, or a retry after a failure. Bounds the load that clients can cause
+  *   with unknown key ids, and the delay with which new keys are picked up.
   */
 final case class JwksCacheConfig(
     cacheMaxSize: Long = JwksCacheConfig.DefaultCacheMaxSize,
@@ -359,6 +385,7 @@ final case class JwksCacheConfig(
     connectionTimeout: NonNegativeFiniteDuration = JwksCacheConfig.DefaultConnectionTimeout,
     readTimeout: NonNegativeFiniteDuration = JwksCacheConfig.DefaultReadTimeout,
     autoRefreshAfter: NonNegativeFiniteDuration = JwksCacheConfig.DefaultAutoRefreshAfter,
+    minRefreshInterval: NonNegativeFiniteDuration = JwksCacheConfig.DefaultMinRefreshInterval,
 )
 
 object JwksCacheConfig {
@@ -378,6 +405,8 @@ object JwksCacheConfig {
     */
   private val DefaultAutoRefreshAfter: NonNegativeFiniteDuration =
     NonNegativeFiniteDuration.ofSeconds(0)
+  private val DefaultMinRefreshInterval: NonNegativeFiniteDuration =
+    NonNegativeFiniteDuration.ofSeconds(30)
 }
 
 /** Configuration for admin-token based authorization.
@@ -391,7 +420,7 @@ object JwksCacheConfig {
   * rotation interval, after which a new admin-token is generated (if needed).
   */
 final case class AdminTokenConfig(
-    fixedAdminToken: Option[String] = None,
+    fixedAdminToken: Option[Confidential[String]] = None,
     adminTokenDuration: PositiveFiniteDuration = AdminTokenConfig.DefaultAdminTokenDuration,
     actAsAnyPartyClaim: Boolean = false,
     adminClaim: Boolean = false,

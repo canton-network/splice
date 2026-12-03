@@ -8,6 +8,8 @@ import cats.syntax.foldable.*
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.FutureInstances.parallelFuture
+import com.digitalasset.canton.util.MonadUtil
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.scaladsl.{Flow, Source}
 import org.lfdecentralizedtrust.splice.http.HttpRequestLimits
@@ -228,8 +230,10 @@ class BulkStorageCommitFromStaging[T](
         logger.debug(
           s"Copying ${objs.size} objects from staging to committed storage for timestamp $ts"
         )
-        Future
-          .sequence(objs.map(copyObjectToCommitted(stagingS3Connection, committedS3Connection)))
+        MonadUtil
+          .parTraverseWithLimit(appConfig.maxParallelObjectCopy)(objs)(obj =>
+            copyObjectToCommitted(stagingS3Connection, committedS3Connection)(obj)
+          )
           .map { _ =>
             onObjectCommitted(objs)
             (ts, objs)
@@ -246,15 +250,13 @@ class BulkStorageCommitFromStaging[T](
         logger.debug(
           s"Deleting ${objs.size} objects from staging storage for timestamp $ts"
         )
-        Future
-          .sequence(
-            objs.map(obj => {
-              logger.debug(s"Deleting object ${obj.key} from staging storage")
-              stagingS3Connection
-                .deleteObject(obj.key)
-                .map(_ => logger.debug(s"Deleted object ${obj.key} from staging storage"))
-            })
-          )
+        MonadUtil
+          .parTraverseWithLimit(appConfig.maxParallelObjectDelete)(objs) { obj =>
+            logger.debug(s"Deleting object ${obj.key} from staging storage")
+            stagingS3Connection
+              .deleteObject(obj.key)
+              .map(_ => logger.debug(s"Deleted object ${obj.key} from staging storage"))
+          }
           .map(_ => ts)
       }
       .wireTap(ts => logger.debug(s"Successfully deleted objects from staging for timestamp $ts"))
@@ -265,7 +267,7 @@ class BulkStorageCommitFromStaging[T](
       .via(waitForBftAgreement)
       .via(copyToCommitted)
       .via(deleteFromStaging)
-      .wireTap(ts => logger.debug(s"Successfully committed objects for timestamp $ts"))
+      .wireTap(ts => logger.info(s"Successfully committed objects for timestamp $ts"))
 }
 
 object BulkStorageCommitFromStaging {

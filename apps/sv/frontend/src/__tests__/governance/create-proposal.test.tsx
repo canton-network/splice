@@ -111,6 +111,9 @@ describe('Create Proposal', () => {
       expect(screen.getByText('Set Amulet Rules Configuration')).toBeInTheDocument();
       expect(screen.getByText('Update Super Validator Reward Weight')).toBeInTheDocument();
       expect(screen.getByText('Create Unclaimed Activity Record')).toBeInTheDocument();
+      expect(screen.getByText('Register Dedicated Synchronizer')).toBeInTheDocument();
+      expect(screen.getByText('Offboard Dedicated Synchronizer')).toBeInTheDocument();
+      expect(screen.getByText('Update Dedicated Synchronizer Registration')).toBeInTheDocument();
     });
   });
 
@@ -163,6 +166,14 @@ describe('Create Proposal', () => {
       'Create Unclaimed Activity Record',
       'SRARC_CreateUnallocatedUnclaimedActivityRecord',
       'create-unallocated-unclaimed-activity-record-action'
+    );
+  });
+
+  test('Burn Unclaimed Rewards Form is rendered after action selection', async () => {
+    await checkActionSelection(
+      'Burn Unclaimed Rewards',
+      'SRARC_CreateUnclaimedRewardsBurnInstruction',
+      'create-unclaimed-rewards-burn-action'
     );
   });
 

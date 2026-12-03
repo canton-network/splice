@@ -143,6 +143,8 @@ class BootstrapPackageConfigIntegrationTest
         initialPackageConfig.amuletVersion
       )
       .value
+    val appValidatorBackends =
+      Seq(aliceValidatorBackend, bobValidatorBackend, splitwellValidatorBackend)
 
     clue("alice taps amulet with initial package") {
       alicesTapsWithPackageId(initialAmuletPackageId)
@@ -174,7 +176,7 @@ class BootstrapPackageConfigIntegrationTest
         if (lastBatch.nonEmpty) completedBatches :+ lastBatch else completedBatches
       }
 
-      Seq(aliceValidatorBackend, bobValidatorBackend, splitwellValidatorBackend).foreach { p =>
+      appValidatorBackends.foreach { p =>
         versionBatches.foreach { batch =>
           val paths = batch.map(darPath)
           p.participantClient.dars
@@ -271,9 +273,8 @@ class BootstrapPackageConfigIntegrationTest
         },
       )("vote request has been created", _ => sv1Backend.listVoteRequests().loneElement)
 
-      actAndCheck(timeUntilSuccess = 90.seconds)(
-        s"sv1-3 accept vote request for upgraded packages",
-        Seq(sv1Backend, sv2Backend, sv3Backend).map(sv =>
+      clue("sv1-3 accept vote request for upgraded packages") {
+        forEvery(Seq(sv1Backend, sv2Backend, sv3Backend)) { sv =>
           eventuallySucceeds() {
             sv.castVote(
               voteRequest.contractId,
@@ -282,16 +283,8 @@ class BootstrapPackageConfigIntegrationTest
               "description",
             )
           }
-        ),
-      )(
-        "observe AmuletRules with upgraded config",
-        _ => {
-          val newAmuletRules = sv1Backend.getDsoInfo().amuletRules
-
-          newAmuletRules.payload.configSchedule.initialValue.packageConfig.amulet shouldBe DarResources.amulet.latest.metadata.version
-            .toString()
-        },
-      )
+        }
+      }
 
       // Ensure that the code below really uses the new version. Locally things can be sufficiently
       // fast that you otherwise still end up using the old version.
@@ -305,17 +298,21 @@ class BootstrapPackageConfigIntegrationTest
         .futureValue
 
       clue("vetting topology is updated to the new config for nodes with enabled vetting trigger") {
-        Seq(
-          (sv1Backend.participantClient, Some(vettingScheduledTime)),
-          (sv3Backend.participantClient, Some(vettingScheduledTime)),
-          (sv4Backend.participantClient, Some(vettingScheduledTime)),
-          (
-            aliceValidatorBackend.participantClient,
-            None,
-          ), // due to the early splitwell dar upload this is vetted without a timestamp
-        ).foreach { case (participantClient, scheduledTimeO) =>
-          clue(s"Alice sees updated vetting state for ${participantClient.id}") {
-            eventually() {
+        val participants = Table(
+          ("participantClient", "scheduledTimeO"),
+          (Seq(sv1Backend, sv3Backend, sv4Backend).map(sv =>
+            (sv.participantClient, Option(vettingScheduledTime))
+          ) ++
+            // due to the early splitwell dar upload the validators vet
+            // splice-amulet without a timestamp;
+            // splice-wallet is vetted at the scheduled time
+            appValidatorBackends.map(v => (v.participantClient, None)))*
+        )
+        // The accepted vote makes the vetting trigger upload of all intermediate
+        // DARs at once, which can slow down Canton for more than a minute.
+        eventually(timeUntilSuccess = 2.minutes) {
+          forEvery(participants) { (participantClient, scheduledTimeO) =>
+            withClue(s"Alice sees updated vetting state for ${participantClient.id}") {
               vettingIsUpdatedForTheNewConfig(
                 aliceValidatorBackend.participantClient,
                 participantClient.id,
@@ -325,6 +322,15 @@ class BootstrapPackageConfigIntegrationTest
               )
             }
           }
+        }
+      }
+
+      clue("observe AmuletRules with upgraded config") {
+        eventually(timeUntilSuccess = 90.seconds) {
+          val newAmuletRules = sv1Backend.getDsoInfo().amuletRules
+
+          newAmuletRules.payload.configSchedule.initialValue.packageConfig.amulet shouldBe DarResources.amulet.latest.metadata.version
+            .toString()
         }
       }
     }

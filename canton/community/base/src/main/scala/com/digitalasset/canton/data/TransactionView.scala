@@ -14,7 +14,6 @@ import com.digitalasset.canton.data.ActionDescription.{
 import com.digitalasset.canton.data.TransactionView.{
   AllSubviewState,
   InvalidView,
-  NoKeyValidation,
   TransactionViewTreeOps,
   TransactionViewTreeOpsWithPosition,
   WithPath,
@@ -29,7 +28,7 @@ import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.util.collection.MapsUtil
 import com.digitalasset.canton.util.{ErrorUtil, RoseTree}
 import com.digitalasset.canton.version.*
-import com.digitalasset.canton.{LfPartyId, ProtoDeserializationError, checked}
+import com.digitalasset.canton.{LfPartyId, ProtoDeserializationError}
 import com.google.common.annotations.VisibleForTesting
 import monocle.Lens
 import monocle.macros.GenLens
@@ -81,7 +80,7 @@ final case class TransactionView private (
       viewParticipantData.doBlind(blindingCommandPerNode), // O(1)
       subviews.doBlind(blindingCommandPerNode), // O(#subviews)
       representativeProtocolVersion,
-      validateKeys = NoKeyValidation,
+      validateKeys = false,
     )(hashOps)
 
   private[data] def tryBlindForTransactionViewTree(
@@ -96,7 +95,7 @@ final case class TransactionView private (
         viewParticipantData.blindFully,
         subviews.tryBlindForTransactionViewTree(viewPos),
         representativeProtocolVersion,
-        validateKeys = NoKeyValidation,
+        validateKeys = false,
       )(hashOps)
     }
   }
@@ -171,8 +170,6 @@ final case class TransactionView private (
   )
 
   /** The key maintainers associated with each queried global key.
-    *
-    * Use to support protocol behaviour from [[com.digitalasset.canton.version.ProtocolVersion.v35]]
     *
     * For more information on the population see [[ViewParticipantData.keyResolution]].
     *
@@ -256,27 +253,13 @@ final case class TransactionView private (
       _ <- subviews.allUnblinded(hash =>
         s"Inputs and created contracts of view $viewHash can be computed only if all subviews are unblinded, but $hash is blinded"
       )
-
-      currentRollbackScope = vpd.rollbackContext.rollbackScope
       subviewInputsAndCreated <- subviews.unblindedElements.traverse { subview =>
         for {
-          subviewVpd <- subview.unblindViewParticipantData("Inputs and created contracts")
           created <- subview.createdContractsE
           inputs <- subview.inputContractsE
 
         } yield {
-          val subviewRollbackScope = subviewVpd.rollbackContext.rollbackScope
-          // If the subview sits under a Rollback node in the view's core,
-          // then the created contracts of the subview are all rolled back,
-          // and all consuming inputs become non-consuming inputs.
-          if (
-            checked(RollbackScope.tryRollbackEffects(subviewRollbackScope, currentRollbackScope))
-          ) {
-            (
-              inputs.fmap(_.copy(consumed = false)),
-              created.fmap(_.copy(rolledBack = true)),
-            )
-          } else (inputs, created)
+          (inputs, created)
         }
       }
 
@@ -369,14 +352,6 @@ final case class TransactionView private (
       }
     } yield this
   }
-
-  /** The parse depth of a TransactionView is the parse depth of its subviews Although the
-    * TransactionView itself does not increment the depth counter in when used in a subview it will
-    * be enclosed in a MerkleSeq.Singleton that does increment the counter.
-    */
-  def parseDepth: Int =
-    subviews.subviews.parseDepth(_.subviews.subviews)
-
 }
 
 object TransactionView
@@ -394,7 +369,7 @@ object TransactionView
     param("subviews", _.subviews),
   )
   override val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v36)(v30.ViewNode)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(v30.ViewNode)(
       supportedProtoVersionPVV(_)(fromProtoV30),
       _.toProtoV30,
     )
@@ -428,7 +403,7 @@ object TransactionView
       viewParticipantData,
       subviews,
       protocolVersionRepresentativeFor(protocolVersion),
-      ValidateKeys(protocolVersion),
+      validateKeys = true,
     )(hashOps)
 
   private def createFromRepresentativePV(hashOps: HashOps)(
@@ -505,7 +480,15 @@ object TransactionView
       )
       participantData <- MerkleTree.fromProtoOptionV30NoMerkleSeq(
         protoView.viewParticipantData,
-        ViewParticipantData.fromByteString(pvv, (hashOps, expectedProtocolVersion), _),
+        ViewParticipantData.fromByteString(
+          pvv,
+          ViewParticipantDataDeserializationContext(
+            hashOps,
+            expectedProtocolVersion,
+            transactionLimits,
+          ),
+          _,
+        ),
       )
 
       subViews <- TransactionSubviews.fromProtoV30(
@@ -524,7 +507,7 @@ object TransactionView
         participantData,
         subViews,
         rpv,
-        ValidateKeys(expectedProtocolVersion),
+        validateKeys = true,
       ).leftMap(e =>
         ProtoDeserializationError.OtherError(s"Unable to create transaction views: $e")
       )
@@ -646,12 +629,6 @@ object TransactionView
   }
   private object AllSubviewState {
     def init[A](current: A): AllSubviewState[A] = AllSubviewState(List.empty, current)
-  }
-
-  private[data] val NoKeyValidation: Boolean = false
-  private[data] object ValidateKeys {
-    def apply(protocolVersion: ProtocolVersion): Boolean =
-      protocolVersion >= ProtocolVersion.v36
   }
 }
 

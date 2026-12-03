@@ -4,6 +4,7 @@ import better.files.{File, Resource, *}
 import com.digitalasset.canton.admin.api.client.data.User
 import com.digitalasset.canton.config.{
   ClockConfig,
+  NonNegativeDuration,
   NonNegativeFiniteDuration,
   TestingConfigInternal,
 }
@@ -21,6 +22,7 @@ import com.typesafe.config.ConfigFactory
 import monocle.macros.syntax.lens.*
 import org.lfdecentralizedtrust.splice.config.{ConfigTransforms, SpliceConfig}
 import org.lfdecentralizedtrust.splice.console.{
+  AppReference,
   ParticipantClientReference,
   ValidatorAppBackendReference,
 }
@@ -40,6 +42,8 @@ import org.lfdecentralizedtrust.splice.util.CommonAppInstanceReferences
 import org.lfdecentralizedtrust.splice.validator.config.ValidatorCantonIdentifierConfig
 import org.scalatest.{Inside, Inspectors, OptionValues}
 import org.scalatest.matchers.should.Matchers
+
+import scala.concurrent.duration.DurationInt
 
 /** Analogue to Canton's CommunityEnvironmentDefinition. */
 case class EnvironmentDefinition(
@@ -68,11 +72,8 @@ case class EnvironmentDefinition(
     with Inside {
 
   override def loggerFactory: SuppressingLogger = SuppressingLogger(getClass)
-  override val configTransforms: Seq[SpliceConfig => SpliceConfig] = {
-    // TODO (#8263): enable DA BFT in the test app configs instead of through this config transform
-    // add the BFT sequencers config transform to the front to ensure that it modifies the ports before any other transforms updates the ports
-    ConfigTransforms.withBftSequencers() +: this.configTransformsWithContext(context)
-  }
+  override val configTransforms: Seq[SpliceConfig => SpliceConfig] =
+    this.configTransformsWithContext(context)
   def updateTestingConfig(
       update: TestingConfigInternal => TestingConfigInternal
   ): EnvironmentDefinition =
@@ -355,15 +356,6 @@ case class EnvironmentDefinition(
       )(config)
     )
 
-  // TODO (#8263): remove, DA BFT is always enabled (see configTransforms)
-  def withBftSequencers(namePredicate: String => Boolean = _ => true): EnvironmentDefinition =
-    addConfigTransformToFront((_, config) =>
-      ConfigTransforms.withBftSequencers(namePredicate)(config)
-    )
-
-  def withBftSequencersSuccessor: EnvironmentDefinition =
-    addConfigTransform((_, config) => ConfigTransforms.withBftSequencersSuccessor()(config))
-
   def withSvBftSequencerConnectionDisabled(): EnvironmentDefinition =
     addConfigTransforms(
       (_, config) =>
@@ -566,7 +558,6 @@ case class EnvironmentDefinition(
           )(conf)
       )
       .withSequencerConnectionsFromScanDisabled(10_000)
-      .addConfigTransform((_, conf) => ConfigTransforms.disableBftBlacklisting()(conf))
 
   override def createTestConsole(
       environment: SpliceEnvironment,
@@ -661,8 +652,22 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
   def empty(testName: String): EnvironmentDefinition =
     EnvironmentDefinition(SpliceConfig.empty, context = testName)
 
+  // TODO(DACH-NY/cn-test-failures#11373): This is a workaround. An SV takes about 4 minutes to initialize in these
+  // tests on a normal runner, and longer on a slow runner or when sequencing is slow. Shorten this once SV
+  // initialization is fast again.
+  private val nodeInitializationTimeout = 10.minutes
+
+  def waitForInitialization(nodes: Seq[AppReference]): Unit = {
+    val deadline = nodeInitializationTimeout.fromNow
+    nodes.foreach(node =>
+      node.waitForInitialization(timeout =
+        NonNegativeDuration.tryFromDuration(deadline.timeLeft.max(1.second))
+      )
+    )
+  }
+
   def waitForNodeInitialization(env: SpliceConsoleEnvironment): Unit =
-    env.amuletNodes.local.foreach(_.waitForInitialization())
+    waitForInitialization(env.amuletNodes.local)
 
   def allocateParty(participant: ParticipantClientReference, hint: String) =
     participant.ledger_api.parties.allocate(hint).party

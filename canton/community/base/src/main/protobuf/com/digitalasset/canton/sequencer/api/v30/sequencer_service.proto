@@ -110,7 +110,7 @@ service SequencerService {
 
 message SendAsyncRequest {
   // Contains a versioned SignedContent which itself contains a versioned SubmissionRequest.
-  // TODO(i17383): Have exactly one signature instead of multiple signatures.
+  // The SignedContent must have exactly one signature.
   bytes signed_submission_request = 1;
 }
 
@@ -174,8 +174,7 @@ message AcknowledgeResponse {}
 
 message AcknowledgeSignedRequest {
   // contains a versioned AcknowledgeRequest
-  // TODO(i17383): Have exactly one signature instead of multiple signatures.
-  // Serialized SignedContent[AcknowledgeRequest]
+  // Serialized SignedContent[AcknowledgeRequest] with exactly one signature
   bytes signed_acknowledge_request = 1;
 }
 
@@ -193,14 +192,14 @@ message DownloadTopologyStateForInitResponse {
 }
 
 message DownloadTopologyStateForInitHashRequest {
-  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.AlphaProtoVersion";
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
 
   // Member for which to get the topology state hash
   string member = 1;
 }
 
 message DownloadTopologyStateForInitHashResponse {
-  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.AlphaProtoVersion";
+  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
 
   // Hash of contents of a call to DownloadTopologyStateForInit
   bytes topology_state_hash = 1;

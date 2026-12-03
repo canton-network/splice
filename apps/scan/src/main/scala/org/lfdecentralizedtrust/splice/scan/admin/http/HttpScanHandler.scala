@@ -17,14 +17,7 @@ import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.store.TimeQuery
 import com.digitalasset.canton.topology.{Member, PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.{
-  ByteStringUtil,
-  ErrorUtil,
-  GrpcStreamingUtils,
-  MaxBytesToDecompress,
-  MonadUtil,
-  ResourceUtil,
-}
+import com.digitalasset.canton.util.{ErrorUtil, GrpcStreamingUtils, MonadUtil, ResourceUtil}
 import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import com.github.blemale.scaffeine.{Cache, Scaffeine}
@@ -35,6 +28,10 @@ import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.admin.http.HttpErrorHandler
 import org.lfdecentralizedtrust.splice.codegen.java.splice.{amulet, ans as ansCodegen}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
+  DsoRules_CloseVoteRequestResult,
+  VoteRequest,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.SynchronizerNodeConfig
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.svstate.SvNodeState
 import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
@@ -155,7 +152,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.{Instant, OffsetDateTime, ZoneOffset}
 import java.util.Base64
-import java.util.zip.GZIPOutputStream
+import java.util.zip.{GZIPInputStream, GZIPOutputStream}
 import scala.collection.concurrent
 import scala.concurrent.{ExecutionContextExecutor, Future}
 import scala.concurrent.duration.*
@@ -1229,8 +1226,7 @@ class HttpScanHandler(
   // TODO(#828) Move this logic inside a Canton gRPC API.
   private def filterAcsSnapshot(input: ByteString, stakeholder: PartyId): ByteString = {
     val decompressedBytes =
-      ByteStringUtil
-        .decompressGzip(input, MaxBytesToDecompress.MaxValueUnsafe)
+      Try(Using.resource(new GZIPInputStream(input.newInput()))(ByteString.readFrom(_))).toEither
         .valueOr(err =>
           throw Status.INVALID_ARGUMENT
             .withDescription(s"Failed to decompress bytes: $err")
@@ -2119,22 +2115,127 @@ class HttpScanHandler(
       } yield {
         ScanResource.ListVoteRequestResultsResponse.OK(
           definitions.ListDsoRulesVoteResultsResponse(
-            page.resultsInPage
-              .map(voteResult => {
-                io.circe.parser
-                  .parse(
-                    ApiCodecCompressed
-                      .apiValueToJsValue(Contract.javaValueToLfValue(voteResult.toValue))
-                      .compactPrint
-                  )
-                  .valueOr(err =>
-                    ErrorUtil.invalidState(s"Failed to convert from spray to circe: $err")
-                  )
-              })
-              .toVector,
+            page.resultsInPage.map(encodeVoteResult).toVector,
             page.nextPageToken.map(BigInt(_)),
           )
         )
+      }
+    }
+  }
+
+  private def encodeVoteResult(voteResult: DsoRules_CloseVoteRequestResult)(implicit
+      tc: TraceContext
+  ): io.circe.Json =
+    io.circe.parser
+      .parse(
+        ApiCodecCompressed
+          .apiValueToJsValue(Contract.javaValueToLfValue(voteResult.toValue))
+          .compactPrint
+      )
+      .valueOr(err => ErrorUtil.invalidState(s"Failed to convert from spray to circe: $err"))
+
+  private def voteResultsFiltersV1(
+      filters: definitions.VoteResultsFiltersV1
+  ): DbVotesStore.Filters =
+    DbVotesStore.Filters(
+      actionName = filters.actionName,
+      accepted = filters.accepted,
+      requester = filters.requester,
+      effectiveFrom = filters.effectiveFrom.map(d =>
+        DbVotesStore.Filters.tryTimestamp("effective_from", d.toInstant)
+      ),
+      effectiveTo =
+        filters.effectiveTo.map(d => DbVotesStore.Filters.tryTimestamp("effective_to", d.toInstant)),
+    )
+
+  /** Unlike `/v0/admin/sv/voteresults`, which serves the txlog, the endpoints served from the votes
+    * store return nothing until it holds every vote result since the start of the network.
+    */
+  private def confirmVotesBackfillingIsCompleteThen[T](
+      body: => Future[T]
+  )(implicit tc: TraceContext): Future[T] =
+    votesStore.isBackfillingComplete().flatMap {
+      case true => body
+      case false =>
+        Future.failed(
+          Status.UNAVAILABLE
+            .withDescription(
+              "This scan instance has not yet replicated all vote results. " +
+                "Wait until replication is complete, or connect to a different scan instance."
+            )
+            .asRuntimeException()
+        )
+    }
+
+  override def listVoteRequestResultsV1(
+      respond: ScanResource.ListVoteRequestResultsV1Response.type
+  )(
+      body: definitions.ListVoteResultsRequestV1
+  )(extracted: TraceContext): Future[ScanResource.ListVoteRequestResultsV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.listVoteRequestResultsV1") { _ => _ =>
+      confirmVotesBackfillingIsCompleteThen {
+        votesStore
+          .listVoteResults(
+            body.filters.fold(DbVotesStore.Filters())(voteResultsFiltersV1),
+            PageLimit.tryCreate(body.pageSize),
+            body.pageToken.map(DbVotesStore.VoteResultsPageToken.tryDecodeFromBase64),
+          )
+          .map { page =>
+            ScanResource.ListVoteRequestResultsV1Response.OK(
+              definitions.ListVoteResultsResponseV1(
+                page.resultsInPage.map(encodeVoteResultV1).toVector,
+                page.nextPageToken.map(_.encodeToBase64),
+              )
+            )
+          }
+      }
+    }
+  }
+
+  private def encodeVoteResultV1(row: DbVotesStore.ServedVoteResult): definitions.VoteResultV1 =
+    definitions.VoteResultV1(
+      recordTime = row.recordTime.toInstant.atOffset(ZoneOffset.UTC),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      // Same as for backfilling: every vote result of a complete votes store is expected to have one.
+      dsoRulesContractId = row.contractId.getOrElse(
+        throw Status.INTERNAL
+          .withDescription(
+            s"The stored vote result in update ${row.updateId} at ${row.recordTime} has no DsoRules contract id"
+          )
+          .asRuntimeException()
+      ),
+      // Passed on as stored, without decoding it with the codegen of this app.
+      voteResult = io.circe.parser
+        .parse(row.choiceResult)
+        .valueOr(err =>
+          throw Status.INTERNAL
+            .withDescription(
+              s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+            )
+            .asRuntimeException()
+        ),
+      // TODO(#8080): include the DsoRules at the time of the vote
+      dsoRules = None,
+    )
+
+  override def countVoteRequestResultsV1(
+      respond: ScanResource.CountVoteRequestResultsV1Response.type
+  )(
+      body: definitions.VoteResultsFiltersV1
+  )(extracted: TraceContext): Future[ScanResource.CountVoteRequestResultsV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.countVoteRequestResultsV1") { _ => _ =>
+      confirmVotesBackfillingIsCompleteThen {
+        votesStore
+          .countVoteResults(voteResultsFiltersV1(body))
+          .map(count =>
+            ScanResource.CountVoteRequestResultsV1Response.OK(
+              definitions.CountVoteResultsResponseV1(count)
+            )
+          )
       }
     }
   }
@@ -2202,6 +2303,43 @@ class HttpScanHandler(
     this
       .lookupDsoRulesVoteRequest(voteRequestContractId)
       .map(ScanResource.LookupDsoRulesVoteRequestResponse.OK)
+  }
+
+  override def listVoteRequestsV1(
+      respond: ScanResource.ListVoteRequestsV1Response.type
+  )()(extracted: TraceContext): Future[ScanResource.ListVoteRequestsV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.listVoteRequestsV1") { _ => _ =>
+      activeVotesStore
+        .listVoteRequests()
+        .map(voteRequests =>
+          ScanResource.ListVoteRequestsV1Response.OK(
+            definitions.ListVoteRequestsResponseV1(voteRequests.map(_.toHttp).toVector)
+          )
+        )
+    }
+  }
+
+  override def lookupVoteRequestV1(
+      respond: ScanResource.LookupVoteRequestV1Response.type
+  )(trackingCid: String)(
+      extracted: TraceContext
+  ): Future[ScanResource.LookupVoteRequestV1Response] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.lookupVoteRequestV1") { _ => _ =>
+      activeVotesStore
+        .lookupVoteRequest(new VoteRequest.ContractId(trackingCid))
+        .map {
+          case Some(voteRequest) =>
+            ScanResource.LookupVoteRequestV1Response.OK(
+              definitions.LookupVoteRequestResponseV1(voteRequest.toHttp)
+            )
+          case None =>
+            ScanResource.LookupVoteRequestV1Response.NotFound(
+              ErrorResponse(s"No open vote request found for tracking id: $trackingCid")
+            )
+        }
+    }
   }
 
   override def getMigrationInfo(respond: ScanResource.GetMigrationInfoResponse.type)(
