@@ -133,34 +133,51 @@ object BftCallExecutor {
 
       val timer = startTimer()
 
-      findScansWithAvailableData(
-        connections.open,
-        logger,
-        hasData,
-        callConfig.requestsToDo,
-        connectionMetrics,
-        unreachable = connections.failed,
-      ).flatMap {
-        case Left(notAvailable) => Future.successful(notAvailable)
-        case Right(scansWithData) =>
-          executeCallWithRetries(
-            connectionMetrics,
-            retryProvider,
-            logger,
-            getData,
-            disagreementLogLevel,
-            shortenResponsesForLog,
-            requestFrom = scansWithData,
+      // The target success of the latest attempt, used to report a disagreement if all retries are exhausted.
+      val lastNTargetSuccess = new AtomicInteger(callConfig.targetSuccess)
+
+      // Both phases are part of the retried operation: if getData fails to reach consensus, e.g. because a scan that
+      // reported having the data has since lost it, the next attempt must re-run hasData to select a fresh set of scans,
+      // rather than keep calling the same (possibly no longer valid) set.
+      def attempt(): Future[Either[BftOutcome.Failed[Nothing], (T, List[Uri])]] =
+        findScansWithAvailableData(
+          connections.open,
+          logger,
+          hasData,
+          callConfig.requestsToDo,
+          connectionMetrics,
+          unreachable = connections.failed,
+        ).flatMap {
+          case Left(notAvailable) => Future.successful(Left(notAvailable))
+          case Right(scansWithData) =>
             // If we accepted fewer scans than the targetSuccess, that's because all others will never have the data.
             // This is common when bootstrapping the network, when multiple scans join after genesis, and all are trying
             // to backfill from the same source.
             // In this case, we're reducing the targetSuccess to the number of scans that actually have the data.
             // That means that we're accepting fewer scans than `targetSuccess` providing data for this case, but do
             // not tolerate any disagreement among those scans that actually have the data.
-            nTargetSuccess = math.min(scansWithData.size, callConfig.targetSuccess),
-            consensusFailureLogLevel,
-          )
-      }.andThen(_ => stopTimer(timer))
+            val nTargetSuccess = math.min(scansWithData.size, callConfig.targetSuccess)
+            lastNTargetSuccess.set(nTargetSuccess)
+            executeCall(
+              getData,
+              scansWithData,
+              nTargetSuccess,
+              logger,
+              shortenResponsesForLog,
+              disagreementLogLevel,
+              connectionMetrics,
+            ).map(Right(_))
+        }
+
+      retryBftOperation(
+        connectionMetrics,
+        retryProvider,
+        logger,
+        s"Bft call with eventual consistency (requires ${callConfig.targetSuccess} matching responses)",
+        attempt(),
+        lastNTargetSuccess.get(),
+        consensusFailureLogLevel,
+      ).andThen(_ => stopTimer(timer))
     }
   }
 
@@ -224,27 +241,57 @@ object BftCallExecutor {
       tc: TraceContext,
       loggingContext: com.digitalasset.canton.logging.ErrorLoggingContext,
       mc: MetricsContext,
+  ): Future[BftOutcome[T]] =
+    retryBftOperation(
+      connectionMetrics,
+      retryProvider,
+      logger,
+      s"Bft call with $nTargetSuccess out of ${requestFrom.size} matching responses",
+      executeCall(
+        call,
+        requestFrom,
+        nTargetSuccess,
+        logger,
+        shortenResponsesForLog,
+        disagreementLogLevel,
+        connectionMetrics,
+      ).map(Right(_)),
+      nTargetSuccess,
+      consensusFailureLogLevel,
+    )
+
+  /** Runs `operation` with retries on `ConsensusNotReached`. `operation` is by-name, so every retry re-evaluates it
+    * from scratch. A `Left` result is final (not retried).
+    */
+  private def retryBftOperation[T](
+      connectionMetrics: Option[ScanConnectionMetrics],
+      retryProvider: RetryProvider,
+      logger: TracedLogger,
+      operationDescription: => String,
+      operation: => Future[Either[BftOutcome.Failed[Nothing], (T, List[Uri])]],
+      nTargetSuccess: => Int,
+      consensusFailureLogLevel: Level,
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+      loggingContext: com.digitalasset.canton.logging.ErrorLoggingContext,
+      mc: MetricsContext,
   ): Future[BftOutcome[T]] = {
     retryProvider
       .retryForClientCalls(
         "bft_call",
-        s"Bft call with $nTargetSuccess out of ${requestFrom.size} matching responses",
-        executeCall(
-          call,
-          requestFrom,
-          nTargetSuccess,
-          logger,
-          shortenResponsesForLog,
-          disagreementLogLevel,
-          connectionMetrics,
-        ),
+        operationDescription,
+        operation,
         logger,
         (_: String) => ConsensusNotReachedRetryable,
       )
       .transform {
-        case Success((data, peers)) =>
+        case Success(Right((data, peers))) =>
           markBftCall("ok", connectionMetrics)
           Success(BftOutcome.Agreed(data, peers))
+        case Success(Left(failed)) =>
+          // The failure was already counted in the metrics when it was determined
+          Success(failed)
         case Failure(c: ConsensusNotReached[T @unchecked]) =>
           LoggerUtil.logThrowableAtLevel(consensusFailureLogLevel, "Consensus not reached.", c)
           markBftCall("consensus_not_reached", connectionMetrics)
