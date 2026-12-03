@@ -4,11 +4,14 @@
 package org.lfdecentralizedtrust.splice.scan.admin.api.client
 
 import com.daml.metrics.api.MetricsContext
+import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.daml.metrics.api.testing.{InMemoryMetricsFactory, MetricValues}
+import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.{BaseTest, HasActorSystem, HasExecutionContext}
 import org.apache.pekko.http.scaladsl.model.{StatusCodes, Uri}
 import org.apache.pekko.stream.StreamTcpException
-import org.lfdecentralizedtrust.splice.environment.BaseAppConnection
+import org.lfdecentralizedtrust.splice.environment.{BaseAppConnection, RetryProvider}
+import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftScanConnection.BftCallConfig
 import org.lfdecentralizedtrust.splice.metrics.ScanConnectionMetrics
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.{
   BftOutcome,
@@ -372,6 +375,51 @@ class BftCallExecutorTest
         .futureValue
         .map(_.map(_.idx)) shouldBe Right(Seq(2))
 
+    }
+  }
+
+  "BftCallExecutor.bftCallForEventualConsistencyEndpoints" should {
+
+    "re-select scans on retry when a scan that reported available data has since lost it" in {
+      val retryProvider =
+        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory)
+      val scans = (0 until 4).map { i =>
+        val m = mock[SingleScanConnection]
+        when(m.url).thenReturn(url(i))
+        m
+      }
+      val connections = BftScanConnection.ScanConnections(scans, failed = 0)
+      val callConfig = BftCallConfig(scans, requestsToDo = 3, targetSuccess = 2)
+
+      // scan 0 reports that it has the data on the first hasData round only (e.g. the operator then deletes the data),
+      // and fails all getData calls from then on.
+      val scan0HasDataCalls = new java.util.concurrent.atomic.AtomicInteger(0)
+      def hasData(scan: SingleScanConnection): Future[DataAvailabilityResponse] =
+        if (scan.url == url(0) && scan0HasDataCalls.getAndIncrement() > 0)
+          Future.successful(NotYet)
+        else Future.successful(Available)
+      def getData(scan: SingleScanConnection): Future[String] =
+        if (scan.url == url(0)) Future.failed(new RuntimeException("scan 0 lost its data"))
+        else if (scan.url == url(2)) Future.successful("b") // always disagrees
+        else Future.successful("a")
+
+      // On the first attempt, the scans hasData picks are 0, 1 and 2: scan 0 fails, 1 and 2 disagree, no consensus.
+      // That attempt can only succeed if the retry re-runs hasData and thereby swaps scan 0 for scan 3.
+      BftCallExecutor
+        .bftCallForEventualConsistencyEndpoints(
+          connections,
+          None,
+          retryProvider,
+          logger,
+          hasData,
+          getData,
+          "test",
+          callConfig,
+        )
+        .map { outcome =>
+          outcome shouldBe a[BftOutcome.Agreed[?]]
+          outcome.asInstanceOf[BftOutcome.Agreed[String]].data shouldBe "a"
+        }
     }
   }
 }
