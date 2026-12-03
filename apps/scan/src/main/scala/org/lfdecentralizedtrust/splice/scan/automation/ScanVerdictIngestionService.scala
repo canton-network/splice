@@ -57,11 +57,10 @@ object ScanVerdictIngestionService {
   def findMissingTrafficSummaries(
       verdictRecordTimes: Seq[CantonTimestamp],
       summaryTimes: Set[CantonTimestamp],
-      startedIngestingAtMicros: Option[Long],
-  ): Seq[CantonTimestamp] = startedIngestingAtMicros match {
+      startedIngestingAt: Option[CantonTimestamp],
+  ): Seq[CantonTimestamp] = startedIngestingAt match {
     case None => Seq.empty
-    case Some(startMicros) =>
-      val start = CantonTimestamp.ofEpochMicro(startMicros)
+    case Some(start) =>
       verdictRecordTimes
         .filter(_ >= start)
         .filterNot(summaryTimes.contains)

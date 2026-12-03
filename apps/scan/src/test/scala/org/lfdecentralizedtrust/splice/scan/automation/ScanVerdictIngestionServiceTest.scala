@@ -33,7 +33,7 @@ class ScanVerdictIngestionServiceTest extends AnyWordSpec with BaseTest {
       ScanVerdictIngestionService.findMissingTrafficSummaries(
         Seq(ts(100), ts(200)),
         Set(ts(100), ts(200)),
-        Some(50),
+        Some(ts(50)),
       ) shouldBe empty
     }
 
@@ -41,7 +41,7 @@ class ScanVerdictIngestionServiceTest extends AnyWordSpec with BaseTest {
       ScanVerdictIngestionService.findMissingTrafficSummaries(
         Seq(ts(100), ts(200)),
         Set(ts(100)),
-        Some(50),
+        Some(ts(50)),
       ) shouldBe Seq(ts(200))
     }
 
@@ -49,7 +49,7 @@ class ScanVerdictIngestionServiceTest extends AnyWordSpec with BaseTest {
       ScanVerdictIngestionService.findMissingTrafficSummaries(
         Seq(ts(100), ts(200), ts(300)),
         Set(ts(300)),
-        Some(200),
+        Some(ts(200)),
       ) shouldBe Seq(ts(200))
     }
 
@@ -57,7 +57,7 @@ class ScanVerdictIngestionServiceTest extends AnyWordSpec with BaseTest {
       ScanVerdictIngestionService.findMissingTrafficSummaries(
         Seq(ts(100), ts(200)),
         Set.empty,
-        Some(300),
+        Some(ts(300)),
       ) shouldBe empty
     }
   }

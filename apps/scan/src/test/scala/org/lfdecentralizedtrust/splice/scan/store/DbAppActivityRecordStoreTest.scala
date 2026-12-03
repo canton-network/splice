@@ -73,7 +73,7 @@ class DbAppActivityRecordStoreTest
 
         _ <- store.insertAppActivityRecordsForTesting(records)
         _ <- store.metaStore.insertAppActivityRecordMetaForTesting(
-          baseTs.toMicros,
+          baseTs,
           roundNumber,
           None,
         )
@@ -112,7 +112,7 @@ class DbAppActivityRecordStoreTest
         baseTs = CantonTimestamp.now()
         Seq(rowId2) <- insertRecordsForRounds(store2, historyId2, baseTs, ("other", 10L))
         _ <- store2.metaStore.insertAppActivityRecordMetaForTesting(
-          baseTs.toMicros,
+          baseTs,
           10L,
           None,
         )
@@ -123,7 +123,7 @@ class DbAppActivityRecordStoreTest
           ("own", 20L),
         )
         _ <- store1.metaStore.insertAppActivityRecordMetaForTesting(
-          baseTs.plusSeconds(1L).toMicros,
+          baseTs.plusSeconds(1L),
           20L,
           None,
         )
@@ -240,7 +240,7 @@ class DbAppActivityRecordStoreTest
         r2.value.appProviderParties shouldBe Seq("app2::provider")
 
         meta shouldBe defined
-        meta.value.startedIngestingAt shouldBe baseTs.toMicros
+        meta.value.startedIngestingAt shouldBe baseTs
         meta.value.earliestIngestedRound shouldBe 10L
         meta.value.lastArchivedRound shouldBe Some(9L)
       }
@@ -631,7 +631,7 @@ class DbAppActivityRecordStoreTest
       for {
         (store, _) <- newStore()
         _ <- store.metaStore.insertAppActivityRecordMetaForTesting(
-          startedIngestingAt = 1000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(1000000L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
@@ -640,7 +640,7 @@ class DbAppActivityRecordStoreTest
         result shouldBe defined
         result.value.codeVersion shouldBe 1
         result.value.userVersion shouldBe 0
-        result.value.startedIngestingAt shouldBe 1000000L
+        result.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
         result.value.lastArchivedRound shouldBe None
       }
     }
@@ -649,14 +649,14 @@ class DbAppActivityRecordStoreTest
       for {
         (store, _) <- newStore()
         _ <- store.metaStore.insertAppActivityRecordMetaForTesting(
-          startedIngestingAt = 1000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(1000000L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
         _ <- store.metaStore.insertStaleAppActivityRecordMetaForTesting(
           codeVersion = 2,
           userVersion = 1,
-          startedIngestingAt = 2000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(2000000L),
           earliestIngestedRound = 5L,
           lastArchivedRound = Some(7L),
         )
@@ -664,9 +664,9 @@ class DbAppActivityRecordStoreTest
         result2 <- store.metaStore.lookupAppActivityRecordMeta(2, 1)
         resultMissing <- store.metaStore.lookupAppActivityRecordMeta(3, 0)
       } yield {
-        result1.value.startedIngestingAt shouldBe 1000000L
+        result1.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
         result1.value.lastArchivedRound shouldBe None
-        result2.value.startedIngestingAt shouldBe 2000000L
+        result2.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(2000000L)
         result2.value.earliestIngestedRound shouldBe 5L
         result2.value.lastArchivedRound shouldBe Some(7L)
         resultMissing shouldBe None
@@ -678,20 +678,20 @@ class DbAppActivityRecordStoreTest
         (store1, _) <- newStore()
         (store2, _) <- newStore()
         _ <- store1.metaStore.insertAppActivityRecordMetaForTesting(
-          startedIngestingAt = 1000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(1000000L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
         _ <- store2.metaStore.insertAppActivityRecordMetaForTesting(
-          startedIngestingAt = 9000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(9000000L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
         result1 <- store1.metaStore.lookupAppActivityRecordMeta(1, 0)
         result2 <- store2.metaStore.lookupAppActivityRecordMeta(1, 0)
       } yield {
-        result1.value.startedIngestingAt shouldBe 1000000L
-        result2.value.startedIngestingAt shouldBe 9000000L
+        result1.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
+        result2.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(9000000L)
       }
     }
 
@@ -700,19 +700,19 @@ class DbAppActivityRecordStoreTest
         (store1, _) <- newStore()
         (store2, _) <- newStore()
         _ <- store1.metaStore.insertAppActivityRecordMetaForTesting(
-          startedIngestingAt = 1000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(1000000L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
         _ <- store2.metaStore.insertAppActivityRecordMetaForTesting(
-          startedIngestingAt = 1000000L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(1000000L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
         _ <- store1.metaStore.insertStaleAppActivityRecordMetaForTesting(
           codeVersion = 99,
           userVersion = 99,
-          startedIngestingAt = 9999999L,
+          startedIngestingAt = CantonTimestamp.ofEpochMicro(9999999L),
           earliestIngestedRound = 0L,
           lastArchivedRound = None,
         )
@@ -720,7 +720,7 @@ class DbAppActivityRecordStoreTest
       } yield {
         result2.value.codeVersion shouldBe 1
         result2.value.userVersion shouldBe 0
-        result2.value.startedIngestingAt shouldBe 1000000L
+        result2.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
       }
     }
   }
@@ -730,13 +730,13 @@ class DbAppActivityRecordStoreTest
     "insert meta on first call and resume on second" in {
       for {
         (store, _) <- newStore()
-        r1 <- runEnsureMeta(store, (1000000L, 10L), Some(9L))
-        r2 <- runEnsureMeta(store, (1000000L, 10L))
+        r1 <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(1000000L), 10L), Some(9L))
+        r2 <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(1000000L), 10L))
         meta <- store.metaStore.lookupAppActivityRecordMeta(1, 0)
       } yield {
         r1 shouldBe InsertMeta
         r2 shouldBe Resume
-        meta.value.startedIngestingAt shouldBe 1000000L
+        meta.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
         meta.value.earliestIngestedRound shouldBe 10L
         meta.value.lastArchivedRound shouldBe Some(9L)
       }
@@ -747,24 +747,28 @@ class DbAppActivityRecordStoreTest
         (store, _) <- newStore()
         // Before ensure, no meta row — startedIngestingAt returns None
         beforeO <- store.metaStore.appStartedIngestingAt
-        _ <- runEnsureMeta(store, (1000000L, 10L))
+        _ <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(1000000L), 10L))
         // After ensure, the read path should load from DB
         afterO <- store.metaStore.appStartedIngestingAt
       } yield {
         beforeO shouldBe None
-        afterO shouldBe Some(1000000L)
+        afterO shouldBe Some(CantonTimestamp.ofEpochMicro(1000000L))
       }
     }
 
     "return Resume when versions match existing meta" in {
       for {
         (store, _) <- newStore()
-        _ <- store.metaStore.insertAppActivityRecordMetaForTesting(1000000L, 10L, None)
-        result <- runEnsureMeta(store, (2000000L, 20L))
+        _ <- store.metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000000L),
+          10L,
+          None,
+        )
+        result <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(2000000L), 20L))
         meta <- store.metaStore.lookupAppActivityRecordMeta(1, 0)
       } yield {
         result shouldBe Resume
-        meta.value.startedIngestingAt shouldBe 1000000L
+        meta.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
         meta.value.earliestIngestedRound shouldBe 10L
       }
     }
@@ -775,17 +779,17 @@ class DbAppActivityRecordStoreTest
         _ <- store.metaStore.insertStaleAppActivityRecordMetaForTesting(
           1,
           0,
-          1000000L,
+          CantonTimestamp.ofEpochMicro(1000000L),
           10L,
           Some(15L),
         )
-        result <- runEnsureMeta(store, (2000000L, 20L), Some(19L))
+        result <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(2000000L), 20L), Some(19L))
         meta <- store.metaStore.lookupAppActivityRecordMeta(2, 0)
         oldMeta <- store.metaStore.lookupAppActivityRecordMeta(1, 0)
       } yield {
         result shouldBe InsertMeta
         meta.value.codeVersion shouldBe 2
-        meta.value.startedIngestingAt shouldBe 2000000L
+        meta.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(2000000L)
         meta.value.earliestIngestedRound shouldBe 20L
         meta.value.lastArchivedRound shouldBe Some(19L)
         oldMeta.value.lastArchivedRound shouldBe Some(15L)
@@ -795,9 +799,15 @@ class DbAppActivityRecordStoreTest
     "return DowngradeDetected without modifying the row" in {
       for {
         (store, _) <- newStore()
-        _ <- store.metaStore.insertStaleAppActivityRecordMetaForTesting(2, 0, 1000000L, 10L, None)
+        _ <- store.metaStore.insertStaleAppActivityRecordMetaForTesting(
+          2,
+          0,
+          CantonTimestamp.ofEpochMicro(1000000L),
+          10L,
+          None,
+        )
         result <- loggerFactory.assertLogs(
-          runEnsureMeta(store, (2000000L, 20L)),
+          runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(2000000L), 20L)),
           _.errorMessage should include(
             "App activity ingestion version downgrade detected"
           ),
@@ -806,7 +816,7 @@ class DbAppActivityRecordStoreTest
       } yield {
         result shouldBe DowngradeDetected(1, 0, 2, 0)
         meta.value.codeVersion shouldBe 2
-        meta.value.startedIngestingAt shouldBe 1000000L
+        meta.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(1000000L)
         meta.value.earliestIngestedRound shouldBe 10L
       }
     }
@@ -814,7 +824,7 @@ class DbAppActivityRecordStoreTest
     "use earliestRound as provided by caller" in {
       for {
         (store, _) <- newStore()
-        r1 <- runEnsureMeta(store, (1000000L, 10L))
+        r1 <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(1000000L), 10L))
         meta <- store.metaStore.lookupAppActivityRecordMeta(1, 0)
       } yield {
         r1 shouldBe InsertMeta
@@ -830,11 +840,11 @@ class DbAppActivityRecordStoreTest
         _ <- store.metaStore.insertStaleAppActivityRecordMetaForTesting(
           1,
           0,
-          1000000L,
+          CantonTimestamp.ofEpochMicro(1000000L),
           5L,
           None,
         )
-        r1 <- runEnsureMeta(store, (2000000L, 10L))
+        r1 <- runEnsureMeta(store, (CantonTimestamp.ofEpochMicro(2000000L), 10L))
         meta <- store.metaStore.lookupAppActivityRecordMeta(2, 0)
       } yield {
         r1 shouldBe InsertMeta
@@ -858,7 +868,7 @@ class DbAppActivityRecordStoreTest
       for {
         (store, _) <- newStore()
         _ <- store.metaStore.insertAppActivityRecordMetaForTesting(
-          CantonTimestamp.now().toMicros,
+          CantonTimestamp.now(),
           10L,
           None,
         )
@@ -872,7 +882,7 @@ class DbAppActivityRecordStoreTest
       for {
         (store, _) <- newStore()
         _ <- store.metaStore.insertAppActivityRecordMetaForTesting(
-          CantonTimestamp.now().toMicros,
+          CantonTimestamp.now(),
           10L,
           Some(12L),
         )
@@ -923,7 +933,7 @@ class DbAppActivityRecordStoreTest
 
   private def runEnsureMeta(
       store: DbAppActivityRecordStore,
-      ingestionStart: (Long, Long),
+      ingestionStart: (CantonTimestamp, Long),
       lastArchivedRoundO: Option[Long] = None,
   ): Future[DbActivityRecordMetaStore.MetaCheckResult] =
     futureUnlessShutdownToFuture(

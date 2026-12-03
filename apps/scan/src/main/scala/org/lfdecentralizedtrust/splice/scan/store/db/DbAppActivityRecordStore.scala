@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 import com.digitalasset.nonempty.NonEmpty
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.resource.DbStorage.Implicits.BuilderChain.*
@@ -169,7 +170,7 @@ class DbAppActivityRecordStore(
     */
   def insertAppActivityRecordsDBIO(
       items: Seq[AppAndAssetActivityRecordT],
-      firstRecordTimeMicros: Long,
+      firstRecordTime: CantonTimestamp,
       hasTrafficSummaries: Boolean,
       firstActiveRoundO: Option[Long] = None,
       lastArchivedRoundO: Option[Long] = None,
@@ -190,7 +191,7 @@ class DbAppActivityRecordStore(
       _ <- insertRecords
       ensureResultO <- earliestRound match {
         case Some(earliest) if hasTrafficSummaries =>
-          metaStore.ensureAppMetaDBIO((firstRecordTimeMicros, earliest), lastArchived).map(Some(_))
+          metaStore.ensureAppMetaDBIO((firstRecordTime, earliest), lastArchived).map(Some(_))
         case _ => DBIO.successful(None)
       }
       _ <- (ensureResultO, lastArchivedRoundO) match {
