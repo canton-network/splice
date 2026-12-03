@@ -64,6 +64,8 @@ class SequencerPruningTrigger(
     context.metricsFactory
   )
 
+  private val startedAt = clock.now
+
   override def performWorkIfAvailable()(implicit traceContext: TraceContext): Future[Boolean] =
     for {
       synchronizerId <- sequencerAdminConnection.getStatus.map(_.trySuccess.synchronizerId)
@@ -97,6 +99,11 @@ class SequencerPruningTrigger(
               }
             }
           } yield ()
+        case (_, None) if SequencerPruningTrigger.latestRecordTimeOverdue(startedAt, clock.now) =>
+          logger.warn(
+            s"Not pruning the sequencer: this SV app has not ingested a record time of synchronizer ${synchronizerId.logical} since it started at $startedAt, so the latest record time is unknown"
+          )
+          Future.unit
         case _ =>
           logger.debug(
             s"Synchronizer does not yet have $retentionPeriod of data, record time range: ${lowestRecordTimeO}, ${highestRecordTimeO}"
@@ -193,6 +200,11 @@ class SequencerPruningTrigger(
 }
 
 private object SequencerPruningTrigger {
+  val latestRecordTimeGracePeriod: java.time.Duration = java.time.Duration.ofMinutes(5)
+
+  def latestRecordTimeOverdue(startedAt: CantonTimestamp, now: CantonTimestamp): Boolean =
+    (now - startedAt).compareTo(latestRecordTimeGracePeriod) > 0
+
   final case class LaggingMember(
       member: Member,
       safePruningTimestamp: CantonTimestamp,
