@@ -238,6 +238,24 @@
         Thereby any DSO-controlled code can record activity without first having to fetch
         a shared, long-lived `ActivityRecorder` contract.
 
+      - **Burn CC with a token standard transfer:** CC holders can now burn CC from any token standard wallet
+        by sending a transfer to the [CIP-112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md) burn account.
+        A burn cannot be undone. The transfer completes immediately: the CC is destroyed, the transfer creates no
+        holding for the receiver, and it issues no reward coupons.
+
+        To burn CC from a wallet, send the amount to burn to the burn address
+        `cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd`
+        with the memo (the **Description** field in Splice Portfolio) `cip-112/memo:receiver.id=cip-112/burn`.
+        The burn address is a fixed party ID whose fingerprint does not correspond to any private key.
+        It cannot hold CC, and the Daml code rejects every transfer to it that is not a burn.
+
+        Wallets and apps that allow setting the receiver account (directly or via metadata) can address the burn account instead, and then use
+        any memo that does not start with `cip-<number>/memo` or `splice/memo`:
+
+        - Token Standard V2: use the receiver account `Account{owner = None, provider = None, id = "cip-112/burn"}`.
+        - Token Standard V1: use the burn address as receiver, with the metadata key `cip-112/receiver.id` set to
+          `cip-112/burn`.
+
       - SVs can now vote to burn an amount from the unclaimed rewards pool, for example the escrowed minting
         allowance of an SV that missed a milestone. Use the new "Burn Unclaimed Rewards" proposal type in the SV UI
         (`SRARC_CreateUnclaimedRewardsBurnInstruction`).

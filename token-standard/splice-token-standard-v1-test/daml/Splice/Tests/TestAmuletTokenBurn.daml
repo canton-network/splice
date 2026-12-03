@@ -1,0 +1,181 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Tests for burning amulet via token standard V1 transfers to the CIP-112 burn account
+module Splice.Tests.TestAmuletTokenBurn where
+
+import DA.Assert ((===))
+import qualified DA.TextMap as TextMap
+import DA.Time
+
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.TransferInstructionV1 as Api.Token.TransferInstructionV1
+
+import Splice.Amulet (ValidatorRewardCoupon(..))
+import Splice.Amulet.TokenApiUtils (burnedMetaKey, reasonMetaKey, txKindMetaKey)
+
+import Splice.Testing.Utils
+import Splice.Testing.Registries.AmuletRegistry qualified as AmuletRegistry
+import Splice.Testing.TokenStandard.RegistryApi qualified as RegistryApi
+import Splice.Testing.TokenStandard.WalletClient qualified as WalletClient
+
+initialTap : Decimal
+initialTap = 50.0
+
+burnAmount : Decimal
+burnAmount = 10.0
+
+burnReason : Text
+burnReason = "burn excess app rewards"
+
+data TestSetup = TestSetup with
+  registry : AmuletRegistry.AmuletRegistry
+  alice : Party
+  defaultTransfer : Api.Token.TransferInstructionV1.Transfer
+
+setupTest : Script TestSetup
+setupTest = do
+  registry <- AmuletRegistry.initialize AmuletRegistry.defaultAmuletRegistryConfig
+  alice <- allocatePartyExact "alice"
+  AmuletRegistry.tapFaucet registry alice initialTap
+  aliceHoldingCids <- WalletClient.listHoldingCids alice registry.instrumentId
+
+  now <- getTime
+  let defaultTransfer = Api.Token.TransferInstructionV1.Transfer with
+        sender = alice
+        receiver = cip112NoOwnerParty
+        amount = burnAmount
+        instrumentId = registry.instrumentId
+        requestedAt = now
+        executeBefore = now `addRelTime` days 1
+        inputHoldingCids = aliceHoldingCids
+        meta = metaOf [burnId, (reasonMetaKey, burnReason)]
+  pure TestSetup with registry; alice; defaultTransfer
+
+metaOf : [(Text, Text)] -> Metadata
+metaOf values = Metadata with values = TextMap.fromList values
+
+burnId : (Text, Text)
+burnId = ("cip-112/receiver.id", "cip-112/burn")
+
+transferFactoryChoice
+  : AmuletRegistry.AmuletRegistry -> Api.Token.TransferInstructionV1.Transfer
+  -> Script (EnrichedFactoryChoice TransferFactory TransferFactory_Transfer)
+transferFactoryChoice registry transfer =
+  RegistryApi.getTransferFactory registry TransferFactory_Transfer with
+    expectedAdmin = registry.dso
+    transfer
+    extraArgs = emptyExtraArgs
+
+burn : TestSetup -> Api.Token.TransferInstructionV1.Transfer -> Script TransferInstructionResult
+burn TestSetup{..} transfer = do
+  enrichedChoice <- transferFactoryChoice registry transfer
+  submitWithDisclosures' alice enrichedChoice.disclosures $
+    exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg
+
+burnMustFailWith : FailureStatusCheck -> TestSetup -> Api.Token.TransferInstructionV1.Transfer -> Script ()
+burnMustFailWith check TestSetup{..} transfer = do
+  enrichedChoice <- transferFactoryChoice registry transfer
+  submitWithDisclosuresMustFail'' check alice enrichedChoice.disclosures $
+    exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg
+
+checkNoValidatorRewardCoupon : TestSetup -> Script ()
+checkNoValidatorRewardCoupon TestSetup{..} = do
+  coupons <- query @ValidatorRewardCoupon registry.dso
+  coupons === []
+
+-- Happy
+--------
+
+test_burn_explicitId_burnsAmountAndReturnsChange : Script ()
+test_burn_explicitId_burnsAmountAndReturnsChange = script do
+  setup@TestSetup{..} <- setupTest
+
+  result <- burn setup defaultTransfer
+
+  result.output === TransferInstructionResult_Completed []
+  result.meta === metaOf [(txKindMetaKey, "burn"), (reasonMetaKey, burnReason), (burnedMetaKey, show burnAmount)]
+  [changeHoldingCid] <- pure result.senderChangeCids
+  WalletClient.checkHolding alice changeHoldingCid (initialTap - burnAmount)
+  WalletClient.checkBalance alice registry.instrumentId (initialTap - burnAmount)
+  checkNoValidatorRewardCoupon setup
+
+test_burn_spendsEntireInputWithoutChange : Script ()
+test_burn_spendsEntireInputWithoutChange = script do
+  setup@TestSetup{..} <- setupTest
+  result <- burn setup defaultTransfer with amount = initialTap
+  result.senderChangeCids === []
+  WalletClient.checkBalance alice registry.instrumentId 0.0
+
+test_burn_spansMultipleHoldings : Script ()
+test_burn_spansMultipleHoldings = script do
+  setup@TestSetup{..} <- setupTest
+  AmuletRegistry.tapFaucet registry alice 30.0
+  inputHoldingCids <- WalletClient.listHoldingCids alice registry.instrumentId
+  length inputHoldingCids === 2
+  result <- burn setup defaultTransfer with
+    amount = 70.0
+    inputHoldingCids
+  TextMap.lookup burnedMetaKey result.meta.values === Some (show (70.0 : Decimal))
+  [changeHoldingCid] <- pure result.senderChangeCids
+  WalletClient.checkHolding alice changeHoldingCid 10.0
+  WalletClient.checkBalance alice registry.instrumentId 10.0
+
+test_burn_withoutReason_recordsBurnMemo : Script ()
+test_burn_withoutReason_recordsBurnMemo = script do
+  setup@TestSetup{..} <- setupTest
+  result <- burn setup defaultTransfer with meta = metaOf [burnId]
+  TextMap.lookup reasonMetaKey result.meta.values === Some cip112BurnMemoTag
+
+test_burn_memo_burnsAmount : Script ()
+test_burn_memo_burnsAmount = script do
+  setup@TestSetup{..} <- setupTest
+
+  result <- burn setup defaultTransfer with meta = metaOf [(reasonMetaKey, cip112BurnMemoTag)]
+
+  result.output === TransferInstructionResult_Completed []
+  result.meta === metaOf [(txKindMetaKey, "burn"), (reasonMetaKey, cip112BurnMemoTag), (burnedMetaKey, show burnAmount)]
+  WalletClient.checkBalance alice registry.instrumentId (initialTap - burnAmount)
+  checkNoValidatorRewardCoupon setup
+
+-- Unhappy
+----------
+
+test_burn_rejectsStubReceiverWithoutBurnAccount : Script ()
+test_burn_rejectsStubReceiverWithoutBurnAccount = script do
+  setup@TestSetup{..} <- setupTest
+  let expected = expectMessageContains "Transfers to the CIP-112 stub party must set cip-112/receiver.id"
+  burnMustFailWith expected setup defaultTransfer with meta = metaOf []
+  burnMustFailWith expected setup defaultTransfer with meta = metaOf [(reasonMetaKey, " " <> cip112BurnMemoTag)]
+
+test_burn_rejectsSpecialMemoReason : Script ()
+test_burn_rejectsSpecialMemoReason = script do
+  setup@TestSetup{..} <- setupTest
+  burnMustFailWith
+    (expectMessageContains "Transfer reason must not start with a splice/memo prefix")
+    setup defaultTransfer with
+      meta = metaOf [burnId, (reasonMetaKey, trafficPurchaseMemoPrefix <> "member-id=PAR::alice-participant::1220abcd")]
+  burnMustFailWith
+    (expectMessageContains "Transfer reason must not start with a cip-<number>/memo prefix")
+    setup defaultTransfer with
+      meta = metaOf [burnId, (reasonMetaKey, "cip-127/memo:kind=sv-lock")]
+
+test_burn_rejectsBurnMemoToRegularReceiver : Script ()
+test_burn_rejectsBurnMemoToRegularReceiver = script do
+  setup@TestSetup{..} <- setupTest
+  bob <- allocatePartyExact "bob"
+  burnMustFailWith
+    (expectMessageContains "Transfer reason must not start with a cip-<number>/memo prefix")
+    setup defaultTransfer with
+      receiver = bob
+      meta = metaOf [(reasonMetaKey, cip112BurnMemoTag)]
+
+test_burn_rejectsBurnAccountIdToRegularReceiver : Script ()
+test_burn_rejectsBurnAccountIdToRegularReceiver = script do
+  setup@TestSetup{..} <- setupTest
+  bob <- allocatePartyExact "bob"
+  burnMustFailWith
+    (expectMessageContains "Unexpected account information in metadata of 'transfer' in metadata key 'cip-112/receiver.id'")
+    setup defaultTransfer with receiver = bob
