@@ -128,6 +128,10 @@ jobs:
         image: ${{ inputs.postgres_image }} # zizmor: ignore[unpinned-images]
         env:
           POSTGRES_PASSWORD: postgres
+          # /__w is the runner's work directory, which the k8s runner hook mounts into every container of the job.
+          # It is a volume of its own per runner (the `work` volume in cluster/pulumi/gha/src/runners.ts),
+          # unlike the default data directory, which is on the node's boot disk and shared with all other pods.
+          PGDATA: /__w/pgdata
           POSTGRES_INITDB_ARGS: ${{ inputs.postgres_init_args }} --data-checksums
 
     steps:
