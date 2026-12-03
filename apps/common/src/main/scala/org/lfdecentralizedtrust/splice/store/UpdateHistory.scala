@@ -1024,10 +1024,11 @@ class UpdateHistory private (
       record_time < $recordTime""")
   }
 
-  /** Deletes the updates of all domains with a record time before
-    * `before.timestamp`, in the migrations up to `before.migrationId`. The
-    * import updates of later migrations, with the minimal record time, stay.
-    * Like [[deleteUpdatesBefore]], only from the partitioned tables.
+  /** Deletes the updates of all synchronizers that have a record time before
+    * `before.timestamp` and a migration id up to and including
+    * `before.migrationId`. The import updates of later migration ids, which
+    * have the minimal record time, stay. Like [[deleteUpdatesBefore]], only
+    * from the partitioned tables.
     */
   def deleteEarlierUpdates(
       before: TimestampWithMigrationId
