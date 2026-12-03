@@ -148,3 +148,53 @@ testFeaturedAppActivityMarkers = do
     None <- queryContractId dso couponCid
     pure ()
   pure ()
+
+-- | Markers whose weighted amount rounds to zero are archived without creating a coupon,
+-- instead of aborting the conversion of the whole batch.
+testFeaturedAppActivityMarkersZeroAmount : Script ()
+testFeaturedAppActivityMarkersZeroAmount = do
+  -- high price so that the amulet amount per marker is below 0.5
+  let amuletPrice = 4.0
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithAmuletPrice amuletPrice
+  provider1 <- allocateParty "provider1"
+  provider2 <- allocateParty "provider2"
+
+  marker1 <- submit dso $ createCmd FeaturedAppActivityMarker with
+    dso
+    provider = provider1
+    beneficiary = provider1
+    weight = 1.0
+  let tinyWeight = 0.0000000001
+  -- the amount for this weight rounds to zero
+  (defaultFeaturedAppActivityMarkerAmount / amuletPrice) * tinyWeight === 0.0
+  marker2 <- submit dso $ createCmd FeaturedAppActivityMarker with
+    dso
+    provider = provider2
+    beneficiary = provider2
+    weight = tinyWeight
+
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  [(amuletRulesCid, _)] <- query @AmuletRules dso
+  (openMiningRoundCid, openMiningRound) <- getLatestOpenRound app
+
+  DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkersResult (AmuletRules_ConvertFeaturedAppActivityMarkersResult couponCids) <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkers with
+    amuletRulesCid
+    argument = AmuletRules_ConvertFeaturedAppActivityMarkers with
+      markerCids = [marker1, marker2]
+      openMiningRoundCid
+      observers = Some [provider1, provider2]
+    sv = Some sv1
+
+  -- both markers are archived
+  [None, None] <- mapA (queryContractId @FeaturedAppActivityMarker dso) [marker1, marker2]
+
+  -- only the marker with a non-zero amount is converted
+  [Some coupon1] <- mapA (queryContractId @AppRewardCoupon dso) couponCids
+  coupon1 === AppRewardCoupon with
+      dso
+      provider = provider1
+      beneficiary = Some provider1
+      featured = True
+      round = openMiningRound.round
+      amount = defaultFeaturedAppActivityMarkerAmount / amuletPrice
+  pure ()

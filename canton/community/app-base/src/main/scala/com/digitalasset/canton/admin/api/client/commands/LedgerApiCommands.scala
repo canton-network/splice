@@ -211,6 +211,8 @@ import com.digitalasset.canton.tea.v1.TrafficServiceGrpc.TrafficServiceStub
 import com.digitalasset.canton.tea.v1.{
   GetAccountRequest,
   GetAccountResponse,
+  ListAccountsRequest,
+  ListAccountsResponse,
   PruneEventsRequest,
   PruneEventsResponse,
   TrafficServiceGrpc,
@@ -909,6 +911,8 @@ object LedgerApiCommands {
       def readAsAnyParty: Boolean
       def executeAsAnyParty: Boolean
       def actAsAnyParty: Boolean
+      def debitTrafficFrom: Set[String]
+      def debitTrafficFromAnyAccount: Boolean
 
       protected def getRights: Seq[UserRight] =
         actAs.toSeq.map(x => UserRight.defaultInstance.withCanActAs(UserRight.CanActAs(x))) ++
@@ -937,6 +941,16 @@ object LedgerApiCommands {
              Seq(
                UserRight.defaultInstance.withCanActAsAnyParty(UserRight.CanActAsAnyParty())
              )
+           else Seq()) ++
+          debitTrafficFrom.toSeq
+            .map(UserRight.CanDebitTrafficFrom.apply)
+            .map(UserRight.defaultInstance.withCanDebitTrafficFrom) ++
+          (if (debitTrafficFromAnyAccount)
+             Seq(
+               UserRight.defaultInstance.withCanDebitTrafficFromAnyAccount(
+                 UserRight.CanDebitTrafficFromAnyAccount()
+               )
+             )
            else Seq())
     }
 
@@ -955,6 +969,8 @@ object LedgerApiCommands {
         executeAs: Set[LfPartyId],
         executeAsAnyParty: Boolean,
         actAsAnyParty: Boolean,
+        debitTrafficFrom: Set[String],
+        debitTrafficFromAnyAccount: Boolean,
     ) extends BaseCommand[CreateUserRequest, CreateUserResponse, LedgerApiUser]
         with HasRights {
 
@@ -1163,6 +1179,8 @@ object LedgerApiCommands {
           readAsAnyParty: Boolean,
           executeAsAnyParty: Boolean,
           actAsAnyParty: Boolean,
+          debitTrafficFrom: Set[String],
+          debitTrafficFromAnyAccount: Boolean,
       ) extends BaseCommand[GrantUserRightsRequest, GrantUserRightsResponse, UserRights]
           with HasRights {
 
@@ -1198,6 +1216,8 @@ object LedgerApiCommands {
           readAsAnyParty: Boolean,
           executeAsAnyParty: Boolean,
           actAsAnyParty: Boolean,
+          debitTrafficFrom: Set[String],
+          debitTrafficFromAnyAccount: Boolean,
       ) extends BaseCommand[RevokeUserRightsRequest, RevokeUserRightsResponse, UserRights]
           with HasRights {
 
@@ -1747,6 +1767,7 @@ object LedgerApiCommands {
     def userId: String
     def packageIdSelectionPreference: Seq[LfPackageId]
     def tapsMaxPasses: Option[Int]
+    def accountId: String
 
     protected def mkCommand: Commands = Commands(
       workflowId = workflowId,
@@ -1775,6 +1796,7 @@ object LedgerApiCommands {
       packageIdSelectionPreference = packageIdSelectionPreference.map(_.toString),
       prefetchContractKeys = Nil,
       tapsMaxPasses = tapsMaxPasses,
+      accountId = accountId,
     )
 
   }
@@ -1814,6 +1836,7 @@ object LedgerApiCommands {
         override val userId: String,
         override val packageIdSelectionPreference: Seq[LfPackageId],
         override val tapsMaxPasses: Option[Int],
+        override val accountId: String,
     ) extends SubmitCommand
         with BaseCommand[SubmitRequest, SubmitResponse, Unit] {
       override protected def createRequest(): Either[String, SubmitRequest] =
@@ -1843,6 +1866,7 @@ object LedgerApiCommands {
         reassignmentId: String,
         source: SynchronizerId,
         target: SynchronizerId,
+        accountId: String,
     ) extends BaseCommand[SubmitReassignmentRequest, SubmitReassignmentResponse, Unit] {
       override protected def createRequest(): Either[String, SubmitReassignmentRequest] = Right(
         SubmitReassignmentRequest(
@@ -1864,6 +1888,7 @@ object LedgerApiCommands {
                 )
               ),
               submissionId = submissionId,
+              accountId = accountId,
             )
           )
         )
@@ -1892,6 +1917,7 @@ object LedgerApiCommands {
         overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId],
         source: SynchronizerId,
         target: SynchronizerId,
+        accountId: String,
     ) extends BaseCommand[SubmitReassignmentRequest, SubmitReassignmentResponse, Unit] {
       override protected def createRequest(): Either[String, SubmitReassignmentRequest] = Right(
         SubmitReassignmentRequest(
@@ -1917,6 +1943,7 @@ object LedgerApiCommands {
                 )
               ),
               submissionId = submissionId,
+              accountId = accountId,
             )
           )
         )
@@ -1958,6 +1985,7 @@ object LedgerApiCommands {
         costEstimationHints: Option[CostEstimationHints],
         tapsMaxPasses: Option[Int],
         hashingSchemeVersion: HashingSchemeVersion,
+        accountId: String,
     ) extends BaseCommand[
           PrepareSubmissionRequest,
           PrepareSubmissionResponse,
@@ -1985,6 +2013,7 @@ object LedgerApiCommands {
             estimateTrafficCost = costEstimationHints,
             tapsMaxPasses = tapsMaxPasses,
             hashingSchemeVersion = Some(hashingSchemeVersion),
+            accountId = accountId,
           )
         )
 
@@ -2011,6 +2040,7 @@ object LedgerApiCommands {
         minLedgerTimeAbs: Option[Instant],
         deduplicationPeriod: Option[DeduplicationPeriod],
         hashingSchemeVersion: HashingSchemeVersion,
+        accountId: String,
     ) extends BaseCommand[
           ExecuteSubmissionRequest,
           ExecuteSubmissionResponse,
@@ -2055,6 +2085,7 @@ object LedgerApiCommands {
             deduplicationPeriod = serializeDeduplicationPeriod(deduplicationPeriod),
             hashingSchemeVersion = hashingSchemeVersion,
             minLedgerTime = None,
+            accountId = accountId,
           )
         )
 
@@ -2081,6 +2112,7 @@ object LedgerApiCommands {
         deduplicationPeriod: Option[DeduplicationPeriod],
         hashingSchemeVersion: HashingSchemeVersion,
         optTimeout: Option[config.NonNegativeDuration],
+        accountId: String,
     ) extends BaseCommand[
           ExecuteSubmissionAndWaitRequest,
           ExecuteSubmissionAndWaitResponse,
@@ -2096,6 +2128,7 @@ object LedgerApiCommands {
           deduplicationPeriod = deduplicationPeriod,
           hashingSchemeVersion = hashingSchemeVersion,
           minLedgerTimeAbs = minLedgerTimeAbs,
+          accountId = accountId,
         ).createRequestInternal()
           .map(_.transformInto[ExecuteSubmissionAndWaitRequest])
 
@@ -2126,6 +2159,7 @@ object LedgerApiCommands {
         includeCreatedEventBlob: Boolean,
         customEventFormat: Option[EventFormat],
         optTimeout: Option[config.NonNegativeDuration],
+        accountId: String,
     ) extends BaseCommand[
           ExecuteSubmissionAndWaitForTransactionRequest,
           ExecuteSubmissionAndWaitForTransactionResponse,
@@ -2153,6 +2187,7 @@ object LedgerApiCommands {
                     )
                   ),
                   verbose = true,
+                  filtersByContractId = None,
                 )
               )
             ),
@@ -2168,6 +2203,7 @@ object LedgerApiCommands {
           deduplicationPeriod = deduplicationPeriod,
           hashingSchemeVersion = hashingSchemeVersion,
           minLedgerTimeAbs = minLedgerTimeAbs,
+          accountId = accountId,
         ).createRequestInternal()
           .map(
             _.into[ExecuteSubmissionAndWaitForTransactionRequest]
@@ -2250,6 +2286,7 @@ object LedgerApiCommands {
         override val tapsMaxPasses: Option[Int],
         optTimeout: Option[NonNegativeDuration],
         customEventFormat: Option[EventFormat],
+        override val accountId: String,
     ) extends SubmitCommand
         with BaseCommand[
           SubmitAndWaitForTransactionRequest,
@@ -2284,6 +2321,7 @@ object LedgerApiCommands {
                           .toMap,
                         filtersForAnyParty = None,
                         verbose = true,
+                        filtersByContractId = None,
                       )
                     )
                   ),
@@ -2323,6 +2361,7 @@ object LedgerApiCommands {
         source: SynchronizerId,
         target: SynchronizerId,
         eventFormat: Option[EventFormat],
+        accountId: String,
     ) extends BaseCommand[
           SubmitAndWaitForReassignmentRequest,
           SubmitAndWaitForReassignmentResponse,
@@ -2349,6 +2388,7 @@ object LedgerApiCommands {
                   )
                 ),
                 submissionId = submissionId,
+                accountId = accountId,
               )
             ),
             eventFormat = eventFormat,
@@ -2381,6 +2421,7 @@ object LedgerApiCommands {
         eventFormat: Option[EventFormat],
         overrideSourceValidationPackageIds: Map[LfContractId, LfPackageId],
         overrideTargetValidationPackageIds: Map[LfContractId, LfPackageId],
+        accountId: String,
     ) extends BaseCommand[
           SubmitAndWaitForReassignmentRequest,
           SubmitAndWaitForReassignmentResponse,
@@ -2411,6 +2452,7 @@ object LedgerApiCommands {
                   )
                 ),
                 submissionId = submissionId,
+                accountId = accountId,
               )
             ),
             eventFormat = eventFormat,
@@ -2557,7 +2599,7 @@ object LedgerApiCommands {
         Right(
           GetActiveContractsRequest(
             activeAtOffset = activeAtOffset,
-            eventFormat = Some(EventFormat(parties.map((_, filter)).toMap, None, verbose)),
+            eventFormat = Some(EventFormat(parties.map((_, filter)).toMap, None, verbose, None)),
             streamContinuationToken = None,
             includeIncompleteReassignments = includeIncompleteReassignments,
           )
@@ -2772,6 +2814,7 @@ object LedgerApiCommands {
           filtersForAnyParty = Option.when(requestingParties.isEmpty)(filters),
           filtersByParty = requestingParties.map(_ -> filters).toMap,
           verbose = true,
+          filtersByContractId = None,
         )
         Right(
           GetEventsByContractIdRequest(
@@ -2812,6 +2855,24 @@ object LedgerApiCommands {
           request: GetAccountRequest,
       ): Future[GetAccountResponse] =
         service.getAccount(request)
+    }
+
+    final case class ListAccounts(
+        pageSize: Option[Int],
+        pageToken: Option[String],
+        accountIdPrefix: Option[String],
+    ) extends BaseCommand[
+          ListAccountsRequest,
+          ListAccountsResponse,
+        ] {
+      override protected def createRequest(): Either[String, ListAccountsRequest] =
+        Right(ListAccountsRequest(pageSize, pageToken, accountIdPrefix))
+
+      override protected def submitRequest(
+          service: TrafficServiceStub,
+          request: ListAccountsRequest,
+      ): Future[ListAccountsResponse] =
+        service.listAccounts(request)
     }
 
     final case class UpdateAccount(

@@ -13,6 +13,7 @@ import {
   InstalledHelmChart,
   LogLevel,
   appsKubernetesScheduling,
+  getApiAudience,
   getNamespaceConfig,
   installWalletGatewayAdminSecret,
   spliceConfig,
@@ -28,21 +29,19 @@ export async function installWalletGateway(
   participantAddress: pulumi.Output<string> | string,
   wgPostgres: postgres.Postgres,
   logLevel: LogLevel | undefined,
+  // Without auth, the participant and the validator accept tokens signed with a well-known secret,
+  // and the gateway issues such tokens itself instead of delegating to Auth0
+  disableAuth: boolean,
   // The gateway talks to the participant's ledger API on startup, so sequence it after the validator
   dependsOn: CnInput<pulumi.Resource>[] = []
 ): Promise<InstalledHelmChart> {
   const ns = xns.logicalName;
-  const auth0Cfg = auth0Client.getCfg();
-  const nsAuth0 = getNamespaceConfig(auth0Cfg, ns);
-  if (!nsAuth0.uiClientIds.walletGateway) {
-    throw new Error(`No wallet gateway Auth0 client configured for namespace ${ns}`);
-  }
 
   const publicUrl = `https://walletgateway.${ns}.${CLUSTER_HOSTNAME}`;
   const portfolioUrl = `https://portfolio.${ns}.${CLUSTER_HOSTNAME}`;
   const scanUrl = `https://scan.sv-2.${CLUSTER_HOSTNAME}`;
 
-  const adminSecret = await installWalletGatewayAdminSecret(auth0Client, xns);
+  const auth = disableAuth ? selfSignedAuth() : await auth0Auth(auth0Client, xns);
 
   if (spliceConfig.pulumiProjectConfig.installDataOnly) {
     return new SplicePlaceholderResource('wallet-gateway');
@@ -59,11 +58,7 @@ export async function installWalletGateway(
       maxHistory: HELM_MAX_HISTORY_SIZE,
       values: {
         ...appsKubernetesScheduling,
-        oauthSecrets: {
-          OAUTH2_ADMIN_CLIENT_SECRET: {
-            secretRef: { name: adminSecret.metadata.name, key: 'client-secret' },
-          },
-        },
+        oauthSecrets: auth.oauthSecrets,
         extraEnv: [
           {
             name: 'WG_STORE_PASSWORD',
@@ -112,36 +107,16 @@ export async function installWalletGateway(
             },
           },
           bootstrap: {
-            idps: [
-              {
-                id: 'idp-auth0',
-                type: 'oauth',
-                issuer: `https://${auth0Cfg.auth0Domain}/`,
-                configUrl: `https://${auth0Cfg.auth0Domain}/.well-known/openid-configuration`,
-              },
-            ],
+            idps: [auth.idp],
             networks: [
               {
                 id: `canton:${ns}`,
                 name: `Splice ${ns}`,
                 description: `Splice ${ns} wallet gateway network`,
-                identityProviderId: 'idp-auth0',
+                identityProviderId: auth.idp.id,
                 ledgerApi: { baseUrl: pulumi.interpolate`http://${participantAddress}:7575` },
-                auth: {
-                  method: 'authorization_code',
-                  audience: nsAuth0.audiences.ledgerApi,
-                  scope: 'openid daml_ledger_api offline_access',
-                  clientId: nsAuth0.uiClientIds.walletGateway,
-                },
-                // Reuses the validator backend client, i.e. the participant admin user, so the
-                // gateway can allocate parties and grant user rights
-                adminAuth: {
-                  method: 'client_credentials',
-                  audience: nsAuth0.audiences.ledgerApi,
-                  scope: 'daml_ledger_api',
-                  clientId: nsAuth0.backendClientIds.validator,
-                  clientSecretEnv: 'OAUTH2_ADMIN_CLIENT_SECRET',
-                },
+                auth: auth.userAuth,
+                adminAuth: auth.adminAuth,
               },
             ],
           },
@@ -178,4 +153,72 @@ export async function installWalletGateway(
   );
 
   return gateway;
+}
+
+type GatewayAuth = {
+  idp: { id: string; [key: string]: unknown };
+  // How the gateway obtains ledger API tokens for its users
+  userAuth: Record<string, unknown>;
+  // How the gateway obtains its own ledger API token, as the participant admin user, so it can
+  // allocate parties and grant user rights
+  adminAuth: Record<string, unknown>;
+  oauthSecrets: Record<string, unknown>;
+};
+
+async function auth0Auth(auth0Client: Auth0Client, xns: ExactNamespace): Promise<GatewayAuth> {
+  const ns = xns.logicalName;
+  const auth0Cfg = auth0Client.getCfg();
+  const nsAuth0 = getNamespaceConfig(auth0Cfg, ns);
+  if (!nsAuth0.uiClientIds.walletGateway) {
+    throw new Error(`No wallet gateway Auth0 client configured for namespace ${ns}`);
+  }
+  const adminSecret = await installWalletGatewayAdminSecret(auth0Client, xns);
+  return {
+    idp: {
+      id: 'idp-auth0',
+      type: 'oauth',
+      issuer: `https://${auth0Cfg.auth0Domain}/`,
+      configUrl: `https://${auth0Cfg.auth0Domain}/.well-known/openid-configuration`,
+    },
+    userAuth: {
+      method: 'authorization_code',
+      audience: getApiAudience('ledgerApi', ns),
+      scope: 'openid daml_ledger_api offline_access',
+      clientId: nsAuth0.uiClientIds.walletGateway,
+    },
+    // Reuses the validator backend client, i.e. the participant admin user
+    adminAuth: {
+      method: 'client_credentials',
+      audience: getApiAudience('ledgerApi', ns),
+      scope: 'daml_ledger_api',
+      clientId: nsAuth0.backendClientIds.validator,
+      clientSecretEnv: 'OAUTH2_ADMIN_CLIENT_SECRET',
+    },
+    oauthSecrets: {
+      OAUTH2_ADMIN_CLIENT_SECRET: {
+        secretRef: { name: adminSecret.metadata.name, key: 'client-secret' },
+      },
+    },
+  };
+}
+
+// Matches what the splice-participant and splice-validator charts hardcode for `disableAuth`. The
+// Portfolio UI calls the validator API with the gateway's ledger API tokens, so these carry the
+// validator API's audience, which the participant accepts as well.
+function selfSignedAuth(): GatewayAuth {
+  const issuer = 'self-signed';
+  const tokens = {
+    method: 'self_signed',
+    issuer,
+    audience: 'https://validator.example.com',
+    scope: 'daml_ledger_api',
+    clientSecret: 'unsafe',
+  };
+  return {
+    idp: { id: 'idp-self-signed', type: 'self_signed', issuer },
+    // The client ID is only the login form's default: users log in with their ledger API user ID
+    userAuth: { ...tokens, clientId: 'wallet-user' },
+    adminAuth: { ...tokens, clientId: 'ledger-api-user' },
+    oauthSecrets: {},
+  };
 }

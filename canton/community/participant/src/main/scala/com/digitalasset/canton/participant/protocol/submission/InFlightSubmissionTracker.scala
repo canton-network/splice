@@ -10,9 +10,10 @@ import cats.syntax.either.*
 import cats.syntax.foldable.*
 import com.daml.metrics.api.MetricHandle.Gauge
 import com.digitalasset.base.error.utils.DecodedCantonError
+import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.data.{CantonTimestamp, DeduplicationPeriod}
 import com.digitalasset.canton.discard.Implicits.DiscardOps
-import com.digitalasset.canton.ledger.participant.state.FloatingUpdate
+import com.digitalasset.canton.ledger.participant.state.{FloatingUpdate, Update}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
@@ -70,7 +71,8 @@ class InFlightSubmissionTracker(
       publications: Seq[PostPublishData]
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] =
     for {
-      _ <- deduplicator.processPublications(publications)
+      // there is no deduplication for reassignments
+      _ <- deduplicator.processPublications(publications.filter(_.isTransaction))
       trackedReferences = publications.map(publication =>
         publication.publishSource match {
           case PublishSource.Local(messageUuid) =>
@@ -82,7 +84,7 @@ class InFlightSubmissionTracker(
           case PublishSource.Sequencer(sequencerTimestamp) =>
             InFlightBySequencingInfo(
               synchronizerId = publication.submissionSynchronizerId,
-              sequenced = SequencedSubmission(sequencerTimestamp),
+              sequenced = SequencedSubmission(sequencerTimestamp, None),
             )
         }
       )
@@ -121,7 +123,7 @@ class InFlightSubmissionTracker(
         .pull(messageId)
         .map { entry =>
           implicit val traceContext: TraceContext = entry.traceContext
-          entry.trackingData.rejectionEvent(recordTime, entry.messageUuid)
+          entry.trackingData.unsequencedRejectionEvent(recordTime, entry.messageUuid)
         }
 
     for {
@@ -190,8 +192,9 @@ class InFlightSubmissionSynchronizerTracker(
     extends NamedLogging {
 
   /** Registers the given submission as being in flight and unsequenced unless there already is an
-    * in-flight submission for the same change ID or the timeout has already elapsed. It is expected
-    * that client always calls this function with a unique messageUuid
+    * in-flight submission for the same change ID or the timeout has already elapsed, and
+    * deduplicates the command. It is expected that client always calls this function with a unique
+    * messageUuid
     *
     * @return
     *   The actual deduplication offset that is being used for deduplication for this submission
@@ -203,6 +206,24 @@ class InFlightSubmissionSynchronizerTracker(
     DeduplicationFailed,
     DeduplicationPeriod.DeduplicationOffset,
   ]] = {
+    implicit val traceContext: TraceContext = submission.submissionTraceContext
+    for {
+      _ <- registerWithoutDeduplication(submission)
+      // After the registration of the in-flight submission, we want to deduplicate the command.
+      // A command deduplication failure must be reported via a completion event
+      // because we do not know whether we have already produced a timely rejection concurrently.
+      deduplicationResult <- EitherT
+        .right(deduplicator.checkDuplication(submission.changeIdHash, deduplicationPeriod).value)
+    } yield deduplicationResult
+  }
+
+  /** Registers the given submission as being in flight and unsequenced unless there already is an
+    * in-flight submission for the same change ID or the timeout has already elapsed. It is expected
+    * that client always calls this function with a unique messageUuid
+    */
+  def registerWithoutDeduplication(
+      submission: InFlightSubmission[UnsequencedSubmission]
+  ): EitherT[FutureUnlessShutdown, InFlightSubmissionTrackerError, Unit] = {
     implicit val traceContext: TraceContext = submission.submissionTraceContext
     for {
       tickCellO <- EitherT(
@@ -247,12 +268,7 @@ class InFlightSubmissionSynchronizerTracker(
         val maxSequencingTimeTick = timeTracker.requestTick(submission.sequencingInfo.timeout)
         tickCell.setRequest(maxSequencingTimeTick)
       }
-      // After the registration of the in-flight submission, we want to deduplicate the command.
-      // A command deduplication failure must be reported via a completion event
-      // because we do not know whether we have already produced a timely rejection concurrently.
-      deduplicationResult <- EitherT
-        .right(deduplicator.checkDuplication(submission.changeIdHash, deduplicationPeriod).value)
-    } yield deduplicationResult
+    } yield ()
   }
 
   /** @see com.digitalasset.canton.participant.store.InFlightSubmissionStore.updateRegistration */
@@ -272,7 +288,7 @@ class InFlightSubmissionSynchronizerTracker(
   }
 
   /** @see com.digitalasset.canton.participant.store.InFlightSubmissionStore.observeSequencing */
-  def observeSequencing(sequenceds: Map[MessageId, SequencedSubmission])(implicit
+  def observeSequencing(sequenceds: Map[MessageId, CantonTimestamp])(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[Unit] =
     store.value
@@ -288,13 +304,36 @@ class InFlightSubmissionSynchronizerTracker(
     */
   def observeSequencedRootHash(
       rootHash: RootHash,
-      submission: SequencedSubmission,
+      sequencingTime: CantonTimestamp,
   )(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[Unit] =
     store.value
-      .observeSequencedRootHash(rootHash, submission)
+      .observeSequencedRootHash(rootHash, sequencingTime)
       .map(_ => unsequencedSubmissionMap.pullByHash(rootHash))
+
+  /** Produces the rejection event for the in-flight submission sequenced at the given time, if any
+    */
+  def sequencedRejectionEvent(
+      sequencingTime: CantonTimestamp,
+      reasonTemplate: Update.CommandRejected.FinalReason,
+      trafficCost: NonNegativeLong,
+  )(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Option[Update.SequencedCommandRejected]] =
+    store.value
+      .lookupSequencedTrackingData(synchronizerId, sequencingTime)
+      .map(_.map(_.sequencedRejectionEvent(sequencingTime, reasonTemplate, trafficCost)))
+
+  /** Returns the max sequencing time of the in-flight submission sequenced at the given time, if it
+    * can be rejected by [[sequencedRejectionEvent]]
+    */
+  def sequencedMaxSequencingTime(sequencingTime: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Option[CantonTimestamp]] =
+    store.value
+      .lookupSequencedTrackingData(synchronizerId, sequencingTime)
+      .map(_.flatMap(_.maxSequencingTimeO))
 
   /** @see com.digitalasset.canton.participant.store.InFlightSubmissionStore.updateUnsequenced */
   def observeSubmissionError(
@@ -421,7 +460,7 @@ class InFlightSubmissionSynchronizerTracker(
       .pull(messageId)
       .map { entry =>
         implicit val traceContext: TraceContext = entry.traceContext
-        entry.trackingData.rejectionEvent(recordTime, entry.messageUuid)
+        entry.trackingData.unsequencedRejectionEvent(recordTime, entry.messageUuid)
       }
 }
 

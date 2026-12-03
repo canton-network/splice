@@ -1,0 +1,142 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "chart": "oci://ghcr.io/digital-asset/wallet-gateway/helm/wallet-gateway",
+    "compat": "true",
+    "maxHistory": 10,
+    "name": "wallet-gateway",
+    "namespace": "validator",
+    "timeout": 600,
+    "values": {
+      "affinity": {
+        "nodeAffinity": {
+          "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+              {
+                "matchExpressions": [
+                  {
+                    "key": "cn_apps",
+                    "operator": "Exists"
+                  },
+                  {
+                    "key": "cn_apps",
+                    "operator": "In",
+                    "values": [
+                      "hyperdisk"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "config": {
+        "bootstrap": {
+          "idps": [
+            {
+              "configUrl": "https://auth0Domain/.well-known/openid-configuration",
+              "id": "idp-auth0",
+              "issuer": "https://auth0Domain/",
+              "type": "oauth"
+            }
+          ],
+          "networks": [
+            {
+              "adminAuth": {
+                "audience": "https://ledger_api.example.com",
+                "clientId": "validator-client-id",
+                "clientSecretEnv": "OAUTH2_ADMIN_CLIENT_SECRET",
+                "method": "client_credentials",
+                "scope": "daml_ledger_api"
+              },
+              "auth": {
+                "audience": "https://ledger_api.example.com",
+                "clientId": "wallet-gateway-client-id",
+                "method": "authorization_code",
+                "scope": "openid daml_ledger_api offline_access"
+              },
+              "description": "Splice validator wallet gateway network",
+              "id": "canton:validator",
+              "identityProviderId": "idp-auth0",
+              "ledgerApi": {
+                "baseUrl": "http://participant:7575"
+              },
+              "name": "Splice validator"
+            }
+          ]
+        },
+        "kernel": {
+          "clientType": "remote",
+          "id": "splice-validator",
+          "publicUrl": "https://walletgateway.validator.mock.global.canton.network.digitalasset.com"
+        },
+        "server": {
+          "allowedOrigins": [
+            "https://portfolio.validator.mock.global.canton.network.digitalasset.com"
+          ],
+          "dappPath": "/api/v0/dapp",
+          "port": 3030,
+          "requestRateLimit": 10000,
+          "requestSizeLimit": "5mb",
+          "signingWorker": {
+            "pollInterval": 5000
+          },
+          "trustProxy": 1,
+          "userPath": "/api/v0/user"
+        },
+        "signingStore": {
+          "connection": {
+            "database": "wg_signing_store",
+            "host": "postgres-helmless.validator.svc.cluster.local",
+            "passwordEnv": "WG_STORE_PASSWORD",
+            "port": 5432,
+            "type": "postgres",
+            "user": "cnadmin"
+          }
+        },
+        "store": {
+          "connection": {
+            "database": "wg_store",
+            "host": "postgres-helmless.validator.svc.cluster.local",
+            "passwordEnv": "WG_STORE_PASSWORD",
+            "port": 5432,
+            "type": "postgres",
+            "user": "cnadmin"
+          }
+        }
+      },
+      "extraEnv": [
+        {
+          "name": "WG_STORE_PASSWORD",
+          "valueFrom": {
+            "secretKeyRef": {
+              "key": "postgresPassword",
+              "name": "postgres-secrets"
+            }
+          }
+        }
+      ],
+      "oauthSecrets": {
+        "OAUTH2_ADMIN_CLIENT_SECRET": {
+          "secretRef": {
+            "key": "client-secret",
+            "name": "splice-app-wallet-gateway-admin-oauth"
+          }
+        }
+      },
+      "tolerations": [
+        {
+          "effect": "NoSchedule",
+          "key": "cn_apps",
+          "operator": "Exists"
+        }
+      ]
+    },
+    "version": "1.16.0"
+  },
+  "name": "validator-wallet-gateway",
+  "provider": "",
+  "type": "kubernetes:helm.sh/v3:Release"
+}

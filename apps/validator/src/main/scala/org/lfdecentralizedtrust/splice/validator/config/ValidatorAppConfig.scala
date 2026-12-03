@@ -217,6 +217,9 @@ case class ValidatorAppBackendConfig(
     // 24h is chosen to be long enough to avoid a load spike (it's ~86k seconds so assuming it's 1 topology transaction/s on average for 86k validators)
     // but short enough to allow for node downtime and other issues.
     maxVettingDelay: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofHours(24),
+    // If true, the validator app fails to start if it cannot vet packages during startup.
+    // Otherwise, it logs a warning and continues; the package vetting trigger vets them later.
+    failOnStartupVettingFailure: Boolean = false,
     // `latestPackagesOnly=true` is intended for LocalNet testing only and is not supported in production
     latestPackagesOnly: Boolean = false,
     acsStoreDescriptorUserVersion: Option[Long] = None,

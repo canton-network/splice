@@ -27,12 +27,12 @@ import com.digitalasset.canton.lifecycle.{
 }
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.ParticipantNode
+import com.digitalasset.canton.protocol.StaticSynchronizerParameters
 import com.digitalasset.canton.protocol.messages.{
   ConfirmationResponses,
   SignedProtocolMessage,
   TypedSignedProtocolMessageContent,
 }
-import com.digitalasset.canton.protocol.{StaticSynchronizerParameters, SynchronizerLimits}
 import com.digitalasset.canton.resource.Storage
 import com.digitalasset.canton.scheduler.PruningScheduler
 import com.digitalasset.canton.sequencer.admin.v30.TrafficSummary
@@ -41,7 +41,6 @@ import com.digitalasset.canton.sequencing.protocol.*
 import com.digitalasset.canton.sequencing.traffic.TrafficControlErrors
 import com.digitalasset.canton.sequencing.traffic.TrafficControlErrors.TrafficControlError
 import com.digitalasset.canton.synchronizer.sequencer.Sequencer.RegisterError
-import com.digitalasset.canton.synchronizer.sequencer.SequencerConfig.External
 import com.digitalasset.canton.synchronizer.sequencer.admin.data.SequencerAdminStatus
 import com.digitalasset.canton.synchronizer.sequencer.block.BlockOrderer
 import com.digitalasset.canton.synchronizer.sequencer.errors.{
@@ -117,10 +116,14 @@ class ProgrammableSequencer(
   override val rateLimitManager: Option[SequencerRateLimitManager] =
     baseSequencer.rateLimitManager
 
-  override def trafficStatus(members: Seq[Member], selector: TimestampSelector)(implicit
+  override def trafficStatus(
+      members: Seq[Member],
+      selector: TimestampSelector,
+      includeOnboardingMembers: Boolean,
+  )(implicit
       traceContext: com.digitalasset.canton.tracing.TraceContext
   ): EitherT[FutureUnlessShutdown, TrafficControlError, SequencerTrafficStatus] =
-    baseSequencer.trafficStatus(members, selector)
+    baseSequencer.trafficStatus(members, selector, includeOnboardingMembers)
 
   override def sequencingTime(implicit
       traceContext: TraceContext
@@ -589,7 +592,7 @@ object ProgrammableSequencer {
             .flatMap(
               _.toOpenEnvelope(
                 participant.crypto.pureCrypto,
-                SynchronizerLimits.default,
+                BaseTest.testedSynchronizerLimits,
                 BaseTest.testedProtocolVersion,
               ).value.protocolMessage match {
                 case SignedProtocolMessage(
@@ -645,37 +648,6 @@ object ProgrammableSequencer {
         instanceName: String
     )(config: SequencerConfig): SequencerConfig =
       config match {
-        case database: SequencerConfig.Database =>
-          database.copy(
-            testingInterceptor = Some(createAndStoreProgrammableSequencer(instanceName))
-          )
-        case external: External =>
-          val cfg = external
-            .focus(_.block.testingInterceptor)
-            .replace(Some(createAndStoreProgrammableSequencer(instanceName)))
-          // the reference sequencer
-          if (external.sequencerType == "reference") {
-            import com.typesafe.config.{ConfigObject, ConfigValueFactory}
-            import pureconfig.ConfigCursor
-            // As we are performing message reordering in the post processing stage,
-            // we need to avoid the reference sequencer to batch messages,
-            // as otherwise we might reverse the order of two messages that end up in the same
-            // batch for which we established a particular order.
-            val amendedCursor = external.config.asConfigValue
-              .map {
-                case obj: ConfigObject =>
-                  val updatedValue =
-                    obj.withValue("max-block-size", ConfigValueFactory.fromAnyRef(1))
-                  // Wrap it back into a cursor
-                  ConfigCursor.apply(updatedValue, List.empty)
-                case other =>
-                  // Handle cases where the cursor isn't pointing at an object
-                  external.config
-              }
-              .getOrElse(sys.error("Unable to replace config value for reference sequencer"))
-            cfg.focus(_.config).replace(amendedCursor)
-          } else cfg
-
         case bft: SequencerConfig.BftSequencer =>
           bft
             .focus(_.block.testingInterceptor)
@@ -685,6 +657,7 @@ object ProgrammableSequencer {
             // same as above, minimize the reordering that can happen
             .focus(_.config.minRequestsInBatch)
             .replace(1)
+        case conf: SequencerConfig.DeprecatedSequencerConfig => conf
       }
 
     val updateSequencerConfigs = ConfigTransforms.updateAllSequencerConfigs {

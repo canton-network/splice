@@ -117,7 +117,7 @@ Data Types
          - Settlement for which the assets are requested to be allocated\.
        * - transferLegs
          - `TextMap <https://docs.daml.com/daml/stdlib/Prelude.html#type-da-internal-lf-textmap-11691>`_ TransferLeg
-         - Transfer legs that are requested to be allocated for the execution of the settlement keyed by their identifier\.  This may or may not be a complete list of transfer legs that are part of the settlement, depending on the confidentiality requirements of the app\.
+         - Transfer legs that are requested to be allocated for the execution of the settlement keyed by their identifier\. The identifiers MUST be at most 255 characters long\.  This may or may not be a complete list of transfer legs that are part of the settlement, depending on the confidentiality requirements of the app\.
        * - meta
          - Metadata
          - Additional metadata specific to the allocation request, used for extensibility\.

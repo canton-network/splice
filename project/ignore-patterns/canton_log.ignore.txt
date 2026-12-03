@@ -199,7 +199,7 @@ Mempool received client request but this node is currently blacklisted, rejectin
 # This should go away with latest Canton bump
 Flyway upgrade recommended: PostgreSQL 18.4 is newer than this version of Flyway and support has not been tested. The latest supported version of PostgreSQL is 17
 
-# TODO(DACH-NY/cn-test-failures#9055) can be removed when it's no longer a warn.
+# can be removed when we consume canton 3.9
 LOCAL_VERDICT_FAILED_MODEL_CONFORMANCE_CHECK.*Rejected transaction due to a failed model conformance check: UnvettedPackages.*
 
 # Make sure to have a trailing newline
@@ -220,3 +220,6 @@ SERVER_OVERLOADED.*Reached the limit of concurrent requests for.*DownloadTopolog
 
 Not accepting submission as aggregation ID.*is already marked as delivered
 SEQUENCER_AGGREGATE_SUBMISSION_ALREADY_SENT
+
+# Silence warning for stuck ordering layer in tests. Likely comes from onboarding new SVs while we don't have enough SVs to reach thresholds without the new one.
+Waiting for new membership after epoch completion for.*seconds without receiving it from the output module

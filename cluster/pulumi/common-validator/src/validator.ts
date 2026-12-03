@@ -16,7 +16,7 @@ import {
   failOnAppVersionMismatch,
   fetchAndInstallParticipantBootstrapDump,
   getAdditionalJvmOptions,
-  getValidatorAppApiAudience,
+  getApiAudience,
   installSpliceHelmChart,
   installValidatorOnboardingSecret,
   installValidatorSecrets,
@@ -231,10 +231,7 @@ export async function installValidatorApp(
       auth: config.disableAuth
         ? undefined
         : {
-            audience: getValidatorAppApiAudience(
-              config.auth0Client.getCfg(),
-              config.xns.logicalName
-            ),
+            audience: getApiAudience('validatorApi', config.xns.logicalName),
             jwksUrl: `https://${config.auth0Client.getCfg().auth0Domain}/.well-known/jwks.json`,
           },
       walletSweep,
@@ -249,6 +246,8 @@ export async function installValidatorApp(
         ? [
             `https://wallet.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
             `https://${ansDomainPrefix}.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
+            // The Portfolio UI calls the validator API with the Wallet Gateway's tokens
+            `https://portfolio.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
           ]
         : undefined,
       logLevel: config.logLevel,

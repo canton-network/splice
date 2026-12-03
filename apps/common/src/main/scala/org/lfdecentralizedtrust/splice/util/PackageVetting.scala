@@ -39,16 +39,18 @@ class PackageVetting(
       domainId: SynchronizerId,
       amuletRules: Contract[AmuletRules.ContractId, AmuletRules],
       additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]],
+      retryFor: RetryFor = RetryFor.Automation,
   )(implicit tc: TraceContext): Future[Unit] = {
     val schedule = AmuletConfigSchedule(amuletRules)
     val currentPackageConfig = schedule.getConfigAsOf(clock.now).packageConfig
-    vetCurrentPackages(domainId, currentPackageConfig, additionalPackagesToUnvet)
+    vetCurrentPackages(domainId, currentPackageConfig, additionalPackagesToUnvet, retryFor)
   }
 
   def vetCurrentPackages(
       domainId: SynchronizerId,
       currentPackageConfig: PackageConfig,
       additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]],
+      retryFor: RetryFor,
   )(implicit tc: TraceContext): Future[Unit] = {
     val currentRequiredPackages =
       packages.map(pkg => pkg -> PackageIdResolver.readPackageVersion(currentPackageConfig, pkg))
@@ -108,6 +110,7 @@ class PackageVetting(
       packagesToVet,
       None,
       maxVettingDelay = None,
+      retryFor,
     )
   }
 
@@ -154,6 +157,7 @@ class PackageVetting(
           packages.toSeq,
           Some(validFrom),
           maxVettingDelay.map(adjustMaxVettingDelay(validFrom, _)),
+          RetryFor.Automation,
         )
       }
       .map(_ => ())
@@ -209,6 +213,7 @@ class PackageVetting(
       packages: Seq[(PackageIdResolver.Package, PackageVersion)],
       validFrom: Option[Instant],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor,
   )(implicit tc: TraceContext): Future[Unit] = {
     val packagesToProcess = if (latestPackagesOnly) {
       packages
@@ -226,11 +231,11 @@ class PackageVetting(
         .toSeq
     } else packages
     if (latestPackagesOnly) {
-      logger.debug(
+      logger.info(
         s"Vetting only the latest packages: ${packagesToProcess.mkString(", ")} on $domainId valid from $validFrom"
       )
     } else {
-      logger.debug(
+      logger.info(
         s"Vetting packages: ${packages.mkString(", ")} on $domainId valid from $validFrom"
       )
     }
@@ -258,6 +263,7 @@ class PackageVetting(
       validFrom = validFrom,
       resources,
       maxVettingDelay,
+      retryFor,
     )
   }
 
@@ -266,6 +272,7 @@ class PackageVetting(
       validFrom: Option[Instant],
       resources: Seq[DarResource],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor,
   )(implicit tc: TraceContext) = {
     for {
       _ <- withSpan("upload_dars") { implicit tc => _ =>
@@ -273,7 +280,7 @@ class PackageVetting(
           resources.map(
             UploadablePackage.fromResource
           ),
-          RetryFor.Automation,
+          retryFor,
         )
       }
       _ <- withSpan("vet_dars") { implicit tc => _ =>
@@ -282,6 +289,7 @@ class PackageVetting(
           resources,
           fromDate = validFrom,
           maxVettingDelay = maxVettingDelay,
+          retryFor = retryFor,
         )
       }
     } yield {}

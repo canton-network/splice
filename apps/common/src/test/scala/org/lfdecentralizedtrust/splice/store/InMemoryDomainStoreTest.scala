@@ -6,6 +6,7 @@ import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.{BaseTest, SynchronizerAlias}
 import com.digitalasset.canton.concurrent.FutureSupervisor
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.topology.PartyId
 import io.grpc.{Status, StatusRuntimeException}
 import org.scalatest.wordspec.AsyncWordSpec
@@ -105,6 +106,7 @@ class InMemorySynchronizerStoreTest extends AsyncWordSpec with BaseTest {
               fromStartSize3Promise.success(())
             }
           })
+          .discard
         _ <- store.ingestionSink.ingestConnectedDomains(
           Map(
             synchronizerAlias("a") -> synchronizerId("aId")
@@ -126,6 +128,7 @@ class InMemorySynchronizerStoreTest extends AsyncWordSpec with BaseTest {
               afterFirstSize3Promise.success(())
             }
           })
+          .discard
         _ <- afterFirstSize1Promise.future
         _ =
           eventsAfterFirstIngestion.get() shouldBe Seq(

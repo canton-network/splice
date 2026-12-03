@@ -44,7 +44,6 @@ import scala.concurrent.ExecutionContext
   * a [[com.digitalasset.canton.protocol.messages.TypedSignedProtocolMessageContent]] otherwise. It
   * itself is serialized without version wrappers inside a [[Batch]].
   */
-// TODO(#35535) Consider deleting (de)serialization machinery for this one
 final case class ClosedUncompressedEnvelope private[protocol] (
     override val bytes: ByteString,
     override val recipients: Recipients,
@@ -124,14 +123,11 @@ final case class ClosedUncompressedEnvelope private[protocol] (
     */
   def uncompressedByteSize: Int = toEnvelopeWithoutRecipientsProto.serializedSize
 
-  override def toClosedCompressedEnvelope(
-      algo: com.digitalasset.canton.util.CompressionAlgo
-  ): ClosedCompressedEnvelope = {
+  override def toClosedCompressedEnvelope: ClosedCompressedEnvelope = {
     val uncompressed = checkedToByteString(toEnvelopeWithoutRecipientsProto)
     ClosedCompressedEnvelope.create(
-      bytes = ByteStringUtil.compress(uncompressed, algo),
+      bytes = ByteStringUtil.compressZstd(uncompressed),
       recipients = recipients,
-      algorithm = CompressionAlgorithm(algo),
     )(
       DecompressionBudget(
         MaxBytesToDecompress(NonNegativeInt.tryCreate(uncompressed.size))
