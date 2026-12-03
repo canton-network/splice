@@ -40,6 +40,7 @@ import org.lfdecentralizedtrust.splice.sv.config.{
 }
 import org.lfdecentralizedtrust.splice.sv.lsu.{LsuTransferTrafficTrigger, LsuTrigger}
 import org.lfdecentralizedtrust.splice.util.*
+import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponTrigger
 import org.lfdecentralizedtrust.splice.wallet.config.WalletAppClientConfig
 import org.lfdecentralizedtrust.splice.wallet.store.TxLogEntry.Http.BuyTrafficRequestStatus
 import org.scalatest.time.{Minutes, Span}
@@ -84,7 +85,7 @@ class LsuIntegrationTest
     SynchronizerUpgradeUtil.migrationDumpDir.delete(swallowIOExceptions = true)
   }
 
-  private val successorPv = ProtocolVersion.v37
+  private val successorPv = ProtocolVersion.v38
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -138,13 +139,14 @@ class LsuIntegrationTest
           .andThen(
             ConfigTransforms
               .updateAllValidatorAppConfigs { (name, config) =>
-                config.copy(
-                  parameters = config.parameters.copy(
-                    circuitBreakers =
-                      if (name == "sv4Validator") CircuitBreakersConfig.never
-                      else config.parameters.circuitBreakers
+                if (name == "sv4Validator")
+                  config.copy(
+                    parameters = config.parameters.copy(
+                      circuitBreakers = CircuitBreakersConfig.never
+                    ),
+                    automation = config.automation.withPausedTrigger[ReceiveFaucetCouponTrigger],
                   )
-                )
+                else config
               }
           )(config)
       })
@@ -808,6 +810,7 @@ class LsuIntegrationTest
               )
             }
           }
+          sv4ValidatorBackend.validatorAutomation.trigger[ReceiveFaucetCouponTrigger].resume()
           clue("Validator also connects to the sv-4 sequencer") {
             eventually(60.seconds) {
               val clientWithAdminToken = aliceValidatorBackend.participantClientWithAdminToken

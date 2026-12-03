@@ -444,6 +444,7 @@ try {
                       case 30 => Right(p.toProtoV30)
                       case 31 => Right(p.toProtoV31)
                       case 32 => Right(p.toProtoV32)
+                      case 33 => Right(p.toProtoV33)
                     })
                   },
                 "sequencer_snapshot" -> state.sequencerSnapshot.fold(Json.Null) { snapshot =>
