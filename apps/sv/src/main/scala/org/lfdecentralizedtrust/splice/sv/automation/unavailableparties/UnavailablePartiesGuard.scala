@@ -72,6 +72,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
               PackageIdResolver.Package.SpliceAmulet,
             )(traceContext),
         unavailablePartiesStore,
+        svConfig.additionalUnavailablePartiesErrorIds,
         metrics,
         triggerName,
         loggerFactory,

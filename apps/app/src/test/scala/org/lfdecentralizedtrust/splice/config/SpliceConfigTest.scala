@@ -445,4 +445,24 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       sharingConfigOf(loaded) shouldBe a[RewardSharingConfig.BuiltIn]
     }
   }
+
+  "additionalUnavailablePartiesErrorIds" should {
+    def errorIdsOf(cfg: SpliceConfig) =
+      cfg.svApps.values.headOption.value.additionalUnavailablePartiesErrorIds
+
+    "default to empty" in {
+      errorIdsOf(SpliceConfig.loadAndValidate(config).value) shouldBe empty
+    }
+
+    "be parsed from the sv app config" in {
+      val overwrite = ConfigFactory.parseString(
+        """
+          |canton.sv-apps.sv1.additional-unavailable-parties-error-ids = ["INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR"]
+          """.stripMargin
+      )
+      val loaded =
+        SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
+      errorIdsOf(loaded) shouldBe Set("INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR")
+    }
+  }
 }

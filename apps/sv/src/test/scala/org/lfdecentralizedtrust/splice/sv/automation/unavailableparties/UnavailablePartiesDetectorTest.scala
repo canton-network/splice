@@ -115,11 +115,13 @@ class UnavailablePartiesDetectorTest
   private def splitting(
       store: UnavailablePartiesStore,
       versions: Map[PartyId, Option[PackageVersion]],
+      additionalErrorIds: Set[String] = Set.empty,
       metrics: UnavailablePartiesMetrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory),
   ) =
     new UnavailablePartiesDetector(
       p => _ => Future.successful(versions.getOrElse(p, Some(v2))),
       store,
+      additionalErrorIds,
       metrics,
       "TestTrigger",
       loggerFactory,
@@ -131,12 +133,13 @@ class UnavailablePartiesDetectorTest
       failingContracts: Set[String],
       store: Future[DbUnavailablePartiesStore] = mkStore(),
       failure: => StatusRuntimeException = submissionFailure(),
+      additionalErrorIds: Set[String] = Set.empty,
       metrics: UnavailablePartiesMetrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory),
   ): Future[
     (UnavailablePartiesDetector.Result, Seq[Seq[String]], DbUnavailablePartiesStore)
   ] = store.flatMap { store =>
     val submissions = new AtomicReference[Seq[Seq[String]]](Seq.empty)
-    splitting(store, versions, metrics)
+    splitting(store, versions, additionalErrorIds, metrics)
       .processBatch[Contract](
         contracts,
         _.parties,
@@ -354,6 +357,37 @@ class UnavailablePartiesDetectorTest
           result.submittedTasks shouldBe 1
           store.listParties().futureValue.toSet shouldBe Set(alice)
         }
+      }
+    }
+
+    "split and ignore the lowest-version party on a configured additional error id" in {
+      val errorId = "INVALID_PRESCRIBED_SYNCHRONIZER_ID"
+      val contracts =
+        Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
+      run(
+        contracts,
+        Map(alice -> Some(v1)),
+        Set("c1"),
+        failure = submissionFailure(reason = errorId),
+        additionalErrorIds = Set(errorId),
+      ).map { case (result, _, store) =>
+        result.splits shouldBe 1
+        store.listParties().futureValue.toSet shouldBe Set(alice)
+      }
+    }
+
+    "not ignore anyone on an error id that is not configured as additional" in {
+      val contracts =
+        Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
+      run(
+        contracts,
+        Map(alice -> Some(v1)),
+        Set("c1"),
+        failure = submissionFailure(reason = "INVALID_PRESCRIBED_SYNCHRONIZER_ID"),
+      ).map { case (result, _, store) =>
+        result.failedTasks shouldBe 1
+        result.ignoredParties shouldBe empty
+        store.listParties().futureValue shouldBe empty
       }
     }
 
