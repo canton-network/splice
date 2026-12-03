@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.scan.store.db
 
 import com.digitalasset.canton.config.ProcessingTimeout
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
@@ -37,7 +38,7 @@ object DbActivityRecordMetaStore {
       historyId: Long,
       codeVersion: Int,
       userVersion: Int,
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
   )
@@ -47,7 +48,7 @@ object DbActivityRecordMetaStore {
     */
   final case class ExtraActivityRecordMetaT(
       storeId: Int,
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
   )
@@ -192,7 +193,7 @@ class DbActivityRecordMetaStore(
         historyId = prs.<<[Long],
         codeVersion = prs.<<[Int],
         userVersion = prs.<<[Int],
-        startedIngestingAt = prs.<<[Long],
+        startedIngestingAt = CantonTimestamp.ofEpochMicro(prs.<<[Long]),
         earliestIngestedRound = prs.<<[Long],
         lastArchivedRound = prs.<<[Option[Long]],
       )
@@ -202,7 +203,7 @@ class DbActivityRecordMetaStore(
     GetResult { prs =>
       ExtraActivityRecordMetaT(
         storeId = prs.<<[Int],
-        startedIngestingAt = prs.<<[Long],
+        startedIngestingAt = CantonTimestamp.ofEpochMicro(prs.<<[Long]),
         earliestIngestedRound = prs.<<[Long],
         lastArchivedRound = prs.<<[Option[Long]],
       )
@@ -210,7 +211,7 @@ class DbActivityRecordMetaStore(
 
   // ============ Public combine overrides ============
 
-  override def startedIngestingAt(implicit tc: TraceContext): Future[Option[Long]] =
+  override def startedIngestingAt(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
     appStartedIngestingAt
       .zip(
         cachedStartedIngestingAt(
@@ -219,7 +220,7 @@ class DbActivityRecordMetaStore(
         )
       )
       .map {
-        case (Some(a), Some(e)) => Some(math.min(a, e))
+        case (Some(a), Some(e)) => Some(if (a.isBefore(e)) a else e)
         case (someA, None) => someA
         case (None, someE) => someE
       }
@@ -278,7 +279,7 @@ class DbActivityRecordMetaStore(
 
   // ============ App-side meta ============
 
-  def appStartedIngestingAt(implicit tc: TraceContext): Future[Option[Long]] =
+  def appStartedIngestingAt(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
     cachedStartedIngestingAt(
       appStartedIngestingAtRef,
       lookupAppActivityRecordMeta(ingestionVersions.code, ingestionVersions.user)
@@ -286,7 +287,7 @@ class DbActivityRecordMetaStore(
     )
 
   def ensureAppMetaDBIO(
-      ingestionStart: (Long, Long),
+      ingestionStart: (CantonTimestamp, Long),
       lastArchivedRoundO: Option[Long] = None,
       exitOnDowngrade: Boolean = true,
   )(implicit tc: TraceContext): DBIO[MetaCheckResult] =
@@ -321,7 +322,7 @@ class DbActivityRecordMetaStore(
     */
   @VisibleForTesting
   def insertAppActivityRecordMetaForTesting(
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
   )(implicit tc: TraceContext): Future[Unit] =
@@ -340,7 +341,7 @@ class DbActivityRecordMetaStore(
   def insertStaleAppActivityRecordMetaForTesting(
       codeVersion: Int,
       userVersion: Int,
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
   )(implicit tc: TraceContext): Future[Unit] =
@@ -393,7 +394,7 @@ class DbActivityRecordMetaStore(
       }
     }
 
-  private val appStartedIngestingAtRef = new AtomicReference[Option[Long]](None)
+  private val appStartedIngestingAtRef = new AtomicReference[Option[CantonTimestamp]](None)
   private val appMetaChecked = new AtomicBoolean(false)
 
   // ============ Extra-side meta ============
@@ -404,13 +405,13 @@ class DbActivityRecordMetaStore(
     * present) — never `DowngradeDetected`.
     */
   def ensureExtraMetaDBIO(
-      ingestionStart: (Long, Long),
+      ingestionStart: (CantonTimestamp, Long),
       lastArchivedRoundO: Option[Long] = None,
   )(implicit tc: TraceContext): DBIO[MetaCheckResult] = {
-    val (firstRecordTimeMicros, earliestRound) = ingestionStart
+    val (firstRecordTime, earliestRound) = ingestionStart
     if (extraMetaChecked.get()) DBIO.successful(Resume)
     else {
-      insertExtraMetaDBIO(firstRecordTimeMicros, earliestRound, lastArchivedRoundO)
+      insertExtraMetaDBIO(firstRecordTime, earliestRound, lastArchivedRoundO)
         .map { inserted =>
           if (inserted > 0) {
             logger.info("Extra activity ingestion inserted new meta row.")
@@ -440,7 +441,7 @@ class DbActivityRecordMetaStore(
 
   @VisibleForTesting
   def insertExtraActivityRecordMetaForTesting(
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
   )(implicit tc: TraceContext): Future[Unit] =
@@ -474,7 +475,7 @@ class DbActivityRecordMetaStore(
       "extraActivity.lookupExtraActivityRecordMeta",
     )
 
-  private val extraStartedIngestingAtRef = new AtomicReference[Option[Long]](None)
+  private val extraStartedIngestingAtRef = new AtomicReference[Option[CantonTimestamp]](None)
   private val extraMetaChecked = new AtomicBoolean(false)
 
   // ============ Shared helpers ============
@@ -484,9 +485,9 @@ class DbActivityRecordMetaStore(
     * a DB reset.
     */
   private def cachedStartedIngestingAt(
-      cache: AtomicReference[Option[Long]],
-      lookup: => Future[Option[Long]],
-  ): Future[Option[Long]] =
+      cache: AtomicReference[Option[CantonTimestamp]],
+      lookup: => Future[Option[CantonTimestamp]],
+  ): Future[Option[CantonTimestamp]] =
     cache.get() match {
       case some @ Some(_) => Future.successful(some)
       case None =>
@@ -499,44 +500,48 @@ class DbActivityRecordMetaStore(
   private def insertAppMetaDBIO(
       codeVersion: Int,
       userVersion: Int,
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
-  ) =
+  ) = {
+    val startedMicros = startedIngestingAt.toMicros
     sql"""insert into #${Tables.appActivityRecordMeta}
             (history_id, activity_ingestion_code_version,
              activity_ingestion_user_version, started_ingesting_at,
              earliest_ingested_round, last_archived_round)
-          values ($historyId, $codeVersion, $userVersion, $startedIngestingAt,
+          values ($historyId, $codeVersion, $userVersion, $startedMicros,
                   $earliestIngestedRound, $lastArchivedRound)
           ON CONFLICT DO NOTHING
     """.asUpdate
+  }
 
   /** Returns the row-count — 1 on insert, 0 on existing row. */
   private def insertExtraMetaDBIO(
-      startedIngestingAt: Long,
+      startedIngestingAt: CantonTimestamp,
       earliestIngestedRound: Long,
       lastArchivedRound: Option[Long],
-  ) =
+  ) = {
+    val startedMicros = startedIngestingAt.toMicros
     sql"""insert into #${Tables.extraActivityRecordMeta}
             (store_id, started_ingesting_at,
              earliest_ingested_round, last_archived_round)
-          values ($extraStoreId, $startedIngestingAt,
+          values ($extraStoreId, $startedMicros,
                   $earliestIngestedRound, $lastArchivedRound)
           ON CONFLICT DO NOTHING
     """.asUpdate
+  }
 
   /** App-side ensure: version-check + insert. On downgrade,
     * `sys.exit(1)` when `exitOnDowngrade = true`, else return the result.
     */
   private def ensureAppMetaDBIOImpl(
-      ingestionStart: (Long, Long),
+      ingestionStart: (CantonTimestamp, Long),
       lastArchivedRoundO: Option[Long],
       exitOnDowngrade: Boolean,
   )(implicit tc: TraceContext): DBIO[MetaCheckResult] = {
     val codeVersion = ingestionVersions.code
     val userVersion = ingestionVersions.user
-    val (firstRecordTimeMicros, earliestRound) = ingestionStart
+    val (firstRecordTime, earliestRound) = ingestionStart
     val logPrefix = "App activity ingestion"
     if (appMetaChecked.get()) DBIO.successful(Resume)
     else {
@@ -558,7 +563,7 @@ class DbActivityRecordMetaStore(
             insertAppMetaDBIO(
               codeVersion,
               userVersion,
-              firstRecordTimeMicros,
+              firstRecordTime,
               earliestRound,
               lastArchivedRoundO,
             ).map { inserted =>
