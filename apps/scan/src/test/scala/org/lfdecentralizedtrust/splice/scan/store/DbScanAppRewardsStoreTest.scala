@@ -1786,6 +1786,8 @@ class DbScanAppRewardsStoreTest
         extraActivityRecordStore,
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
         isFirstSv,
+        // TODO(#249): pinned off until the extra-activity ingestion pipeline is live.
+        extraReady = () => false,
         loggerFactory,
       )
       val store = new DbScanAppRewardsStore(
