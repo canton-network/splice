@@ -13,7 +13,6 @@ pruning:
     maxDuration: 5m
     retentionPeriod: 30d
 participant:
-  bftSequencerConnection: true
   resources:
     requests:
       memory: '12Gi'

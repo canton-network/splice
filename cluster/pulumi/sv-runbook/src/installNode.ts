@@ -432,10 +432,7 @@ async function installSvAndValidator(
 
   installInfoEndpoint(xns, decentralizedSynchronizerMigrationConfig, scan);
 
-  const commonValidatorAppValues = valuesForSvValidatorApp(
-    decentralizedSynchronizerMigrationConfig,
-    svConfig
-  );
+  const commonValidatorAppValues = valuesForSvValidatorApp(svConfig);
 
   const validatorValues = {
     ...loadYamlFromFile(`${SPLICE_ROOT}/apps/app/src/pack/examples/sv-helm/validator-values.yaml`, {
