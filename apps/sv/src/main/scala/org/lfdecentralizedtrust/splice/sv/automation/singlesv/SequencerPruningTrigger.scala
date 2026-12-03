@@ -11,7 +11,6 @@ import org.lfdecentralizedtrust.splice.environment.{
   SequencerAdminConnection,
 }
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
-import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.{AsyncOrSyncCloseable, SyncCloseable}
@@ -30,15 +29,7 @@ import scala.jdk.DurationConverters.*
 import io.grpc.Status
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.admin.api.client.GrpcClientMetrics
-import org.lfdecentralizedtrust.splice.config.{NetworkAppClientConfig, UpgradesConfig}
-import org.lfdecentralizedtrust.splice.http.HttpClient
-import org.lfdecentralizedtrust.splice.scan.admin.api.client.{
-  BackfillingScanConnection,
-  ScanConnection,
-}
-import org.lfdecentralizedtrust.splice.scan.config.ScanAppClientConfig
 import org.lfdecentralizedtrust.splice.scan.mediator.MediatorVerdictsClient
-import org.lfdecentralizedtrust.splice.sv.config.SvScanConfig
 
 import scala.concurrent.{ExecutionContextExecutor, Future}
 
@@ -47,22 +38,17 @@ import scala.concurrent.{ExecutionContextExecutor, Future}
 class SequencerPruningTrigger(
     override protected val context: TriggerContext,
     store: SvDsoStore,
-    scanConfig: SvScanConfig,
-    upgradesConfig: UpgradesConfig,
     sequencerAdminConnection: SequencerAdminConnection,
     mediatorAdminConnection: MediatorAdminConnection,
     clock: Clock,
     retentionPeriod: NonNegativeFiniteDuration,
     pruningSafetyCheckPercentage: Double,
     participantAdminConnection: ParticipantAdminConnection,
-    migrationId: Long,
     grpcClientMetrics: GrpcClientMetrics,
 )(implicit
     override val ec: ExecutionContextExecutor,
     override val tracer: Tracer,
     mat: Materializer,
-    httpClient: HttpClient,
-    templateDecoder: TemplateJsonDecoder,
     esf: ExecutionSequencerFactory,
 ) extends PollingTrigger {
 
@@ -78,32 +64,15 @@ class SequencerPruningTrigger(
     context.metricsFactory
   )
 
-  // Similar to PublishScanConfigTrigger, this class creates its own scan connection
-  // on demand, because scan might not be available at application startup.
-  private def createScanConnection()(implicit
-      tc: TraceContext
-  ): Future[BackfillingScanConnection] =
-    ScanConnection
-      .singleUncached(
-        ScanAppClientConfig(NetworkAppClientConfig(scanConfig.internalUrl)),
-        upgradesConfig,
-        clock,
-        context.retryProvider,
-        loggerFactory,
-        retryConnectionOnInitialFailure = true,
-      )
-
   override def performWorkIfAvailable()(implicit traceContext: TraceContext): Future[Boolean] =
     for {
       synchronizerId <- sequencerAdminConnection.getStatus.map(_.trySuccess.synchronizerId)
-      scanConnection <- createScanConnection()
       // while sequencer pruning status does have a `now` timestamp that one is
       // just wallclock so doesn't work properly with backup/restore and similar stuff.
-      // Therefore we just use the last ingested update as an approximation of the latest time.
+      // Therefore we just use the last ingested record time as an approximation of the latest time.
       // TODO(DACH-NY/cn-test-failures#8065) Remove once Canton transfers safe pruning timestamps on LSU.
-      highestRecordTimeO <- scanConnection
-        .getMigrationInfo(migrationId)
-        .map(_.flatMap(_.recordTimeRange.get(synchronizerId.logical).map(_.max)))
+      highestRecordTimeO = store.multiDomainAcsStore.lastIngestedRecordTimes
+        .get(synchronizerId.logical)
       lowestRecordTimeO <- currentMediatorClient.earliestUnprunedRecordTime()
       _ <- (lowestRecordTimeO, highestRecordTimeO) match {
         case (Some(min), Some(max))
@@ -130,7 +99,7 @@ class SequencerPruningTrigger(
           } yield ()
         case _ =>
           logger.debug(
-            s"Synchronizer on migration id $migrationId does not yet have $retentionPeriod of data, record time range: ${lowestRecordTimeO}, ${highestRecordTimeO}"
+            s"Synchronizer does not yet have $retentionPeriod of data, record time range: ${lowestRecordTimeO}, ${highestRecordTimeO}"
           )
           Future.unit
       }
