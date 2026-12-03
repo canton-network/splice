@@ -99,7 +99,7 @@ class SequencerPruningTrigger(
               }
             }
           } yield ()
-        case (_, None) if SequencerPruningTrigger.latestRecordTimeOverdue(startedAt, clock.now) =>
+        case (_, None) if SequencerPruningTrigger.startupGracePeriodIsOver(startedAt, clock.now) =>
           logger.warn(
             s"Not pruning the sequencer: this SV app has not ingested a record time of synchronizer ${synchronizerId.logical} since it started at $startedAt, so the latest record time is unknown"
           )
@@ -200,10 +200,10 @@ class SequencerPruningTrigger(
 }
 
 private object SequencerPruningTrigger {
-  val latestRecordTimeGracePeriod: java.time.Duration = java.time.Duration.ofMinutes(5)
+  val startupGracePeriod: java.time.Duration = java.time.Duration.ofMinutes(5)
 
-  def latestRecordTimeOverdue(startedAt: CantonTimestamp, now: CantonTimestamp): Boolean =
-    (now - startedAt).compareTo(latestRecordTimeGracePeriod) > 0
+  def startupGracePeriodIsOver(startedAt: CantonTimestamp, now: CantonTimestamp): Boolean =
+    (now - startedAt).compareTo(startupGracePeriod) > 0
 
   final case class LaggingMember(
       member: Member,

@@ -10,19 +10,19 @@ import org.scalatest.wordspec.AnyWordSpec
 class SequencerPruningTriggerTest extends AnyWordSpec with BaseTest {
 
   private val startedAt = CantonTimestamp.Epoch
-  private val gracePeriod = SequencerPruningTrigger.latestRecordTimeGracePeriod
+  private val gracePeriod = SequencerPruningTrigger.startupGracePeriod
 
-  "SequencerPruningTrigger.latestRecordTimeOverdue" should {
+  "SequencerPruningTrigger.startupGracePeriodIsOver" should {
     "be false until the grace period after the start has passed" in {
-      SequencerPruningTrigger.latestRecordTimeOverdue(startedAt, startedAt) shouldBe false
-      SequencerPruningTrigger.latestRecordTimeOverdue(
+      SequencerPruningTrigger.startupGracePeriodIsOver(startedAt, startedAt) shouldBe false
+      SequencerPruningTrigger.startupGracePeriodIsOver(
         startedAt,
         startedAt.plus(gracePeriod),
       ) shouldBe false
     }
 
     "be true after the grace period" in {
-      SequencerPruningTrigger.latestRecordTimeOverdue(
+      SequencerPruningTrigger.startupGracePeriodIsOver(
         startedAt,
         startedAt.plus(gracePeriod).plusSeconds(1),
       ) shouldBe true
