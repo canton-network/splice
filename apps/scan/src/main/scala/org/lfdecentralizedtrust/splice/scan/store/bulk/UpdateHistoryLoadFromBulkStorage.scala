@@ -145,7 +145,11 @@ final class UpdateHistoryLoadFromBulkStorage(
             // its participant, with the visibility of the SV party only, and
             // its ACS import updates. Later migrations' ACS import updates
             // stay. No segment is recorded as loaded yet, so if this is
-            // interrupted, it is deleted and loaded again.
+            // interrupted, it is deleted and loaded again. These are row
+            // DELETEs on purpose, not pruning, which drops whole partitions.
+            // TODO(#8914): Datastream replicates them, but BigQuery
+            // production keeps the deleted rows, and misses the loaded ones,
+            // whose record times are behind the hourly append's watermark.
             updateHistory
               .deleteEarlierUpdates(loadBefore)
               .flatMap(_ => continueWith(loadBefore.timestamp, Next.First))
