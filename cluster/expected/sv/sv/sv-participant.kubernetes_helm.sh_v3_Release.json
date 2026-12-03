@@ -24,8 +24,7 @@
           "jwksUrl": "https://canton-network-sv-test.us.auth0.com/.well-known/jwks.json",
           "targetAudience": "https://participant_admin_api.example.com",
           "user": "validator-client-id@clients"
-        },
-        "disableAuth": false
+        }
       },
       "affinity": {
         "nodeAffinity": {

@@ -47,8 +47,9 @@ class FakeScan:
     """Serves the vote results endpoints from fixed lists of vote results, paged by index."""
 
     def __init__(self, module: Any, v0: list[dict[str, Any]], v1: Optional[list[dict[str, Any]]],
-                 v1_status: int = 200) -> None:
+                 v1_status: int = 200, v1_error: str = "backfilling") -> None:
         self.module, self.url, self.v0, self.v1, self.v1_status = module, "https://fake", v0, v1, v1_status
+        self.v1_error = v1_error
 
     def request(self, method: str, path: str, fail_fast: Any = (), **kwargs: Any) -> Optional[dict[str, Any]]:
         body = kwargs["json"]
@@ -58,14 +59,18 @@ class FakeScan:
             return {"dso_rules_vote_results": page, "next_page_token": start + len(page) if page else None}
         assert path == "/v1/admin/sv/voteresults"
         if self.v1_status in fail_fast:
-            raise self.module.ScanUnavailable(f"HTTP {self.v1_status}")
+            raise self.module.ScanUnavailable(f"HTTP {self.v1_status}: {self.v1_error}")
         if self.v1 is None:
             return None
         # Opaque string tokens, like the real endpoint
         start, limit = int(body.get("page_token", "token-0").removeprefix("token-")), body["page_size"]
-        items = [{"update_id": f"update-{r['request']['trackingCid']}", "event_number": 0, "vote_result": r}
-                 for r in self.v1[start:start + limit]]
+        items = [self.v1_item(r) for r in self.v1[start:start + limit]]
         return {"vote_results": items, "next_page_token": f"token-{start + len(items)}" if items else None}
+
+
+    @staticmethod
+    def v1_item(result: dict[str, Any]) -> dict[str, Any]:
+        return {"update_id": f"update-{result['request']['trackingCid']}", "event_number": 0, "vote_result": result}
 
 
 class CheckAcsSnapshotsVotesTest(unittest.TestCase):
@@ -95,6 +100,14 @@ class CheckAcsSnapshotsVotesTest(unittest.TestCase):
 
     def test_reports_vote_results_that_differ_between_versions(self) -> None:
         votes = self.fetch(FakeScan(self.module, self.results, self.results[:-1]))
+        self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
+
+    def test_reports_vote_results_that_could_not_be_converted(self) -> None:
+        scan = FakeScan(self.module, self.results, self.results, v1_status=503,
+                        v1_error="This scan instance could not convert the vote result in update u, ...")
+        votes = self.fetch(scan)
+        assert votes.v1 is not None
+        self.assertIn("could not convert", votes.v1.error or "")
         self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
 
     def test_skips_v1_on_scans_that_do_not_serve_it(self) -> None:

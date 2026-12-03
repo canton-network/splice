@@ -308,12 +308,6 @@ async function installSvAndValidator(
     additionalJvmOptions: getAdditionalJvmOptions(svConfig.svApp?.additionalJvmOptions),
     resources: svConfig.svApp?.resources,
     persistentDataPvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const svValuesWithSpecifiedAud: ChartValues = {
@@ -413,12 +407,6 @@ async function installSvAndValidator(
     resources: svConfig.scanApp?.resources,
     ...scanBulkStorageValues(bulkStorageBuckets, svConfig.scanApp?.bulkStorage?.updateHistoryLoad),
     pvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const scanValuesWithFixedTokens = {
@@ -478,12 +466,6 @@ async function installSvAndValidator(
     maxVettingDelay: networkWideConfig?.maxVettingDelay,
     resources: svConfig.validatorApp?.resources,
     persistentDataPvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const validatorValuesWithSpecifiedAud: ChartValues = {

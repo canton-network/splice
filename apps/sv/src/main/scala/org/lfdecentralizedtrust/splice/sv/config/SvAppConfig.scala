@@ -563,6 +563,8 @@ case class SvAppBackendConfig(
     ignoredAmuletVersions: Set[String] = Set.empty,
     // Safety list of parties that must never be marked as unavailable by the automation
     protectedPartyIds: Set[PartyId] = Set.empty,
+    // Extra error code ids (e.g. INVALID_PRESCRIBED_SYNCHRONIZER_ID) treated like vetting failures by the unavailable parties batch splitting
+    additionalUnavailablePartiesErrorIds: Set[String] = Set.empty,
     // Capped exponential backoff used by the persisted unavailable parties store
     // (used when `enablePersistedUnavailableParties` is set)
     unavailablePartiesBackoffParameters: UnavailablePartiesBackoffParameters =

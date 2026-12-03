@@ -65,6 +65,7 @@
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
+    - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
 
   - Validator
 
@@ -75,6 +76,15 @@
       retried only briefly and then logged as a warning; the package vetting automation vets the packages on the
       global synchronizer afterwards. Set `fail-on-startup-vetting-failure = true` in the validator app config to
       fail the startup instead.
+
+    - Connecting a validator to the global synchronizer through a static sequencer URL
+      (Helm `synchronizer.connectionType: "trust-single"`, Docker Compose `start.sh -b -q`) is now **deprecated**.
+      This configuration route may cause issues around logical synchronizer upgrades.
+      It is strongly recommended to switch to using an equivalent `bft-custom` configuration with a threshold of 1 as soon as possible.
+      To trust a single SV's sequencer when deploying via Helm,
+      use `synchronizer.connectionType: "bft-custom"` with that SV's name in `svNames` and `threshold: 1`.
+      When deploying via Docker Compose, use `start.sh -B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1` instead of `-b -q`.
+      The `trust-single` synchronizer connection type and the `-b` and `-q` flags of Docker Compose's `start.sh` will be removed in Splice 0.12.0.
 
 ## Upcoming for next minor release (template):
 
@@ -94,6 +104,23 @@
 
     - `splice-global-domain`: the value `sequencer.driver.type` is no longer required and is ignored.
       Canton BFT is the only supported sequencer driver; you can remove `type: "cantonbft"` from your values.
+
+    - **Breaking** Participant Admin API authentication is now enabled by default. The `splice-participant` chart
+      now requires `adminApi.auth` (`jwksUrl`, `targetAudience` and `user`), and the `splice-validator`,
+      `splice-sv-node` and `splice-scan` charts now require the
+      `splice-app-<validator|sv>-participant-admin-api-auth` secret (or `participantClient.adminApi.auth.secretOverrides`).
+      For instructions on how to set that up please see the chapter about
+      [Configuring Authentication on your SV Node](/global-synchronizer/deployment/kubernetes-deployment#configuring-authentication-on-your-sv-node).
+      To keep running without authentication (not recommended), set `adminApi.disableAuth: true` on `splice-participant` and
+      `participantClient.adminApi.disableAuth: true` on the app charts. Setting `disableAuth: true` on `splice-participant`
+      or `splice-validator` now also disables participant Admin API authentication for that chart.
+
+    - **Breaking** `splice-topology-key-monitor`: `participant.disableAdminApiAuth` now defaults to `false`.
+      Set it to `true` if you disabled authentication on the participant Admin API.
+
+    - **Breaking** The Docker Compose validator now enables participant Admin API authentication when started with `-a`.
+      The `--enable-participant-admin-api-auth` flag of `start.sh` has been removed; pass `--disable-participant-admin-api-auth`
+      to keep running without authentication.
 
 {/* If you introduce any breaking changes in the next minor release,
     then in addition to the release notes as above,
@@ -116,6 +143,10 @@
 
       - the Docker Compose validator's `start.sh` now deploys the Canton Wallet Gateway and the Portfolio UI by default.
         set `LEDGER_API_AUTH_AUDIENCE` and `VALIDATOR_AUTH_AUDIENCE` to the same value and, with `-a`, set `WALLET_GATEWAY_UI_CLIENT_ID` in `.env`, or pass `-G` to skip them.
+
+      - participant Admin API authentication is now enabled by default in the Helm charts and, with `-a`, in the Docker Compose validator.
+        configure it in your auth provider, or opt out with `adminApi.disableAuth` / `participantClient.adminApi.disableAuth` in Helm
+        or `--disable-participant-admin-api-auth` in `start.sh`.
 
     - Protocol Changes:
 
@@ -210,6 +241,28 @@
         activity is recorded by creating a fresh `ActivityRecorder` and immediately exercising the choice on it.
         Thereby any DSO-controlled code can record activity without first having to fetch
         a shared, long-lived `ActivityRecorder` contract.
+
+      - **Burn CC with a token standard transfer:** CC holders can now burn CC from any token standard wallet
+        by sending a transfer to the [CIP-112](https://github.com/canton-foundation/cips/blob/main/cip-0112/cip-0112.md) burn account.
+        A burn cannot be undone. The transfer completes immediately: the CC is destroyed, the transfer creates no
+        holding for the receiver, and it issues no reward coupons.
+
+        To burn CC from a wallet, send the amount to burn to the burn address
+        `cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd`
+        with the memo (the **Description** field in Splice Portfolio) `cip-112/memo:receiver.id=cip-112/burn`.
+        The burn address is a fixed party ID whose fingerprint does not correspond to any private key.
+        It cannot hold CC, and the Daml code rejects every transfer to it that is not a burn.
+
+        Wallets and apps that allow setting the receiver account (directly or via metadata) can address the burn account instead, and then use
+        any memo that does not start with `cip-<number>/memo` or `splice/memo`:
+
+        - Token Standard V2: use the receiver account `Account{owner = None, provider = None, id = "cip-112/burn"}`.
+        - Token Standard V1: use the burn address as receiver, with the metadata key `cip-112/receiver.id` set to
+          `cip-112/burn`.
+
+      - SVs can now vote to burn an amount from the unclaimed rewards pool, for example the escrowed minting
+        allowance of an SV that missed a milestone. Use the new "Burn Unclaimed Rewards" proposal type in the SV UI
+        (`SRARC_CreateUnclaimedRewardsBurnInstruction`).
 
       - Security hardening:
 

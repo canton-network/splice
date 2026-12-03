@@ -425,6 +425,14 @@ tests:
           clientId: "vault:kv/data/scan/auth-client-id"
           clientSecret: "vault:kv/data/scan/auth-client-secret"
           scope: "vault:kv/data/scan/auth-scope"
+      participantClient:
+        adminApi:
+          auth:
+            secretOverrides:
+              url: "vault:kv/data/scan/admin-api-auth-url"
+              clientId: "vault:kv/data/scan/admin-api-auth-client-id"
+              clientSecret: "vault:kv/data/scan/admin-api-auth-client-secret"
+              audience: "vault:kv/data/scan/admin-api-auth-aud"
     documentIndex: 0
     asserts:
       - matchRegex:

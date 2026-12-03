@@ -102,6 +102,10 @@ class ScanUnavailable(ScanError):
     """The scan cannot serve the request yet, e.g., because it is still backfilling."""
 
 
+# In the 503 of /v1/admin/sv/voteresults for a vote result that the scan could not convert, which is a bug
+VOTE_CONVERSION_FAILED = "could not convert the vote result"
+
+
 class ScanClient:
     """HTTP client for a single scan. Only ever used from one thread at a time."""
 
@@ -123,7 +127,8 @@ class ScanClient:
                 if r.status_code == 404:
                     return None
                 if r.status_code in fail_fast:
-                    raise ScanUnavailable(f"{method} {full} -> HTTP {r.status_code}: {r.text[:300]}")
+                    # In full: the error of a vote result that could not be converted includes it as stored
+                    raise ScanUnavailable(f"{method} {full} -> HTTP {r.status_code}: {r.text}")
                 if r.status_code != 429 and r.status_code < 500:
                     raise ScanError(f"{method} {full} -> HTTP {r.status_code}: {r.text[:300]}")
                 reason = f"HTTP {r.status_code}"
@@ -385,7 +390,11 @@ def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Vo
                 break
             prog.tick(f"v1: {votes.v1.count} vote results")
     except ScanUnavailable as e:
-        votes.v1, votes.v1_unavailable, votes.v1_by_hash = None, str(e), {}
+        if VOTE_CONVERSION_FAILED in str(e):
+            # A bug, not a scan that is not ready yet
+            votes.v1.error = str(e)
+        else:
+            votes.v1, votes.v1_unavailable, votes.v1_by_hash = None, str(e), {}
     except ScanError as e:
         votes.v1.error = str(e)
 

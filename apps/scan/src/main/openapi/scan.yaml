@@ -1214,7 +1214,10 @@ paths:
         that match the request filters. Results are ordered by effective date, descending:
         the effectiveAt of an accepted vote, or the completedAt of the result otherwise.
 
-        Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network.
+        Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network,
+        in the encoding described in `VoteResultV1.vote_result`.
+        Also fails with 503 if this Scan could not convert a vote result to that encoding, which is a bug.
+        The error describes the vote result. Other Scans serve it.
       requestBody:
         required: true
         content:
@@ -1246,7 +1249,8 @@ paths:
 
         Counts the vote results that `/v1/admin/sv/voteresults` lists for the same filters.
 
-        Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network.
+        Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network,
+        in the encoding described in `VoteResultV1.vote_result`.
       requestBody:
         required: true
         content:
@@ -3953,8 +3957,9 @@ components:
           type: string
         vote_result:
           description: |
-            The `DsoRules_CloseVoteRequestResult` of the choice, in the compact Daml JSON encoding.
-            Optional fields without a value may be encoded as `null` or omitted.
+            The `DsoRules_CloseVoteRequestResult` of the choice, encoded like the JSON Ledger API encodes
+            exercise results. Optional fields at the end of a record that have no value are omitted,
+            so the encoding does not depend on the version of the Scan app.
           type: object
         dso_rules:
           description: |

@@ -84,7 +84,10 @@ case class ValidatorDecentralizedSynchronizerConfig(
     alias: SynchronizerAlias,
     /** An optional statically specified URL for a sequencer to use to connect to the domain.
       * By default (when a URL is not specified), the list of sequencer URLs will be read from Scan.
+      * Deprecated for non-SV validators;
+      * use `trustedSynchronizerConfig` with a single SV name and threshold 1 instead.
       */
+    // TODO(#8730) remove completely for 0.12.0
     url: Option[String] = None,
     buyExtraTraffic: BuyExtraTrafficConfig = BuyExtraTrafficConfig(),
 

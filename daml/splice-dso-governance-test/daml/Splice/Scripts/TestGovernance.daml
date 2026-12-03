@@ -1439,6 +1439,10 @@ testActionTextLimits = do
           amount = 10.0
           reason
           expiresAt = addRelTime now (days 2)
+      createBurnInstruction reason = ARC_DsoRules with
+        dsoAction = SRARC_CreateUnclaimedRewardsBurnInstruction DsoRules_CreateUnclaimedRewardsBurnInstruction with
+          amount = 10.0
+          reason
       requestVote action = void $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
         requester = sv1
         action
@@ -1460,4 +1464,5 @@ testActionTextLimits = do
   checkLimit "newParticipantId" maxIdentifier $ \participantId -> confirmOnboarding "svX" participantId "because"
   checkLimit "reason" maxToken $ \reason -> confirmOnboarding "svX" "svX-participant-id" reason
   checkLimit "reason" maxText createActivityRecord
+  checkLimit "reason" maxText createBurnInstruction
   pure ()

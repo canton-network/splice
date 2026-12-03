@@ -241,7 +241,13 @@ class ScanApp(
         config.parameters.defaultLimit,
         config.acsStoreDescriptorUserVersion,
         config.txLogStoreDescriptorUserVersion,
-        additionalIngestionSinks = Seq(new DbVotesStore.IngestionSink(kvStore, loggerFactory)),
+        additionalIngestionSinks = Seq(
+          new DbVotesStore.IngestionSink(
+            kvStore,
+            scanAppMetrics.votesStoreConversion,
+            loggerFactory,
+          )
+        ),
       )
       internedStringStore <- InternedStringStore.createAndWarmupCache(
         storage,
@@ -287,6 +293,7 @@ class ScanApp(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,
         kvStore,
+        scanAppMetrics.votesStoreConversion,
         loggerFactory,
       )
       votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
@@ -437,6 +444,7 @@ class ScanApp(
       _ = bulkStorage
         .filter(_ => config.pruning.updateHistory.enabled)
         .foreach(bulk => automation.registerPruneUpdateHistoryTrigger(bulk.reader))
+      _ = automation.registerVotesStoreTranscodeTrigger(historicalVotesStore)
       scanVerdictStore = DbScanVerdictStore(
         storage,
         updateHistory,
