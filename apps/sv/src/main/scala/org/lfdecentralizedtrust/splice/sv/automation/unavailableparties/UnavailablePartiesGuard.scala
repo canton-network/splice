@@ -8,7 +8,12 @@ import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import io.grpc.StatusRuntimeException
-import org.lfdecentralizedtrust.splice.automation.{BatchedMultiDomainExpiredContractTrigger, ScheduledTaskTrigger, TaskOutcome, TaskSuccess}
+import org.lfdecentralizedtrust.splice.automation.{
+  BatchedMultiDomainExpiredContractTrigger,
+  ScheduledTaskTrigger,
+  TaskOutcome,
+  TaskSuccess,
+}
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
 import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
