@@ -473,6 +473,17 @@ class DbActivityRecordMetaStoreTest
         round = 20L,
       ) shouldBe RoundIngestionStatus.Undetermined
     }
+
+    "report Undetermined for ingestionStatus on firstSV even when one side has meta below the round" in {
+      // Under firstSV = source of truth, `CannotProvide` is never the right
+      // answer: the merged `earliestIngested` is `None` whenever either side
+      // is absent, so the firstSV fallback (`Undetermined`) takes over.
+      val meta = CombinedMeta(Some(4L), None, None, None)
+      meta.ingestionStatus(
+        isFirstSv = true,
+        round = 2L,
+      ) shouldBe RoundIngestionStatus.Undetermined
+    }
   }
 
   private val storeCounter = new AtomicLong(1)
