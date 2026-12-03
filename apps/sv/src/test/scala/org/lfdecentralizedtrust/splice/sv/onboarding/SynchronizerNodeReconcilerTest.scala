@@ -147,17 +147,20 @@ class SynchronizerNodeReconcilerTest extends AnyWordSpec with BaseTest with HasR
     "fail without retries on a legacy sequencer that was never initialized" in {
       val neverInitialized =
         node(legacyUrl, NodeStatus.NotInitialized(active = false, None, None), noSynchronizerId)
-      val status = Status.fromThrowable(
-        testRetryProvider
-          .retry(
-            RetryFor.WaitingOnInitDependency,
-            "build_physical_synchronizers",
-            "build the physical synchronizers",
-            withLegacy(neverInitialized),
-            logger,
-          )
-          .failed
-          .futureValue
+      val status = loggerFactory.assertLogs(
+        Status.fromThrowable(
+          testRetryProvider
+            .retry(
+              RetryFor.WaitingOnInitDependency,
+              "build_physical_synchronizers",
+              "build the physical synchronizers",
+              withLegacy(neverInitialized),
+              logger,
+            )
+            .failed
+            .futureValue
+        ),
+        _.warningMessage should include("failed with a non-retryable error, not retrying"),
       )
       status.getCode shouldBe Status.Code.INVALID_ARGUMENT
       status.getDescription should include(s"sequencer $legacyUrl is configured")
