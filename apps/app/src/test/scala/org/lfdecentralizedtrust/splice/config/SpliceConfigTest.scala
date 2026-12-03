@@ -42,58 +42,37 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       "pruning.update-history.enabled cannot be set yet"
     )
   }
-  "disableSvValidatorBftSequencerConnection" should {
-    "be rejected if svValidator is not true" in {
+
+  "Sequencer connection config" should {
+    // Unknown config keys are ignored (#7525).
+    "accept the removed SV BFT sequencer connection options" in {
       val overwrite = ConfigFactory.parseString(
         """
-      |canton.validator-apps.aliceValidator.disable-sv-validator-bft-sequencer-connection = true
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "disableSvValidatorBftSequencerConnection must not be set for non-sv validators"
-      )
-    }
-    "be rejected if sequencer url is not set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
+      |canton.sv-apps.sv1.bft-sequencer-connection = false
       |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
+      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
      """.stripMargin
       )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "disableSvValidatorBftSequencerConnection must be set together with domains.global.url"
-      )
+      val legacyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
+      SpliceConfig.loadAndValidate(legacyConfig) shouldBe a[Right[?, ?]]
     }
-    "be rejected if set to false and url is set" in {
+    "accept domains.global.url for an SV validator" in {
       val overwrite = ConfigFactory.parseString(
         """
       |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
      """.stripMargin
       )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "domains.global.url must not be set for an SV unless disableSvValidatorBftSequencerConnection is also set"
-      )
+      val legacyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
+      SpliceConfig.loadAndValidate(legacyConfig) shouldBe a[Right[?, ?]]
     }
-    "be accepted if set to false for non-sv validator and url is set" in {
+    "accept domains.global.url for a non-SV validator" in {
       val overwrite = ConfigFactory.parseString(
         """
       |canton.validator-apps.aliceValidator.domains.global.url = "http://example.com"
      """.stripMargin
       )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig) shouldBe a[Right[?, ?]]
-    }
-    "be accepted if set to true for sv validator and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig) shouldBe a[Right[?, ?]]
+      val legacyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
+      SpliceConfig.loadAndValidate(legacyConfig) shouldBe a[Right[?, ?]]
     }
   }
 
