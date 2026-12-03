@@ -56,7 +56,8 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
     metricsFactory.counter(
       MetricInfo(
         name = prefix :+ "unprocessed_contracts",
-        summary = "The number of contracts not processed because of unavailable parties",
+        summary =
+          "The number of contracts not processed because of unavailable parties (includes duplicates)",
         description =
           "The number of contracts in batches that failed or were skipped because of unavailable parties, incremented together with the unproductive trigger attempts.",
         qualification = Errors,
@@ -68,7 +69,8 @@ class UnavailablePartiesMetrics(metricsFactory: LabeledMetricsFactory) {
     metricsFactory.counter(
       MetricInfo(
         name = prefix :+ "task_failures",
-        summary = "The number of tasks that failed for a reason unrelated to unavailable parties",
+        summary =
+          "The number of tasks that failed for a reason unrelated to unavailable parties (includes duplicates)",
         description =
           "The number of single tasks that failed with an unexpected error, e.g. due to contention.",
         qualification = Errors,
