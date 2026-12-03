@@ -109,6 +109,38 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
         "update-history-load.enabled needs both the staging and the committed bucket"
       )
     }
+
+    def withBuckets(backfilling: Boolean) = ConfigFactory.parseString(
+      s"""
+      |canton.scan-apps.sv1Scan.bulk-storage {
+      |  staging = ${bucket("staging")}
+      |  committed = ${bucket("committed")}
+      |  backfilling.enabled = $backfilling
+      |  update-history-load.enabled = true
+      |}
+     """.stripMargin
+    )
+
+    def bucket(name: String) =
+      s"""{
+      |    endpoint = "http://example.com"
+      |    region = "us-east-1"
+      |    bucket-name = "$name"
+      |    access-key-id = "key"
+      |    secret-access-key = "secret"
+      |  }""".stripMargin
+
+    "be rejected without bulk storage backfilling" in {
+      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = false)))
+      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
+        "update-history-load.enabled needs backfilling.enabled"
+      )
+    }
+
+    "be accepted with both buckets and bulk storage backfilling" in {
+      val goodConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = true)))
+      SpliceConfig.loadAndValidate(goodConfig) shouldBe a[Right[?, ?]]
+    }
   }
 
   "rate limiting config" should {

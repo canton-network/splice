@@ -405,7 +405,7 @@ async function installSvAndValidator(
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: svConfig.scanApp?.resources,
-    ...scanBulkStorageValues(bulkStorageBuckets, svConfig.scanApp?.bulkStorage?.updateHistoryLoad),
+    ...scanBulkStorageValues(bulkStorageBuckets, svConfig.scanApp?.bulkStorage),
     pvc: persistentHeapDumpsPvc(),
   };
 

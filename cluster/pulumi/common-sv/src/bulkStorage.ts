@@ -124,7 +124,7 @@ export function installScanBulkStorage(
 
 export function scanBulkStorageValues(
   buckets: BulkStorageBuckets | undefined,
-  updateHistoryLoad?: BulkStorageConfig['updateHistoryLoad']
+  bulkStorage?: Pick<BulkStorageConfig, 'backfilling' | 'updateHistoryLoad'>
 ): ChartValues {
   if (!buckets) {
     return {};
@@ -139,7 +139,10 @@ export function scanBulkStorageValues(
     bulkStorage: {
       staging: values(buckets.staging),
       committed: values(buckets.committed),
-      ...(updateHistoryLoad ? { updateHistoryLoad } : {}),
+      ...(bulkStorage?.backfilling ? { backfilling: bulkStorage.backfilling } : {}),
+      ...(bulkStorage?.updateHistoryLoad
+        ? { updateHistoryLoad: bulkStorage.updateHistoryLoad }
+        : {}),
     },
   };
 }

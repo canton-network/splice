@@ -85,7 +85,7 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_PRUNING')].value
           pattern: 'pruning.snapshots.enabled = true'
-  - it: "leaves loading update history from bulk storage at its default"
+  - it: "leaves bulk storage backfilling and loading update history at their defaults"
     set:
       # Things we need just to pass the schema
       sequencerAddress: "current-sequencer-address"
@@ -110,7 +110,10 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
           pattern: 'update-history-load'
-  - it: "enables loading update history from bulk storage"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
+          pattern: 'backfilling'
+  - it: "enables bulk storage backfilling and loading update history"
     set:
       # Things we need just to pass the schema
       sequencerAddress: "current-sequencer-address"
@@ -121,10 +124,15 @@ tests:
       # set for this test
       bulkStorage:
         <<: *bulkStorageBuckets
+        backfilling:
+          enabled: true
         updateHistoryLoad:
           enabled: true
     documentIndex: 0
     asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
+          pattern: 'backfilling.enabled = true'
       - matchRegex:
           path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
           pattern: 'update-history-load.enabled = true'

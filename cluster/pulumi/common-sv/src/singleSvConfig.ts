@@ -77,6 +77,13 @@ const SvAppConfigSchema = z
 const BulkStorageConfigSchema = z
   .object({
     enabled: z.boolean(),
+    // copy the bulk storage objects before the Scan's history start from
+    // other SVs
+    backfilling: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
     // load the update history before the Scan's history start from its bulk
     // storage
     updateHistoryLoad: z
@@ -87,6 +94,9 @@ const BulkStorageConfigSchema = z
   })
   .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
     message: 'updateHistoryLoad.enabled needs bulk storage enabled',
+  })
+  .refine(c => !c.updateHistoryLoad?.enabled || c.backfilling?.enabled, {
+    message: 'updateHistoryLoad.enabled needs backfilling.enabled',
   });
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;

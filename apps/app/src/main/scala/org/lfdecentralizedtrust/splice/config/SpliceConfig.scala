@@ -554,6 +554,14 @@ object SpliceConfig {
               )(
                 "update-history-load.enabled needs both the staging and the committed bucket of bulk storage"
               ),
+              // A joining Scan's own segments start after its history
+              // start, so the earlier ones come only from its peers, and
+              // update history backfilling from peers is off with the load.
+              // On an SV with history from genesis, backfilling copies
+              // nothing.
+              Option.when(conf.updateHistoryLoad.enabled && !conf.backfilling.enabled)(
+                "update-history-load.enabled needs backfilling.enabled, to copy the update history before this Scan's own segments from peers"
+              ),
             ).flatten
           )
           .map(failures => ConfigValidationFailed(failures.mkString("\n")))
