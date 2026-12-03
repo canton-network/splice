@@ -37,6 +37,7 @@ import scala.util.{Failure, Success}
 class UnavailablePartiesDetector(
     lookupSupportedVersion: PartyId => TraceContext => Future[Option[PackageVersion]],
     unavailablePartiesStore: UnavailablePartiesStore,
+    additionalErrorIds: Set[String],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -163,7 +164,7 @@ class UnavailablePartiesDetector(
             lowestSupportedVersions,
             result.addSplit(),
           )
-        case Failure(reason @ VettingFailure()) =>
+        case Failure(reason) if VettingFailure.matches(reason, additionalErrorIds) =>
           val involvedParties = current.headOption.fold(Set.empty[PartyId])(partiesOf)
           logger.info(
             s"Isolated failure to a single task with parties $involvedParties: $reason"
@@ -270,11 +271,11 @@ object UnavailablePartiesDetector {
     private[unavailableparties] val unknownPackageRoutingMessage =
       "Some packages are not known to all informees"
 
-    def unapply(t: Throwable): Boolean = t match {
+    def matches(t: Throwable, additionalErrorIds: Set[String]): Boolean = t match {
       case ex: StatusRuntimeException =>
         ErrorDetails.from(ex).exists {
           case ErrorDetails.ErrorInfoDetail(errorCodeId, _) =>
-            vettingErrorIds.contains(errorCodeId) ||
+            vettingErrorIds.contains(errorCodeId) || additionalErrorIds.contains(errorCodeId) ||
             (errorCodeId == TransactionRoutingError.TopologyErrors.NoSynchronizerForSubmission.id &&
               Option(ex.getStatus.getDescription).exists(_.contains(unknownPackageRoutingMessage)))
           case _ => false
