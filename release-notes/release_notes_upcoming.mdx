@@ -61,6 +61,7 @@
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
+    - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
 
   - Validator
 
@@ -224,6 +225,10 @@
         - Token Standard V2: use the receiver account `Account{owner = None, provider = None, id = "cip-112/burn"}`.
         - Token Standard V1: use the burn address as receiver, with the metadata key `cip-112/receiver.id` set to
           `cip-112/burn`.
+
+      - SVs can now vote to burn an amount from the unclaimed rewards pool, for example the escrowed minting
+        allowance of an SV that missed a milestone. Use the new "Burn Unclaimed Rewards" proposal type in the SV UI
+        (`SRARC_CreateUnclaimedRewardsBurnInstruction`).
 
       - Security hardening:
 

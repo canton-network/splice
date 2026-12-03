@@ -30,3 +30,29 @@ template FeaturedAppConfigUpdateInstruction with
 
 instance HasCheckedFetch FeaturedAppConfigUpdateInstruction ForDso where
   contractGroupId FeaturedAppConfigUpdateInstruction {..} = ForDso with dso
+
+data UnclaimedRewardsBurnInstruction_ExpireResult = UnclaimedRewardsBurnInstruction_ExpireResult {}
+  deriving (Serializable)
+
+-- | A governance-approved burn of `amount` from the `UnclaimedReward` pool, e.g. the minting
+-- allowance of an SV that missed a milestone.
+-- An accetped `SRARC_CreateUnclaimedRewardsBurnInstruction` vote creates it, then it will either be:
+-- - executed by an SV if the pool covers `amount` via `DsoRules_ExecuteUnclaimedRewardsBurnInstruction`, or
+-- - archived by an SV if `expiresAt` has passed without the pool covering `amount`.
+template UnclaimedRewardsBurnInstruction with
+    dso : Party
+    amount : Decimal
+    reason : Text
+    expiresAt : Time -- ^ Deadline for executing the burn
+  where
+    signatory dso
+    ensure amount > 0.0
+
+    -- Archive the instruction without burning, only possible after `expiresAt`.
+    choice UnclaimedRewardsBurnInstruction_Expire : UnclaimedRewardsBurnInstruction_ExpireResult
+      controller dso
+      do assertDeadlineExceeded "expiresAt" expiresAt
+         return UnclaimedRewardsBurnInstruction_ExpireResult
+
+instance HasCheckedFetch UnclaimedRewardsBurnInstruction ForDso where
+  contractGroupId UnclaimedRewardsBurnInstruction {..} = ForDso with dso

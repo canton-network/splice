@@ -45,6 +45,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.*
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_RegisterSynchronizer
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_CreateUnclaimedRewardsBurnInstruction
 import org.lfdecentralizedtrust.splice.config.SharedSpliceAppParameters
 import org.lfdecentralizedtrust.splice.environment.*
 import org.lfdecentralizedtrust.splice.environment.BaseLedgerConnection.INITIAL_ROUND_USER_METADATA_KEY
@@ -975,6 +976,9 @@ object SvApp {
             SynchronizerId
               .fromString(register.dsoRules_RegisterSynchronizerValue.synchronizerId)
               .bimap(err => s"Invalid synchronizer id: $err", _ => ())
+          case burn: SRARC_CreateUnclaimedRewardsBurnInstruction
+              if burn.dsoRules_CreateUnclaimedRewardsBurnInstructionValue.amount.signum <= 0 =>
+            Left("The amount of unclaimed rewards to burn must be positive.")
           case _ => Right(())
         }
       case _ => Right(())
