@@ -143,6 +143,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
       stakeholders: Set[PartyId],
       ignoreUnresponsiveParties: Boolean,
       unprocessed: Int,
+      ignoreVettingFailures: Boolean = false,
   )(task: => Future[TaskOutcome])(implicit
       ec: ExecutionContext,
       tc: TraceContext,
@@ -153,6 +154,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
       task
         .flatMap(recoverUnavailableParties(stakeholders))
         .recoverWith(recoverUnresponsiveParties(ignoreUnresponsiveParties, unprocessed))
+        .recoverWith(recoverVettingFailure(ignoreVettingFailures, stakeholders, unprocessed))
 
   /** Provisional retry reset: once a submission involving previously unavailable parties
     * succeeds, they are removed from the store so that their backoff starts from the base
@@ -183,6 +185,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
       stakeholders: Set[PartyId],
       contractIds: Seq[String],
       ignoreUnresponsiveParties: Boolean = true,
+      ignoreVettingFailures: Boolean = false,
   )(task: => Future[TaskOutcome])(implicit
       ec: ExecutionContext,
       tc: TraceContext,
@@ -196,6 +199,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
             stakeholders,
             ignoreUnresponsiveParties,
             contractIds.size,
+            ignoreVettingFailures,
           )(task)
         case None =>
           ignorePartiesWithoutVettedAmulet(stakeholders, contractIds).map(TaskSuccess(_))
@@ -216,6 +220,25 @@ trait UnavailablePartiesGuard extends NamedLogging {
         )
         s"No vetted Amulet version for $contractIds; ignoring ${ignoredParties.size} parties: $ignoredParties"
       }
+  }
+
+  private def recoverVettingFailure(
+      enabled: Boolean,
+      stakeholders: Set[PartyId],
+      unprocessed: Int,
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): PartialFunction[Throwable, Future[TaskOutcome]] = {
+    case UnavailablePartiesDetector.VettingFailure() if enabled && batchSplittingEnabled =>
+      unavailablePartiesStore
+        .addParties(stakeholders.toSeq)
+        .map { added =>
+          recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected, unprocessed)
+          TaskSuccess(
+            s"Task failed with a vetting error, added ${added.toIgnore.size} parties to ignore list: ${added.toIgnore}"
+          )
+        }
   }
 
   private def recoverUnresponsiveParties(
