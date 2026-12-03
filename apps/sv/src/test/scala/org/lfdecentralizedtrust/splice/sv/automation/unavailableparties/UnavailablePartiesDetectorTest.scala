@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.unavailableparties
 
+import com.daml.metrics.api.testing.{InMemoryMetricsFactory, MetricValues}
 import com.digitalasset.canton.HasExecutionContext
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.error.MediatorError
@@ -15,6 +16,7 @@ import com.google.rpc.{Code, ErrorInfo, Status}
 import io.grpc.StatusRuntimeException
 import io.grpc.protobuf.StatusProto
 import org.lfdecentralizedtrust.splice.store.{StoreTestBase, UnavailablePartiesStore}
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.store.db.{
   DbUnavailablePartiesStore,
   SplicePostgresTest,
@@ -28,7 +30,8 @@ import scala.concurrent.duration.*
 class UnavailablePartiesDetectorTest
     extends StoreTestBase
     with HasExecutionContext
-    with SplicePostgresTest {
+    with SplicePostgresTest
+    with MetricValues {
 
   import UnavailablePartiesDetectorTest.Contract
 
@@ -113,11 +116,14 @@ class UnavailablePartiesDetectorTest
       store: UnavailablePartiesStore,
       versions: Map[PartyId, Option[PackageVersion]],
       additionalErrorIds: Set[String] = Set.empty,
+      metrics: UnavailablePartiesMetrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory),
   ) =
     new UnavailablePartiesDetector(
       p => _ => Future.successful(versions.getOrElse(p, Some(v2))),
       store,
       additionalErrorIds,
+      metrics,
+      "TestTrigger",
       loggerFactory,
     )
 
@@ -128,11 +134,12 @@ class UnavailablePartiesDetectorTest
       store: Future[DbUnavailablePartiesStore] = mkStore(),
       failure: => StatusRuntimeException = submissionFailure(),
       additionalErrorIds: Set[String] = Set.empty,
+      metrics: UnavailablePartiesMetrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory),
   ): Future[
     (UnavailablePartiesDetector.Result, Seq[Seq[String]], DbUnavailablePartiesStore)
   ] = store.flatMap { store =>
     val submissions = new AtomicReference[Seq[Seq[String]]](Seq.empty)
-    splitting(store, versions, additionalErrorIds)
+    splitting(store, versions, additionalErrorIds, metrics)
       .processBatch[Contract](
         contracts,
         _.parties,
@@ -145,6 +152,13 @@ class UnavailablePartiesDetectorTest
       )
       .map(result => (result, submissions.get(), store))
   }
+
+  private def exclusions(metrics: UnavailablePartiesMetrics, reason: String): Long =
+    metrics.partyExclusions.valuesWithContext.collect {
+      case (context, count)
+          if context.labels.get(UnavailablePartiesMetrics.ReasonLabel) == Some(reason) =>
+        count
+    }.sum
 
   "UnavailablePartiesDetector" should {
 
@@ -185,6 +199,54 @@ class UnavailablePartiesDetectorTest
           Seq("c1"),
           Seq("c2", "c4"),
         )
+      }
+    }
+
+    "record batch splits and vetting exclusions in the metrics" in {
+      val metrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory)
+      val contracts = Seq(
+        Contract("c1", Set(alice, dso)),
+        Contract("c2", Set(bob, dso)),
+        Contract("c3", Set(bob, charlie, dso)),
+        Contract("c4", Set(alice, dso)),
+      )
+      val versions =
+        Map(alice -> Some(v2), bob -> Some(v2), charlie -> Some(v1), dso -> Some(v2))
+      run(contracts, versions, Set("c3"), metrics = metrics).map { _ =>
+        metrics.batchSplits.valuesWithContext.values.sum shouldBe 2
+        exclusions(metrics, UnavailablePartiesMetrics.VettingError) shouldBe 1
+        exclusions(metrics, UnavailablePartiesMetrics.Unresponsiveness) shouldBe 0
+      }
+    }
+
+    "not count parties that are already ignored again as exclusions" in {
+      val metrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory)
+      val contracts = Seq(Contract("c1", Set(alice, dso)))
+      val versions = Map(alice -> Some(v1), dso -> Some(v2))
+      // alice is ignored already, so failing again within the ignore window changes nothing
+      run(
+        contracts,
+        versions,
+        Set("c1"),
+        mkStore(initialParties = Set(alice)),
+        metrics = metrics,
+      ).map { _ =>
+        exclusions(metrics, UnavailablePartiesMetrics.VettingError) shouldBe 0
+      }
+    }
+
+    "record unresponsive exclusions in the metrics" in {
+      val metrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory)
+      val contracts = Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(charlie, dso)))
+      run(
+        contracts,
+        Map.empty,
+        Set("c2"),
+        failure = unresponsiveParties(charlie),
+        metrics = metrics,
+      ).map { _ =>
+        metrics.batchSplits.valuesWithContext.values.sum shouldBe 0
+        exclusions(metrics, UnavailablePartiesMetrics.Unresponsiveness) shouldBe 1
       }
     }
 

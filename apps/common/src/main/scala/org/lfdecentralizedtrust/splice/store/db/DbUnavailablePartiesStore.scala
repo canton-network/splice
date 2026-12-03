@@ -4,7 +4,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
-import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
@@ -49,9 +48,11 @@ class DbUnavailablePartiesStore(
 
   override def addParties(
       parties: Seq[PartyId]
-  )(implicit tc: TraceContext): Future[Set[PartyId]] = {
+  )(implicit tc: TraceContext): Future[UnavailablePartiesStore.Added] = {
     val partiesToIgnore = parties.toSet -- protectedParties
-    addPartiesAt(partiesToIgnore.toSeq, clock.now.toMicros).map(_ => partiesToIgnore)
+    addPartiesAt(partiesToIgnore.toSeq, clock.now.toMicros).map(
+      UnavailablePartiesStore.Added(partiesToIgnore, _)
+    )
   }
 
   override def listParties()(implicit tc: TraceContext): Future[Seq[PartyId]] =
@@ -88,8 +89,8 @@ class DbUnavailablePartiesStore(
     */
   private[splice] def addPartiesAt(parties: Seq[PartyId], nowMicros: Long)(implicit
       tc: TraceContext
-  ): Future[Unit] =
-    if (parties.isEmpty) Future.unit
+  ): Future[Int] =
+    if (parties.isEmpty) Future.successful(0)
     else {
       val partyArray = parties.distinct.toArray
       logger.debug(s"Marking ${partyArray.length} parties as unavailable at $nowMicros")
@@ -108,7 +109,6 @@ class DbUnavailablePartiesStore(
              """.asUpdate,
           "addParties",
         )
-        .map(_.discard)
     }
 
   /** Brings the table in line with the configuration, to be run once at startup:

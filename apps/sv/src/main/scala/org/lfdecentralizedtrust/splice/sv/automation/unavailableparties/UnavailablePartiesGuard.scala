@@ -16,6 +16,7 @@ import org.lfdecentralizedtrust.splice.automation.{
 }
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.util.{AssignedContract, UnresponsiveParties}
 import org.lfdecentralizedtrust.splice.environment.PackageIdResolver
 import scala.concurrent.{ExecutionContext, Future}
@@ -24,6 +25,10 @@ trait UnavailablePartiesGuard extends NamedLogging {
   protected def svConfig: SvAppBackendConfig
   protected def unavailablePartiesStore: UnavailablePartiesStore
   protected def svTaskContext: SvTaskBasedTrigger.Context
+
+  private def metrics: UnavailablePartiesMetrics = svTaskContext.unavailablePartiesMetrics
+
+  private def triggerName: String = getClass.getSimpleName
 
   // the in-memory store has no backoff and holds the manually ignored parties, which must not be restored
   private def batchSplittingEnabled: Boolean = {
@@ -54,9 +59,10 @@ trait UnavailablePartiesGuard extends NamedLogging {
         vettedVersion,
         stakeholders,
         ignoreUnresponsiveParties = true,
+        unprocessed = contracts.size,
       )(complete(task))
     else if (amuletVersionIgnored(vettedVersion))
-      ignoreAmuletVersion(vettedVersion, stakeholders)
+      ignoreAmuletVersion(vettedVersion, stakeholders, contracts.size)
     else
       new UnavailablePartiesDetector(
         party =>
@@ -67,6 +73,8 @@ trait UnavailablePartiesGuard extends NamedLogging {
             )(traceContext),
         unavailablePartiesStore,
         svConfig.additionalUnavailablePartiesErrorIds,
+        metrics,
+        triggerName,
         loggerFactory,
       )
         .processBatch[C](
@@ -74,7 +82,11 @@ trait UnavailablePartiesGuard extends NamedLogging {
           partiesOf,
           (subBatch: Seq[C]) => complete(narrow(task, subBatch)).map(_ => ()),
         )
-        .map(result => TaskSuccess(result.summary))
+        .map { result =>
+          if (result.failedTasks > 0)
+            metrics.recordUnproductiveAttempt(triggerName, result.failedTasks)
+          TaskSuccess(result.summary)
+        }
   }
 
   protected def completeExpiryBatchWithSplitting[TCid, T](
@@ -108,31 +120,39 @@ trait UnavailablePartiesGuard extends NamedLogging {
     svConfig.allIgnoredAmuletVersions.contains(vettedVersion) &&
       svConfig.parameters.enabledFeatures.ignorePartyIdWithIgnoredAmulet
 
-  private def ignoreAmuletVersion(vettedVersion: String, stakeholders: Set[PartyId])(implicit
+  private def ignoreAmuletVersion(
+      vettedVersion: String,
+      stakeholders: Set[PartyId],
+      unprocessed: Int,
+  )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[TaskOutcome] =
     unavailablePartiesStore
       .addParties(stakeholders.toSeq)
-      .map(ignoredParties =>
+      .map { added =>
+        val ignoredParties = added.toIgnore
+        recordUnproductive(UnavailablePartiesMetrics.VettingError, added.affected, unprocessed)
         TaskSuccess(
           s"Skipped batch with ignored version $vettedVersion: added ${ignoredParties.size} parties to ignore list: $ignoredParties"
         )
-      )
+      }
 
   protected def completeUnlessAmuletVersionIgnored(
       vettedVersion: String,
       stakeholders: Set[PartyId],
       ignoreUnresponsiveParties: Boolean,
+      unprocessed: Int,
   )(task: => Future[TaskOutcome])(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[TaskOutcome] =
-    if (amuletVersionIgnored(vettedVersion)) ignoreAmuletVersion(vettedVersion, stakeholders)
+    if (amuletVersionIgnored(vettedVersion))
+      ignoreAmuletVersion(vettedVersion, stakeholders, unprocessed)
     else
       task
         .flatMap(recoverUnavailableParties(stakeholders))
-        .recoverWith(recoverUnresponsiveParties(ignoreUnresponsiveParties))
+        .recoverWith(recoverUnresponsiveParties(ignoreUnresponsiveParties, unprocessed))
 
   /** Provisional retry reset: once a submission involving previously unavailable parties
     * succeeds, they are removed from the store so that their backoff starts from the base
@@ -175,6 +195,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
             vettedVersion.toString,
             stakeholders,
             ignoreUnresponsiveParties,
+            contractIds.size,
           )(task)
         case None =>
           ignorePartiesWithoutVettedAmulet(stakeholders, contractIds).map(TaskSuccess(_))
@@ -186,13 +207,20 @@ trait UnavailablePartiesGuard extends NamedLogging {
   )(implicit ec: ExecutionContext, tc: TraceContext): Future[String] = {
     unavailablePartiesStore
       .addParties(informees.toSeq)
-      .map(ignoredParties =>
+      .map { added =>
+        val ignoredParties = added.toIgnore
+        recordUnproductive(
+          UnavailablePartiesMetrics.VettingError,
+          added.affected,
+          contractIds.size,
+        )
         s"No vetted Amulet version for $contractIds; ignoring ${ignoredParties.size} parties: $ignoredParties"
-      )
+      }
   }
 
   private def recoverUnresponsiveParties(
-      enabled: Boolean
+      enabled: Boolean,
+      unprocessed: Int,
   )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
@@ -205,12 +233,22 @@ trait UnavailablePartiesGuard extends NamedLogging {
       } else {
         unavailablePartiesStore
           .addParties(toIgnore.toSeq)
-          .map(_ =>
+          .map { added =>
+            recordUnproductive(
+              UnavailablePartiesMetrics.Unresponsiveness,
+              added.affected,
+              unprocessed,
+            )
             TaskSuccess(
               s"Batch failed due to unresponsive parties, added ${toIgnore.size} to ignore list: $toIgnore"
             )
-          )
+          }
       }
+  }
+
+  private def recordUnproductive(reason: String, excluded: Int, unprocessed: Int): Unit = {
+    metrics.recordExclusions(triggerName, reason, excluded)
+    metrics.recordUnproductiveAttempt(triggerName, unprocessed)
   }
 
 }
