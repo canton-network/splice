@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.scan.store
 
 import com.digitalasset.canton.HasExecutionContext
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.tracing.TraceContext
@@ -49,8 +50,16 @@ class DbActivityRecordMetaStoreTest
         // Worked example: merged earliest_ingested = max(4,6) = 6, merged
         // last_archived = min(5,7) = 5. Earliest complete would be 7, but
         // 5 < 7, so there is no complete merged round yet.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 6L, Some(7L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(5L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          6L,
+          Some(7L),
+        )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe None
@@ -66,8 +75,16 @@ class DbActivityRecordMetaStoreTest
         // not complete on the app side (its last_archived is 4). The
         // correct merged answer is None: merged earliest_ingested = 4,
         // merged last_archived = 4, 4 < 4+1.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 3L, Some(4L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(5L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          3L,
+          Some(4L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          Some(5L),
+        )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe None
@@ -79,8 +96,16 @@ class DbActivityRecordMetaStoreTest
         metaStore <- newStores()
         // Merged earliest_ingested = max(3,4) = 4; merged last_archived =
         // min(10,12) = 10; earliest_complete = 5 and 10 >= 5.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 3L, Some(10L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(12L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          3L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          Some(12L),
+        )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe Some(5L)
@@ -92,8 +117,16 @@ class DbActivityRecordMetaStoreTest
         metaStore <- newStores()
         // Merged earliest_ingested = max(4,4) = 4; merged last_archived =
         // min(5,5) = 5; earliest_complete = 5 and 5 >= 5.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(5L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(5L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          Some(5L),
+        )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe Some(5L)
@@ -103,7 +136,11 @@ class DbActivityRecordMetaStoreTest
     "return None for earliestRoundWithCompleteAppActivity when only one side has reached completeness" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(5L),
+        )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe None
@@ -115,8 +152,16 @@ class DbActivityRecordMetaStoreTest
         metaStore <- newStores()
         // Merged earliest_ingested = max(4,4) = 4; merged last_archived =
         // min(10,8) = 8; 8 >= 5 so the latest complete round is 8.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(10L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, Some(8L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          Some(8L),
+        )
         combined <- metaStore.latestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe Some(8L)
@@ -128,8 +173,16 @@ class DbActivityRecordMetaStoreTest
         metaStore <- newStores()
         // Same inputs as the earlier worked example: merged last_archived = 5
         // is below merged earliest_complete = 7, so no complete merged round.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(5L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 6L, Some(7L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(5L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          6L,
+          Some(7L),
+        )
         combined <- metaStore.latestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe None
@@ -139,9 +192,17 @@ class DbActivityRecordMetaStoreTest
     "return None for latestRoundWithCompleteAppActivity when only one side has a last_archived_round" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, Some(10L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
         // Extra-side meta present, but no last_archived_round yet.
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, None)
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          None,
+        )
         combined <- metaStore.latestRoundWithCompleteAppActivity()
       } yield {
         combined shouldBe None
@@ -154,8 +215,16 @@ class DbActivityRecordMetaStoreTest
         // Both meta rows present with earliest_ingested_round = 4, so
         // each side alone reports CannotProvide for round 4 and
         // Undetermined for round 20. The combined result must agree.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, None)
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          None,
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          None,
+        )
         atEarliest <- metaStore.ingestionStatusForRound(4L)
         beyond <- metaStore.ingestionStatusForRound(20L)
       } yield {
@@ -171,8 +240,16 @@ class DbActivityRecordMetaStoreTest
         // on the app side alone). Extra-side earliest-ingested 25 (round
         // 20 is BELOW it → CannotProvide on the extra side). The combined
         // response must adopt extra's CannotProvide.
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, None)
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 25L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          None,
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          25L,
+          None,
+        )
         combined <- metaStore.ingestionStatusForRound(20L)
       } yield {
         combined shouldBe RoundIngestionStatus.CannotProvide
@@ -182,8 +259,16 @@ class DbActivityRecordMetaStoreTest
     "report Undetermined for ingestionStatusForRound when neither side places the round below its earliest ingested" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(100L, 4L, None)
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(200L, 4L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          None,
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          None,
+        )
         combined <- metaStore.ingestionStatusForRound(20L)
       } yield {
         combined shouldBe RoundIngestionStatus.Undetermined
@@ -193,28 +278,40 @@ class DbActivityRecordMetaStoreTest
     "take the min of startedIngestingAt when both sides have a value" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 4L, None)
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(500L, 4L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000L),
+          4L,
+          None,
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(500L),
+          4L,
+          None,
+        )
         combined <- metaStore.startedIngestingAt
       } yield {
-        combined shouldBe Some(500L)
+        combined shouldBe Some(CantonTimestamp.ofEpochMicro(500L))
       }
     }
 
     "fall back to the single non-None startedIngestingAt when only one side has a meta row" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 4L, None)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000L),
+          4L,
+          None,
+        )
         combined <- metaStore.startedIngestingAt
       } yield {
-        combined shouldBe Some(1000L)
+        combined shouldBe Some(CantonTimestamp.ofEpochMicro(1000L))
       }
     }
 
     // ============ Extra-side meta ownership ============
 
     "insert a new extra-side meta row on first ensureExtraMetaDBIO" in {
-      val startedAt = 123456L
+      val startedAt = CantonTimestamp.ofEpochMicro(123456L)
       val earliestRound = 6L
       for {
         metaStore <- newStores()
@@ -232,11 +329,15 @@ class DbActivityRecordMetaStoreTest
     "round-trip a seeded extra-side meta row via insertExtraActivityRecordMetaForTesting + lookup" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(999L, 4L, Some(10L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(999L),
+          4L,
+          Some(10L),
+        )
         loaded <- metaStore.lookupExtraActivityRecordMeta()
       } yield {
         val meta = loaded.value
-        meta.startedIngestingAt shouldBe 999L
+        meta.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(999L)
         meta.earliestIngestedRound shouldBe 4L
         meta.lastArchivedRound shouldBe Some(10L)
       }
@@ -245,7 +346,11 @@ class DbActivityRecordMetaStoreTest
     "advance last_archived_round via bumpExtraLastArchivedRoundForTesting" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(100L, 6L, None)
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          6L,
+          None,
+        )
         reloadedBefore <- metaStore.lookupExtraActivityRecordMeta()
         _ <- metaStore.bumpExtraLastArchivedRoundForTesting(round = 12L)
         reloadedAfter <- metaStore.lookupExtraActivityRecordMeta()
@@ -267,7 +372,7 @@ class DbActivityRecordMetaStoreTest
         // is honoured, the subsequent ensure returns Resume without
         // attempting the insert, leaving the DB row absent.
         _ = metaStore.markExtraMetaCheckedIfPositive(DbActivityRecordMetaStore.InsertMeta)
-        result <- runEnsureExtraMeta(metaStore, (100L, 4L))
+        result <- runEnsureExtraMeta(metaStore, (CantonTimestamp.ofEpochMicro(100L), 4L))
         loaded <- metaStore.lookupExtraActivityRecordMeta()
       } yield {
         result shouldBe DbActivityRecordMetaStore.Resume
@@ -282,11 +387,11 @@ class DbActivityRecordMetaStoreTest
           DbActivityRecordMetaStore.DowngradeDetected(0, 0, 1, 0)
         )
         // Flag should still be false → next ensure runs the insert.
-        result <- runEnsureExtraMeta(metaStore, (200L, 5L))
+        result <- runEnsureExtraMeta(metaStore, (CantonTimestamp.ofEpochMicro(200L), 5L))
         loaded <- metaStore.lookupExtraActivityRecordMeta()
       } yield {
         result shouldBe DbActivityRecordMetaStore.InsertMeta
-        loaded.value.startedIngestingAt shouldBe 200L
+        loaded.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(200L)
       }
     }
   }
@@ -310,7 +415,11 @@ class DbActivityRecordMetaStoreTest
     "project the app-side values when only the app meta row is present" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 42L, Some(50L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000L),
+          42L,
+          Some(50L),
+        )
         combined <- metaStore.combinedMeta()
       } yield {
         combined.appEarliestIngested shouldBe Some(42L)
@@ -323,7 +432,11 @@ class DbActivityRecordMetaStoreTest
     "project the extra-side values when only the extra meta row is present" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(2000L, 7L, Some(9L))
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(2000L),
+          7L,
+          Some(9L),
+        )
         combined <- metaStore.combinedMeta()
       } yield {
         combined.appEarliestIngested shouldBe None
@@ -336,8 +449,16 @@ class DbActivityRecordMetaStoreTest
     "project both sides when both meta rows are present" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(1000L, 4L, Some(6L))
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(2000L, 5L, Some(7L))
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000L),
+          4L,
+          Some(6L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(2000L),
+          5L,
+          Some(7L),
+        )
         combined <- metaStore.combinedMeta()
       } yield {
         combined.appEarliestIngested shouldBe Some(4L)
@@ -351,7 +472,11 @@ class DbActivityRecordMetaStoreTest
       for {
         metaStore1 <- newStores()
         metaStore2 <- newStores()
-        _ <- metaStore2.insertAppActivityRecordMetaForTesting(1000L, 10L, Some(11L))
+        _ <- metaStore2.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000L),
+          10L,
+          Some(11L),
+        )
         combined <- metaStore1.combinedMeta()
       } yield {
         combined.appEarliestIngested shouldBe None
@@ -362,8 +487,18 @@ class DbActivityRecordMetaStoreTest
     "use the current code/user version's app meta row when multiple exist" in {
       for {
         metaStore <- newStores()
-        _ <- metaStore.insertStaleAppActivityRecordMetaForTesting(0, 0, 1000L, 10L, Some(15L))
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(2000L, 20L, Some(25L))
+        _ <- metaStore.insertStaleAppActivityRecordMetaForTesting(
+          0,
+          0,
+          CantonTimestamp.ofEpochMicro(1000L),
+          10L,
+          Some(15L),
+        )
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(2000L),
+          20L,
+          Some(25L),
+        )
         combined <- metaStore.combinedMeta()
       } yield {
         combined.appEarliestIngested shouldBe Some(20L)
@@ -375,7 +510,11 @@ class DbActivityRecordMetaStoreTest
       for {
         metaStore1 <- newStores()
         metaStore2 <- newStores()
-        _ <- metaStore2.insertExtraActivityRecordMetaForTesting(1000L, 10L, Some(11L))
+        _ <- metaStore2.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(1000L),
+          10L,
+          Some(11L),
+        )
         combined <- metaStore1.combinedMeta()
       } yield {
         combined.extraEarliestIngested shouldBe None
@@ -531,7 +670,7 @@ class DbActivityRecordMetaStoreTest
 
   private def runEnsureExtraMeta(
       metaStore: DbActivityRecordMetaStore,
-      ingestionStart: (Long, Long),
+      ingestionStart: (CantonTimestamp, Long),
       lastArchivedRoundO: Option[Long] = None,
   ): Future[DbActivityRecordMetaStore.MetaCheckResult] =
     futureUnlessShutdownToFuture(
