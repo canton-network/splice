@@ -120,6 +120,7 @@ class CopyVotesTrigger(
                       reason,
                       Optional.empty(),
                     ),
+                    Optional.empty(), // voterParty: the operator votes for itself
                   )
                 )
                 _ <- connection
