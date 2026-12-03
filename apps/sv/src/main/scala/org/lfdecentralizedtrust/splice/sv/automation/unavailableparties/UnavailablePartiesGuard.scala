@@ -59,6 +59,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
         vettedVersion,
         stakeholders,
         ignoreUnresponsiveParties = true,
+        unprocessed = contracts.size,
       )(complete(task))
     else if (amuletVersionIgnored(vettedVersion))
       ignoreAmuletVersion(vettedVersion, stakeholders, contracts.size)
@@ -140,7 +141,7 @@ trait UnavailablePartiesGuard extends NamedLogging {
       vettedVersion: String,
       stakeholders: Set[PartyId],
       ignoreUnresponsiveParties: Boolean,
-      unprocessed: Int = 1,
+      unprocessed: Int,
   )(task: => Future[TaskOutcome])(implicit
       ec: ExecutionContext,
       tc: TraceContext,
