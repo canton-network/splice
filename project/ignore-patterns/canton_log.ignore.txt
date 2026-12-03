@@ -160,6 +160,8 @@ SEQUENCER_SUBMISSION_REQUEST_REFUSED.* The estimated sequencing time .* is alrea
 
 # Sometimes the CI executor seems to take a break, which leads to spurious failed DB activeness checks
 DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*Connection is not available, request timed out
+# Workaround: the same stall, seen as a closed connection instead of a timeout (DACH-NY/cn-test-failures/11888)
+DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*This connection has been closed
 Sequencer is unhealthy, so disconnecting all members. (Can't|BFT orderer can't) connect to database
 
 # Likely a race in the shutdown of the actor system vs us scheduling something else on it
