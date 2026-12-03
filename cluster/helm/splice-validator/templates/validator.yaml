@@ -89,7 +89,7 @@ spec:
             canton.validator-apps.validator_backend.onboarding = null
         {{ end -}}
         - name: SPLICE_APP_VALIDATOR_SCAN_ADDRESS
-          value: {{ .Values.scanAddress | quote }}
+          value: {{ .Values.scanAddress | default "" | quote }}
         {{ if .Values.validatorWalletUser }}
         - name: SPLICE_APP_VALIDATOR_WALLET_USER_NAME
           value: {{ .Values.validatorWalletUser | quote }}
