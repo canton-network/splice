@@ -110,6 +110,52 @@ class CheckAcsSnapshotsVotesTest(unittest.TestCase):
         self.assertIn("could not convert", votes.v1.error or "")
         self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
 
+    def test_reports_where_vote_results_differ_between_versions(self) -> None:
+        changed = [dict(r, completedAt="2026-01-01T00:00:00.000000Z") if i == 0 else r
+                   for i, r in enumerate(self.results)]
+        votes = self.fetch(FakeScan(self.module, self.results, changed))
+        with self.assertLogs(self.module.log, level="ERROR") as logs:
+            self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
+        output = "\n".join(logs.output)
+        self.assertIn("1 differ in content: 00cid1", output)
+        self.assertIn('at .completedAt: v0 has "2026-01-01T00:00:00Z", v1 has "2026-01-01T00:00:00.000000Z"', output)
+        self.assertNotIn("only in", output)
+
+    def test_ignores_the_notation_of_numbers_when_comparing_versions(self) -> None:
+        def with_amount(amount: str) -> list[dict[str, Any]]:
+            return [dict(r, amount=amount, round={"number": "42"}) for r in self.results]
+        votes = self.fetch(FakeScan(self.module, with_amount("60.0"), with_amount("60.0000000000")))
+        self.assertTrue(self.module.compare_vote_versions({"scan": votes}))
+        votes = self.fetch(FakeScan(self.module, with_amount("0.0"), with_amount("0E-10")))
+        self.assertTrue(self.module.compare_vote_versions({"scan": votes}))
+        votes = self.fetch(FakeScan(self.module, with_amount("60.0"), with_amount("61.0000000000")))
+        self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
+
+    def test_identifies_vote_results_without_tracking_cid_by_their_normalized_content(self) -> None:
+        def without_tracking_cid(amount: str, extra: dict[str, Any]) -> list[dict[str, Any]]:
+            return [{"request": {"requester": "sv1", **extra}, "completedAt": "2026-01-01T00:00:00Z",
+                     "amount": amount}]
+        # The fake scan derives the update id of v1 from the tracking cid
+        votes = self.fetch(FakeScan(self.module, without_tracking_cid("60.0", {}),
+                                    without_tracking_cid("60.0000000000", {"trackingCid": None})))
+        self.assertEqual(list(votes.v0_by_id), list(votes.v1_by_id))
+        self.assertTrue(self.module.compare_vote_versions({"scan": votes}))
+
+    def test_finds_the_first_difference(self) -> None:
+        first_difference = self.module.first_difference
+        self.assertEqual(first_difference({"a": [1, {"b": "0E-10"}]}, {"a": [1, {"b": "0.0000000000"}]}),
+                         (".a[1].b", "0E-10", "0.0000000000"))
+        path, in_a, in_b = first_difference({"a": 1}, {"a": 1, "c": 2})
+        self.assertEqual((path, in_b), (".c", 2))
+        self.assertEqual(self.module.short_json(in_a), "nothing")
+
+    def test_reports_placeholders(self) -> None:
+        placeholder = vote_result("00cid1", "2026-01-01T00:00:00Z")
+        placeholder["request"]["requester"] = "<failed to parse vote>"
+        votes = self.fetch(FakeScan(self.module, self.results, [placeholder] + self.results[1:]))
+        self.assertEqual(votes.v1_placeholders, ["update-00cid1:0"])
+        self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
+
     def test_skips_v1_on_scans_that_do_not_serve_it(self) -> None:
         for scan in [FakeScan(self.module, self.results, self.results, v1_status=503),
                      FakeScan(self.module, self.results, None)]:
