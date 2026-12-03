@@ -53,7 +53,9 @@
     - Added the option to load the update history before a Scan's history start from its own bulk storage,
       `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart. It is off by default.
       When it is on, every SV but the founding SV stops backfilling update history from other SVs, and Scan does not
-      start unless both bulk storage buckets are configured.
+      start unless both bulk storage buckets are configured and `bulkStorage.backfilling.enabled` is on too.
+      That new value of the Scan Helm chart copies the bulk storage objects before the Scan's history start from
+      other SVs. It is off by default.
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
