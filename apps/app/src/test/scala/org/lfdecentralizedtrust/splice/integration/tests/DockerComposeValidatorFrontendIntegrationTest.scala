@@ -66,6 +66,8 @@ class DockerComposeValidatorFrontendIntegrationTest
       "-w",
       "-p",
       partyHint,
+      // TODO(#8730) switch to -B before -b is removed in 0.12.0; the local SV publishes its sequencer as
+      //  http://localhost:5108, which the validator container cannot reach, so this needs a reachable published URL first.
       "-b",
     ) ++ startFlags).asJava
     val builder = new ProcessBuilder(command)
