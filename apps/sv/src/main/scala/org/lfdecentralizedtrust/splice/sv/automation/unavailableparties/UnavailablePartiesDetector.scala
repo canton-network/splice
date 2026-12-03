@@ -14,6 +14,7 @@ import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.daml.lf.data.Ref.PackageVersion
 import io.grpc.StatusRuntimeException
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.util.UnresponsiveParties
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -37,6 +38,8 @@ import scala.util.{Failure, Success}
 class UnavailablePartiesDetector(
     lookupSupportedVersion: PartyId => TraceContext => Future[Option[PackageVersion]],
     unavailablePartiesStore: UnavailablePartiesStore,
+    metrics: UnavailablePartiesMetrics,
+    triggerName: String,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -130,13 +133,19 @@ class UnavailablePartiesDetector(
         //  - if the batch has only one task and it is any other failure, record it and go on with the rest.
         case Failure(reason @ UnresponsivePartiesFailure(unresponsiveParties))
             if shrinks(current, partiesOf, unresponsiveParties) =>
-          unavailablePartiesStore.addParties(unresponsiveParties.toSeq).flatMap { toIgnore =>
+          unavailablePartiesStore.addParties(unresponsiveParties.toSeq).flatMap { added =>
+            val toIgnore = added.toIgnore
             if (toIgnore.isEmpty) {
               logger.warn(
                 s"Not ignoring any party for the rejected batch, all unresponsive parties ($unresponsiveParties) are protected, failing the batch so it is retried"
               )
               Future.failed(reason)
             } else {
+              metrics.recordExclusions(
+                triggerName,
+                UnavailablePartiesMetrics.Unresponsiveness,
+                added.affected,
+              )
               logger.info(
                 s"Batch of ${current.size} tasks was rejected due to unresponsive parties, ignoring $toIgnore"
               )
@@ -156,6 +165,7 @@ class UnavailablePartiesDetector(
           logger.info(
             s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after failure: $reason"
           )
+          metrics.recordBatchSplit(triggerName)
           processSplitBatches(
             left :: right :: rest,
             partiesOf,
@@ -171,13 +181,19 @@ class UnavailablePartiesDetector(
           val candidates =
             partiesWithMinimalSupportedVersion(involvedParties, lowestSupportedVersions)
           for {
-            result <- unavailablePartiesStore.addParties(candidates.toSeq).flatMap { toIgnore =>
+            result <- unavailablePartiesStore.addParties(candidates.toSeq).flatMap { added =>
+              val toIgnore = added.toIgnore
               if (toIgnore.isEmpty) {
                 logger.warn(
                   s"Not ignoring any party for the failing task, all candidates ($candidates) are protected, failing the batch so it is retried"
                 )
                 Future.failed(reason)
-              } else
+              } else {
+                metrics.recordExclusions(
+                  triggerName,
+                  UnavailablePartiesMetrics.VettingError,
+                  added.affected,
+                )
                 processRemaining(
                   toIgnore,
                   rest,
@@ -187,12 +203,14 @@ class UnavailablePartiesDetector(
                   result,
                   failedTasks = 1,
                 )
+              }
             }
           } yield result
         // The parties are not at fault for any other failure (e.g. contention or inactive contracts):
         // the task is recorded as failed and not retried, and the rest of the stack goes on.
         case Failure(reason) =>
           logger.info(s"Isolated unexpected failure to a single task, not retrying it: $reason")
+          metrics.recordTaskFailure(triggerName, errorCodeOf(reason))
           processSplitBatches(
             rest,
             partiesOf,
@@ -281,6 +299,15 @@ object UnavailablePartiesDetector {
         }
       case _ => false
     }
+  }
+
+  private def errorCodeOf(t: Throwable): String = t match {
+    case ex: StatusRuntimeException =>
+      ErrorDetails
+        .from(ex)
+        .collectFirst { case ErrorDetails.ErrorInfoDetail(errorCodeId, _) => errorCodeId }
+        .getOrElse(ex.getStatus.getCode.name)
+    case _ => t.getClass.getSimpleName
   }
 
   /** Ignoring the given parties only pays off if it actually removes tasks from the batch,

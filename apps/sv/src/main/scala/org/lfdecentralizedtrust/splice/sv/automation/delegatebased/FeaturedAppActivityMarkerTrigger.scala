@@ -210,6 +210,7 @@ class FeaturedAppActivityMarkerTrigger(
       task.informees,
       // ignoring a party would mean their featured app activity markers do not get converted into rewards
       ignoreUnresponsiveParties = false,
+      unprocessed = task.markers.size,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
   }
 
