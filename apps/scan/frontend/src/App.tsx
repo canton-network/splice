@@ -23,15 +23,18 @@ const Providers: React.FC<React.PropsWithChildren> = ({ children }) => {
   const config = useScanConfig();
   const refetchInterval = useConfigPollInterval();
 
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        // rounds update every 2.5 minutes, but for testing it's better to refresh more often, e.g. every 5 seconds
-        refetchInterval,
-        structuralSharing: replaceEqualDeep,
-      },
-    },
-  });
+  const [queryClient] = React.useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            // rounds update every 2.5 minutes, but for testing it's better to refresh more often, e.g. every 5 seconds
+            refetchInterval,
+            structuralSharing: replaceEqualDeep,
+          },
+        },
+      })
+  );
 
   return (
     <ScanClientProvider baseScanUrl={config.services.scan.url}>

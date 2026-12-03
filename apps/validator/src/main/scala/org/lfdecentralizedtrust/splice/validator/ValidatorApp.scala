@@ -162,6 +162,15 @@ class ValidatorApp(
       ledgerClient: SpliceLedgerClient,
   )(implicit traceContext: TraceContext): scala.concurrent.Future[Option[CantonTimestamp]] =
     for {
+      _ <- Future.unit
+      _ = if (!config.svValidator) config.domains.global.url.foreach { url =>
+        // TODO(#8730) remove completely for 0.12.0
+        logger.warn(
+          s"domains.global.url ($url) is deprecated and will be removed in a future version. " +
+            "It is strongly recommended to switch to using an equivalent \"bft-custom\" " +
+            "configuration with a threshold of 1, especially around logical synchronizer upgrades."
+        )
+      }
       initialSynchronizerTime <-
         withParticipantAdminConnection { participantAdminConnection =>
           for {

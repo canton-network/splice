@@ -146,6 +146,7 @@ export async function installValidator1(
       participant.participantAddress,
       validatorPostgres,
       validator1Config?.logging?.level,
+      validator1Config.disableAuth,
       [validator]
     );
   }

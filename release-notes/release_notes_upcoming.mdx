@@ -61,6 +61,7 @@
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
+    - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
 
   - Validator
 
@@ -71,6 +72,15 @@
       retried only briefly and then logged as a warning; the package vetting automation vets the packages on the
       global synchronizer afterwards. Set `fail-on-startup-vetting-failure = true` in the validator app config to
       fail the startup instead.
+
+    - Connecting a validator to the global synchronizer through a static sequencer URL
+      (Helm `synchronizer.connectionType: "trust-single"`, Docker Compose `start.sh -b -q`) is now **deprecated**.
+      This configuration route may cause issues around logical synchronizer upgrades.
+      It is strongly recommended to switch to using an equivalent `bft-custom` configuration with a threshold of 1 as soon as possible.
+      To trust a single SV's sequencer when deploying via Helm,
+      use `synchronizer.connectionType: "bft-custom"` with that SV's name in `svNames` and `threshold: 1`.
+      When deploying via Docker Compose, use `start.sh -B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1` instead of `-b -q`.
+      The `trust-single` synchronizer connection type and the `-b` and `-q` flags of Docker Compose's `start.sh` will be removed in Splice 0.12.0.
 
 ## Upcoming for next minor release (template):
 
@@ -93,18 +103,20 @@
 
     - **Breaking** Participant Admin API authentication is now enabled by default. The `splice-participant` chart
       now requires `adminApi.auth` (`jwksUrl`, `targetAudience` and `user`), and the `splice-validator`,
-      `splice-sv-node`, `splice-scan` and `splice-splitwell-app` charts now require the
-      `splice-app-<validator|sv|splitwell>-participant-admin-api-auth` secret (or `participantClient.adminApi.auth.secretOverrides`).
-      To keep running without it, set `adminApi.disableAuth: true` on `splice-participant` and
+      `splice-sv-node` and `splice-scan` charts now require the
+      `splice-app-<validator|sv>-participant-admin-api-auth` secret (or `participantClient.adminApi.auth.secretOverrides`).
+      For instructions on how to set that up please see the chapter about
+      [Configuring Authentication on your SV Node](/global-synchronizer/deployment/kubernetes-deployment#configuring-authentication-on-your-sv-node).
+      To keep running without authentication (not recommended), set `adminApi.disableAuth: true` on `splice-participant` and
       `participantClient.adminApi.disableAuth: true` on the app charts. Setting `disableAuth: true` on `splice-participant`
-      or `splice-validator` now also disables it for that chart.
+      or `splice-validator` now also disables participant Admin API authentication for that chart.
 
-    - `splice-topology-key-monitor`: `participant.disableAdminApiAuth` now defaults to `false`.
+    - **Breaking** `splice-topology-key-monitor`: `participant.disableAdminApiAuth` now defaults to `false`.
       Set it to `true` if you disabled authentication on the participant Admin API.
 
     - **Breaking** The Docker Compose validator now enables participant Admin API authentication when started with `-a`.
       The `--enable-participant-admin-api-auth` flag of `start.sh` has been removed; pass `--disable-participant-admin-api-auth`
-      to keep running without it.
+      to keep running without authentication.
 
 {/* If you introduce any breaking changes in the next minor release,
     then in addition to the release notes as above,
@@ -226,6 +238,10 @@
         Thereby any DSO-controlled code can record activity without first having to fetch
         a shared, long-lived `ActivityRecorder` contract.
 
+      - SVs can now vote to burn an amount from the unclaimed rewards pool, for example the escrowed minting
+        allowance of an SV that missed a milestone. Use the new "Burn Unclaimed Rewards" proposal type in the SV UI
+        (`SRARC_CreateUnclaimedRewardsBurnInstruction`).
+
       - Security hardening:
 
         - add extra assertions to the `WalletAppInstall` choices.
@@ -266,3 +282,5 @@
 
     - The deprecated `splice-postgres` Helm chart has been removed. Run Splice against a PostgreSQL
       instance that you provision yourself; see the [migration guide](https://docs.canton.network/global-synchronizer/production-operations/validator-postgres-migration).
+
+    - The deprecated `scan_txlog.py` has been removed.

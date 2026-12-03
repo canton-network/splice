@@ -362,6 +362,7 @@ async function installValidator(
       participantAddress,
       postgres,
       validatorConfig.logging.level,
+      false,
       [validatorChart]
     );
   }

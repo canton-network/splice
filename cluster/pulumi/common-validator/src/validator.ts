@@ -243,6 +243,8 @@ export async function installValidatorApp(
         ? [
             `https://wallet.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
             `https://${ansDomainPrefix}.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
+            // The Portfolio UI calls the validator API with the Wallet Gateway's tokens
+            `https://portfolio.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
           ]
         : undefined,
       logLevel: config.logLevel,
