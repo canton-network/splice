@@ -11,6 +11,9 @@ When a batch fails:
 - **Unresponsive parties:** the party ids are parsed from the error and marked unavailable. The batch is retried without them.
 - **Vetting errors:** the error does not name the party. `UnavailablePartiesDetector` sorts the batch by the stakeholders' lowest supported Amulet version, then halves it recursively until the failing sub-batch is a single contract. The non-DSO parties on that contract's lowest Amulet version are marked unavailable.
 
+Note: Besides the built-in vetting error codes, `additionalUnavailablePartiesErrorIds` lets you add error codes that are handled the same way.
+Any other error isolated to a single contract is counted as a task failure and no party is ignored.
+
 When a batch succeeds, its parties are no longer marked unavailable.
 
 ### Storage
@@ -68,11 +71,12 @@ canton.sv-apps.sv.unavailable-parties-backoff-parameters {
 }
 ```
 
-### Party lists
+### Party lists and additional error code ids
 
 ```hocon
 canton.sv-apps.sv.protected-party-ids = ["party::1220..."]
 canton.sv-apps.sv.automation.ignored-party-ids = ["party::1220..."]
+canton.sv-apps.sv.additional-unavailable-parties-error-ids = ["INVALID_PRESCRIBED_SYNCHRONIZER_ID"]
 ```
 
 The DSO party is always protected; don't add it. Both lists are read at startup, so restart the sv-app after changing them. Set them through the sv-app additional config.
