@@ -9,7 +9,7 @@ import {
   DsoInfo,
   parseBigNumber,
 } from '@canton-network/splice-common-frontend';
-import { useMutation, UseQueryResult } from '@tanstack/react-query';
+import { useIsMutating, useMutation, UseQueryResult } from '@tanstack/react-query';
 import BigNumber from 'bignumber.js';
 import React, { useCallback, useState } from 'react';
 
@@ -38,6 +38,8 @@ import { useSvConfig } from '../../utils';
 interface DesiredAmuletPriceProps {
   canEditVote: boolean;
 }
+
+const updateDesiredAmuletPriceMutationKey = ['updateDesiredAmuletPrice'];
 
 const maybeBigNumber = (maybeNumeric: Optional<Numeric>) => {
   return maybeNumeric !== null ? new BigNumber(maybeNumeric) : undefined;
@@ -151,6 +153,7 @@ const EditDesiredPriceSection: React.FC<EditDesiredPriceSectionProps> = ({
   const isInvalidPrice = parseBigNumber(curPriceText).lte(0.0);
 
   const updateDesiredAmuletPriceMutation = useMutation({
+    mutationKey: updateDesiredAmuletPriceMutationKey,
     mutationFn: () => {
       return updateDesiredAmuletPrice(parseBigNumber(curPriceText));
     },
@@ -158,6 +161,10 @@ const EditDesiredPriceSection: React.FC<EditDesiredPriceSectionProps> = ({
       setIsReadyToEdit(false);
     },
   });
+  // Read from the mutation cache, not from the mutation above: this section is unmounted while a
+  // poll has failed, and an update that is still in flight must keep the form hidden after the
+  // remount, or it could be submitted a second time.
+  const isUpdating = useIsMutating({ mutationKey: updateDesiredAmuletPriceMutationKey }) > 0;
 
   if (amuletPriceVotesQuery.isPending || dsoInfosQuery.isPending) {
     return <Loading />;
@@ -177,7 +184,7 @@ const EditDesiredPriceSection: React.FC<EditDesiredPriceSectionProps> = ({
         {`Your Desired ${amuletName} Price`}
       </Typography>
       {isReadyToEdit ? (
-        updateDesiredAmuletPriceMutation.isPending ? (
+        isUpdating ? (
           <Loading />
         ) : (
           <Stack direction="row">
