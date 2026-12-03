@@ -143,22 +143,8 @@ object DbActivityRecordMetaStore {
         if archived >= complete
       } yield archived
 
-    /** `CannotProvide` if either side would answer `CannotProvide` on
-      * its own (via `ingestionStatusFor`); otherwise `Undetermined`.
-      * Combining per-side answers (rather than collapsing to a single
-      * `ingestionStatusFor(earliestIngested, round)`) preserves the
-      * definitive `CannotProvide` from one side when the other has no
-      * meta yet.
-      */
-    def ingestionStatus(isFirstSv: Boolean, round: Long): RoundIngestionStatus = {
-      val appStatus = ingestionStatusFor(isFirstSv, appEarliestIngested, round)
-      val extraStatus = ingestionStatusFor(isFirstSv, extraEarliestIngested, round)
-      if (
-        appStatus == RoundIngestionStatus.CannotProvide ||
-        extraStatus == RoundIngestionStatus.CannotProvide
-      ) RoundIngestionStatus.CannotProvide
-      else RoundIngestionStatus.Undetermined
-    }
+    def ingestionStatus(isFirstSv: Boolean, round: Long): RoundIngestionStatus =
+      ingestionStatusFor(isFirstSv, earliestIngested, round)
   }
 
   object CombinedMeta {
