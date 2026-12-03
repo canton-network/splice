@@ -12,6 +12,20 @@ class SequencerPruningTriggerTest extends AnyWordSpec with BaseTest {
   private val startedAt = CantonTimestamp.Epoch
   private val gracePeriod = SequencerPruningTrigger.startupGracePeriod
 
+  "SequencerPruningTrigger.unprunedSpanHours" should {
+    "be the hours between the earliest unpruned and the latest record time" in {
+      SequencerPruningTrigger.unprunedSpanHours(
+        Some(startedAt),
+        Some(startedAt.plus(java.time.Duration.ofHours(36)).plusSeconds(59)),
+      ) shouldBe Some(36L)
+    }
+
+    "be unknown while one of the record times is unknown" in {
+      SequencerPruningTrigger.unprunedSpanHours(None, Some(startedAt)) shouldBe None
+      SequencerPruningTrigger.unprunedSpanHours(Some(startedAt), None) shouldBe None
+    }
+  }
+
   "SequencerPruningTrigger.startupGracePeriodIsOver" should {
     "be false until the grace period after the start has passed" in {
       SequencerPruningTrigger.startupGracePeriodIsOver(startedAt, startedAt) shouldBe false

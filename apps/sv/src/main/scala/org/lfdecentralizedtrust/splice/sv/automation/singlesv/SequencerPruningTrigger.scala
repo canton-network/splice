@@ -64,6 +64,8 @@ class SequencerPruningTrigger(
     context.metricsFactory
   )
 
+  pruningMetrics.retentionHours.updateValue(retentionPeriod.asJava.toHours)
+
   private val startedAt = clock.now
 
   override def performWorkIfAvailable()(implicit traceContext: TraceContext): Future[Boolean] =
@@ -76,6 +78,9 @@ class SequencerPruningTrigger(
       highestRecordTimeO = store.multiDomainAcsStore.lastIngestedRecordTimes
         .get(synchronizerId.logical)
       lowestRecordTimeO <- currentMediatorClient.earliestUnprunedRecordTime()
+      _ = SequencerPruningTrigger
+        .unprunedSpanHours(lowestRecordTimeO, highestRecordTimeO)
+        .foreach(pruningMetrics.unprunedSpanHours.updateValue(_))
       _ <- (lowestRecordTimeO, highestRecordTimeO) match {
         case (Some(min), Some(max))
             if (max - min).compareTo((retentionPeriod * pruningSafetyCheckPercentage).asJava) > 0 =>
@@ -201,6 +206,15 @@ class SequencerPruningTrigger(
 
 private object SequencerPruningTrigger {
   val startupGracePeriod: java.time.Duration = java.time.Duration.ofMinutes(5)
+
+  def unprunedSpanHours(
+      lowestRecordTime: Option[CantonTimestamp],
+      highestRecordTime: Option[CantonTimestamp],
+  ): Option[Long] =
+    for {
+      lowest <- lowestRecordTime
+      highest <- highestRecordTime
+    } yield (highest - lowest).toHours
 
   def startupGracePeriodIsOver(startedAt: CantonTimestamp, now: CantonTimestamp): Boolean =
     (now - startedAt).compareTo(startupGracePeriod) > 0
