@@ -304,6 +304,9 @@ class ScanHistoryBackfillingIntegrationTest
       eventually(timeUntilSuccess = 1.minute) {
         sv1ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
         sv2ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+        // The v1 endpoint also waits for VotesStoreTranscodeTrigger, which has nothing to convert here
+        sv1ScanBackend.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
+        sv2ScanBackend.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
       }
       listVotesStoreResults(sv1ScanBackend) should have size (1)
       sv2ScanBackend.appState.automation.updateHistory

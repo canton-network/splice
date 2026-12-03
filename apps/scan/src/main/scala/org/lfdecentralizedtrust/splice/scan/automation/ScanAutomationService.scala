@@ -33,7 +33,11 @@ import org.lfdecentralizedtrust.splice.scan.store.{
 }
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageReader
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbScanVerdictStore}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbScanAppRewardsStore,
+  DbScanVerdictStore,
+  DbVotesStore,
+}
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, ScanHistoryStart}
 import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 import com.digitalasset.canton.logging.NamedLoggerFactory
@@ -100,6 +104,15 @@ class ScanAutomationService(
 
   def registerHistoryStartTrigger(historyStart: ScanHistoryStart): Unit =
     registerTrigger(new ScanHistoryStartTrigger(historyStart, triggerContext))
+
+  def registerVotesStoreTranscodeTrigger(votesStore: DbVotesStore): Unit =
+    registerTrigger(
+      new VotesStoreTranscodeTrigger(
+        votesStore,
+        VotesStoreTranscodeTrigger.DefaultBatchSize,
+        triggerContext,
+      )
+    )
 
   def registerPruneRewardAccountingTrigger(
       rewardsReferenceStore: ScanRewardsReferenceStore,

@@ -17,6 +17,7 @@ import org.lfdecentralizedtrust.splice.scan.metrics.{
   RewardAccountingPruningMetrics,
   RewardComputationMetrics,
   ScanMediatorVerdictIngestionMetrics,
+  VotesStoreConversionMetrics,
 }
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SequencerPruningMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.{
@@ -144,6 +145,7 @@ object MetricsDocs {
     new ScanMediatorVerdictIngestionMetrics(generator)
     new RewardComputationMetrics(generator)(MetricsContext.Empty)
     new RewardAccountingPruningMetrics(generator)(MetricsContext.Empty)
+    new VotesStoreConversionMetrics(generator)(MetricsContext.Empty)
     val scanMetrics = generator.getAll()
     generator.reset()
     GeneratedMetrics(

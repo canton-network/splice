@@ -2149,23 +2149,30 @@ class HttpScanHandler(
     )
 
   /** Unlike `/v0/admin/sv/voteresults`, which serves the txlog, the endpoints served from the votes
-    * store return nothing until it holds every vote result since the start of the network.
+    * store return nothing until it holds every vote result since the start of the network,
+    * and all of them are in the same JSON format (see [[DbVotesStore.ChoiceResultFormat]]).
     */
   private def confirmVotesBackfillingIsCompleteThen[T](
       body: => Future[T]
-  )(implicit tc: TraceContext): Future[T] =
-    votesStore.isBackfillingComplete().flatMap {
-      case true => body
-      case false =>
-        Future.failed(
-          Status.UNAVAILABLE
-            .withDescription(
-              "This scan instance has not yet replicated all vote results. " +
-                "Wait until replication is complete, or connect to a different scan instance."
-            )
-            .asRuntimeException()
-        )
-    }
+  )(implicit tc: TraceContext): Future[T] = {
+    def unavailable(reason: String) =
+      Future.failed(
+        Status.UNAVAILABLE
+          .withDescription(
+            s"This scan instance has not yet $reason. " +
+              "Wait until it is done, or connect to a different scan instance."
+          )
+          .asRuntimeException()
+      )
+    for {
+      backfilled <- votesStore.isBackfillingComplete()
+      transcoded <- votesStore.isTranscodingComplete()
+      result <-
+        if (!backfilled) unavailable("replicated all vote results")
+        else if (!transcoded) unavailable("converted all vote results to the current format")
+        else body
+    } yield result
+  }
 
   override def listVoteRequestResultsV1(
       respond: ScanResource.ListVoteRequestResultsV1Response.type
@@ -2208,18 +2215,37 @@ class HttpScanHandler(
           .asRuntimeException()
       ),
       // Passed on as stored, without decoding it with the codegen of this app.
-      voteResult = io.circe.parser
-        .parse(row.choiceResult)
-        .valueOr(err =>
-          throw Status.INTERNAL
+      voteResult = row.choiceResultFormat match {
+        case DbVotesStore.ChoiceResultFormat.Transcode => parseStoredVoteResult(row)
+        // Readers can rely on every served vote result being in the documented encoding, so a vote result
+        // that could not be converted fails the request. As logs of other SVs are hard to get to,
+        // the error has everything needed to investigate it, including the vote result as stored.
+        case DbVotesStore.ChoiceResultFormat.Codegen |
+            DbVotesStore.ChoiceResultFormat.LedgerApiValue =>
+          throw Status.UNAVAILABLE
             .withDescription(
-              s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+              s"This scan instance could not convert the vote result in update ${row.updateId} at record time " +
+                s"${row.recordTime} with event number ${row.eventNumber}, which is a bug. " +
+                "Connect to a different scan instance. " +
+                s"Error: ${row.error.getOrElse("The vote result has not been converted yet")}. " +
+                s"Vote result as stored, in format ${row.choiceResultFormat}: ${row.choiceResult}"
             )
             .asRuntimeException()
-        ),
+      },
       // TODO(#8080): include the DsoRules at the time of the vote
       dsoRules = None,
     )
+
+  private def parseStoredVoteResult(row: DbVotesStore.ServedVoteResult): io.circe.Json =
+    io.circe.parser
+      .parse(row.choiceResult)
+      .valueOr(err =>
+        throw Status.INTERNAL
+          .withDescription(
+            s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+          )
+          .asRuntimeException()
+      )
 
   override def countVoteRequestResultsV1(
       respond: ScanResource.CountVoteRequestResultsV1Response.type
