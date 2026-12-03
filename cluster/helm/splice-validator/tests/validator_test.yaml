@@ -395,6 +395,10 @@ tests:
       auth.secretOverrides.clientId: "vault:kv/data/validator/auth-client-id"
       auth.secretOverrides.clientSecret: "vault:kv/data/validator/auth-client-secret"
       auth.secretOverrides.scope: "vault:kv/data/validator/auth-scope"
+      participantClient.adminApi.auth.secretOverrides.url: "vault:kv/data/validator/admin-api-auth-url"
+      participantClient.adminApi.auth.secretOverrides.clientId: "vault:kv/data/validator/admin-api-auth-client-id"
+      participantClient.adminApi.auth.secretOverrides.clientSecret: "vault:kv/data/validator/admin-api-auth-client-secret"
+      participantClient.adminApi.auth.secretOverrides.audience: "vault:kv/data/validator/admin-api-auth-aud"
       svValidator: true
       scanClient.scanType: "trust-single"
       scanClient.scanAddress: "http://scan"

@@ -101,6 +101,23 @@
     - `splice-global-domain`: the value `sequencer.driver.type` is no longer required and is ignored.
       Canton BFT is the only supported sequencer driver; you can remove `type: "cantonbft"` from your values.
 
+    - **Breaking** Participant Admin API authentication is now enabled by default. The `splice-participant` chart
+      now requires `adminApi.auth` (`jwksUrl`, `targetAudience` and `user`), and the `splice-validator`,
+      `splice-sv-node` and `splice-scan` charts now require the
+      `splice-app-<validator|sv>-participant-admin-api-auth` secret (or `participantClient.adminApi.auth.secretOverrides`).
+      For instructions on how to set that up please see the chapter about
+      [Configuring Authentication on your SV Node](/global-synchronizer/deployment/kubernetes-deployment#configuring-authentication-on-your-sv-node).
+      To keep running without authentication (not recommended), set `adminApi.disableAuth: true` on `splice-participant` and
+      `participantClient.adminApi.disableAuth: true` on the app charts. Setting `disableAuth: true` on `splice-participant`
+      or `splice-validator` now also disables participant Admin API authentication for that chart.
+
+    - **Breaking** `splice-topology-key-monitor`: `participant.disableAdminApiAuth` now defaults to `false`.
+      Set it to `true` if you disabled authentication on the participant Admin API.
+
+    - **Breaking** The Docker Compose validator now enables participant Admin API authentication when started with `-a`.
+      The `--enable-participant-admin-api-auth` flag of `start.sh` has been removed; pass `--disable-participant-admin-api-auth`
+      to keep running without authentication.
+
 {/* If you introduce any breaking changes in the next minor release,
     then in addition to the release notes as above,
     please also duplicate this template (if it's not duplicated already),
@@ -122,6 +139,10 @@
 
       - the Docker Compose validator's `start.sh` now deploys the Canton Wallet Gateway and the Portfolio UI by default.
         set `LEDGER_API_AUTH_AUDIENCE` and `VALIDATOR_AUTH_AUDIENCE` to the same value and, with `-a`, set `WALLET_GATEWAY_UI_CLIENT_ID` in `.env`, or pass `-G` to skip them.
+
+      - participant Admin API authentication is now enabled by default in the Helm charts and, with `-a`, in the Docker Compose validator.
+        configure it in your auth provider, or opt out with `adminApi.disableAuth` / `participantClient.adminApi.disableAuth` in Helm
+        or `--disable-participant-admin-api-auth` in `start.sh`.
 
     - Protocol Changes:
 

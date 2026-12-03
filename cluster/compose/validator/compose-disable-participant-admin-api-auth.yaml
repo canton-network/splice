@@ -1,0 +1,13 @@
+services:
+  participant:
+    environment:
+      - ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH=canton.participants.participant.admin-api.auth-services=[]
+
+  validator:
+    environment:
+      - |
+        ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH=
+          canton.validator-apps.validator_backend.participant-client.admin-api.auth-config = ""
+          canton.validator-apps.validator_backend.participant-client.admin-api.auth-config {
+            type = "none"
+          }

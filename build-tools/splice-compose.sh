@@ -131,7 +131,6 @@ function _start_validator {
   if [ "$auth" -eq 1 ]; then
     _export_auth0_env_vars
     extra_flags+=("-a")
-    extra_flags+=("--enable-participant-admin-api-auth")
   fi
   if [ -n "$network_name" ]; then
     extra_flags+=("-n" "$network_name")
