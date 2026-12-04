@@ -548,11 +548,11 @@ object SpliceConfig {
               Option.when(conf.dbReadChunkSize <= 0)(
                 s"dbReadChunkSize must be positive, but was ${conf.dbReadChunkSize}"
               ),
-              // Only bulk storage with both buckets loads update history.
-              Option.when(
-                conf.updateHistoryLoad.enabled && (conf.staging.isEmpty || conf.committed.isEmpty)
-              )(
-                "update-history-load.enabled needs both the staging and the committed bucket of bulk storage"
+              // Bulk storage runs with both buckets only; with one, it would
+              // be off without a word, and so would the update history load,
+              // which is on by default.
+              Option.when(conf.staging.isDefined != conf.committed.isDefined)(
+                "bulk-storage needs both the staging and the committed bucket, or neither"
               ),
               // A joining Scan's own segments start after its history
               // start, so the earlier ones come only from its peers, and
@@ -560,7 +560,7 @@ object SpliceConfig {
               // On an SV with history from genesis, backfilling copies
               // nothing.
               Option.when(conf.updateHistoryLoad.enabled && !conf.backfilling.enabled)(
-                "update-history-load.enabled needs backfilling.enabled, to copy the update history before this Scan's own segments from peers"
+                "update-history-load.enabled needs backfilling.enabled, to copy the update history before this Scan's own segments from peers; to turn backfilling off, turn update-history-load off too"
               ),
             ).flatten
           )

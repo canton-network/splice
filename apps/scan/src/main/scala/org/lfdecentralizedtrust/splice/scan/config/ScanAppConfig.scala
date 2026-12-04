@@ -36,8 +36,12 @@ final case class MediatorVerdictIngestionConfig(
     batchSize: Int = 50
 )
 
+/** Copying the bulk storage objects before this Scan's history start from
+  * other SVs. On by default; it only runs with bulk storage, and copies
+  * nothing on a Scan whose history starts at genesis.
+  */
 final case class BulkStorageBackfillingConfig(
-    enabled: Boolean = false,
+    enabled: Boolean = true,
     pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     noPeerWillHoldRetryInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(10),
@@ -46,7 +50,10 @@ final case class BulkStorageBackfillingConfig(
 )
 
 /** Loading update history from this Scan's own bulk storage into the database,
-  * for the times before its history start.
+  * for the times before its history start. On by default; it only runs with
+  * bulk storage ([[BulkStorageConfig.loadsUpdateHistory]]), needs
+  * [[BulkStorageBackfillingConfig]], and loads nothing on a Scan whose history
+  * starts at genesis.
   *
   * @param pollingInterval how long to wait when the next segment is not
   *   committed in bulk storage yet
@@ -55,7 +62,7 @@ final case class BulkStorageBackfillingConfig(
   *   storage
   */
 final case class UpdateHistoryLoadConfig(
-    enabled: Boolean = false,
+    enabled: Boolean = true,
     pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     batchSize: Int = ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     maxLineBytes: Int = 64 * 1024 * 1024,
