@@ -3,18 +3,18 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
-import org.lfdecentralizedtrust.splice.sv.config.SvSynchronizerNodeConfig
 import org.lfdecentralizedtrust.splice.util.{SvTestUtil, WalletTestUtil}
 import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
 import com.digitalasset.canton.{time, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data
-import com.digitalasset.canton.admin.api.client.data.NodeStatus
+import com.digitalasset.canton.admin.api.client.data.{NodeStatus, SynchronizerLimits}
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.sequencing.SubmissionRequestAmplification
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
+
 import scala.concurrent.duration.*
 import scala.jdk.OptionConverters.*
 
@@ -61,7 +61,7 @@ class DistributedDomainIntegrationTest
     clue("Sequencers have the correct static synchronizer parameters") {
       val staticParams =
         sv1Backend.sequencerClientFor(_.current).synchronizer_parameters.static.get()
-      staticParams.synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
+      staticParams.synchronizerLimits shouldBe SynchronizerLimits.default
       forAll(Seq(sv2Backend, sv3Backend, sv4Backend)) { sv =>
         sv.sequencerClientFor(_.current).synchronizer_parameters.static.get() shouldBe staticParams
       }
