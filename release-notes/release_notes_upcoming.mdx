@@ -50,12 +50,13 @@
       `/registry/transfer-instruction/v2/transfer-factory`) now return the synchronizer's `DedicatedSynchronizer`
       contract in the choice context under the `dedicated-synchronizer` key. The synchronizer's paymaster needs it
       to buy traffic for the synchronizer through the token standard.
-    - Added the option to load the update history before a Scan's history start from its own bulk storage,
-      `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart. It is off by default.
-      When it is on, every SV but the founding SV stops backfilling update history from other SVs, and Scan does not
-      start unless both bulk storage buckets are configured and `bulkStorage.backfilling.enabled` is on too.
-      That new value of the Scan Helm chart copies the bulk storage objects before the Scan's history start from
-      other SVs. It is off by default.
+    - A Scan with bulk storage loads the update history before its history start from its own bulk storage,
+      `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart, which is on by default.
+      Every SV with bulk storage but the founding SV then stops backfilling update history from other SVs,
+      so an SV that joins needs no extra values for it.
+      It needs `bulkStorage.backfilling.enabled`, also on by default, which copies the bulk storage objects
+      before the Scan's history start from other SVs: to turn that off, turn the load off too.
+      Scan does not start with only one of the two bulk storage buckets configured.
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
