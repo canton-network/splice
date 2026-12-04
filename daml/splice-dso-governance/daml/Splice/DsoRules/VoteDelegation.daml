@@ -24,6 +24,9 @@ template VoteDelegation
     signatory sv
     observer voterParty
 
+    -- The voter party is a party of its own: an SV does not delegate voting to its operator party.
+    ensure voterParty /= sv
+
     nonconsuming choice VoteDelegation_RequestVote : VoteDelegation_RequestVoteResult
       with
         dsoRulesCid : ContractId DsoRules
