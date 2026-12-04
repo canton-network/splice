@@ -702,9 +702,14 @@ final case class SvSynchronizerNodeConfig(
     synchronizerLimits: Option[SynchronizerLimits] = Some(
       SvSynchronizerNodeConfig.defaultSynchronizerLimits
     ),
+    staticParametersOverrides: StaticSynchronizerParametersOverrides =
+      StaticSynchronizerParametersOverrides(),
 )
 
 object SvSynchronizerNodeConfig {
+  // Used both to derive the static synchronizer parameters and to validate their overrides.
+  val staticParametersCryptoConfig: CryptoConfig = CryptoConfig(provider = CryptoProvider.Jce)
+
   // Default values as recommended by Canton. Check with the Canton team before changing them.
   val defaultSynchronizerLimits = SynchronizerLimits(
     transactionProtocolLimits = TransactionProtocolLimits(
