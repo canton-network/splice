@@ -45,23 +45,26 @@ class PruneUpdateHistoryTrigger(
   ): Future[Seq[PrunableDay]] =
     if (!updateHistory.isReady) Future.successful(Seq.empty)
     else
-      updateHistory.legacyTablesExist().flatMap {
-        case true => Future.successful(Seq.empty)
-        case false =>
-          for {
-            loaded <- historyReadiness.isUpdateHistoryLoaded
-            committed <- bulkStorage.getCommittedProgressTimestamp(Some(BulkObjectKind.Updates))
-            days <- updateHistory.listDatesWithAnyPartition()
-          } yield {
-            if (!loaded)
-              logger.debug(
-                "Not pruning update history while it is loaded from bulk storage, or its history start is not known"
-              )
-            PruneUpdateHistoryTrigger
-              .prunable(days, updateHistory.startAnalyzableTimeWindow, committed, loaded)
-              .map(PrunableDay(_))
-              .toList
-          }
+      for {
+        legacy <- updateHistory.legacyTablesExist()
+        loaded <- historyReadiness.isUpdateHistoryLoaded
+        committed <- bulkStorage.getCommittedProgressTimestamp(Some(BulkObjectKind.Updates))
+        days <- updateHistory.listDatesWithAnyPartition()
+      } yield {
+        if (!loaded)
+          logger.debug(
+            "Not pruning update history while it is loaded from bulk storage, or its history start is not known"
+          )
+        PruneUpdateHistoryTrigger
+          .prunable(
+            days,
+            updateHistory.startAnalyzableTimeWindow,
+            committed,
+            updateHistoryLoaded = loaded,
+            legacyTablesExist = legacy,
+          )
+          .map(PrunableDay(_))
+          .toList
       }
 
   override protected def completeTask(task: PrunableDay)(implicit
@@ -92,18 +95,21 @@ object PruneUpdateHistoryTrigger {
 
   /** The oldest day whose partitions can be dropped: it ends before the start
     * of the analyzable time window and is committed to bulk storage. Nothing
-    * until the update history is loaded
-    * ([[org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness.isUpdateHistoryLoaded]]):
-    * the load creates partitions for the days it loads, and inserts into them.
+    * while legacy tables exist, nor until the update history is loaded
+    * ([[HistoryReadiness.isUpdateHistoryLoaded]]): the load creates partitions
+    * for the days it loads, and inserts into them.
     */
   def prunable(
       days: Set[LocalDate],
       startAtw: Option[CantonTimestamp],
       committedInBulkStorage: CantonTimestamp,
       updateHistoryLoaded: Boolean,
+      legacyTablesExist: Boolean,
   ): Option[LocalDate] =
-    startAtw.filter(_ => updateHistoryLoaded).flatMap { atw =>
-      val upTo = if (atw < committedInBulkStorage) atw else committedInBulkStorage
-      days.filter(day => startOf(day.plusDays(1)) <= upTo).minOption
-    }
+    for {
+      atw <- startAtw
+      if updateHistoryLoaded && !legacyTablesExist
+      upTo = atw min committedInBulkStorage
+      day <- days.filter(day => startOf(day.plusDays(1)) <= upTo).minOption
+    } yield day
 }
