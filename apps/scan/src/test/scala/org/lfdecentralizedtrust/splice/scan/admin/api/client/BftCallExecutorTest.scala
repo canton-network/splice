@@ -7,7 +7,6 @@ import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.daml.metrics.api.testing.{InMemoryMetricsFactory, MetricValues}
 import com.digitalasset.canton.concurrent.FutureSupervisor
-import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.{BaseTest, HasActorSystem, HasExecutionContext}
 import org.apache.pekko.http.scaladsl.model.{StatusCodes, Uri}
 import org.apache.pekko.stream.StreamTcpException
@@ -415,28 +414,19 @@ class BftCallExecutorTest
 
       // On the first attempt, the scans hasData picks are 0, 1 and 2: scan 0 fails, 1 and 2 disagree, no consensus.
       // That attempt can only succeed if the retry re-runs hasData and thereby swaps scan 0 for scan 3.
-      // Scan 2 disagrees with the consensus in every attempt, which the executor warns about.
-      loggerFactory
-        .assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
-          BftCallExecutor
-            .bftCallForEventualConsistencyEndpoints(
-              connections,
-              None,
-              retryProvider,
-              logger,
-              hasData,
-              getData,
-              "test",
-              callConfig,
-            ),
-          entries => {
-            forAll(entries)(_.level shouldBe Level.WARN)
-            forAtLeast(1, entries)(
-              _.message should (include("disagreed with consensus") and include(
-                url(2).toString
-              ))
-            )
-          },
+      // Scan 2's disagreement in the successful attempt is logged only after the call's future completes, so asserting
+      // on it would be racy. Logging it at INFO instead means no log assertion or suppression is needed.
+      BftCallExecutor
+        .bftCallForEventualConsistencyEndpoints(
+          connections,
+          None,
+          retryProvider,
+          logger,
+          hasData,
+          getData,
+          "test",
+          callConfig,
+          disagreementLogLevel = Level.INFO,
         )
         .map { outcome =>
           outcome shouldBe a[BftOutcome.Agreed[?]]
