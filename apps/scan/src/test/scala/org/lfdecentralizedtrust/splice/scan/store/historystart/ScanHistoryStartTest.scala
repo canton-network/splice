@@ -43,22 +43,25 @@ class ScanHistoryStartTest extends AsyncWordSpec with BaseTest with HasExecution
   }
 
   private def historyStart(store: HistoryStartStore, sources: HistoryStartSources) =
-    new ScanHistoryStart(store, sources, loggerFactory)
+    ScanHistoryStart.create(store, sources, forgetRecorded = false, loggerFactory).futureValue
 
   "ScanHistoryStart" should {
     "determine the history start again after forgetting a recorded one" in {
       val store = new InMemoryStore
       store.value.set(Some(HistoryStart.From(ts("2026-01-02T10:15:00Z"))))
-      val start = historyStart(store, new FakeSources(backfilled = Some(true)))
       for {
-        before <- start.get
-        _ <- loggerFactory.assertLogs(
-          start.forgetRecorded(),
+        start <- loggerFactory.assertLogs(
+          ScanHistoryStart.create(
+            store,
+            new FakeSources(backfilled = Some(true)),
+            forgetRecorded = true,
+            loggerFactory,
+          ),
           _.warningMessage should include("Forgot the recorded history start"),
         )
+        _ = store.value.get() shouldBe None
         after <- start.get
       } yield {
-        before shouldBe Some(HistoryStart.From(ts("2026-01-02T10:15:00Z")))
         after shouldBe Some(HistoryStart.Genesis)
         store.value.get() shouldBe Some(HistoryStart.Genesis)
       }

@@ -19,6 +19,7 @@ import org.lfdecentralizedtrust.splice.automation.{
 import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger.PrunableDay
 import org.lfdecentralizedtrust.splice.scan.metrics.UpdateHistoryPruningMetrics
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{BulkObjectKind, BulkStorageReader}
+import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 
 import java.time.{LocalDate, ZoneOffset}
@@ -27,6 +28,7 @@ import scala.concurrent.{ExecutionContextExecutor, Future}
 class PruneUpdateHistoryTrigger(
     updateHistory: UpdateHistory,
     bulkStorage: BulkStorageReader,
+    historyReadiness: HistoryReadiness,
     protected val context: TriggerContext,
 )(implicit
     ec: ExecutionContextExecutor,
@@ -43,16 +45,26 @@ class PruneUpdateHistoryTrigger(
   ): Future[Seq[PrunableDay]] =
     if (!updateHistory.isReady) Future.successful(Seq.empty)
     else
-      updateHistory.legacyTablesExist().flatMap {
-        case true => Future.successful(Seq.empty)
-        case false =>
-          for {
-            committed <- bulkStorage.getCommittedProgressTimestamp(Some(BulkObjectKind.Updates))
-            days <- updateHistory.listDatesWithAnyPartition()
-          } yield PruneUpdateHistoryTrigger
-            .prunable(days, updateHistory.startAnalyzableTimeWindow, committed)
-            .map(PrunableDay(_))
-            .toList
+      for {
+        legacy <- updateHistory.legacyTablesExist()
+        loaded <- historyReadiness.isUpdateHistoryLoaded
+        committed <- bulkStorage.getCommittedProgressTimestamp(Some(BulkObjectKind.Updates))
+        days <- updateHistory.listDatesWithAnyPartition()
+      } yield {
+        if (!loaded)
+          logger.debug(
+            "Not pruning update history while it is loaded from bulk storage, or its history start is not known"
+          )
+        PruneUpdateHistoryTrigger
+          .prunable(
+            days,
+            updateHistory.startAnalyzableTimeWindow,
+            committed,
+            updateHistoryLoaded = loaded,
+            legacyTablesExist = legacy,
+          )
+          .map(PrunableDay(_))
+          .toList
       }
 
   override protected def completeTask(task: PrunableDay)(implicit
@@ -81,13 +93,23 @@ object PruneUpdateHistoryTrigger {
   def startOf(day: LocalDate): CantonTimestamp =
     CantonTimestamp.assertFromInstant(day.atStartOfDay(ZoneOffset.UTC).toInstant)
 
+  /** The oldest day whose partitions can be dropped: it ends before the start
+    * of the analyzable time window and is committed to bulk storage. Nothing
+    * while legacy tables exist, nor until the update history is loaded
+    * ([[HistoryReadiness.isUpdateHistoryLoaded]]): the load creates partitions
+    * for the days it loads, and inserts into them.
+    */
   def prunable(
       days: Set[LocalDate],
       startAtw: Option[CantonTimestamp],
       committedInBulkStorage: CantonTimestamp,
+      updateHistoryLoaded: Boolean,
+      legacyTablesExist: Boolean,
   ): Option[LocalDate] =
-    startAtw.flatMap { atw =>
-      val upTo = if (atw < committedInBulkStorage) atw else committedInBulkStorage
-      days.filter(day => startOf(day.plusDays(1)) <= upTo).minOption
-    }
+    for {
+      atw <- startAtw
+      if updateHistoryLoaded && !legacyTablesExist
+      upTo = atw min committedInBulkStorage
+      day <- days.filter(day => startOf(day.plusDays(1)) <= upTo).minOption
+    } yield day
 }

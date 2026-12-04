@@ -3,7 +3,9 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.tracing.TraceContext
+import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -14,6 +16,46 @@ trait HistoryReadiness {
   def historyStart()(implicit tc: TraceContext): Future[Option[HistoryStart]]
 
   def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean]
+
+  /** Whether [[UpdateHistoryLoadFromBulkStorage]] recorded that it is
+    * complete, or does not run on this Scan and never started.
+    */
+  def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
+
+  /** From when the update history that [[UpdateHistoryLoadFromBulkStorage]]
+    * loaded has no gaps, if it loaded anything.
+    */
+  def updateHistoryLoadedFrom(implicit tc: TraceContext): Future[Option[CantonTimestamp]]
+
+  /** Whether this Scan holds the update history it can hold in its database:
+    * from genesis, or, when its history starts later, from the start of the
+    * analyzable time window once the update history before its history start
+    * is loaded from bulk storage (if that load runs). Update history pruning
+    * waits for it. False while the history start is not known.
+    */
+  final def isUpdateHistoryLoaded(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Boolean] =
+    historyStart().flatMap {
+      case Some(HistoryStart.Genesis) => Future.successful(true)
+      case Some(HistoryStart.From(_)) => isUpdateHistoryLoadComplete
+      case None => Future.successful(false)
+    }
+
+  /** Whether this Scan's update history holds every update from `from` on,
+    * as far as the update history load is concerned: it is loaded
+    * ([[isUpdateHistoryLoaded]]), and the load skipped no segment after
+    * `from`. The votes store reads its own update history only then.
+    */
+  final def isUpdateHistoryLoadedFrom(from: CantonTimestamp)(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Boolean] =
+    isUpdateHistoryLoaded.flatMap {
+      case false => Future.successful(false)
+      case true => updateHistoryLoadedFrom.map(_.forall(_ <= from))
+    }
 
   final def acsSnapshotsMayStart(migrationId: Long)(implicit
       tc: TraceContext,
@@ -29,7 +71,11 @@ trait HistoryReadiness {
     }
 }
 
-class ScanHistoryReadiness(updateHistory: UpdateHistory, scanHistoryStart: ScanHistoryStart)
+class ScanHistoryReadiness(
+    updateHistory: UpdateHistory,
+    scanHistoryStart: ScanHistoryStart,
+    updateHistoryLoadProgress: UpdateHistoryLoadFromBulkStorage.ProgressReader,
+)(implicit ec: ExecutionContext)
     extends HistoryReadiness {
 
   override def isHistoryBackfilled(migrationId: Long)(implicit
@@ -43,4 +89,12 @@ class ScanHistoryReadiness(updateHistory: UpdateHistory, scanHistoryStart: ScanH
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(false)
+
+  override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
+    updateHistoryLoadProgress.isLoadComplete()
+
+  override def updateHistoryLoadedFrom(implicit
+      tc: TraceContext
+  ): Future[Option[CantonTimestamp]] =
+    updateHistoryLoadProgress.readLoadedFrom()
 }
