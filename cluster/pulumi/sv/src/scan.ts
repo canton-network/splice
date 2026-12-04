@@ -94,7 +94,7 @@ export function installScan(
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: config.scanApp?.resources,
-    ...scanBulkStorageValues(config.bulkStorageBuckets),
+    ...scanBulkStorageValues(config.bulkStorageBuckets, config.scanApp?.bulkStorage),
     publicUrl: publicScanUrl(config),
     pvc: persistentHeapDumpsPvc(),
   };

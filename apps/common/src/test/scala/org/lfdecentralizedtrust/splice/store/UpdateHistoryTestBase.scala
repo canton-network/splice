@@ -280,6 +280,7 @@ abstract class UpdateHistoryTestBase
       analyzableTimeWindowDuration: NonNegativeDuration =
         NonNegativeDuration.tryFromDuration(scala.concurrent.duration.Duration.Inf),
       clock: Clock = this.clock,
+      loadedFromBulkStorage: Boolean = false,
   ): UpdateHistory = {
     UpdateHistory
       .create(
@@ -296,6 +297,7 @@ abstract class UpdateHistoryTestBase
         enableImportUpdateBackfill = true,
         HistoryMetrics.apply(NoOpMetricsFactory, domainMigrationId),
         clock,
+        loadedFromBulkStorage = loadedFromBulkStorage,
       )
       .futureValue
   }

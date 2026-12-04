@@ -85,6 +85,13 @@ logLevel: DEBUG
 #     region: # please provide a value as provided in the docs
 #     endpoint: # please provide a value as provided in the docs
 #     secretName: splice-app-bulk-storage-committed-credentials
+#   # copy the bulk storage objects before this Scan's history start from other SVs
+#   backfilling:
+#     enabled: true
+#   # load the update history before this Scan's history start from bulk
+#   # storage; needs backfilling
+#   updateHistoryLoad:
+#     enabled: true
 # publicUrl:
 
 # ACS snapshot pruning (needs a finite analyzable time window)
