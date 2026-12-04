@@ -742,6 +742,7 @@ object DbVotesStore {
         java.util.Map.of(),
         java.util.Optional.of(new VoteRequest.ContractId(FailedToParseVote)),
         java.util.Optional.of(at),
+        java.util.Optional.empty(),
       ),
       at,
       java.util.List.of(),

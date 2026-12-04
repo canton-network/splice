@@ -211,6 +211,7 @@ export const plannedVoteResult: DsoRules_CloseVoteRequestResult = {
       body: 'Adjust fee',
     },
     targetEffectiveAt: null,
+    optRequesterVoterParty: null,
     voteBefore: '2024-09-05T08:40:55.977789Z',
     votes: emptyMap<string, Vote>().set('Digital-Asset-2', {
       sv: 'digital-asset-2::1220a1504d87451ce6a4a1355d71c4f26677d63db5e6298d04b0d1865fd971432a41',
@@ -220,6 +221,7 @@ export const plannedVoteResult: DsoRules_CloseVoteRequestResult = {
       },
       accept: true,
       optCastAt: null,
+      optVoterParty: null,
     }),
     trackingCid: null,
   },
@@ -256,6 +258,7 @@ export const executedVoteResult: DsoRules_CloseVoteRequestResult = {
       body: 'Test 2',
     },
     targetEffectiveAt: null,
+    optRequesterVoterParty: null,
     voteBefore: '2024-09-13T07:51:14.091940Z',
     votes: emptyMap<string, Vote>().set('Digital-Asset-2', {
       sv: 'digital-asset-2::1220a1504d87451ce6a4a1355d71c4f26677d63db5e6298d04b0d1865fd971432a41',
@@ -265,6 +268,7 @@ export const executedVoteResult: DsoRules_CloseVoteRequestResult = {
       },
       accept: true,
       optCastAt: null,
+      optVoterParty: null,
     }),
     trackingCid: null,
   },
@@ -302,6 +306,7 @@ export const rejectedVoteResult: DsoRules_CloseVoteRequestResult = {
     },
     voteBefore: '2024-09-12T08:45:20.307127Z',
     targetEffectiveAt: null,
+    optRequesterVoterParty: null,
     votes: emptyMap<string, Vote>().set('Digital-Asset-2', {
       sv: 'digital-asset-2::1220a1504d87451ce6a4a1355d71c4f26677d63db5e6298d04b0d1865fd971432a41',
       accept: false,
@@ -310,6 +315,7 @@ export const rejectedVoteResult: DsoRules_CloseVoteRequestResult = {
         body: 'I reject, as I reconsidered.',
       },
       optCastAt: null,
+      optVoterParty: null,
     }),
     trackingCid:
       '004a89c6a34e1bc92e8b06848ed05e6d9e796ce4ffb05af0ea0cda7b9636d2d441ca101220f0547038dd55d1fb90ab911ca343480bce0e3a19d116fe67f2c2cacb0028dc48' as ContractId<VoteRequest>,
@@ -338,6 +344,7 @@ export const votedRequest: Contract<VoteRequest> = {
       },
       accept: true,
       optCastAt: null,
+      optVoterParty: null,
     }),
     voteBefore: '2024-09-12T08:13:16.584772Z',
     requester: 'Digital-Asset-2',
@@ -346,6 +353,7 @@ export const votedRequest: Contract<VoteRequest> = {
       body: 'Test 3',
     },
     targetEffectiveAt: null,
+    optRequesterVoterParty: null,
     trackingCid: null,
     action: {
       tag: 'ARC_DsoRules',
@@ -381,6 +389,7 @@ export const unvotedRequest: Contract<VoteRequest> = {
       body: 'Test 3',
     },
     targetEffectiveAt: null,
+    optRequesterVoterParty: null,
     trackingCid: null,
     action: {
       tag: 'ARC_DsoRules',
