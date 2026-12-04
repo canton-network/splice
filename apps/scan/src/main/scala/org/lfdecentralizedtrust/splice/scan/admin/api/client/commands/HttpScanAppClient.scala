@@ -3078,7 +3078,7 @@ object HttpScanAppClient {
       eventNumber: Int,
       dsoRulesContractId: DsoRules.ContractId,
       voteResult: DsoRules_CloseVoteRequestResult,
-      // TODO(#8080): decode the DsoRules once they are served
+      // TODO(#8077): decode the DsoRules once they are served
   )
 
   private def toHttpFilters(filters: VoteResultsFilters): definitions.VoteResultsFiltersV1 =
