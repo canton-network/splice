@@ -135,13 +135,18 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           .mksrc()
           .collectWhile { case loaded: SegmentLoaded => loaded }
           .runWith(Sink.seq)
+        loadedFromFirst <- data.progress.readLoadedFrom()
         _ <- data.ingestOnDestinationToo(at(6, 30))
         _ = data.segments.commitUpTo(at(7, 0))
         secondRun <- data.service().mksrc().runWith(Sink.seq)
+        loadedFrom <- data.progress.readLoadedFrom()
         updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
         secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 1), Loaded(firstIngested))
+        loadedFromFirst shouldBe Some(firstRun.headOption.value.segment.fromTimestamp)
+        // The skipped segment leaves a gap before 03:00
+        loadedFrom shouldBe Some(at(3, 0))
         // Without the updates of the skipped segment, at 02:30 and 02:59
         updates.map(_.update.update.recordTime) shouldBe Seq(
           at(0, 10),

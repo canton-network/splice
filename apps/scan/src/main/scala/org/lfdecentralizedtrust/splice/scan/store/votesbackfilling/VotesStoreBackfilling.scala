@@ -35,9 +35,9 @@ import scala.util.{Failure, Success}
   *   update history, and copies them from there. This is the Scan of the founding SV on a new network,
   *   which has no peers to ask. The bound keeps the amount of update history to read small: on a
   *   long-running network, reading it all would take very long. A Scan whose history starts after
-  *   genesis reads from peers: the update history before its history start is loaded from bulk
-  *   storage, which can leave gaps, e.g. segments skipped because they ended before the start of
-  *   the analyzable time window.
+  *   genesis loads the update history before then from bulk storage: it reads its own update history
+  *   only once that is loaded without gaps since the founding transaction, and reads from peers
+  *   while it is loading.
   * - All other Scans read from peer Scans, until the peers say that there is nothing older.
   *
   * One Pekko stream, walking backwards in time one page at a time; modeled on
@@ -112,9 +112,10 @@ class VotesStoreBackfilling(
   /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet.
     *
     * The local update history is only used if it has everything between the start of the network and
-    * `firstIngested`: it starts with the founding transaction, has ingested up to `firstIngested`, and
-    * this Scan's history does not start after genesis. Its update history before a later start is loaded
-    * from bulk storage, and can have gaps even when that load starts with the founding transaction.
+    * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
+    * When this Scan's history starts after genesis, the update history before then is loaded from bulk
+    * storage: it must be loaded, without segments skipped after the founding transaction
+    * ([[HistoryReadiness.isUpdateHistoryLoadedFrom]]); until then, peers are used.
     */
   private def chooseSource(
       firstIngested: CantonTimestamp
@@ -136,23 +137,33 @@ class VotesStoreBackfilling(
           )
           Future.successful(Some(FromPeers))
         } else
-          historyReadiness.historyStart().map {
+          historyReadiness.historyStart().flatMap {
             case Some(HistoryStart.From(historyStart)) =>
-              logger.info(
-                s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
-                  s"but this Scan's history starts at $historyStart, and the update history before then is " +
-                  "loaded from bulk storage, which can leave gaps: backfilling from peers instead"
-              )
-              Some(FromPeers)
-            case Some(HistoryStart.Genesis) | None
-                if start.ingestedUpTo.exists(_ >= firstIngested) =>
-              Some(FromLocalHistory(start))
+              historyReadiness.isUpdateHistoryLoadedFrom(start.foundingRecordTime).map {
+                case true => localIfIngested(start, firstIngested)
+                case false =>
+                  logger.info(
+                    s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+                      s"but this Scan's history starts at $historyStart, and the update history before then " +
+                      "is still being loaded from bulk storage, or the load skipped segments after the founding " +
+                      "transaction: backfilling from peers instead"
+                  )
+                  Some(FromPeers)
+              }
             case Some(HistoryStart.Genesis) | None =>
-              logger.debug(
-                s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
-              )
-              None
+              Future.successful(localIfIngested(start, firstIngested))
           }
+    }
+
+  private def localIfIngested(start: LocalVotesSource.FromGenesis, firstIngested: CantonTimestamp)(
+      implicit tc: TraceContext
+  ): Option[BackfillingSource] =
+    if (start.ingestedUpTo.exists(_ >= firstIngested)) Some(FromLocalHistory(start))
+    else {
+      logger.debug(
+        s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
+      )
+      None
     }
 
   private def localStep(

@@ -68,4 +68,36 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
       new FakeHistoryReadiness(start = Some(from), updateHistoryLoadComplete = true).isUpdateHistoryLoaded.futureValue shouldBe true
     }
   }
+
+  "isUpdateHistoryLoadedFrom" should {
+    "be true when the history starts at genesis" in {
+      new FakeHistoryReadiness(start = Some(HistoryStart.Genesis))
+        .isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch)
+        .futureValue shouldBe true
+    }
+
+    "be false while the update history is loaded" in {
+      new FakeHistoryReadiness(
+        start = Some(from),
+        updateHistoryLoadComplete = false,
+        loadedFrom = Some(CantonTimestamp.Epoch),
+      ).isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch).futureValue shouldBe false
+    }
+
+    "be true once loaded without gaps from that time on" in {
+      new FakeHistoryReadiness(
+        start = Some(from),
+        updateHistoryLoadComplete = true,
+        loadedFrom = Some(CantonTimestamp.Epoch),
+      ).isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch.plusSeconds(1)).futureValue shouldBe true
+    }
+
+    "be false once loaded with a gap after that time" in {
+      new FakeHistoryReadiness(
+        start = Some(from),
+        updateHistoryLoadComplete = true,
+        loadedFrom = Some(CantonTimestamp.Epoch.plusSeconds(2)),
+      ).isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch.plusSeconds(1)).futureValue shouldBe false
+    }
+  }
 }

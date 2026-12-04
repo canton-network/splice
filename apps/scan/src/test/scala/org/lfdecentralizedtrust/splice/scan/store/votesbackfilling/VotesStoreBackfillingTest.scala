@@ -181,9 +181,27 @@ class VotesStoreBackfillingTest
 
   private val genesisReadiness = new FakeHistoryReadiness(start = Some(HistoryStart.Genesis))
 
-  // The update history before the history start is loaded from bulk storage
-  private val fromReadiness =
-    new FakeHistoryReadiness(start = Some(HistoryStart.From(ts(50))), updateHistoryLoadComplete = true)
+  // The update history before the history start at 50 is loaded from bulk
+  // storage, from the segment starting at `loadedFrom` on
+  private def fromReadiness(loadComplete: Boolean, loadedFrom: Option[CantonTimestamp]) =
+    new FakeHistoryReadiness(
+      start = Some(HistoryStart.From(ts(50))),
+      updateHistoryLoadComplete = loadComplete,
+      loadedFrom = loadedFrom,
+    )
+
+  private def backfillsFromPeers(historyReadiness: HistoryReadiness) = {
+    val store = new FakeStore(Some(ts(100)))
+    val peers = new ScriptedPeers(Success(Seq.empty))
+    val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))))
+    val steps = service(store, peers, local, historyReadiness = historyReadiness)
+      .mksrc()
+      .runWith(Sink.seq)
+      .futureValue
+    steps shouldBe Seq(Started(cursor(100)), Completed)
+    peers.calls.get().map(_._1) shouldBe Vector(cursor(100))
+    local.calls.get() shouldBe empty
+  }
 
   "VotesStoreBackfilling" should {
 
@@ -236,17 +254,27 @@ class VotesStoreBackfillingTest
       }
     }
 
-    "backfill from peers when the history starts after genesis, even with the load complete" in {
+    "copy from the update history once the update history before the history start is loaded" in {
       val store = new FakeStore(Some(ts(100)))
-      val peers = new ScriptedPeers(Success(Seq.empty))
-      val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))))
-      val steps = service(store, peers, local, historyReadiness = fromReadiness)
-        .mksrc()
-        .runWith(Sink.seq)
-        .futureValue
+      val peers = new ScriptedPeers()
+      val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))), noOlderUpdates)
+      val steps = service(
+        store,
+        peers,
+        local,
+        historyReadiness = fromReadiness(loadComplete = true, loadedFrom = Some(ts(5))),
+      ).mksrc().runWith(Sink.seq).futureValue
       steps shouldBe Seq(Started(cursor(100)), Completed)
-      peers.calls.get().map(_._1) shouldBe Vector(cursor(100))
-      local.calls.get() shouldBe empty
+      local.calls.get() shouldBe Vector(ts(100) -> 2)
+      peers.calls.get() shouldBe empty
+    }
+
+    "backfill from peers while the update history before the history start is loaded" in {
+      backfillsFromPeers(fromReadiness(loadComplete = false, loadedFrom = Some(ts(5))))
+    }
+
+    "backfill from peers when the update history load skipped segments after the founding transaction" in {
+      backfillsFromPeers(fromReadiness(loadComplete = true, loadedFrom = Some(ts(20))))
     }
 
     "copy from the update history while the history start is not determined yet" in {

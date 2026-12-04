@@ -274,10 +274,12 @@ final class UpdateHistoryLoadFromBulkStorage(
       case Some(segment) =>
         for {
           inserted <- loadSegment(segment, loadBefore)
-          // The update history is complete from the start of the first segment
-          // on, up to loadBefore once all is loaded.
+          // The update history has no gaps from the start of the first segment
+          // on, up to loadBefore once all is loaded. Skipped segments leave a
+          // gap before the segment after them.
           _ <-
-            if (next == Next.First) progress.persistLoadedFrom(segment.fromTimestamp)
+            if (next.loadedUpTo.forall(_ < segment.fromTimestamp))
+              progress.persistLoadedFrom(segment.fromTimestamp)
             else Future.unit
           _ <- progress.persistLastLoadedSegment(segment)
           _ = logger.info(s"Loaded $inserted updates of the segment $segment from bulk storage")
@@ -653,9 +655,9 @@ object UpdateHistoryLoadFromBulkStorage {
     def markLoadComplete()(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.setValue(loadCompleteKvStoreKey, true)
 
-    /** From when the update history is complete: the start of the first
-      * loaded segment, or the end of the load if none was loaded. None if
-      * nothing was to be loaded.
+    /** From when the update history has no gaps: the start of the first
+      * loaded segment, or of the first one after skipped segments, or the end
+      * of the load if none was loaded. None if nothing was to be loaded.
       */
     def readLoadedFrom()(implicit
         tc: TraceContext,
