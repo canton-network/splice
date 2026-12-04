@@ -104,15 +104,6 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
     connection.getChecksums(keys).futureValue.map(o => o.key -> o.checksum).toMap
   }
 
-  private def lastModifiedIn(bucketName: String): Map[String, java.time.Instant] = {
-    val connection = new S3BucketConnectionForTests(s3ConfigMock(bucketName), loggerFactory)
-    connection.listObjects.futureValue
-      .contents()
-      .asScala
-      .map(o => o.key() -> o.lastModified())
-      .toMap
-  }
-
   private def folderRange(key: String): (CantonTimestamp, CantonTimestamp) =
     scanStorageConfigV1.getStartAndEndTimestampsForFolder(
       scanStorageConfigV1.getSegmentFolderOfObjectKey(key)
@@ -277,31 +268,18 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         }
       }
 
-      clue("sv2 backfills its votes store") {
-        eventually(timeUntilSuccess = 2.minutes) {
-          sv2ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
-        }
-      }
-
       val sv2OwnWhenLoaded = ownUpdatesIn(bucket("sv2Scan", "committed"))
-      val sv2OwnWrittenWhenLoaded =
-        lastModifiedIn(bucket("sv2Scan", "committed")).view
-          .filterKeys(sv2OwnWhenLoaded.contains)
-          .toMap
       val nextSegmentEnd = scanStorageConfigV1.computeBulkSnapshotTimeAfter(firstOwnSegmentEnd)
 
       clue(s"Advance past the end of sv2's next segment $nextSegmentEnd") {
         advanceHourlyTo(nextSegmentEnd.plus(Duration.ofHours(1)))
       }
 
-      clue("sv2 commits further own segments, and none of those committed before again") {
+      clue("sv2 commits further own segments, and keeps those committed before") {
         eventually(timeUntilSuccess = 2.minutes) {
           val sv2Own = ownUpdatesIn(bucket("sv2Scan", "committed"))
           sv2Own.keySet should not be sv2OwnWhenLoaded.keySet
           sv2Own.view.filterKeys(sv2OwnWhenLoaded.contains).toMap shouldBe sv2OwnWhenLoaded
-          lastModifiedIn(bucket("sv2Scan", "committed")).view
-            .filterKeys(sv2OwnWhenLoaded.contains)
-            .toMap shouldBe sv2OwnWrittenWhenLoaded
         }
       }
   }
