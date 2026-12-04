@@ -167,7 +167,7 @@ function loadDefaultParticipantValues(
         'participantAdminApi',
         xns.logicalName
       ),
-      VALIDATOR_CLIENT_ID: getClientId(auth0, 'validator', xns.logicalName),
+      VALIDATOR_CLIENT_SUB: `${getClientId(auth0, 'validator', xns.logicalName)}@clients`,
     }
   );
 }

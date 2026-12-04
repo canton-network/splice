@@ -79,6 +79,8 @@ function _export_auth0_env_vars {
   export VALIDATOR_AUTH_AUDIENCE
   PARTICIPANT_ADMIN_API_AUTH_AUDIENCE="https://participant_admin_api.example.com"
   export PARTICIPANT_ADMIN_API_AUTH_AUDIENCE
+  ADMIN_API_USER="${VALIDATOR_AUTH_CLIENT_ID}@clients"
+  export ADMIN_API_USER
 }
 
 function _do_start_validator {

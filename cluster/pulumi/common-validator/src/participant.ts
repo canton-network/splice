@@ -76,7 +76,7 @@ export async function installParticipant(
           'participantAdminApi',
           xns.logicalName
         ),
-        VALIDATOR_CLIENT_ID: getClientId(auth0Config, 'validator', xns.logicalName),
+        VALIDATOR_CLIENT_SUB: `${getClientId(auth0Config, 'validator', xns.logicalName)}@clients`,
       }
     ),
     ...loadYamlFromFile(

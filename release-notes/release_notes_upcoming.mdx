@@ -116,7 +116,8 @@
 
     - **Breaking** The Docker Compose validator now enables participant Admin API authentication when started with `-a`.
       The `--enable-participant-admin-api-auth` flag of `start.sh` has been removed; pass `--disable-participant-admin-api-auth`
-      to keep running without authentication.
+      to keep running without authentication. Running with auth now requires one additional environment variable, `ADMIN_API_USER`.
+      For Auth0 users this can be set to `${VALIDATOR_AUTH_CLIENT_ID}@clients`.
 
     - `splice-validator`: `SPLICE_APP_VALIDATOR_SCAN_ADDRESS` and `SPLICE_APP_UI_POLL_INTERVAL` are now rendered as empty
       strings instead of `null` when `scanAddress` (not allowed with `scanClient`) or `uiPollInterval` is unset.
