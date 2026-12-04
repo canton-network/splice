@@ -254,7 +254,7 @@
               "properties": {
                 "enabled": {
                   "type": "boolean",
-                  "description": "Copy the bulk storage objects before this Scan's history start from other SVs. On by default with bulk storage. Needed by updateHistoryLoad, so turning it off needs updateHistoryLoad turned off too."
+                  "description": "Copy the bulk storage objects before this Scan's history start from other SVs. Needed by updateHistoryLoad."
                 }
               },
               "required": ["enabled"]
@@ -264,7 +264,7 @@
               "properties": {
                 "enabled": {
                   "type": "boolean",
-                  "description": "Load the update history before this Scan's history start from its bulk storage into the database. On by default with bulk storage."
+                  "description": "Load the update history before this Scan's history start from its bulk storage into the database."
                 }
               },
               "required": ["enabled"]

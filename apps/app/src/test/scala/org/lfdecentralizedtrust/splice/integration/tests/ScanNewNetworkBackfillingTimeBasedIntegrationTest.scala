@@ -80,10 +80,9 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
               bftRetryInterval = NonNegativeFiniteDuration.ofSeconds(1),
               staging = Some(s3ConfigMock(bucket(name, "staging"))),
               committed = Some(s3ConfigMock(bucket(name, "committed"))),
-              // Bulk storage backfilling and the update history load are on
-              // by default. sv2 joins after genesis, so it turns update
-              // history backfilling from peers off by itself. sv1, the
-              // founder, has nothing to copy or load.
+              // sv2 joins after genesis, so it turns update history
+              // backfilling from peers off by itself. sv1, the founder, has
+              // nothing to copy or load.
               backfilling = BulkStorageBackfillingConfig(
                 pollingInterval = NonNegativeFiniteDuration.ofSeconds(5)
               ),
