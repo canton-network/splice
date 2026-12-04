@@ -373,12 +373,6 @@ function auth0ForSvNamespace(
     .all([validatorApp.id, svApp.id, uiApp.id])
     .apply(([validatorAppId, svAppId, uiAppId]) => {
       return {
-        audiences: {
-          ledgerApi: ledgerApiAud.value,
-          participantAdminApi: participantAdminApiAud.value,
-          svAppApi: svAppAud.value,
-          validatorApi: validatorAud.value,
-        },
         backendClientIds: {
           validator: validatorAppId,
           svApp: svAppId,
@@ -398,8 +392,7 @@ function svsOnlyAuth0(
   provider: auth0.Provider,
   svs: svAuth0Params[],
   auth0Domain: string,
-  auth0MgtClientId: string,
-  fixedTokenCacheName: string
+  auth0MgtClientId: string
 ): pulumi.Output<Auth0Config> {
   const svAuth0CfgPromises = svs.map(sv => {
     const auth0NamespaceConfig = auth0ForSvNamespace(
@@ -428,7 +421,6 @@ function svsOnlyAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: fixedTokenCacheName,
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       // TODO(tech-debt) We don't seem to set this anywhere?
@@ -467,8 +459,7 @@ function mainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Outpu
     provider,
     [sv1, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'DO_NOT_USE'
+    auth0MgtClientId
   );
 }
 
@@ -502,8 +493,7 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     provider,
     [...standardSvs, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'auth0-fixed-token-cache'
+    auth0MgtClientId
   );
 
   const validator1UiApp = newUiApp(
@@ -529,11 +519,6 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     .all([validator1UiApp.id, validator1WalletGatewayApp.id])
     .apply(([clientId, walletGatewayClientId]) => {
       return {
-        audiences: {
-          ledgerApi: getApiAudience('ledgerApi', 'validator1'),
-          participantAdminApi: getApiAudience('participantAdminApi', 'validator1'),
-          validatorApi: getApiAudience('validatorApi', 'validator1'),
-        },
         backendClientIds: {
           // hardcoded client IDs
           // TODO(tech-debt) consider folding into main config or into `config.yaml`
@@ -562,11 +547,6 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
   const splitwellAuth0Config: pulumi.Output<Auth0NamespaceConfig> = splitwellUiApp.id.apply(
     clientId => {
       return {
-        audiences: {
-          ledgerApi: getApiAudience('ledgerApi', 'splitwell'),
-          participantAdminApi: getApiAudience('participantAdminApi', 'splitwell'),
-          validatorApi: getApiAudience('validatorApi', 'splitwell'),
-        },
         backendClientIds: {
           // hardcoded client IDs
           // TODO(tech-debt) consider folding into main config or into `config.yaml`
@@ -629,12 +609,7 @@ function svRunbookAuth0(
   namespace: string,
   ingressName: string,
   svBackendClientId: string,
-  validatorBackendClientId: string,
-  ledgerApiAudience: string,
-  participantAdminApiAudience: string,
-  svApiAudience: string,
-  validatorApiAudience: string,
-  fixedTokenCacheName: string
+  validatorBackendClientId: string
 ): pulumi.Output<Auth0Config> {
   const provider = new auth0.Provider(auth0ProviderName, {
     domain: auth0Domain,
@@ -678,12 +653,6 @@ function svRunbookAuth0(
     .apply(([walletUiAppId, ansUiAppId, svUiAppId]) => {
       const namespacedConfig: NamespacedAuth0Configs = {};
       namespacedConfig[namespace] = {
-        audiences: {
-          ledgerApi: ledgerApiAudience,
-          participantAdminApi: participantAdminApiAudience,
-          svAppApi: svApiAudience,
-          validatorApi: validatorApiAudience,
-        },
         backendClientIds: {
           validator: validatorBackendClientId,
           svApp: svBackendClientId,
@@ -697,7 +666,6 @@ function svRunbookAuth0(
 
       return {
         namespacedConfigs: namespacedConfig,
-        fixedTokenCacheName: fixedTokenCacheName,
         auth0Domain: auth0Domain,
         auth0MgtClientId: auth0MgtClientId,
         auth0MgtClientSecret: '',
@@ -749,11 +717,6 @@ function auth0ForValidatorNamespace(
     .all([walletUiApp.id, ansUiApp.id, walletGatewayApp.id])
     .apply(([walletUiAppId, ansUiAppId, walletGatewayAppId]) => {
       return {
-        audiences: {
-          ledgerApi: getApiAudience('ledgerApi', namespace),
-          participantAdminApi: getApiAudience('participantAdminApi', namespace),
-          validatorApi: getApiAudience('validatorApi', namespace),
-        },
         backendClientIds: {
           validator: 'cznBUeB70fnpfjaq9TzblwiwjkVyvh5z',
         },
@@ -808,7 +771,6 @@ function validatorRunbookAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: 'auth0-fixed-token-cache-validator-test',
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       auth0MgtClientSecret: '',
@@ -841,12 +803,7 @@ export function configureAuth0(
       'sv',
       'sv',
       'bUfFRpl2tEfZBB7wzIo9iRNGTj8wMeIn',
-      'uxeQGIBKueNDmugVs1RlMWEUZhZqyLyr',
-      'https://ledger_api.example.com',
-      'https://participant_admin_api.example.com',
-      'https://sv.example.com/api',
-      'https://validator.example.com/api',
-      'auth0-fixed-token-cache-sv-test'
+      'uxeQGIBKueNDmugVs1RlMWEUZhZqyLyr'
     );
     const validatorRunbookAuth0Cfg = validatorRunbookAuth0(clusterBasename, dnsNames);
 
