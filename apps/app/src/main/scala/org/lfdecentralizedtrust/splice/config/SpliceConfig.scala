@@ -558,8 +558,8 @@ object SpliceConfig {
               // start, so the earlier ones come only from its peers, and
               // update history backfilling from peers is off with the load.
               // On an SV with history from genesis, backfilling copies
-              // nothing.
-              Option.when(conf.updateHistoryLoad.enabled && !conf.backfilling.enabled)(
+              // nothing. Without bulk storage, neither runs.
+              Option.when(conf.loadsUpdateHistory && !conf.backfilling.enabled)(
                 "update-history-load.enabled needs backfilling.enabled, to copy the update history before this Scan's own segments from peers; to turn backfilling off, turn update-history-load off too"
               ),
             ).flatten

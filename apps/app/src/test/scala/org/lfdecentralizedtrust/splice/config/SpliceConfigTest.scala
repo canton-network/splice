@@ -156,6 +156,12 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       )
     }
 
+    "be accepted when only bulk storage backfilling is turned off without bulk storage" in {
+      val goodConfig =
+        CantonConfig.mergeConfigs(config, Seq(withBulkStorage("backfilling.enabled = false")))
+      SpliceConfig.loadAndValidate(goodConfig) shouldBe a[Right[?, ?]]
+    }
+
     "be accepted when turned off together with bulk storage backfilling" in {
       val goodConfig = CantonConfig.mergeConfigs(
         config,

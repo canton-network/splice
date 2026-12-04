@@ -163,6 +163,27 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
           pattern: 'update-history-load.enabled = false'
+  - it: "turns loading update history off alone"
+    set:
+      # Things we need just to pass the schema
+      sequencerAddress: "current-sequencer-address"
+      mediatorAddress: "current-mediator-address"
+      auth:
+        jwksUrl: "https://example.com/.well-known/jwks.json"
+        targetAudience: "mock_audience"
+      # set for this test
+      bulkStorage:
+        <<: *bulkStorageBuckets
+        updateHistoryLoad:
+          enabled: false
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
+          pattern: 'update-history-load.enabled = false'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
+          pattern: 'backfilling.enabled = false'
   - it: "rejects turning bulk storage backfilling off without loading update history"
     set:
       # Things we need just to pass the schema
