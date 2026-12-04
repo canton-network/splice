@@ -4,7 +4,6 @@
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
 import com.digitalasset.canton.tracing.TraceContext
-import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueProvider
 import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 
@@ -52,14 +51,10 @@ trait HistoryReadiness {
     }
 }
 
-/** @param updateHistoryLoadRuns whether [[UpdateHistoryLoadFromBulkStorage]]
-  *   runs on this Scan
-  */
 class ScanHistoryReadiness(
     updateHistory: UpdateHistory,
     scanHistoryStart: ScanHistoryStart,
-    kvProvider: ScanKeyValueProvider,
-    updateHistoryLoadRuns: Boolean,
+    updateHistoryLoadProgress: UpdateHistoryLoadFromBulkStorage.ProgressReader,
 )(implicit ec: ExecutionContext)
     extends HistoryReadiness {
 
@@ -76,6 +71,5 @@ class ScanHistoryReadiness(
     Future.successful(false)
 
   override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
-    if (updateHistoryLoadRuns) UpdateHistoryLoadFromBulkStorage.isLoadComplete(kvProvider)
-    else Future.successful(true)
+    updateHistoryLoadProgress.isLoadComplete()
 }

@@ -292,7 +292,7 @@ class ScanApp(
         logger.info(s"Update history backfilling from peers is off: $reason")
         ScanApp.withoutHistoryBackfilling(config)
       }
-      historyStart = new ScanHistoryStart(
+      historyStart <- ScanHistoryStart.create(
         new KvHistoryStartStore(kvProvider),
         new ParticipantHistoryStartSources(
           config.isFirstSv,
@@ -305,26 +305,20 @@ class ScanApp(
           participantId,
           dsoParty,
         ),
+        forgetRecorded = config.bulkStorage.debugReresolveHistoryStart,
         loggerFactory,
       )
-      _ <-
-        if (config.bulkStorage.debugReresolveHistoryStart) historyStart.forgetRecorded()
-        else Future.unit
-      // The update history load depends on the history start. Reset before
-      // anything reads it.
-      _ <-
-        if (
-          config.bulkStorage.debugReresolveHistoryStart || config.bulkStorage.debugForceStartFromGenesis
-        ) UpdateHistoryLoadFromBulkStorage.resetProgress(kvProvider)
-        else Future.unit
+      // The update history load depends on the history start, so it starts
+      // again when the history start is determined again.
+      updateHistoryLoadProgress <- UpdateHistoryLoadFromBulkStorage.resetProgressIfAsked(
+        config.bulkStorage,
+        hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
+        kvProvider,
+      )
       historyReadiness = new ScanHistoryReadiness(
         updateHistory,
         historyStart,
-        kvProvider,
-        updateHistoryLoadRuns = UpdateHistoryLoadFromBulkStorage.runs(
-          config.bulkStorage,
-          hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
-        ),
+        updateHistoryLoadProgress,
       )
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
@@ -405,6 +399,7 @@ class ScanApp(
             kvProvider,
             historyStart,
             historyReadiness,
+            updateHistoryLoadProgress,
             retryProvider.metricsFactory,
             config.automation,
             backoffClock = new WallClock(retryProvider.timeouts, loggerFactory),

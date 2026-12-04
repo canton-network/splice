@@ -779,7 +779,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       migrated.getOrElse(destination),
       new SourceSegments(source, committedUpTo),
       new Progress(
-        kvProvider,
+        new ProgressReader(kvProvider, loadRuns = true),
         HistoryMetrics(NoOpMetricsFactory, migration1).BulkStorage.updateHistoryLoadedUpTo,
         loggerFactory,
       ),

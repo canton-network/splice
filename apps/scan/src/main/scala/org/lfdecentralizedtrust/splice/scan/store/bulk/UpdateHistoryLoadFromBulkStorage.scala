@@ -403,11 +403,48 @@ object UpdateHistoryLoadFromBulkStorage {
 
   val loadedFromKvStoreKey = "update_history_from_bulk_storage_loaded_from"
 
-  /** Forgets all progress of the load, so that it starts again: after the
-    * history start of this Scan is determined again, or when bulk storage
-    * starts from genesis again.
+  /** Reads the progress of the load for the Scan components that wait for
+    * it. Made only by [[resetProgressIfAsked]] outside this package, after
+    * the debug flags reset the progress, so nothing reads it before.
+    *
+    * @param loadRuns whether the load runs on this Scan ([[runs]])
     */
-  def resetProgress(kvProvider: ScanKeyValueProvider)(implicit
+  final class ProgressReader private[bulk] (
+      private[bulk] val kvProvider: ScanKeyValueProvider,
+      val loadRuns: Boolean,
+  ) {
+
+    /** Whether the load is recorded as complete, or does not run. */
+    def isLoadComplete()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
+      if (loadRuns) readLoadComplete(kvProvider) else Future.successful(true)
+
+    /** From when the loaded update history has no gaps, if the load runs and
+      * loaded anything ([[Progress.readLoadedFrom]]).
+      */
+    def readLoadedFrom()(implicit
+        tc: TraceContext,
+        ec: ExecutionContext,
+    ): Future[Option[CantonTimestamp]] =
+      if (loadRuns) readLoadedFromKv(kvProvider) else Future.successful(None)
+  }
+
+  /** Forgets all progress of the load when `debugReresolveHistoryStart` or
+    * `debugForceStartFromGenesis` is set, so that it starts again: the load
+    * depends on the history start of this Scan.
+    */
+  def resetProgressIfAsked(
+      config: BulkStorageConfig,
+      hasLegacyUpdateHistory: Boolean,
+      kvProvider: ScanKeyValueProvider,
+  )(implicit tc: TraceContext, ec: ExecutionContext): Future[ProgressReader] = {
+    val reset =
+      if (config.debugReresolveHistoryStart || config.debugForceStartFromGenesis)
+        resetProgress(kvProvider)
+      else Future.unit
+    reset.map(_ => new ProgressReader(kvProvider, runs(config, hasLegacyUpdateHistory)))
+  }
+
+  private def resetProgress(kvProvider: ScanKeyValueProvider)(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Unit] =
@@ -423,7 +460,7 @@ object UpdateHistoryLoadFromBulkStorage {
     * load (history from genesis, or the analyzable time window starting
     * after that update).
     */
-  def isLoadComplete(kvProvider: ScanKeyValueProvider)(implicit
+  private def readLoadComplete(kvProvider: ScanKeyValueProvider)(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Boolean] =
@@ -431,6 +468,14 @@ object UpdateHistoryLoadFromBulkStorage {
       .readValueAndLogOnDecodingFailure[Boolean](loadCompleteKvStoreKey)
       .value
       .map(_.getOrElse(false))
+
+  private def readLoadedFromKv(kvProvider: ScanKeyValueProvider)(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Option[CantonTimestamp]] =
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure[CantonTimestamp](loadedFromKvStoreKey)
+      .value
 
   /** Why the load does not run even when it is enabled, None if it runs.
     *
@@ -561,10 +606,11 @@ object UpdateHistoryLoadFromBulkStorage {
     * complete, kept in the key-value store.
     */
   final class Progress(
-      kvProvider: ScanKeyValueProvider,
+      reader: ProgressReader,
       loadedUpTo: Gauge[CantonTimestamp],
       override val loggerFactory: NamedLoggerFactory,
   ) extends NamedLogging {
+    private val kvProvider = reader.kvProvider
     import ScanKeyValueProvider.updatesSegmentCodec
     import Progress.loadBeforeCodec
 
@@ -602,7 +648,7 @@ object UpdateHistoryLoadFromBulkStorage {
         .map(_ => loadedUpTo.updateValue(segment.toTimestamp))
 
     def isLoadComplete()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
-      UpdateHistoryLoadFromBulkStorage.isLoadComplete(kvProvider)
+      readLoadComplete(kvProvider)
 
     def markLoadComplete()(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.setValue(loadCompleteKvStoreKey, true)
@@ -615,9 +661,7 @@ object UpdateHistoryLoadFromBulkStorage {
         tc: TraceContext,
         ec: ExecutionContext,
     ): Future[Option[CantonTimestamp]] =
-      kvProvider.store
-        .readValueAndLogOnDecodingFailure[CantonTimestamp](loadedFromKvStoreKey)
-        .value
+      readLoadedFromKv(kvProvider)
 
     def persistLoadedFrom(loadedFrom: CantonTimestamp)(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.setValue(loadedFromKvStoreKey, loadedFrom)

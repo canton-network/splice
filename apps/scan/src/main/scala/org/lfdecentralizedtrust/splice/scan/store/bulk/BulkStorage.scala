@@ -62,6 +62,7 @@ class BulkStorage(
     kvProvider: ScanKeyValueProvider,
     historyStart: ScanHistoryStart,
     historyReadiness: HistoryReadiness,
+    updateHistoryLoadProgressReader: UpdateHistoryLoadFromBulkStorage.ProgressReader,
     metricsFactory: LabeledMetricsFactory,
     automationConfig: AutomationConfig,
     backoffClock: Clock,
@@ -258,7 +259,7 @@ class BulkStorage(
 
   val updateHistoryLoadProgress =
     new UpdateHistoryLoadFromBulkStorage.Progress(
-      kvProvider,
+      updateHistoryLoadProgressReader,
       historyMetrics.BulkStorage.updateHistoryLoadedUpTo,
       loggerFactory,
     )
@@ -271,12 +272,7 @@ class BulkStorage(
       logger.info(s"Update history load from bulk storage is off: $reason")
     )
   val updateHistoryLoad: Option[UpdateHistoryLoadFromBulkStorage] =
-    Option.when(
-      UpdateHistoryLoadFromBulkStorage.runs(
-        appConfig,
-        hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
-      )
-    )(
+    Option.when(updateHistoryLoadProgressReader.loadRuns)(
       new UpdateHistoryLoadFromBulkStorage(
         appConfig.updateHistoryLoad,
         storageConfig,
@@ -314,7 +310,6 @@ class BulkStorage(
           _ <- updatesStagingProgress.reset
           _ <- updatesCommittedProgress.reset
           _ <- backfillingProgress.resetCompletion()
-          _ <- updateHistoryLoadProgress.reset()
           _ <- deleteLegacyKeys()
         } yield ()
       } else Future.unit
@@ -359,6 +354,7 @@ object BulkStorage {
       kvProvider: ScanKeyValueProvider,
       historyStart: ScanHistoryStart,
       historyReadiness: HistoryReadiness,
+      updateHistoryLoadProgressReader: UpdateHistoryLoadFromBulkStorage.ProgressReader,
       metricsFactory: LabeledMetricsFactory,
       automationConfig: AutomationConfig,
       backoffClock: Clock,
@@ -395,6 +391,7 @@ object BulkStorage {
         kvProvider,
         historyStart,
         historyReadiness,
+        updateHistoryLoadProgressReader,
         metricsFactory,
         automationConfig,
         backoffClock,
