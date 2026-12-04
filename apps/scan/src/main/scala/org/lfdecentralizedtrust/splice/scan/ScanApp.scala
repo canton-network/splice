@@ -77,7 +77,10 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanStore,
 }
 import org.lfdecentralizedtrust.splice.PekkoRetryingService
-import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorage
+import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  BulkStorage,
+  UpdateHistoryLoadFromBulkStorage,
+}
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
   BftPeerVotesSource,
@@ -307,7 +310,22 @@ class ScanApp(
       _ <-
         if (config.bulkStorage.debugReresolveHistoryStart) historyStart.forgetRecorded()
         else Future.unit
-      historyReadiness = new ScanHistoryReadiness(updateHistory, historyStart, kvProvider)
+      // The update history load depends on the history start. Reset before
+      // anything reads it.
+      _ <-
+        if (
+          config.bulkStorage.debugReresolveHistoryStart || config.bulkStorage.debugForceStartFromGenesis
+        ) UpdateHistoryLoadFromBulkStorage.resetProgress(kvProvider)
+        else Future.unit
+      historyReadiness = new ScanHistoryReadiness(
+        updateHistory,
+        historyStart,
+        kvProvider,
+        updateHistoryLoadRuns = UpdateHistoryLoadFromBulkStorage.runs(
+          config.bulkStorage,
+          hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
+        ),
+      )
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,

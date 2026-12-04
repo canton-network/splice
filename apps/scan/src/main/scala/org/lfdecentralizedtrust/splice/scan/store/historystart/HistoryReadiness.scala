@@ -18,15 +18,15 @@ trait HistoryReadiness {
   def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean]
 
   /** Whether [[org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage]]
-    * recorded that it is complete.
+    * recorded that it is complete, or does not run on this Scan.
     */
   def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
 
   /** Whether this Scan holds the update history it can hold in its database:
-    * from genesis, or from the start of the analyzable time window once the
-    * update history before its history start is loaded from bulk storage.
-    * Update history pruning and reading vote results from the local update
-    * history wait for it. False while the history start is not known.
+    * from genesis, or, when its history starts later, from the start of the
+    * analyzable time window once the update history before its history start
+    * is loaded from bulk storage (if that load runs). Update history pruning
+    * waits for it. False while the history start is not known.
     */
   final def isUpdateHistoryLoaded(implicit
       tc: TraceContext,
@@ -52,10 +52,15 @@ trait HistoryReadiness {
     }
 }
 
+/** @param updateHistoryLoadRuns whether
+  *   [[org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage]]
+  *   runs on this Scan
+  */
 class ScanHistoryReadiness(
     updateHistory: UpdateHistory,
     scanHistoryStart: ScanHistoryStart,
     kvProvider: ScanKeyValueProvider,
+    updateHistoryLoadRuns: Boolean,
 )(implicit ec: ExecutionContext)
     extends HistoryReadiness {
 
@@ -72,5 +77,6 @@ class ScanHistoryReadiness(
     Future.successful(false)
 
   override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
-    UpdateHistoryLoadFromBulkStorage.isComplete(kvProvider)
+    if (updateHistoryLoadRuns) UpdateHistoryLoadFromBulkStorage.isComplete(kvProvider)
+    else Future.successful(true)
 }
