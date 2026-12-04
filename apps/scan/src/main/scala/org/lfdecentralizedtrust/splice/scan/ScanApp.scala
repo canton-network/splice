@@ -278,11 +278,11 @@ class ScanApp(
         // As the update history backfilling flags of the effective config
         // below, apart from legacy update history, which UpdateHistory
         // takes into account itself.
-        loadedFromBulkStorage = config.bulkStorage.updateHistoryLoad.enabled && !config.isFirstSv,
+        loadedFromBulkStorage = config.bulkStorage.loadsUpdateHistory && !config.isFirstSv,
       )
       historyBackfillingOffBecause = ScanApp.historyBackfillingOffBecause(
         isFoundingSv = config.isFirstSv,
-        updateHistoryLoadEnabled = config.bulkStorage.updateHistoryLoad.enabled,
+        updateHistoryLoadEnabled = config.bulkStorage.loadsUpdateHistory,
         hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
       )
       // The config as this Scan applies it. Its update history backfilling

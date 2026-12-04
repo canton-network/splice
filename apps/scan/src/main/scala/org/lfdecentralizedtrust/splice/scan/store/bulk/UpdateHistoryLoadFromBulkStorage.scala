@@ -447,8 +447,7 @@ object UpdateHistoryLoadFromBulkStorage {
     * storage, and it is not off for another reason.
     */
   def runs(config: BulkStorageConfig, hasLegacyUpdateHistory: Boolean): Boolean =
-    config.updateHistoryLoad.enabled && config.staging.isDefined && config.committed.isDefined &&
-      offBecause(hasLegacyUpdateHistory).isEmpty
+    config.loadsUpdateHistory && offBecause(hasLegacyUpdateHistory).isEmpty
 
   /** Updates inserted together. One insert is for one migration id and
     * synchronizer, so all updates have the same ones.
