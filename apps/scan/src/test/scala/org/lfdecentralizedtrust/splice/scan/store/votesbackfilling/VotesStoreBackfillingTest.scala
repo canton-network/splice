@@ -181,8 +181,9 @@ class VotesStoreBackfillingTest
 
   private val genesisReadiness = new FakeHistoryReadiness(start = Some(HistoryStart.Genesis))
 
-  private def loadingReadiness(loadComplete: Boolean) =
-    new FakeHistoryReadiness(start = Some(HistoryStart.From(ts(50))), loadComplete = loadComplete)
+  // The update history before the history start is loaded from bulk storage
+  private val fromReadiness =
+    new FakeHistoryReadiness(start = Some(HistoryStart.From(ts(50))), loadComplete = true)
 
   "VotesStoreBackfilling" should {
 
@@ -235,11 +236,11 @@ class VotesStoreBackfillingTest
       }
     }
 
-    "backfill from peers while the update history before the history start is loaded from bulk storage" in {
+    "backfill from peers when the history starts after genesis, even with the load complete" in {
       val store = new FakeStore(Some(ts(100)))
       val peers = new ScriptedPeers(Success(Seq.empty))
       val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))))
-      service(store, peers, local, historyReadiness = loadingReadiness(loadComplete = false))
+      service(store, peers, local, historyReadiness = fromReadiness)
         .mksrc()
         .runWith(Sink.seq)
         .map { steps =>
@@ -249,11 +250,11 @@ class VotesStoreBackfillingTest
         }
     }
 
-    "copy from the update history once it is loaded from bulk storage up to the history start" in {
+    "copy from the update history while the history start is not determined yet" in {
       val store = new FakeStore(Some(ts(100)))
       val peers = new ScriptedPeers()
       val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))), noOlderUpdates)
-      service(store, peers, local, historyReadiness = loadingReadiness(loadComplete = true))
+      service(store, peers, local, historyReadiness = new FakeHistoryReadiness(start = None))
         .mksrc()
         .runWith(Sink.seq)
         .map { steps =>
