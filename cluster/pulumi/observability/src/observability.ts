@@ -24,7 +24,10 @@ import {
   loadTesterConfig,
   ObservabilityReleaseName,
   SPLICE_ROOT,
+  supportsSvRunbookReset,
 } from '@canton-network/splice-pulumi-common';
+import { committedBulkStorageBucketName } from '@canton-network/splice-pulumi-common-sv/src/bulkStorage';
+import { svRunbookNodeName } from '@canton-network/splice-pulumi-common-sv/src/dsoConfig';
 import {
   extraSvConfigsBasic,
   standardSvConfigsBasic,
@@ -884,6 +887,16 @@ function substituteSpliceRateLimitsAlerts(alert: string): string {
     .replaceAll('$SPLICE_RATE_LIMITS_FILTER', filter);
 }
 
+function substituteBulkStorageAlerts(alerts: string): string {
+  const excludedBuckets = supportsSvRunbookReset
+    ? `, bucket_name!="${committedBulkStorageBucketName(svRunbookNodeName)}"`
+    : '';
+  return alerts
+    .replaceAll('$BULK_STORAGE_EXCLUDED_BUCKETS', excludedBuckets)
+    .replaceAll('$CLUSTER_BASENAME', CLUSTER_BASENAME)
+    .replaceAll('$GCP_PROJECT', GCP_PROJECT);
+}
+
 function substituteCloudArmorAlerts(alerts: string): string {
   const { deniedRequests, wafRejections, throttleRejections } =
     monitoringConfig.alerting.alerts.cloudArmor;
@@ -1218,6 +1231,9 @@ function createGrafanaAlerting(namespace: Input<string>) {
             ),
             'splice-rate-limiting_alerts.yaml': substituteSpliceRateLimitsAlerts(
               readGrafanaAlertingFile('splice-rate-limiting_alerts.yaml')
+            ),
+            'bulk-storage_alerts.yaml': substituteBulkStorageAlerts(
+              readGrafanaAlertingFile('bulk-storage_alerts.yaml')
             ),
             ...(cloudArmorConfig.enabled
               ? {
