@@ -118,6 +118,10 @@
       The `--enable-participant-admin-api-auth` flag of `start.sh` has been removed; pass `--disable-participant-admin-api-auth`
       to keep running without authentication.
 
+    - `splice-validator`: `SPLICE_APP_VALIDATOR_SCAN_ADDRESS` and `SPLICE_APP_UI_POLL_INTERVAL` are now rendered as empty
+      strings instead of `null` when `scanAddress` (not allowed with `scanClient`) or `uiPollInterval` is unset.
+      The rendered Deployments now pass `kubeconform` and other schema validation. Runtime behavior is unchanged.
+
 {/* If you introduce any breaking changes in the next minor release,
     then in addition to the release notes as above,
     please also duplicate this template (if it's not duplicated already),
