@@ -14,7 +14,10 @@ from typing import Any, NamedTuple
 from kubernetes import client, config  # type: ignore[import-untyped]  # no stubs available
 import time
 import os
+import re
 
+from auth0.authentication import GetToken  # type: ignore[import-untyped]  # no stubs available
+from auth0.management import Auth0  # type: ignore[import-untyped]  # no stubs available
 
 
 def parse_args() -> argparse.Namespace:
@@ -113,7 +116,50 @@ def setup_port_forwarding(pods: list[NodePods]) -> list[subprocess.Popen[bytes]]
     return processes
 
 
-def start_canton(console_only: bool = False) -> subprocess.CompletedProcess[bytes]:
+def require_env(key: str) -> str:
+    value = os.getenv(key)
+    if not value:
+        raise RuntimeError(f"Environment variable {key} is undefined")
+    return value
+
+def participant_env(pod: Any, name: str) -> str:
+    for container in pod.spec.containers:
+        for env in container.env or []:
+            if env.name == name and env.value is not None:
+                return str(env.value)
+    raise RuntimeError(f"Env var {name} not found in pod '{pod.metadata.name}'; is admin API auth enabled on it?")
+
+def get_participant_admin_api_tokens(pods: list[NodePods]) -> dict[str, str]:
+    """
+    Returns, for each participant, the env var (PARTICIPANT<i>_ADMIN_API_AUTH_TOKEN, referenced from local-dsync.conf)
+    holding a token for its admin API. The credentials of the participants' admin API users are looked up
+    in Auth0, using the dsync Auth0 management API credentials from the environment.
+    """
+    mgmt_client_id = require_env("AUTH0_DSYNC_MANAGEMENT_API_CLIENT_ID")
+    mgmt_client_secret = require_env("AUTH0_DSYNC_MANAGEMENT_API_CLIENT_SECRET")
+    mgmt_clients: dict[str, Auth0] = {}
+    tokens: dict[str, str] = {}
+    for idx, node_pods in enumerate(pods):
+        pod = node_pods.participant
+        user = participant_env(pod, "SPLICE_PARTICIPANT_ADMIN_API_USER")
+        audience = participant_env(pod, "SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE")
+        jwks_url = participant_env(pod, "SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL")
+        domain_match = re.match(r"https://([^/]+)/", jwks_url)
+        if not domain_match:
+            raise RuntimeError(f"Cannot extract the Auth0 domain from JWKS URL '{jwks_url}'")
+        domain = domain_match.group(1)
+        client_id = user.removesuffix("@clients")
+
+        if domain not in mgmt_clients:
+            mgmt_token = GetToken(domain, mgmt_client_id, mgmt_client_secret).client_credentials(f"https://{domain}/api/v2/")
+            mgmt_clients[domain] = Auth0(domain, mgmt_token["access_token"])
+        client_secret = mgmt_clients[domain].clients.get(client_id)["client_secret"]
+        token = GetToken(domain, client_id, client_secret).client_credentials(audience)
+        tokens[f"PARTICIPANT{idx+1}_ADMIN_API_AUTH_TOKEN"] = token["access_token"]
+        logging.info(f"Got admin API token for participant pod '{pod.metadata.name}' (client ID '{client_id}')")
+    return tokens
+
+def start_canton(console_only: bool = False, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
     config_file = os.path.join(os.path.dirname(__file__), "local-dsync.conf")
     bootstrap_file = os.path.join(os.path.dirname(__file__), "bootstrap-dsync.sc")
     return subprocess.run(
@@ -121,6 +167,7 @@ def start_canton(console_only: bool = False) -> subprocess.CompletedProcess[byte
         stdout=sys.stdout,
         stderr=sys.stderr,
         check=False,
+        env={**os.environ, **(extra_env or {})},
     )
 
 def main(args: argparse.Namespace) -> int:
@@ -134,11 +181,12 @@ def main(args: argparse.Namespace) -> int:
         raise RuntimeError(f"Expected exactly 4 namespaces for dsync '{args.dsync_name}', but found {len(node_namespaces)}: {node_namespaces}")
 
     pods = [wait_and_get_node_pods(node_namespace, args.migration_id) for node_namespace in node_namespaces]
+    admin_api_tokens = get_participant_admin_api_tokens(pods)
     processes = setup_port_forwarding(pods)
 
     logging.info("Port forwarding is set up. Starting Canton script.")
     try:
-        result = start_canton(console_only=args.console_only)
+        result = start_canton(console_only=args.console_only, extra_env=admin_api_tokens)
         logging.info("Canton bootstrap exited with code %s.", result.returncode)
         return result.returncode
     finally:
