@@ -50,12 +50,15 @@
       `/registry/transfer-instruction/v2/transfer-factory`) now return the synchronizer's `DedicatedSynchronizer`
       contract in the choice context under the `dedicated-synchronizer` key. The synchronizer's paymaster needs it
       to buy traffic for the synchronizer through the token standard.
-    - Added the option to load the update history before a Scan's history start from its own bulk storage,
-      `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart. It is off by default.
-      When it is on, every SV but the founding SV stops backfilling update history from other SVs, and Scan does not
-      start unless both bulk storage buckets are configured and `bulkStorage.backfilling.enabled` is on too.
-      That new value of the Scan Helm chart copies the bulk storage objects before the Scan's history start from
-      other SVs. It is off by default.
+    - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
+      the bulk storage objects for that time from other SVs. Both are on by default:
+      `bulkStorage.updateHistoryLoad.enabled` and `bulkStorage.backfilling.enabled` in the Scan Helm chart.
+      A joining SV needs no extra values, but enough other SVs must hold that history in their bulk storage.
+      Scans that hold update history from before Splice 0.10.4 load nothing. Other SVs with bulk storage, apart from
+      the founding SV, stop backfilling update history from other SVs; to keep doing that, turn both values off.
+
+      - To turn `bulkStorage.backfilling.enabled` off, turn `bulkStorage.updateHistoryLoad.enabled` off too.
+      - Scan no longer starts with only one of the two bulk storage buckets configured.
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
