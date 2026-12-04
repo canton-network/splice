@@ -644,3 +644,16 @@ tests:
       - equal:
           path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_LEDGER_API_AUTH_USER_NAME')].valueFrom.secretKeyRef.name
           value: my-custom-ledger-auth
+
+  - it: "renders SPLICE_APP_VALIDATOR_SCAN_ADDRESS as a string when scanClient is set"
+    set:
+      scanClient:
+        scanType: "trust-single"
+        scanAddress: "https://scan.mock.com"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=="validator-app")].env[?(@.name=="SPLICE_APP_VALIDATOR_SCAN_ADDRESS")].value
+          value: ""
