@@ -50,7 +50,10 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
 
   "isUpdateHistoryLoaded" should {
     "be false while the history start is not determined" in {
-      new FakeHistoryReadiness(start = None, updateHistoryLoadComplete = true).isUpdateHistoryLoaded.futureValue shouldBe false
+      new FakeHistoryReadiness(
+        start = None,
+        updateHistoryLoadComplete = true,
+      ).isUpdateHistoryLoaded.futureValue shouldBe false
     }
 
     "be true when the history starts at genesis, without a load" in {
@@ -61,11 +64,17 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
     }
 
     "wait for the load when the history starts after genesis" in {
-      new FakeHistoryReadiness(start = Some(from), updateHistoryLoadComplete = false).isUpdateHistoryLoaded.futureValue shouldBe false
+      new FakeHistoryReadiness(
+        start = Some(from),
+        updateHistoryLoadComplete = false,
+      ).isUpdateHistoryLoaded.futureValue shouldBe false
     }
 
     "be true once the load is complete when the history starts after genesis" in {
-      new FakeHistoryReadiness(start = Some(from), updateHistoryLoadComplete = true).isUpdateHistoryLoaded.futureValue shouldBe true
+      new FakeHistoryReadiness(
+        start = Some(from),
+        updateHistoryLoadComplete = true,
+      ).isUpdateHistoryLoaded.futureValue shouldBe true
     }
   }
 
