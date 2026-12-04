@@ -78,6 +78,7 @@ org.lfdecentralizedtrust.splice.sv.admin.api.client.SvStreamClientTest
 org.lfdecentralizedtrust.splice.sv.admin.http.OnboardSvSnapshotHandlerTest
 org.lfdecentralizedtrust.splice.sv.automation.VoteRequestMetricsTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.confirmation.SummarizingMiningRoundTriggerTest
+org.lfdecentralizedtrust.splice.sv.automation.singlesv.SequencerPruningTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.singlesv.offboarding.SvOffboardingPartyToParticipantProposalTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.singlesv.onboarding.SvOnboardingPartyToParticipantProposalTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesDetectorTest

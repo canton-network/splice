@@ -11,7 +11,6 @@ import org.lfdecentralizedtrust.splice.environment.{
   SequencerAdminConnection,
 }
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
-import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.{AsyncOrSyncCloseable, SyncCloseable}
@@ -30,15 +29,7 @@ import scala.jdk.DurationConverters.*
 import io.grpc.Status
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.admin.api.client.GrpcClientMetrics
-import org.lfdecentralizedtrust.splice.config.{NetworkAppClientConfig, UpgradesConfig}
-import org.lfdecentralizedtrust.splice.http.HttpClient
-import org.lfdecentralizedtrust.splice.scan.admin.api.client.{
-  BackfillingScanConnection,
-  ScanConnection,
-}
-import org.lfdecentralizedtrust.splice.scan.config.ScanAppClientConfig
 import org.lfdecentralizedtrust.splice.scan.mediator.MediatorVerdictsClient
-import org.lfdecentralizedtrust.splice.sv.config.SvScanConfig
 
 import scala.concurrent.{ExecutionContextExecutor, Future}
 
@@ -47,22 +38,17 @@ import scala.concurrent.{ExecutionContextExecutor, Future}
 class SequencerPruningTrigger(
     override protected val context: TriggerContext,
     store: SvDsoStore,
-    scanConfig: SvScanConfig,
-    upgradesConfig: UpgradesConfig,
     sequencerAdminConnection: SequencerAdminConnection,
     mediatorAdminConnection: MediatorAdminConnection,
     clock: Clock,
     retentionPeriod: NonNegativeFiniteDuration,
     pruningSafetyCheckPercentage: Double,
     participantAdminConnection: ParticipantAdminConnection,
-    migrationId: Long,
     grpcClientMetrics: GrpcClientMetrics,
 )(implicit
     override val ec: ExecutionContextExecutor,
     override val tracer: Tracer,
     mat: Materializer,
-    httpClient: HttpClient,
-    templateDecoder: TemplateJsonDecoder,
     esf: ExecutionSequencerFactory,
 ) extends PollingTrigger {
 
@@ -78,33 +64,23 @@ class SequencerPruningTrigger(
     context.metricsFactory
   )
 
-  // Similar to PublishScanConfigTrigger, this class creates its own scan connection
-  // on demand, because scan might not be available at application startup.
-  private def createScanConnection()(implicit
-      tc: TraceContext
-  ): Future[BackfillingScanConnection] =
-    ScanConnection
-      .singleUncached(
-        ScanAppClientConfig(NetworkAppClientConfig(scanConfig.internalUrl)),
-        upgradesConfig,
-        clock,
-        context.retryProvider,
-        loggerFactory,
-        retryConnectionOnInitialFailure = true,
-      )
+  pruningMetrics.retentionHours.updateValue(retentionPeriod.asJava.toHours)
+
+  private val startedAt = clock.now
 
   override def performWorkIfAvailable()(implicit traceContext: TraceContext): Future[Boolean] =
     for {
       synchronizerId <- sequencerAdminConnection.getStatus.map(_.trySuccess.synchronizerId)
-      scanConnection <- createScanConnection()
       // while sequencer pruning status does have a `now` timestamp that one is
       // just wallclock so doesn't work properly with backup/restore and similar stuff.
-      // Therefore we just use the last ingested update as an approximation of the latest time.
+      // Therefore we just use the last ingested record time as an approximation of the latest time.
       // TODO(DACH-NY/cn-test-failures#8065) Remove once Canton transfers safe pruning timestamps on LSU.
-      highestRecordTimeO <- scanConnection
-        .getMigrationInfo(migrationId)
-        .map(_.flatMap(_.recordTimeRange.get(synchronizerId.logical).map(_.max)))
+      highestRecordTimeO = store.multiDomainAcsStore.lastIngestedRecordTimes
+        .get(synchronizerId.logical)
       lowestRecordTimeO <- currentMediatorClient.earliestUnprunedRecordTime()
+      _ = SequencerPruningTrigger
+        .unprunedSpanHours(lowestRecordTimeO, highestRecordTimeO)
+        .foreach(pruningMetrics.unprunedSpanHours.updateValue(_))
       _ <- (lowestRecordTimeO, highestRecordTimeO) match {
         case (Some(min), Some(max))
             if (max - min).compareTo((retentionPeriod * pruningSafetyCheckPercentage).asJava) > 0 =>
@@ -128,9 +104,14 @@ class SequencerPruningTrigger(
               }
             }
           } yield ()
+        case (_, None) if SequencerPruningTrigger.startupGracePeriodIsOver(startedAt, clock.now) =>
+          logger.warn(
+            s"Not pruning the sequencer: this SV app has not ingested a record time of synchronizer ${synchronizerId.logical} since it started at $startedAt, so the latest record time is unknown"
+          )
+          Future.unit
         case _ =>
           logger.debug(
-            s"Synchronizer on migration id $migrationId does not yet have $retentionPeriod of data, record time range: ${lowestRecordTimeO}, ${highestRecordTimeO}"
+            s"Synchronizer does not yet have $retentionPeriod of data, record time range: ${lowestRecordTimeO}, ${highestRecordTimeO}"
           )
           Future.unit
       }
@@ -224,6 +205,20 @@ class SequencerPruningTrigger(
 }
 
 private object SequencerPruningTrigger {
+  val startupGracePeriod: java.time.Duration = java.time.Duration.ofMinutes(5)
+
+  def unprunedSpanHours(
+      lowestRecordTime: Option[CantonTimestamp],
+      highestRecordTime: Option[CantonTimestamp],
+  ): Option[Long] =
+    for {
+      lowest <- lowestRecordTime
+      highest <- highestRecordTime
+    } yield (highest - lowest).toHours
+
+  def startupGracePeriodIsOver(startedAt: CantonTimestamp, now: CantonTimestamp): Boolean =
+    (now - startedAt).compareTo(startupGracePeriod) > 0
+
   final case class LaggingMember(
       member: Member,
       safePruningTimestamp: CantonTimestamp,
