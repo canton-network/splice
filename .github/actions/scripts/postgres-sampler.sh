@@ -40,6 +40,11 @@ utc_now() {
   date -u +%Y-%m-%dT%H:%M:%S.%N | cut -c1-23
 }
 
+priv_cat() {
+  cat "$1" 2>/dev/null || sudo -n cat "$1" 2>/dev/null
+}
+declare -A jvm_seen
+printf '%s\tsampler-id\t%s\tptrace_scope=%s\tsudo=%s\n' "$(date -u +%FT%T.%3N)Z" "$(id 2>&1 | tr '\n' ' ')" "$(cat /proc/sys/kernel/yama/ptrace_scope 2>&1)" "$(sudo -n true 2>&1 && echo ok)" >> "$out"
 job_cgroup="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)"
 
 proc_line() {
@@ -60,15 +65,19 @@ proc_line() {
     printf '%s\tjvm-threads\t%s\t%s\n' "$now" "$p" "$(for t in /proc/"$p"/task/*; do read -r s < "$t/stat" 2>/dev/null || continue; s=${s##*) }; w=-; read -r w < "$t/wchan" 2>/dev/null; echo "${s%% *}:${w:--}"; done | sort | uniq -c | tr -s ' \n' ' ')"
   done
   for p in $(pgrep -f 'java|CantonCommunityApp'); do
+    if [ -z "${jvm_seen[$p]:-}" ] && [ -r "/proc/$p/maps" ]; then
+      jvm_seen[$p]=1
+      printf '%s\tjvm-shared-maps\t%s\t%s\n' "$now" "$p" "$(awk '$2 ~ /s/ && $6 ~ /^\// {print $2 ":" $6}' "/proc/$p/maps" 2>/dev/null | sort -u | tr '\n' ' ')"
+    fi
     for t in /proc/"$p"/task/*; do
       read -r s < "$t/stat" 2>/dev/null || continue
       s=${s##*) }
       [ "${s%% *}" = D ] || continue
       sc=- a1=- w=- tgt=-
-      read -r sc a1 _ < "$t/syscall" 2>/dev/null
+      read -r sc a1 _ <<< "$(priv_cat "$t/syscall")"
       read -r w < "$t/wchan" 2>/dev/null
       case "$a1" in 0x*) tgt=$(readlink "/proc/$p/fd/$((a1))" 2>/dev/null) ;; esac
-      printf '%s\tjvm-blocked\t%s\t%s\t%s\tsyscall=%s\t%s\t%s\n' "$now" "$p" "$(cat "$t/comm" 2>/dev/null)" "${w:--}" "$sc" "${tgt:--}" "$(head -n 12 "$t/stack" 2>/dev/null | awk '{print $2}' | tr '\n' ' ')"
+      printf '%s\tjvm-blocked\t%s\t%s\t%s\tsyscall=%s\t%s\t%s\n' "$now" "$p" "$(cat "$t/comm" 2>/dev/null)" "${w:--}" "$sc" "${tgt:--}" "$(priv_cat "$t/stack" | head -n 12 | awk '{print $2}' | tr '\n' ' ')"
     done
   done
   for f in /proc/fs/jbd2/*/info; do
