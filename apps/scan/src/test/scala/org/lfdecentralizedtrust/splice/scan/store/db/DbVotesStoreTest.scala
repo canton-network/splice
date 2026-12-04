@@ -81,7 +81,11 @@ import org.lfdecentralizedtrust.splice.store.{
   StoreTestBase,
   VoteResultsFilters,
 }
-import org.lfdecentralizedtrust.splice.util.{ResourceTemplateDecoder, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{
+  ResourceTemplateDecoder,
+  TemplateJsonDecoder,
+  ValueJsonCodecProtobuf,
+}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.slf4j.event.Level
 import slick.dbio.DBIO
@@ -827,7 +831,7 @@ class DbVotesStoreTest
           _ <- simulateFailedConversion(
             stores.votesStore,
             ledgerApiRow,
-            DbVotesStore.encodeLedgerApiValue(
+            ValueJsonCodecProtobuf.serializeValue(
               DsoRules_CloseVoteRequestResult.fromJson(ledgerApiRow.choiceResult).toValue
             ),
             DbVotesStore.ChoiceResultFormat.LedgerApiValue,
