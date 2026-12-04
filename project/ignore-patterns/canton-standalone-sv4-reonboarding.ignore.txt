@@ -22,6 +22,7 @@ Unregistered recipients.*::sv4SvReonboarding
 GrpcRequestRefusedByServer: UNAUTHENTICATED.*Authentication token for member .*sv4SvReonboarding.* has expired
 
 Member MED::sv4SvReonboarding.* access is disabled
+Token refresh encountered error.*Connection refused.*mediator=sv4StandaloneMediator
 MED::sv4SvReonboarding.* is not active or login is disabled
 
 Request failed for server-DefaultSequencer-0.*sv4
