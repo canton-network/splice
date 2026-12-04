@@ -58,7 +58,7 @@ groups:
         execErrState: Alerting
         for: 5m
         annotations:
-          description: Scan could not convert some vote results to the JSON of the JSON Ledger API, which is a bug. Its /v1/admin/sv/voteresults endpoint fails with 503 on them, with the error and the vote result as stored, and it tries again after every restart. Search the Scan logs for "Failed to convert the vote result" or "Failed to decode the vote result".
+          description: Scan could not convert some vote results to the JSON of the JSON Ledger API, which is a bug. Its /v1/vote-results endpoint fails with 503 on them, with the error and the vote result as stored, and it tries again after every restart. Search the Scan logs for "Failed to convert the vote result" or "Failed to decode the vote result".
           runbook_url: ""
           severity: warning
           summary: '{{ $values.failures.Value }} failed attempts to convert a vote result in {{ index $labels "namespace" }}''s Scan'

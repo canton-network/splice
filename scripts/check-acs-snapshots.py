@@ -10,7 +10,7 @@ Checks:
   updates         - /v2/updates (within a record time window)
   import_updates  - /v0/backfilling/import-updates (limited by number of contracts)
   acs             - /v2/state/acs on the latest snapshot available on all scans (limited by number of contracts)
-  votes           - /v0/admin/sv/voteresults and /v1/admin/sv/voteresults: all vote results completed before a
+  votes           - /v0/admin/sv/voteresults and /v1/vote-results: all vote results completed before a
                     cutoff, compared across scans for each version, and between the two versions on each scan.
                     Scans that do not serve v1 yet (older version, or still backfilling) are skipped for v1.
 
@@ -31,11 +31,13 @@ import hashlib
 import json
 import logging
 import random
+import re
 import sys
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, TypeVar
 
@@ -102,8 +104,11 @@ class ScanUnavailable(ScanError):
     """The scan cannot serve the request yet, e.g., because it is still backfilling."""
 
 
-# In the 503 of /v1/admin/sv/voteresults for a vote result that the scan could not convert, which is a bug
+# In the 503 of /v1/vote-results for a vote result that the scan could not convert, which is a bug
 VOTE_CONVERSION_FAILED = "could not convert the vote result"
+
+# The requester of the placeholder that older scan versions stored for a vote result that they could not decode
+VOTE_PLACEHOLDER_REQUESTER = "<failed to parse vote>"
 
 
 class ScanClient:
@@ -317,23 +322,34 @@ class Votes:
     v1: Optional[Digest]  # None if the scan does not serve v1 (yet)
     v1_unavailable: Optional[str] = None
     # Vote results by the hash of their canonical JSON without null fields, for comparing the two versions.
-    v0_by_hash: dict[int, str] = field(default_factory=dict)
-    v1_by_hash: dict[int, str] = field(default_factory=dict)
+    v0_by_id: dict[str, Any] = field(default_factory=dict)
+    v1_by_id: dict[str, Any] = field(default_factory=dict)
+    # v1 vote results that are placeholders for a result that the scan could not decode (update_id:event_number)
+    v1_placeholders: list[str] = field(default_factory=list)
 
 
 def vote_id(result: dict[str, Any]) -> str:
     """The id of a vote result: the contract id of its vote request."""
     cid = result.get("request", {}).get("trackingCid")
-    return cid if isinstance(cid, str) and cid else f"<no tracking cid, hash {short(canonical_hash(result))}>"
+    # Hashes the normalized result, so that the same vote result has the same id in v0 and v1
+    return cid if isinstance(cid, str) and cid else f"<no tracking cid, hash {short(canonical_hash(normalized(result)))}>"
 
 
-def without_nulls(item: Any) -> Any:
-    """Drops the fields with a null value. Optional fields without a value can be null or omitted, depending on
-    the version of the app that encoded them."""
+_DECIMAL = re.compile(r"-?\d+(\.\d+)?(E-?\d+)?")
+
+
+def normalized(item: Any) -> Any:
+    """The vote result in a form that does not depend on how it was encoded, to compare v0 with v1:
+    - Drops the fields with a null value. Optional fields without a value can be null or omitted, depending on
+      the version of the app that encoded them.
+    - Writes numbers in the same notation: v0 writes 60 as "60.0", v1 as "60.0000000000", older v1 versions
+      write 0 as "0E-10"."""
     if isinstance(item, dict):
-        return {k: without_nulls(v) for k, v in item.items() if v is not None}
+        return {k: normalized(v) for k, v in item.items() if v is not None}
     if isinstance(item, list):
-        return [without_nulls(v) for v in item]
+        return [normalized(v) for v in item]
+    if isinstance(item, str) and _DECIMAL.fullmatch(item):
+        return format(Decimal(item).normalize(), "f")
     return item
 
 
@@ -346,7 +362,7 @@ def completed_before(result: dict[str, Any], cutoff: datetime) -> bool:
 
 
 def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Votes:
-    """All vote results completed before `cutoff`, from /v0/admin/sv/voteresults and /v1/admin/sv/voteresults.
+    """All vote results completed before `cutoff`, from /v0/admin/sv/voteresults and /v1/vote-results.
     Votes completed later are ignored, so that votes closed while this script runs do not cause differences."""
     prog = Progress(c.url, "votes", args.progress_interval)
     votes = Votes(v0=Digest(args.max_tracked_ids), v1=Digest(args.max_tracked_ids))
@@ -361,7 +377,7 @@ def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Vo
             for result in results:
                 if completed_before(result, cutoff):
                     votes.v0.add(vote_id(result), result)
-                    votes.v0_by_hash[canonical_hash(without_nulls(result))] = vote_id(result)
+                    votes.v0_by_id[vote_id(result)] = normalized(result)
             v0_token = v0_page.get("next_page_token")
             if not results or v0_token is None:
                 break
@@ -371,20 +387,27 @@ def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Vo
 
     assert votes.v1 is not None
     v1_token: Optional[int] = None
+    # Served at /v1/admin/sv/voteresults before it became public
+    v1_paths = ["/v1/vote-results", "/v1/admin/sv/voteresults"]
     try:
         while True:
             body = {"page_size": args.page_size}
             if v1_token is not None:
                 body["page_token"] = v1_token
             # Fail fast while the scan is still backfilling its votes, instead of retrying.
-            page = c.request("POST", "/v1/admin/sv/voteresults", fail_fast=[503], json=body)
+            page = c.request("POST", v1_paths[0], fail_fast=[503], json=body)
+            while page is None and v1_token is None and len(v1_paths) > 1:
+                v1_paths.pop(0)
+                page = c.request("POST", v1_paths[0], fail_fast=[503], json=body)
             if page is None:
-                raise ScanUnavailable("/v1/admin/sv/voteresults not found, the scan is probably on an older version")
+                raise ScanUnavailable("/v1/vote-results not found, the scan is probably on an older version")
             items = page.get("vote_results", [])
             for item in items:
+                if item["vote_result"].get("request", {}).get("requester") == VOTE_PLACEHOLDER_REQUESTER:
+                    votes.v1_placeholders.append(f"{item['update_id']}:{item['event_number']}")
                 if completed_before(item["vote_result"], cutoff):
                     votes.v1.add(f"{item['update_id']}:{item['event_number']}", item)
-                    votes.v1_by_hash[canonical_hash(without_nulls(item["vote_result"]))] = vote_id(item["vote_result"])
+                    votes.v1_by_id[vote_id(item["vote_result"])] = normalized(item["vote_result"])
             v1_token = page.get("next_page_token")
             if not items or v1_token is None:
                 break
@@ -394,7 +417,7 @@ def fetch_votes(c: ScanClient, args: argparse.Namespace, cutoff: datetime) -> Vo
             # A bug, not a scan that is not ready yet
             votes.v1.error = str(e)
         else:
-            votes.v1, votes.v1_unavailable, votes.v1_by_hash = None, str(e), {}
+            votes.v1, votes.v1_unavailable, votes.v1_by_id = None, str(e), {}
     except ScanError as e:
         votes.v1.error = str(e)
 
@@ -467,10 +490,31 @@ def compare_digests(name: str, unit: str, results: Dict[str, Digest], max_tracke
     return consistent
 
 
+_ABSENT = object()
+
+
+def first_difference(a: Any, b: Any, path: str = "") -> tuple[str, Any, Any]:
+    """The first path (in key order) at which two JSON values differ, with the value of each (_ABSENT if missing)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(a.keys() | b.keys()):
+            if a.get(k, _ABSENT) != b.get(k, _ABSENT):
+                return first_difference(a.get(k, _ABSENT), b.get(k, _ABSENT), f"{path}.{k}")
+    elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            if x != y:
+                return first_difference(x, y, f"{path}[{i}]")
+    return path, a, b
+
+
+def short_json(value: Any) -> str:
+    return "nothing" if value is _ABSENT else json.dumps(value, sort_keys=True)[:200]
+
+
 def compare_vote_versions(results: Mapping[str, Votes]) -> bool:
     """Checks that each scan serves the same vote results from v0 (txlog) and v1 (votes store).
     Ignores the order: v0 orders ties by insertion order, and compares timestamps as text.
-    Ignores null fields: v1 serves the JSON as stored, v0 re-encodes it with the codegen of the serving app."""
+    Ignores null fields and the notation of numbers, see `normalized`: v0 re-encodes the vote results with the
+    codegen of the serving app, v1 serves them in the encoding of the JSON Ledger API."""
     log.info("=" * 100)
     log.info("Result [votes_v0_vs_v1] (each scan serves the same vote results from v0 and v1)")
     consistent = True
@@ -482,17 +526,28 @@ def compare_vote_versions(results: Mapping[str, Votes]) -> bool:
             consistent = False
             log.error("  ✖ %s: failed: %s", url, votes.v0.error or votes.v1.error)
             continue
-        missing = votes.v0_by_hash.keys() - votes.v1_by_hash.keys()
-        extra = votes.v1_by_hash.keys() - votes.v0_by_hash.keys()
-        if not missing and not extra:
-            log.info("  ✔ %s: the same %d vote results", url, len(votes.v0_by_hash))
+        if votes.v1_placeholders:
+            consistent = False
+            log.error("  ✖ %s: %d vote results are placeholders for results that the scan could not decode: %s",
+                      url, len(votes.v1_placeholders), examples(votes.v1_placeholders))
+        v0, v1 = votes.v0_by_id, votes.v1_by_id
+        missing = sorted(v0.keys() - v1.keys())
+        extra = sorted(v1.keys() - v0.keys())
+        differing = sorted(i for i in v0.keys() & v1.keys() if v0[i] != v1[i])
+        if not missing and not extra and not differing:
+            log.info("  ✔ %s: the same %d vote results", url, len(v0))
             continue
         consistent = False
-        log.error("  ✖ %s: %d vote results in v0, %d in v1", url, len(votes.v0_by_hash), len(votes.v1_by_hash))
+        log.error("  ✖ %s: %d vote results in v0, %d in v1", url, len(v0), len(v1))
         if missing:
-            log.error("    %d only in v0: %s", len(missing), examples(votes.v0_by_hash[h] for h in missing))
+            log.error("    %d only in v0: %s", len(missing), examples(missing))
         if extra:
-            log.error("    %d only in v1: %s", len(extra), examples(votes.v1_by_hash[h] for h in extra))
+            log.error("    %d only in v1: %s", len(extra), examples(extra))
+        if differing:
+            log.error("    %d differ in content: %s", len(differing), examples(differing))
+            path, in_v0, in_v1 = first_difference(v0[differing[0]], v1[differing[0]])
+            log.error("    first difference of %s at %s: v0 has %s, v1 has %s",
+                      differing[0], path or "<root>", short_json(in_v0), short_json(in_v1))
     return consistent
 
 

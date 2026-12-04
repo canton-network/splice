@@ -171,7 +171,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     ex.asInstanceOf[StatusRuntimeException].getStatus.getCode shouldBe expectedCode
   }
 
-  "listVoteRequestResultsV1" should {
+  "listVoteResultsV1" should {
 
     "fail with UNAVAILABLE until the votes store has converted all vote results" in {
       val (h, votesStore) = handler(
@@ -180,13 +180,13 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
         transcodingComplete = false,
       )
       assertGrpcError(
-        h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+        h.listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(listRequest())(
           tc
         ),
         Status.Code.UNAVAILABLE,
       )
       assertGrpcError(
-        h.countVoteRequestResultsV1(ScanResource.CountVoteRequestResultsV1Response)(
+        h.countVoteResultsV1(ScanResource.CountVoteResultsV1Response)(
           definitions.VoteResultsFiltersV1()
         )(tc),
         Status.Code.UNAVAILABLE,
@@ -203,7 +203,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
       val (h, votesStore) =
         handler(backfillingComplete = false, Seq(storedVoteResult(Some("00dso"))))
       assertGrpcError(
-        h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+        h.listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(listRequest())(
           tc
         ),
         Status.Code.UNAVAILABLE,
@@ -219,11 +219,11 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     "serve the vote results, with the vote result as stored" in {
       val (h, _) = handler(backfillingComplete = true, Seq(storedVoteResult(Some("00dso"))))
       val response = h
-        .listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+        .listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(listRequest())(
           tc
         )
         .futureValue
-      inside(response) { case ScanResource.ListVoteRequestResultsV1ResponseOK(page) =>
+      inside(response) { case ScanResource.ListVoteResultsV1ResponseOK(page) =>
         page.nextPageToken shouldBe Some(pageToken.encodeToBase64)
         val result = page.voteResults.loneElement
         result.recordTime shouldBe recordTime.toInstant.atOffset(ZoneOffset.UTC)
@@ -232,7 +232,6 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
         result.eventNumber shouldBe 0
         result.dsoRulesContractId shouldBe "00dso"
         result.voteResult shouldBe storedJson
-        result.dsoRules shouldBe None
       }
     }
 
@@ -245,7 +244,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
           Seq(storedVoteResult(Some("00dso"), format, Some("broken"))),
         )
         val ex = h
-          .listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+          .listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(listRequest())(
             tc
           )
           .failed
@@ -264,7 +263,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     "fail with INTERNAL if a vote result has no DsoRules contract id" in {
       val (h, _) = handler(backfillingComplete = true, Seq(storedVoteResult(None)))
       assertGrpcError(
-        h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(listRequest())(
+        h.listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(listRequest())(
           tc
         ),
         Status.Code.INTERNAL,
@@ -273,7 +272,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
 
     "pass on the filters and the page token" in {
       val (h, votesStore) = handler(backfillingComplete = true)
-      h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(
+      h.listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(
         definitions.ListVoteResultsRequestV1(
           filters = Some(
             definitions.VoteResultsFiltersV1(
@@ -309,7 +308,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     "fail with INVALID_ARGUMENT for a date that is out of range" in {
       val (h, _) = handler(backfillingComplete = true)
       assertGrpcError(
-        h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(
+        h.listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(
           listRequest(
             Some(definitions.VoteResultsFiltersV1(effectiveFrom = Some(OffsetDateTime.MIN)))
           )
@@ -321,7 +320,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     "fail with INVALID_ARGUMENT for an invalid page token" in {
       val (h, _) = handler(backfillingComplete = true)
       assertGrpcError(
-        h.listVoteRequestResultsV1(ScanResource.ListVoteRequestResultsV1Response)(
+        h.listVoteResultsV1(ScanResource.ListVoteResultsV1Response)(
           listRequest().copy(pageToken = Some("42"))
         )(tc),
         Status.Code.INVALID_ARGUMENT,
@@ -329,12 +328,12 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     }
   }
 
-  "countVoteRequestResultsV1" should {
+  "countVoteResultsV1" should {
 
     "fail with UNAVAILABLE while the votes store is backfilling" in {
       val (h, votesStore) = handler(backfillingComplete = false)
       assertGrpcError(
-        h.countVoteRequestResultsV1(ScanResource.CountVoteRequestResultsV1Response)(
+        h.countVoteResultsV1(ScanResource.CountVoteResultsV1Response)(
           definitions.VoteResultsFiltersV1()
         )(tc),
         Status.Code.UNAVAILABLE,
@@ -347,10 +346,10 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
         backfillingComplete = true,
         Seq(storedVoteResult(Some("00dso")), storedVoteResult(Some("00dso"))),
       )
-      h.countVoteRequestResultsV1(ScanResource.CountVoteRequestResultsV1Response)(
+      h.countVoteResultsV1(ScanResource.CountVoteResultsV1Response)(
         definitions.VoteResultsFiltersV1()
       )(tc)
-        .futureValue shouldBe ScanResource.CountVoteRequestResultsV1Response.OK(
+        .futureValue shouldBe ScanResource.CountVoteResultsV1Response.OK(
         definitions.CountVoteResultsResponseV1(2L)
       )
     }

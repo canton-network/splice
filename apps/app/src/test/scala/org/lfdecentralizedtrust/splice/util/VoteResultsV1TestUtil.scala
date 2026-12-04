@@ -11,11 +11,11 @@ import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
 
 import scala.annotation.tailrec
 
-/** Compares the vote results served from the votes store (`/v1/admin/sv/voteresults`) with the ones
+/** Compares the vote results served from the votes store (`/v1/vote-results`) with the ones
   * served from the txlog (`/v0/admin/sv/voteresults`).
   */
 // TODO(#7728): remove the comparison once /v0/admin/sv/voteresults is served from the votes store as well
-trait VoteRequestResultsV1TestUtil extends TestCommon {
+trait VoteResultsV1TestUtil extends TestCommon {
 
   private val filtersToCompare = Seq(
     VoteResultsFilters(),
@@ -32,7 +32,7 @@ trait VoteRequestResultsV1TestUtil extends TestCommon {
     *
     * Returns the vote results of the first scan, for all filters.
     */
-  def checkVoteRequestResultsV1(
+  def checkVoteResultsV1(
       scans: Seq[ScanAppReference]
   ): Seq[VoteResultV1] = {
     scans.foreach { scan =>
@@ -40,19 +40,19 @@ trait VoteRequestResultsV1TestUtil extends TestCommon {
         clue(
           s"${scan.name} serves the same vote results from the votes store and the txlog for $filters"
         ) {
-          val fromVotesStore = listAllVoteRequestResultsV1(scan, filters)
+          val fromVotesStore = listAllVoteResultsV1(scan, filters)
           // Compare as a multiset: v0 orders ties by insertion order, and compares timestamps as text
           fromVotesStore.map(_.voteResult) should contain theSameElementsAs listAllTxLogVoteResults(
             scan,
             filters,
           )
-          scan.countVoteRequestResultsV1(filters) shouldBe fromVotesStore.size.toLong
+          scan.countVoteResultsV1(filters) shouldBe fromVotesStore.size.toLong
           scan.countVoteRequestResults(filters) shouldBe fromVotesStore.size.toLong
         }
       }
     }
     val results =
-      scans.map(scan => scan.name -> listAllVoteRequestResultsV1(scan, VoteResultsFilters()))
+      scans.map(scan => scan.name -> listAllVoteResultsV1(scan, VoteResultsFilters()))
     results.drop(1).foreach { case (name, result) =>
       clue(s"${scans.head.name} and $name serve the same vote results from the votes store") {
         result shouldBe results.head._2
@@ -61,13 +61,13 @@ trait VoteRequestResultsV1TestUtil extends TestCommon {
     results.head._2
   }
 
-  def listAllVoteRequestResultsV1(
+  def listAllVoteResultsV1(
       scan: ScanAppReference,
       filters: VoteResultsFilters,
   ): Seq[VoteResultV1] = {
     @tailrec
     def go(pageToken: Option[String], acc: Seq[VoteResultV1]): Seq[VoteResultV1] = {
-      val (page, next) = scan.listVoteRequestResultsV1(filters, comparisonPageSize, pageToken)
+      val (page, next) = scan.listVoteResultsV1(filters, comparisonPageSize, pageToken)
       next match {
         case Some(_) => go(next, acc ++ page)
         case None => acc ++ page

@@ -348,6 +348,7 @@ class ScanIntegrationTest
       "/api/scan/v2/updates" -> s"""{"page_size":$tooMany}""",
       "/api/scan/v0/events" -> s"""{"page_size":$tooMany}""",
       "/api/scan/v0/admin/sv/voteresults" -> s"""{"limit":$tooMany}""",
+      "/api/scan/v1/vote-results" -> s"""{"page_size":$tooMany}""",
       "/api/scan/v0/backfilling/updates-before" ->
         s"""{"migration_id":0,"synchronizer_id":"${decentralizedSynchronizerId.toProtoPrimitive}","before":"$before","count":$tooMany}""",
       "/api/scan/v0/backfilling/import-updates" ->

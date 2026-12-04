@@ -2174,13 +2174,13 @@ class HttpScanHandler(
     } yield result
   }
 
-  override def listVoteRequestResultsV1(
-      respond: ScanResource.ListVoteRequestResultsV1Response.type
+  override def listVoteResultsV1(
+      respond: ScanResource.ListVoteResultsV1Response.type
   )(
       body: definitions.ListVoteResultsRequestV1
-  )(extracted: TraceContext): Future[ScanResource.ListVoteRequestResultsV1Response] = {
+  )(extracted: TraceContext): Future[ScanResource.ListVoteResultsV1Response] = {
     implicit val tc: TraceContext = extracted
-    withSpan(s"$workflowId.listVoteRequestResultsV1") { _ => _ =>
+    withSpan(s"$workflowId.listVoteResultsV1") { _ => _ =>
       confirmVotesBackfillingIsCompleteThen {
         votesStore
           .listVoteResults(
@@ -2189,7 +2189,7 @@ class HttpScanHandler(
             body.pageToken.map(DbVotesStore.VoteResultsPageToken.tryDecodeFromBase64),
           )
           .map { page =>
-            ScanResource.ListVoteRequestResultsV1Response.OK(
+            ScanResource.ListVoteResultsV1Response.OK(
               definitions.ListVoteResultsResponseV1(
                 page.resultsInPage.map(encodeVoteResultV1).toVector,
                 page.nextPageToken.map(_.encodeToBase64),
@@ -2232,8 +2232,7 @@ class HttpScanHandler(
             )
             .asRuntimeException()
       },
-      // TODO(#8080): include the DsoRules at the time of the vote
-      dsoRules = None,
+      // TODO(#8080): add the DsoRules at the time of the vote, as a new optional field
     )
 
   private def parseStoredVoteResult(row: DbVotesStore.ServedVoteResult): io.circe.Json =
@@ -2247,18 +2246,18 @@ class HttpScanHandler(
           .asRuntimeException()
       )
 
-  override def countVoteRequestResultsV1(
-      respond: ScanResource.CountVoteRequestResultsV1Response.type
+  override def countVoteResultsV1(
+      respond: ScanResource.CountVoteResultsV1Response.type
   )(
       body: definitions.VoteResultsFiltersV1
-  )(extracted: TraceContext): Future[ScanResource.CountVoteRequestResultsV1Response] = {
+  )(extracted: TraceContext): Future[ScanResource.CountVoteResultsV1Response] = {
     implicit val tc: TraceContext = extracted
-    withSpan(s"$workflowId.countVoteRequestResultsV1") { _ => _ =>
+    withSpan(s"$workflowId.countVoteResultsV1") { _ => _ =>
       confirmVotesBackfillingIsCompleteThen {
         votesStore
           .countVoteResults(voteResultsFiltersV1(body))
           .map(count =>
-            ScanResource.CountVoteRequestResultsV1Response.OK(
+            ScanResource.CountVoteResultsV1Response.OK(
               definitions.CountVoteResultsResponseV1(count)
             )
           )

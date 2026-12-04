@@ -53,6 +53,13 @@
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
+    - Add `/v1/vote-results` and `/v1/vote-results/count`, which list and count the results of closed vote requests.
+      They replace `/v0/admin/sv/voteresults` and `/v0/admin/sv/voteresults/count`, which are now deprecated.
+      Unlike the deprecated endpoints, they only serve vote results once the Scan holds all of them since the start
+      of the network (and fail with 503 until then), and they encode them like the JSON Ledger API does, which is
+      the same on every Scan regardless of its version. Each vote result also comes with the update id, record time and
+      synchronizer of the transaction that closed the vote request, and the contract id of the `DsoRules` at that time.
+      See the API documentation of `/v0/admin/sv/voteresults` for all differences.
 
   - SV App
 
