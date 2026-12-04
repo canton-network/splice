@@ -12,11 +12,7 @@ import com.digitalasset.canton.admin.api.client.data.{
   SequencerConnectionPoolDelays,
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
-  AcsCommitmentLimits,
-  BftOrdererLimits,
   SynchronizerLimits,
-  TopologyLimits,
-  TransactionProtocolLimits,
 }
 import com.digitalasset.canton.config.*
 import com.digitalasset.canton.config.RequireTypes.{
@@ -40,15 +36,15 @@ import org.lfdecentralizedtrust.splice.config.{
   AutomationConfig,
   BackupDumpConfig,
   BaseParticipantClientConfig,
-  GcpBucketConfig,
   ClientConfigWithAuth,
+  GcpBucketConfig,
   ParticipantBootstrapDumpConfig,
   PeriodicBackupDumpConfig,
   PruningConfig,
   SpliceBackendConfig,
   SpliceInstanceNamesConfig,
-  SpliceParametersConfig,
   SpliceNodeBatchingConfig,
+  SpliceParametersConfig,
   SplicePostgresConfig,
 }
 import org.lfdecentralizedtrust.splice.environment.{
