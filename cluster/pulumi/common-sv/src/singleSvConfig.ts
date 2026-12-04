@@ -96,11 +96,14 @@ const BulkStorageConfigSchema = z
     message: 'updateHistoryLoad.enabled needs bulk storage enabled',
   })
   // Both are on by default in Scan, so turning backfilling off needs the
-  // load turned off explicitly.
-  .refine(c => c.backfilling?.enabled !== false || c.updateHistoryLoad?.enabled === false, {
-    message:
-      'updateHistoryLoad.enabled needs backfilling.enabled: to turn backfilling off, set updateHistoryLoad.enabled to false too',
-  });
+  // load turned off explicitly. Without bulk storage, Scan ignores both.
+  .refine(
+    c => !c.enabled || c.backfilling?.enabled !== false || c.updateHistoryLoad?.enabled === false,
+    {
+      message:
+        'updateHistoryLoad.enabled needs backfilling.enabled: to turn backfilling off, set updateHistoryLoad.enabled to false too',
+    }
+  );
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
 
