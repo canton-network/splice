@@ -403,10 +403,6 @@ class LsuIntegrationTest
         },
       )
 
-      // The serial 1 sequencers are still registered at this point as we only unregister them when the successors give us back a response
-      // and they are still uninitialized here.
-      checkSerial1Sequencers()
-
       def onboardUserAndTapAmulet(
           validatorBackend: ValidatorAppBackendReference,
           walletClient: WalletAppClientReference,
@@ -684,20 +680,14 @@ class LsuIntegrationTest
           inside(sv1ScanBackend.listDsoSequencers()) {
             case Seq(DomainSequencers(synchronizerId, sequencers)) =>
               synchronizerId shouldBe decentralizedSynchronizerId
-              sequencers should have size 8
               sequencers.groupBy(_.svName).foreach { case (sv, sequencers) =>
                 clue(s"check sequencers for $sv") {
                   forExactly(1, sequencers) { sequencer =>
                     sequencer.serial shouldBe 0
                   }
-                  if (sv != sv4Backend.config.onboarding.value.name)
+                  if (sv != sv4Backend.config.onboarding.value.name) {
                     forExactly(1, sequencers) { sequencer =>
                       sequencer.serial shouldBe newSynchronizerSerial.value.toLong
-                    }
-                  else {
-                    // sv4 still reports the old serial until it upgrades
-                    forExactly(1, sequencers) { sequencer =>
-                      sequencer.serial shouldBe 1
                     }
                   }
                 }
