@@ -53,7 +53,9 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
           .failOnShutdown
       }
     val hidden = (table: String) => s"${table}_hidden"
-    rename(identity, hidden).flatMap(_ => f.transformWith(r => rename(hidden, identity).transform(_ => r)))
+    rename(identity, hidden).flatMap(_ =>
+      f.transformWith(r => rename(hidden, identity).transform(_ => r))
+    )
   }
 
   private def mkTrigger(store: UpdateHistory, readiness: HistoryReadiness) = {
