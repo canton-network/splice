@@ -51,11 +51,15 @@
       contract in the choice context under the `dedicated-synchronizer` key. The synchronizer's paymaster needs it
       to buy traffic for the synchronizer through the token standard.
     - A Scan with bulk storage loads the update history before its history start from its own bulk storage,
-      `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart, which is on by default.
-      Every SV with bulk storage but the founding SV then stops backfilling update history from other SVs,
-      so an SV that joins needs no extra values for it.
-      It needs `bulkStorage.backfilling.enabled`, also on by default, which copies the bulk storage objects
-      before the Scan's history start from other SVs: to turn that off, turn the load off too.
+      `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart, which is on by default. SVs with update
+      history from before the cutover to partitioned tables load nothing.
+      Every other SV with bulk storage but the founding SV then stops backfilling update history from other SVs,
+      so an SV that joins needs no extra values for it, but enough other SVs must hold committed bulk storage
+      for it to copy the objects from them. The history start it records (after genesis) stays if the load
+      is turned off later.
+      The load needs `bulkStorage.backfilling.enabled`, also on by default (also on SVs with update history
+      from before the cutover), which copies the bulk storage objects before the Scan's history start from
+      other SVs: to turn that off, turn the load off too.
       Scan does not start with only one of the two bulk storage buckets configured.
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
