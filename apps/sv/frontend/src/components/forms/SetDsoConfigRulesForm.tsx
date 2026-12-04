@@ -77,7 +77,7 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
   const dsoProposalsQuery = useListDsoRulesVoteRequests();
   const votesHooks = useVotesHooks();
   // The DSO rules configuration concerns node operations: in dApp mode the voter party sees it
-  // but cannot propose changes to it, see #8302.
+  // but cannot propose changes to it
   const isReadOnly = useDappModeConfig() !== undefined;
   const pendingConfigFields = useMemo(
     () => buildPendingConfigFields(dsoProposalsQuery.data),
@@ -257,7 +257,7 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
 
   // passing the config twice here because we initially have no changes
   const dsoConfigChanges = buildDsoConfigChanges(dsoConfig, dsoConfig, true).map(change =>
-    isReadOnly ? { ...change, disabled: true } : change
+    isReadOnly ? ({ ...change, disabled: true } satisfies typeof change) : change
   );
 
   const effectiveDateString = form.state.values.common.effectiveDate.effectiveDate;
