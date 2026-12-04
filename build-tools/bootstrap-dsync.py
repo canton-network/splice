@@ -121,7 +121,7 @@ def require_env(key: str) -> str:
     return value
 
 def read_admin_api_secret(namespace: str) -> dict[str, str]:
-    secret = client.CoreV1Api().read_namespaced_secret("splice-app-dsync-participant-admin-api", namespace)
+    secret = client.CoreV1Api().read_namespaced_secret("splice-app-dsync-participant-admin-api-auth", namespace)
     return {k: base64.b64decode(v).decode() for k, v in secret.data.items()}
 
 def get_participant_admin_api_tokens(pods: list[NodePods]) -> dict[str, str]:
@@ -133,6 +133,9 @@ def get_participant_admin_api_tokens(pods: list[NodePods]) -> dict[str, str]:
     for idx, node_pods in enumerate(pods):
         pod = node_pods.participant
         creds = read_admin_api_secret(pod.metadata.namespace)
+        if "token" in creds:  # fixed tokens
+            tokens[f"PARTICIPANT{idx+1}_ADMIN_API_AUTH_TOKEN"] = creds["token"]
+            continue
         token_url = creds["url"].replace("/.well-known/openid-configuration", "/oauth/token")
         response = requests.post(
             token_url,
