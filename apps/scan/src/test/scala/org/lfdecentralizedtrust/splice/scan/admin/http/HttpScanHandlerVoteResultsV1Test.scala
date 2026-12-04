@@ -69,6 +69,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
         java.util.Map.of(),
         java.util.Optional.of(new VoteRequest.ContractId("00" + "ab" * 32)),
         java.util.Optional.empty(),
+        java.util.Optional.empty(),
       ),
       at,
       java.util.List.of(),

@@ -1027,7 +1027,13 @@ class DbVotesStoreTest
       outcome: VRO,
   ): DsoRules_CloseVoteRequestResult = {
     val votes = requesters.map(p =>
-      new Vote(p.toProtoPrimitive, true, new Reason("https://example.com", "ok"), Optional.empty())
+      new Vote(
+        p.toProtoPrimitive,
+        true,
+        new Reason("https://example.com", "ok"),
+        Optional.empty(),
+        Optional.empty(),
+      )
     )
     new DsoRules_CloseVoteRequestResult(
       voteRequest(requester = requester, votes = votes, action = action).payload,

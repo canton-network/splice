@@ -552,6 +552,9 @@ template VoteRequest
       -- This is always set to the first ContractId of the original vote request (None on creation).
     targetEffectiveAt : Optional Time
       -- ^ The time when the action is targeted to be made effective. If None, the action is immediately effective upon 2/3 votes in favor.
+    optRequesterVoterParty : Optional Party
+      -- ^ The voter party that requested the vote on behalf of the requester through a `VoteDelegation`.
+      -- None if the requester's operator party requested it. Set by `DsoRules_RequestVote`.
   where
     ensure all (voteBefore <=) targetEffectiveAt
     signatory dso
@@ -588,6 +591,10 @@ data Vote = Vote with
       -- ^ The reason for voting this way.
     optCastAt : Optional Time
       -- ^ The time when the vote was cast. Used to rate-limit the casting of votes.
+    optVoterParty : Optional Party
+      -- ^ The voter party that cast the vote on behalf of the SV through a `VoteDelegation`.
+      -- None if the SV's operator party cast it. Set by `DsoRules_RequestVote` and `DsoRules_CastVote`,
+      -- which ignore the value passed in by the caller.
   deriving(Eq, Show, Serializable)
 
 data Reason = Reason with
@@ -937,6 +944,7 @@ template DsoRules with
               accept = True
               reason = Reason with url = ""; body = "I accept, as I requested the vote."
               optCastAt = Some now
+              optVoterParty = voterParty
         voteRequest <- create VoteRequest with
           dso
           requester = requesterName
@@ -946,6 +954,7 @@ template DsoRules with
           votes = Map.fromList [(requesterName, requesterVote)]
           trackingCid = None
           targetEffectiveAt
+          optRequesterVoterParty = voterParty
         return DsoRules_RequestVoteResult with ..
 
 
@@ -971,10 +980,13 @@ template DsoRules with
         enforceCooldown ("voteCooldownTime for " <> partyToText vote.sv) (getVoteCooldownTime config) $ do
           pastVote <- Map.lookup voterName request.votes
           pastVote.optCastAt
-        -- store vote
+        -- store vote, recording when and by whom it was cast
         now <- getTime
+        let castVote = vote with
+              optCastAt = Some now
+              optVoterParty = voterParty
         voteRequest <- create request with
-          votes = Map.insert voterName (vote with optCastAt = Some now) request.votes
+          votes = Map.insert voterName castVote request.votes
           trackingCid = Some (fromOptional requestCid request.trackingCid)
         return DsoRules_CastVoteResult with ..
 

@@ -192,7 +192,15 @@ class ValueJsonCodecTranscodeTest extends StoreTestBase with EitherValues {
       val voteRequestEvent = toCreatedEvent(
         voteRequest(
           voter,
-          Seq(new Vote(voter.toProtoPrimitive, true, new Reason("url", "why"), Optional.empty())),
+          Seq(
+            new Vote(
+              voter.toProtoPrimitive,
+              true,
+              new Reason("url", "why"),
+              Optional.empty(),
+              Optional.empty(),
+            )
+          ),
           expiry = Instant.parse("2026-01-02T03:04:05.123456Z"),
         )
       )

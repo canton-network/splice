@@ -1066,6 +1066,7 @@ object SvApp {
                     isAccepted,
                     reason,
                     Optional.empty(), // optCastAt
+                    Optional.empty(), // optVoterParty: set by DsoRules_CastVote
                   ),
                   Optional.empty(), // voterParty: the operator votes for itself
                 )
