@@ -32,3 +32,13 @@ sequencer:
 cantonBft:
   cloudSql:
     backupStartTime: '00:00'
+scanApp:
+  # Clusters turn bulk storage on; then Scan copies the bulk storage objects
+  # before its history start from other SVs, and loads its update history
+  # before then from them.
+  bulkStorage:
+    enabled: false
+    backfilling:
+      enabled: true
+    updateHistoryLoad:
+      enabled: true

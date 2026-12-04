@@ -139,9 +139,11 @@ export function scanBulkStorageValues(
     bulkStorage: {
       staging: values(buckets.staging),
       committed: values(buckets.committed),
-      ...(bulkStorage?.backfilling ? { backfilling: bulkStorage.backfilling } : {}),
-      ...(bulkStorage?.updateHistoryLoad
-        ? { updateHistoryLoad: bulkStorage.updateHistoryLoad }
+      ...(bulkStorage
+        ? {
+            backfilling: bulkStorage.backfilling,
+            updateHistoryLoad: bulkStorage.updateHistoryLoad,
+          }
         : {}),
     },
   };
