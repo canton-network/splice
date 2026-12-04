@@ -1163,6 +1163,7 @@ paths:
                 "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/ListDsoRulesVoteRequestsResponse"
 
   /v0/admin/sv/voteresults:
+    # TODO(#7950): remove once the SV app and UI use /v1/vote-results
     post:
       deprecated: true
       tags: [internal, scan]
@@ -1179,7 +1180,8 @@ paths:
         - Vote results with the same effective date are ordered by record time and event number, so the order
           is the same on all Scans.
         - The page token is an opaque string.
-        - The `effective_from` and `effective_to` filters are timestamps, and both bounds are inclusive.
+        - The `effective_from` and `effective_to` filters are compared as timestamps, and are always inclusive.
+          This endpoint compares them as strings, and only includes the bounds if both filters are set.
       requestBody:
         required: true
         content:
@@ -1195,6 +1197,7 @@ paths:
                 "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/ListDsoRulesVoteResultsResponse"
 
   /v0/admin/sv/voteresults/count:
+    # TODO(#7950): remove once the SV app and UI use /v1/vote-results
     post:
       deprecated: true
       tags: [internal, scan]

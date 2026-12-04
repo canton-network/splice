@@ -849,7 +849,7 @@ abstract class ScanAppReference(
       )
     }
 
-  @Help.Summary("List vote results from the votes store (experimental)")
+  @Help.Summary("List vote results from the votes store")
   def listVoteResultsV1(
       filters: VoteResultsFilters,
       pageSize: Int,
@@ -861,7 +861,7 @@ abstract class ScanAppReference(
       )
     }
 
-  @Help.Summary("Count vote results in the votes store (experimental)")
+  @Help.Summary("Count vote results in the votes store")
   def countVoteResultsV1(filters: VoteResultsFilters): Long =
     consoleEnvironment.run {
       httpCommand(
