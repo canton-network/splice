@@ -253,6 +253,30 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
+    "load the segments before the update history it loaded once the analyzable time window is widened" in {
+      // The destination ingested up to 04:10, so a window of 150 minutes
+      // starts at 01:40: the load is complete from 01:00 on. After a restart
+      // with an unlimited window, it loads the genesis segment too.
+      for {
+        data <- setupTestData(destinationAtw = NonNegativeDuration.tryFromDuration(150.minutes))
+        firstRun <- data.service().mksrc().runWith(Sink.seq)
+        loadedFromFirst <- data.progress.readLoadedFrom()
+        widened <- data.restarted(NonNegativeDuration.tryFromDuration(Duration.Inf))
+        secondRun <- widened.service().mksrc().runWith(Sink.seq)
+        _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
+        loadedFrom <- widened.progress.readLoadedFrom()
+        complete <- widened.progress.isComplete()
+        thirdRun <- widened.service().mksrc().runWith(Sink.seq)
+      } yield {
+        firstRun.headOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
+        loadedFromFirst shouldBe Some(at(1, 0))
+        secondRun shouldBe Seq(SegmentLoaded(genesisSegment, 2), Loaded(at(1, 0)))
+        loadedFrom shouldBe Some(CantonTimestamp.MinValue)
+        complete shouldBe true
+        thirdRun shouldBe Seq(AlreadyLoaded)
+      }
+    }
+
     "insert nothing twice when a loaded segment is loaded again" in {
       for {
         data <- setupTestData()

@@ -271,7 +271,12 @@ class BulkStorage(
       logger.info(s"Update history load from bulk storage is off: $reason")
     )
   val updateHistoryLoad: Option[UpdateHistoryLoadFromBulkStorage] =
-    Option.when(appConfig.updateHistoryLoad.enabled && updateHistoryLoadOffBecause.isEmpty)(
+    Option.when(
+      UpdateHistoryLoadFromBulkStorage.runs(
+        appConfig,
+        hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
+      )
+    )(
       new UpdateHistoryLoadFromBulkStorage(
         appConfig.updateHistoryLoad,
         storageConfig,

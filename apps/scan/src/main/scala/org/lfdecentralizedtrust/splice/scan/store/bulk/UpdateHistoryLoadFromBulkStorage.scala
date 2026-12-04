@@ -24,7 +24,11 @@ import org.apache.pekko.stream.scaladsl.{Flow, Sink, Source}
 import org.lfdecentralizedtrust.splice.{PekkoRetryableService, PekkoRetryingService}
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
-import org.lfdecentralizedtrust.splice.scan.config.{ScanStorageConfig, UpdateHistoryLoadConfig}
+import org.lfdecentralizedtrust.splice.scan.config.{
+  BulkStorageConfig,
+  ScanStorageConfig,
+  UpdateHistoryLoadConfig,
+}
 import org.lfdecentralizedtrust.splice.store.{
   S3BucketConnection,
   TimestampWithMigrationId,
@@ -56,7 +60,10 @@ import scala.concurrent.duration.*
   * would make a restart compute an earlier one. Once everything is loaded,
   * or there is nothing to load, the load is recorded as complete, and
   * [[historystart.HistoryReadiness.isUpdateHistoryLoaded]] tells the Scan
-  * components that wait for it; a restart then does nothing.
+  * components that wait for it. A restart then does nothing, unless the
+  * analyzable time window was widened to start before the time from which
+  * the update history is loaded: then it loads the segments before that time
+  * too.
   */
 final class UpdateHistoryLoadFromBulkStorage(
     config: UpdateHistoryLoadConfig,
@@ -87,10 +94,43 @@ final class UpdateHistoryLoadFromBulkStorage(
 
   private def start()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
     progress.isComplete().flatMap {
-      case true =>
-        logger.info("Update history is already loaded from bulk storage")
-        Future.successful(Some((State.Finished, AlreadyLoaded)))
       case false => startLoading()
+      case true =>
+        progress.readLoadedFrom().flatMap {
+          // The history starts at genesis
+          case None => alreadyLoaded()
+          case Some(loadedFrom) =>
+            lowerBound() match {
+              case None => waitFor("the start of the analyzable time window to be known")
+              case Some(lower) if lower < loadedFrom => reopen(lower, loadedFrom)
+              case Some(_) => alreadyLoaded()
+            }
+        }
+    }
+
+  private def alreadyLoaded()(implicit tc: TraceContext): Future[Option[(State, Step)]] = {
+    logger.info("Update history is already loaded from bulk storage")
+    Future.successful(Some((State.Finished, AlreadyLoaded)))
+  }
+
+  /** Loads the segments between the start of the analyzable time window,
+    * which was widened, and the time from which the update history is loaded,
+    * as a load up to that time. Nothing is stored before that time but later
+    * migrations' ACS import updates, so the deletion before loading deletes
+    * nothing else.
+    */
+  private def reopen(lower: CantonTimestamp, loadedFrom: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[Option[(State, Step)]] =
+    progress.readLoadBefore().flatMap { recorded =>
+      logger.info(
+        s"The analyzable time window now starts at $lower, before $loadedFrom, from which the update history is loaded from bulk storage: loading the update history before then too"
+      )
+      val reopened = recorded match {
+        case Some(loadBefore) => progress.reopen(loadBefore.copy(timestamp = loadedFrom))
+        case None => Future.unit
+      }
+      reopened.flatMap(_ => startLoading())
     }
 
   private def startLoading()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
@@ -204,7 +244,15 @@ final class UpdateHistoryLoadFromBulkStorage(
   private def finished(loadBefore: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[Option[(State, Step)]] =
-    progress.markComplete().map { _ =>
+    for {
+      // Nothing was loaded: everything before loadBefore is before the start
+      // of the analyzable time window
+      _ <- progress.readLoadedFrom().flatMap {
+        case None => progress.persistLoadedFrom(loadBefore)
+        case Some(_) => Future.unit
+      }
+      _ <- progress.markComplete()
+    } yield {
       logger.info(s"Update history is loaded from bulk storage up to $loadBefore (exclusive)")
       Some((State.Finished, Loaded(loadBefore)))
     }
@@ -226,6 +274,11 @@ final class UpdateHistoryLoadFromBulkStorage(
       case Some(segment) =>
         for {
           inserted <- loadSegment(segment, loadBefore)
+          // The update history is complete from the start of the first segment
+          // on, up to loadBefore once all is loaded.
+          _ <-
+            if (next == Next.First) progress.persistLoadedFrom(segment.fromTimestamp)
+            else Future.unit
           _ <- progress.persistLastLoadedSegment(segment)
           _ = logger.info(s"Loaded $inserted updates of the segment $segment from bulk storage")
         } yield Some(
@@ -346,6 +399,23 @@ object UpdateHistoryLoadFromBulkStorage {
 
   val completeKvStoreKey = "update_history_from_bulk_storage_complete"
 
+  val loadedFromKvStoreKey = "update_history_from_bulk_storage_loaded_from"
+
+  /** Forgets all progress of the load, so that it starts again: after the
+    * history start of this Scan is determined again, or when bulk storage
+    * starts from genesis again.
+    */
+  def resetProgress(kvProvider: ScanKeyValueProvider)(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Unit] =
+    for {
+      _ <- kvProvider.store.deleteKey(completeKvStoreKey)
+      _ <- kvProvider.store.deleteKey(loadedFromKvStoreKey)
+      _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
+      _ <- kvProvider.store.deleteKey(loadBeforeKvStoreKey)
+    } yield ()
+
   /** Whether the load is recorded as complete: everything before the earliest
     * update stored after the history start is loaded, or there was nothing to
     * load (history from genesis, or the analyzable time window starting
@@ -370,6 +440,13 @@ object UpdateHistoryLoadFromBulkStorage {
     Option.when(hasLegacyUpdateHistory)(
       "this SV has update history from before the cutover to partitioned tables"
     )
+
+  /** Whether the load runs on this Scan: it is enabled, the Scan has bulk
+    * storage, and it is not off for another reason.
+    */
+  def runs(config: BulkStorageConfig, hasLegacyUpdateHistory: Boolean): Boolean =
+    config.updateHistoryLoad.enabled && config.staging.isDefined && config.committed.isDefined &&
+      offBecause(hasLegacyUpdateHistory).isEmpty
 
   /** Updates inserted together. One insert is for one migration id and
     * synchronizer, so all updates have the same ones.
@@ -529,12 +606,40 @@ object UpdateHistoryLoadFromBulkStorage {
     def markComplete()(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.setValue(completeKvStoreKey, true)
 
-    def reset()(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] =
+    /** From when the update history is complete: the start of the first
+      * loaded segment, or the end of the load if none was loaded. None if
+      * nothing was to be loaded.
+      */
+    def readLoadedFrom()(implicit
+        tc: TraceContext,
+        ec: ExecutionContext,
+    ): Future[Option[CantonTimestamp]] = {
+      import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+      kvProvider.store
+        .readValueAndLogOnDecodingFailure[CantonTimestamp](loadedFromKvStoreKey)
+        .value
+    }
+
+    def persistLoadedFrom(loadedFrom: CantonTimestamp)(implicit tc: TraceContext): Future[Unit] = {
+      import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+      kvProvider.store.setValue(loadedFromKvStoreKey, loadedFrom)
+    }
+
+    /** A complete load becomes a load up to `loadBefore` with nothing loaded
+      * yet. Each step leaves a state from which a restart reopens it again.
+      */
+    def reopen(loadBefore: TimestampWithMigrationId)(implicit
+        tc: TraceContext,
+        ec: ExecutionContext,
+    ): Future[Unit] =
       for {
-        _ <- kvProvider.store.deleteKey(completeKvStoreKey)
+        _ <- persistLoadBefore(loadBefore)
         _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
-        _ <- kvProvider.store.deleteKey(loadBeforeKvStoreKey)
+        _ <- kvProvider.store.deleteKey(completeKvStoreKey)
       } yield ()
+
+    def reset()(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] =
+      resetProgress(kvProvider)
   }
 
   object Progress {
