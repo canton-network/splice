@@ -134,8 +134,8 @@ const createRouter = (config: SvConfig) => {
   const dappMode = getDappModeConfig(config);
   const operator = dappMode ? undefined : requireOperatorConfig(config);
   const toGovernance = <Navigate to="/governance/proposals" replace />;
-  // TODO(#8299): show the operator pages (DSO info, Amulet price and its votes) read-only in dApp
-  // mode instead of redirecting; only validator-onboarding keeps the redirect.
+  // The DSO info and Amulet price pages are shown read-only in dApp mode; the pages below concern
+  // only the node operator (onboarding secrets) or need the operator's SV app.
   const operatorOnly = (page: React.ReactElement) => (dappMode ? toGovernance : page);
 
   return createBrowserRouter(
@@ -156,16 +156,18 @@ const createRouter = (config: SvConfig) => {
         }
       >
         <Route path="/" element={<Root />}>
-          <Route index element={operatorOnly(<Dso />)} />
-          <Route path="dso" element={operatorOnly(<Dso />)} />
+          <Route index element={dappMode ? toGovernance : <Dso />} />
+          <Route path="dso" element={<Dso />} />
           <Route path="validator-onboarding" element={operatorOnly(<ValidatorOnboarding />)} />
-          <Route path="amulet-price" element={operatorOnly(<AmuletPrice />)} />
+          <Route path="amulet-price" element={<AmuletPrice />} />
           <Route path="delegate-election" element={operatorOnly(<DelegateElection />)} />
           <Route path="votes" element={toGovernance} />
 
           <Route path="governance" element={toGovernance} />
           <Route path="governance/proposals" element={<Governance />} />
-          <Route path="governance/proposals/create" element={operatorOnly(<CreateProposal />)} />
+          {/* In dApp mode the forms can be filled in and reviewed but not submitted yet, see
+              useCanSubmitProposal; the DSO rules configuration form is read-only there. */}
+          <Route path="governance/proposals/create" element={<CreateProposal />} />
           <Route path="governance/proposals/:contractId" element={<VoteRequestDetails />} />
           {/* Operator mode keeps the router's default not-found error page for unknown paths. */}
           {dappMode && <Route path="*" element={toGovernance} />}

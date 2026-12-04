@@ -35,6 +35,14 @@ describe('scanGovernanceReadClient', () => {
     );
     expect(r.dso_rules_vote_results.length).toBeGreaterThan(0);
   });
+  test('lists the featured app rights of a provider in the SV app response shape', async () => {
+    const r = await client.listFeaturedAppRightsByProvider('provider::1220abc');
+    expect(r.featured_app_rights.map(c => c.contract_id)).toEqual(['featured-app-right-cid']);
+  });
+  test('checks that a party is hosted on the active synchronizer', async () => {
+    await expect(client.checkPartyIsHosted('hosted::1220abc')).resolves.toBeUndefined();
+    await expect(client.checkPartyIsHosted('unknown::1220abc')).rejects.toThrow();
+  });
   test('counts vote results', async () => {
     const acceptedCount = voteResultsAmuletRules.dso_rules_vote_results
       .concat(voteResultsDsoRules.dso_rules_vote_results)
