@@ -1503,6 +1503,24 @@ testActionTextLimits = do
 -- Voting delegation
 --------------------
 
+testVoteDelegationRequiresVoterPartyOtherThanSv : Script ()
+testVoteDelegationRequiresVoterPartyOtherThanSv = do
+  (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
+
+  -- an SV cannot delegate voting to its own operator party
+  submitMustFail sv1 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv1
+    voterParty = sv1
+
+  -- any other party works, including the operator party of another SV
+  delegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv1
+    voterParty = sv2
+  Some delegation <- queryContractId sv1 delegationCid
+  delegation === Delegation.VoteDelegation with dso; sv = sv1; voterParty = sv2
+
 testVoteDelegationRequestVote : Script ()
 testVoteDelegationRequestVote = do
   (_app, dso, (sv1, _sv2, _sv3, _sv4)) <- initMainNet
