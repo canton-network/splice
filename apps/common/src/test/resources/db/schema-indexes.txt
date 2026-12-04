@@ -101,6 +101,10 @@ dso_acs_store
   unique dso_acs_store_store_id_migration_id_contract_id_idx (store_id integer, migration_id bigint, contract_id text)
   dso_acs_store_wallet_party_idx (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, wallet_party text) where wallet_party IS NOT NULL
 
+dso_rules_store
+  primary key dso_rules_store_pkey (store_id integer, contract_id text)
+  dso_rules_store_sid_rt_en (store_id integer, record_time bigint, event_number integer)
+
 dso_txlog_store
   primary key dso_txlog_store_pkey (entry_number bigint)
   dso_txlog_store_sid_et_an_e (store_id integer, entry_type text, action_name text, accepted boolean desc) where action_name IS NOT NULL AND accepted IS NOT NULL
