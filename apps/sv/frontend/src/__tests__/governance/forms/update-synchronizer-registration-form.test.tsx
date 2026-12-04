@@ -16,12 +16,15 @@ import {
 const mockListRegistrations = vi.fn();
 const mockCreateVoteRequest = vi.fn();
 const mockVoteRequests = vi.fn();
+const mockSvAdminClient = {
+  listSynchronizerRegistrations: mockListRegistrations,
+  createVoteRequest: mockCreateVoteRequest,
+};
 vi.mock('../../../contexts/SvAdminServiceContext', async importOriginal => ({
   ...(await importOriginal<typeof import('../../../contexts/SvAdminServiceContext')>()),
-  useSvAdminClient: () => ({
-    listSynchronizerRegistrations: mockListRegistrations,
-    createVoteRequest: mockCreateVoteRequest,
-  }),
+  useSvAdminClient: () => mockSvAdminClient,
+  // the proposal mutation reads the client through the optional hook
+  useOptionalSvAdminClient: () => mockSvAdminClient,
 }));
 vi.mock('../../../hooks/useListVoteRequests', () => ({
   useListDsoRulesVoteRequests: () => mockVoteRequests(),
