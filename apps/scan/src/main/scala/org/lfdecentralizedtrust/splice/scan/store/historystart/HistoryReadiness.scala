@@ -17,8 +17,8 @@ trait HistoryReadiness {
 
   def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean]
 
-  /** Whether [[org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage]]
-    * recorded that it is complete, or does not run on this Scan.
+  /** Whether [[UpdateHistoryLoadFromBulkStorage]] recorded that it is
+    * complete, or does not run on this Scan.
     */
   def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
 
@@ -52,8 +52,7 @@ trait HistoryReadiness {
     }
 }
 
-/** @param updateHistoryLoadRuns whether
-  *   [[org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage]]
+/** @param updateHistoryLoadRuns whether [[UpdateHistoryLoadFromBulkStorage]]
   *   runs on this Scan
   */
 class ScanHistoryReadiness(
@@ -77,6 +76,6 @@ class ScanHistoryReadiness(
     Future.successful(false)
 
   override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
-    if (updateHistoryLoadRuns) UpdateHistoryLoadFromBulkStorage.isComplete(kvProvider)
+    if (updateHistoryLoadRuns) UpdateHistoryLoadFromBulkStorage.isLoadComplete(kvProvider)
     else Future.successful(true)
 }

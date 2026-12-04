@@ -140,7 +140,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
           sv1ScanBackend.appState.historyStart.get.futureValue shouldBe Some(HistoryStart.Genesis)
           val bulkStorage = sv1ScanBackend.appState.bulkStorage.value
           bulkStorage.backfillingProgress.isComplete.futureValue shouldBe true
-          bulkStorage.updateHistoryLoadProgress.isComplete().futureValue shouldBe true
+          bulkStorage.updateHistoryLoadProgress.isLoadComplete().futureValue shouldBe true
           bulkStorage.updateHistoryLoadProgress.readLastLoadedSegment().futureValue shouldBe None
         }
       }
@@ -162,7 +162,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
 
       def sv2UpdateHistoryLoaded: Boolean =
         sv2ScanBackend.appState.bulkStorage.value.updateHistoryLoadProgress
-          .isComplete()
+          .isLoadComplete()
           .futureValue
 
       sv2UpdateHistoryLoaded shouldBe false withClue

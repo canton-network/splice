@@ -183,7 +183,7 @@ class VotesStoreBackfillingTest
 
   // The update history before the history start is loaded from bulk storage
   private val fromReadiness =
-    new FakeHistoryReadiness(start = Some(HistoryStart.From(ts(50))), loadComplete = true)
+    new FakeHistoryReadiness(start = Some(HistoryStart.From(ts(50))), updateHistoryLoadComplete = true)
 
   "VotesStoreBackfilling" should {
 

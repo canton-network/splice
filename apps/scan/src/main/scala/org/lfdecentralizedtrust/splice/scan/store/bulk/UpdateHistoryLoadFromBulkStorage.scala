@@ -59,7 +59,7 @@ import scala.concurrent.duration.*
   * recorded before loading anything, because the loaded updates after `t`
   * would make a restart compute an earlier one. Once everything is loaded,
   * or there is nothing to load, the load is recorded as complete, and
-  * [[historystart.HistoryReadiness.isUpdateHistoryLoaded]] tells the Scan
+  * [[HistoryReadiness.isUpdateHistoryLoaded]] tells the Scan
   * components that wait for it. A restart then does nothing, unless the
   * analyzable time window was widened to start before the time from which
   * the update history is loaded: then it loads the segments before that time
@@ -93,7 +93,7 @@ final class UpdateHistoryLoadFromBulkStorage(
     }
 
   private def start()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
-    progress.isComplete().flatMap {
+    progress.isLoadComplete().flatMap {
       case false => startLoading()
       case true =>
         progress.readLoadedFrom().flatMap {
@@ -141,7 +141,7 @@ final class UpdateHistoryLoadFromBulkStorage(
         case Some(HistoryStart.Genesis) =>
           logger
             .info("This Scan holds update history from genesis, nothing to load from bulk storage")
-          progress.markComplete().map(_ => Some((State.Finished, NothingToLoad)))
+          progress.markLoadComplete().map(_ => Some((State.Finished, NothingToLoad)))
         case Some(from @ HistoryStart.From(historyStart)) =>
           progress.readLoadBefore().flatMap {
             case Some(loadBefore) => loadUpTo(loadBefore)
@@ -251,7 +251,7 @@ final class UpdateHistoryLoadFromBulkStorage(
         case None => progress.persistLoadedFrom(loadBefore)
         case Some(_) => Future.unit
       }
-      _ <- progress.markComplete()
+      _ <- progress.markLoadComplete()
     } yield {
       logger.info(s"Update history is loaded from bulk storage up to $loadBefore (exclusive)")
       Some((State.Finished, Loaded(loadBefore)))
@@ -391,13 +391,15 @@ final class UpdateHistoryLoadFromBulkStorage(
 }
 
 object UpdateHistoryLoadFromBulkStorage {
+  import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+
   val description = "UpdateHistoryLoadFromBulkStorage"
 
   val lastLoadedSegmentKvStoreKey = "update_history_from_bulk_storage_cursor"
 
   val loadBeforeKvStoreKey = "update_history_from_bulk_storage_load_before"
 
-  val completeKvStoreKey = "update_history_from_bulk_storage_complete"
+  val loadCompleteKvStoreKey = "update_history_from_bulk_storage_complete"
 
   val loadedFromKvStoreKey = "update_history_from_bulk_storage_loaded_from"
 
@@ -410,7 +412,7 @@ object UpdateHistoryLoadFromBulkStorage {
       ec: ExecutionContext,
   ): Future[Unit] =
     for {
-      _ <- kvProvider.store.deleteKey(completeKvStoreKey)
+      _ <- kvProvider.store.deleteKey(loadCompleteKvStoreKey)
       _ <- kvProvider.store.deleteKey(loadedFromKvStoreKey)
       _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
       _ <- kvProvider.store.deleteKey(loadBeforeKvStoreKey)
@@ -421,12 +423,12 @@ object UpdateHistoryLoadFromBulkStorage {
     * load (history from genesis, or the analyzable time window starting
     * after that update).
     */
-  def isComplete(kvProvider: ScanKeyValueProvider)(implicit
+  def isLoadComplete(kvProvider: ScanKeyValueProvider)(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Boolean] =
     kvProvider.store
-      .readValueAndLogOnDecodingFailure[Boolean](completeKvStoreKey)
+      .readValueAndLogOnDecodingFailure[Boolean](loadCompleteKvStoreKey)
       .value
       .map(_.getOrElse(false))
 
@@ -600,11 +602,11 @@ object UpdateHistoryLoadFromBulkStorage {
         .setValue(lastLoadedSegmentKvStoreKey, segment)
         .map(_ => loadedUpTo.updateValue(segment.toTimestamp))
 
-    def isComplete()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
-      UpdateHistoryLoadFromBulkStorage.isComplete(kvProvider)
+    def isLoadComplete()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
+      UpdateHistoryLoadFromBulkStorage.isLoadComplete(kvProvider)
 
-    def markComplete()(implicit tc: TraceContext): Future[Unit] =
-      kvProvider.store.setValue(completeKvStoreKey, true)
+    def markLoadComplete()(implicit tc: TraceContext): Future[Unit] =
+      kvProvider.store.setValue(loadCompleteKvStoreKey, true)
 
     /** From when the update history is complete: the start of the first
       * loaded segment, or the end of the load if none was loaded. None if
@@ -613,17 +615,13 @@ object UpdateHistoryLoadFromBulkStorage {
     def readLoadedFrom()(implicit
         tc: TraceContext,
         ec: ExecutionContext,
-    ): Future[Option[CantonTimestamp]] = {
-      import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+    ): Future[Option[CantonTimestamp]] =
       kvProvider.store
         .readValueAndLogOnDecodingFailure[CantonTimestamp](loadedFromKvStoreKey)
         .value
-    }
 
-    def persistLoadedFrom(loadedFrom: CantonTimestamp)(implicit tc: TraceContext): Future[Unit] = {
-      import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+    def persistLoadedFrom(loadedFrom: CantonTimestamp)(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.setValue(loadedFromKvStoreKey, loadedFrom)
-    }
 
     /** A complete load becomes a load up to `loadBefore` with nothing loaded
       * yet. Each step leaves a state from which a restart reopens it again.
@@ -635,7 +633,7 @@ object UpdateHistoryLoadFromBulkStorage {
       for {
         _ <- persistLoadBefore(loadBefore)
         _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
-        _ <- kvProvider.store.deleteKey(completeKvStoreKey)
+        _ <- kvProvider.store.deleteKey(loadCompleteKvStoreKey)
       } yield ()
 
     def reset()(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] =
@@ -644,10 +642,8 @@ object UpdateHistoryLoadFromBulkStorage {
 
   object Progress {
     private[UpdateHistoryLoadFromBulkStorage] implicit val loadBeforeCodec
-        : Codec[TimestampWithMigrationId] = {
-      import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
+        : Codec[TimestampWithMigrationId] =
       deriveCodec[TimestampWithMigrationId]
-    }
   }
 
   private sealed abstract class State extends Product with Serializable

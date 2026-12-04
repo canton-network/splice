@@ -84,10 +84,10 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
     "drop no partitions until the update history is loaded from bulk storage" in {
       // With a window of one day, it starts after day 0 once day 2 is ingested
       val store = mkStore(analyzableTimeWindowDuration = NonNegativeDuration.tryFromDuration(1.day))
-      val loadComplete = new AtomicBoolean(false)
+      val updateHistoryLoadComplete = new AtomicBoolean(false)
       val readiness = new FakeHistoryReadiness(
         start = Some(HistoryStart.From(daysAfter(0))),
-        loadComplete = loadComplete.get(),
+        updateHistoryLoadComplete = updateHistoryLoadComplete.get(),
       )
       val trigger = mkTrigger(store, readiness)
       withoutLegacyTables {
@@ -98,7 +98,7 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
           daysBefore <- store.listDatesWithAnyPartition()
           workDoneWhileLoading <- trigger.performWorkIfAvailable()
           daysWhileLoading <- store.listDatesWithAnyPartition()
-          _ = loadComplete.set(true)
+          _ = updateHistoryLoadComplete.set(true)
           workDoneOnceLoaded <- trigger.performWorkIfAvailable()
           daysOnceLoaded <- store.listDatesWithAnyPartition()
         } yield {

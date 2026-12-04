@@ -60,7 +60,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         steps <- data.service().mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
         loaded <- data.progress.readLastLoadedSegment()
-        complete <- data.progress.isComplete()
+        loadComplete <- data.progress.isLoadComplete()
       } yield {
         steps shouldBe Seq(
           SegmentLoaded(genesisSegment, 2),
@@ -70,7 +70,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           Loaded(firstIngested),
         )
         loaded shouldBe Some(segment(3, 4))
-        complete shouldBe true
+        loadComplete shouldBe true
       }
     }
 
@@ -94,7 +94,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           data.progress.readLastLoadedSegment().futureValue shouldBe Some(segment(1, 2))
         }
         _ = done.isCompleted shouldBe false
-        _ = data.progress.isComplete().futureValue shouldBe false
+        _ = data.progress.isLoadComplete().futureValue shouldBe false
         _ = data.segments.commitUpTo(at(5, 0))
         steps <- done
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
@@ -172,16 +172,16 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           .runWith(Sink.seq)
         _ <- data.ingestOnDestinationToo(at(7, 0))
         _ = data.segments.commitUpTo(at(8, 0))
-        completeAfterFirstRun <- data.progress.isComplete()
+        loadCompleteAfterFirstRun <- data.progress.isLoadComplete()
         secondRun <- data.service().mksrc().runWith(Sink.seq)
         loaded <- data.progress.readLastLoadedSegment()
-        complete <- data.progress.isComplete()
+        loadComplete <- data.progress.isLoadComplete()
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
-        completeAfterFirstRun shouldBe false
+        loadCompleteAfterFirstRun shouldBe false
         secondRun shouldBe Seq(Loaded(firstIngested))
         loaded shouldBe Some(segment(1, 2))
-        complete shouldBe true
+        loadComplete shouldBe true
       }
     }
 
@@ -265,14 +265,14 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         secondRun <- widened.service().mksrc().runWith(Sink.seq)
         _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
         loadedFrom <- widened.progress.readLoadedFrom()
-        complete <- widened.progress.isComplete()
+        loadComplete <- widened.progress.isLoadComplete()
         thirdRun <- widened.service().mksrc().runWith(Sink.seq)
       } yield {
         firstRun.headOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
         loadedFromFirst shouldBe Some(at(1, 0))
         secondRun shouldBe Seq(SegmentLoaded(genesisSegment, 2), Loaded(at(1, 0)))
         loadedFrom shouldBe Some(CantonTimestamp.MinValue)
-        complete shouldBe true
+        loadComplete shouldBe true
         thirdRun shouldBe Seq(AlreadyLoaded)
       }
     }
@@ -285,19 +285,19 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         // As if it had stopped after inserting the segments after this one,
         // but before recording them as loaded
         _ <- data.progress.persistLastLoadedSegment(segment(1, 2))
-        completeAfterFirstRun <- data.progress.isComplete()
+        loadCompleteAfterFirstRun <- data.progress.isLoadComplete()
         steps <- data.service().mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
-        complete <- data.progress.isComplete()
+        loadComplete <- data.progress.isLoadComplete()
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(3, 4), 1))
-        completeAfterFirstRun shouldBe false
+        loadCompleteAfterFirstRun shouldBe false
         steps shouldBe Seq(
           SegmentLoaded(segment(2, 3), 0),
           SegmentLoaded(segment(3, 4), 0),
           Loaded(firstIngested),
         )
-        complete shouldBe true
+        loadComplete shouldBe true
       }
     }
 
@@ -433,11 +433,11 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         data <- setupTestData(start = Some(HistoryStart.Genesis))
         steps <- data.service().mksrc().runWith(Sink.seq)
         updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
-        complete <- data.progress.isComplete()
+        loadComplete <- data.progress.isLoadComplete()
       } yield {
         steps shouldBe Seq(NothingToLoad)
         updates.map(_.update.update.recordTime) shouldBe Seq(at(3, 30), at(4, 10))
-        complete shouldBe true
+        loadComplete shouldBe true
       }
     }
 
