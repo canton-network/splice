@@ -478,6 +478,7 @@ testRacingSvRemoval = do
         accept = True
         reason = Reason with url = ""; body = "OK, let them go"
         optCastAt = None
+        optVoterParty = None
     result2 <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
       voterParty = None
       requestCid = result1.voteRequest
@@ -486,6 +487,7 @@ testRacingSvRemoval = do
         accept = True
         reason = Reason with url = ""; body = "OK, let them go"
         optCastAt = None
+        optVoterParty = None
     result3 <- submit (actAs sv3 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
       voterParty = None
       requestCid = result2.voteRequest
@@ -494,6 +496,7 @@ testRacingSvRemoval = do
         accept = True
         reason = Reason with url = ""; body = "OK, let them go"
         optCastAt = None
+        optVoterParty = None
     result4 <- submit (actAs sv4 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
       voterParty = None
       requestCid = result3.voteRequest
@@ -502,6 +505,7 @@ testRacingSvRemoval = do
         accept = True
         reason = Reason with url = ""; body = "OK, let them go"
         optCastAt = None
+        optVoterParty = None
     pure result4.voteRequest
 
   -- sv1 attempts to immediatly accept the request to remove sv2
@@ -611,6 +615,7 @@ testRacingSvRemoval = do
       accept = True
       reason = Reason with url = ""; body = "yes, let me go please!"
       optCastAt = None
+      optVoterParty = None
   let req5 = castResult.voteRequest
 
   -- and actually early closing is possible, as everybody has voted and the outcome is definite
@@ -1160,6 +1165,7 @@ testVoteCastingCooldown  = do
       accept = False
       reason = Reason with url = ""; body = "noooo, let me stay on please!"
       optCastAt = None
+      optVoterParty = None
   let requestCid = result.voteRequest
 
   -- The second vote SV2 fails though
@@ -1171,6 +1177,7 @@ testVoteCastingCooldown  = do
           accept = False
           reason = Reason with url = ""; body = "a better rebuttal"
           optCastAt = None
+          optVoterParty = None
 
   -- And that same holds for SV1, as it voted as part of creating the request.
   _ <- submitMustFail (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
@@ -1181,6 +1188,7 @@ testVoteCastingCooldown  = do
           accept = True
           reason = Reason with url = ""; body = "a better reason"
           optCastAt = None
+          optVoterParty = None
 
   -- let the vote cooldown pass, so they can update their votes
   passTime (minutes 1)
@@ -1194,6 +1202,7 @@ testVoteCastingCooldown  = do
           accept = False
           reason = Reason with url = ""; body = "a better rebuttal"
           optCastAt = None
+          optVoterParty = None
   let requestCid = result.voteRequest
 
   -- And that same holds for SV1, as it voted as part of creating the request.
@@ -1205,6 +1214,7 @@ testVoteCastingCooldown  = do
           accept = True
           reason = Reason with url = ""; body = "a better reason"
           optCastAt = None
+          optVoterParty = None
 
   pure ()
 
@@ -1551,12 +1561,26 @@ testVoteDelegationRequestVote = do
   submitMustFail (actAs voterParty <> readAs dso) $
     exerciseCmd dsoRulesCid requestVote
 
+  now <- getTime
   result <- submit (actAs voterParty <> readAs dso) $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote
-  [(voteRequestCid, _)] <- query @VoteRequest dso
+  [(voteRequestCid, voteRequest)] <- query @VoteRequest dso
   voteRequestCid === result.voteRequest
+
+  -- the voter party is recorded on the request and on the requester's vote
+  voteRequest.optRequesterVoterParty === Some voterParty
+  voteRequest.votes === Map.fromList
+    [ ( "sv1"
+      , Vote with
+          sv = sv1
+          accept = True
+          reason = Reason with url = ""; body = "I accept, as I requested the vote."
+          optCastAt = Some now
+          optVoterParty = Some voterParty
+      )
+    ]
 
 testVoteDelegationRejectsMismatch : Script ()
 testVoteDelegationRejectsMismatch = do
@@ -1626,6 +1650,7 @@ testVoteDelegationCastVote = do
           accept = True
           reason = Reason with url = ""; body = "delegated cast"
           optCastAt = None
+          optVoterParty = None
 
   -- the voter party cannot exercise the choice directly, only via the delegation
   submitMustFail (actAs voterParty <> readAs dso) $
@@ -1637,8 +1662,82 @@ testVoteDelegationCastVote = do
       dsoRulesCid
       castVote
 
-  [(voteRequestCid, _)] <- query @VoteRequest dso
+  [(voteRequestCid, voteRequest)] <- query @VoteRequest dso
   voteRequestCid === result.voteRequest
+
+  -- the voter party is recorded on sv2's vote only: sv1's operator requested the vote
+  voteRequest.optRequesterVoterParty === None
+  fmap (.optVoterParty) voteRequest.votes === Map.fromList [("sv1", None), ("sv2", Some voterParty)]
+
+-- | The voter party recorded on a vote is the party that authorized it, whatever the caller passes in the vote.
+testVoteDelegationRecordsVoterParty : Script ()
+testVoteDelegationRecordsVoterParty = do
+  (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+  otherParty <- allocateParty "otherParty"
+
+  delegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv1
+    voterParty
+
+  requested <- submit (actAs voterParty <> readAs dso) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote = DsoRules_RequestVote with
+        requester = sv1
+        voterParty = Some voterParty
+        action = ARC_DsoRules with
+          dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
+            provider
+            activityWeight = None
+            appKind = None
+            opsParties = None
+        reason = Reason with url = ""; body = "delegated request"
+        targetEffectiveAt = None
+        voteRequestTimeout = Some (days 7)
+
+  let recordedVoterParties = do
+        [(_, voteRequest)] <- query @VoteRequest dso
+        pure (voteRequest.optRequesterVoterParty, fmap (.optVoterParty) voteRequest.votes)
+  let mkVote sv optVoterParty = Vote with
+        sv
+        accept = False
+        reason = Reason with url = ""; body = "vote"
+        optCastAt = None
+        optVoterParty
+
+  -- a delegated vote that names another party is recorded with the delegation's voter party
+  passTime (minutes 1)
+  delegated <- submit (actAs voterParty <> readAs dso) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+      dsoRulesCid
+      castVote = DsoRules_CastVote with
+        requestCid = requested.voteRequest
+        vote = mkVote sv1 (Some otherParty)
+        voterParty = Some voterParty
+  recorded <- recordedVoterParties
+  recorded === (Some voterParty, Map.fromList [("sv1", Some voterParty)])
+
+  -- an operator cannot claim that a voter party cast its vote
+  sv2Voted <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
+    requestCid = delegated.voteRequest
+    vote = mkVote sv2 (Some otherParty)
+    voterParty = None
+  recorded <- recordedVoterParties
+  recorded === (Some voterParty, Map.fromList [("sv1", Some voterParty), ("sv2", None)])
+
+  -- the operator of sv1 votes after its voter party: the vote is the operator's, the request stays the voter party's
+  passTime (minutes 1)
+  submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
+    requestCid = sv2Voted.voteRequest
+    vote = mkVote sv1 None
+    voterParty = None
+  recorded <- recordedVoterParties
+  recorded === (Some voterParty, Map.fromList [("sv1", None), ("sv2", None)])
 
 testVoteDelegationRejectsWrongVoterParty : Script ()
 testVoteDelegationRejectsWrongVoterParty = do
@@ -1744,6 +1843,7 @@ testVoteDelegationCastVoteRejectsWrongSv = do
           accept = True
           reason = Reason with url = ""; body = "delegated cast"
           optCastAt = None
+          optVoterParty = None
 
 testVoteDelegationCastVoteRejectsWrongVoterParty : Script ()
 testVoteDelegationCastVoteRejectsWrongVoterParty = do
@@ -1780,6 +1880,7 @@ testVoteDelegationCastVoteRejectsWrongVoterParty = do
           accept = True
           reason = Reason with url = ""; body = "delegated cast"
           optCastAt = None
+          optVoterParty = None
 
   -- a delegated cast that does not carry this delegation's voter party is rejected
   submitMustFail (actAs voterParty <> readAs dso) $

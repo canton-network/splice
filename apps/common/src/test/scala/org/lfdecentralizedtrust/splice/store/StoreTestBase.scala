@@ -892,6 +892,7 @@ abstract class StoreTestBase
       votes.map(e => (e.sv, e)).toMap.asJava,
       Optional.of(cid),
       effectiveAt,
+      Optional.empty(),
     )
 
     contract(
