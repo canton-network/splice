@@ -229,6 +229,25 @@
         "bulkStorage": {
           "type": "object",
           "$comment": "TODO(#8877): declare staging and committed (endpoint, region, bucketName, secretName, secretOverrides)",
+          "if": {
+            "properties": {
+              "backfilling": {
+                "properties": { "enabled": { "const": false } },
+                "required": ["enabled"]
+              }
+            },
+            "required": ["backfilling"]
+          },
+          "then": {
+            "properties": {
+              "updateHistoryLoad": {
+                "$comment": "The update history load needs bulk storage backfilling, and is on by default",
+                "properties": { "enabled": { "const": false } },
+                "required": ["enabled"]
+              }
+            },
+            "required": ["updateHistoryLoad"]
+          },
           "properties": {
             "backfilling": {
               "type": "object",

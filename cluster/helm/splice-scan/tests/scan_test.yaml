@@ -140,6 +140,45 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
           pattern: 'mock-committed-bucket'
+  - it: "turns bulk storage backfilling and loading update history off"
+    set:
+      # Things we need just to pass the schema
+      sequencerAddress: "current-sequencer-address"
+      mediatorAddress: "current-mediator-address"
+      auth:
+        jwksUrl: "https://example.com/.well-known/jwks.json"
+        targetAudience: "mock_audience"
+      # set for this test
+      bulkStorage:
+        <<: *bulkStorageBuckets
+        backfilling:
+          enabled: false
+        updateHistoryLoad:
+          enabled: false
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
+          pattern: 'backfilling.enabled = false'
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_BULK_STORAGE')].value
+          pattern: 'update-history-load.enabled = false'
+  - it: "rejects turning bulk storage backfilling off without loading update history"
+    set:
+      # Things we need just to pass the schema
+      sequencerAddress: "current-sequencer-address"
+      mediatorAddress: "current-mediator-address"
+      auth:
+        jwksUrl: "https://example.com/.well-known/jwks.json"
+        targetAudience: "mock_audience"
+      # set for this test
+      bulkStorage:
+        <<: *bulkStorageBuckets
+        backfilling:
+          enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "updateHistoryLoad"
   - it: "sets successor synchronizer"
     set:
       # Things we need just to pass the schema
