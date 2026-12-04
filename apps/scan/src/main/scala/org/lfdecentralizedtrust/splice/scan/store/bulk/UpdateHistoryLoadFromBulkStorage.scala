@@ -53,7 +53,10 @@ import scala.concurrent.duration.*
   * each loaded segment, the last loaded segment is recorded, so a restart
   * continues with the segment after it. The time up to which it loads is
   * recorded before loading anything, because the loaded updates after `t`
-  * would make a restart compute an earlier one.
+  * would make a restart compute an earlier one. Once everything is loaded,
+  * or there is nothing to load, the load is recorded as complete, and
+  * [[historystart.HistoryReadiness.isUpdateHistoryLoaded]] tells the Scan
+  * components that wait for it; a restart then does nothing.
   */
 final class UpdateHistoryLoadFromBulkStorage(
     config: UpdateHistoryLoadConfig,
@@ -83,6 +86,14 @@ final class UpdateHistoryLoadFromBulkStorage(
     }
 
   private def start()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
+    progress.isComplete().flatMap {
+      case true =>
+        logger.info("Update history is already loaded from bulk storage")
+        Future.successful(Some((State.Finished, AlreadyLoaded)))
+      case false => startLoading()
+    }
+
+  private def startLoading()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
     if (!updateHistory.isReady) waitFor("the update history to be initialized")
     else
       historyReadiness.historyStart().flatMap {
@@ -90,7 +101,7 @@ final class UpdateHistoryLoadFromBulkStorage(
         case Some(HistoryStart.Genesis) =>
           logger
             .info("This Scan holds update history from genesis, nothing to load from bulk storage")
-          Future.successful(Some((State.Finished, NothingToLoad)))
+          progress.markComplete().map(_ => Some((State.Finished, NothingToLoad)))
         case Some(from @ HistoryStart.From(historyStart)) =>
           progress.readLoadBefore().flatMap {
             case Some(loadBefore) => loadUpTo(loadBefore)
@@ -192,10 +203,11 @@ final class UpdateHistoryLoadFromBulkStorage(
 
   private def finished(loadBefore: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[Option[(State, Step)]] = {
-    logger.info(s"Update history is loaded from bulk storage up to $loadBefore (exclusive)")
-    Future.successful(Some((State.Finished, Loaded(loadBefore))))
-  }
+  ): Future[Option[(State, Step)]] =
+    progress.markComplete().map { _ =>
+      logger.info(s"Update history is loaded from bulk storage up to $loadBefore (exclusive)")
+      Some((State.Finished, Loaded(loadBefore)))
+    }
 
   private def loadNextSegment(
       loadBefore: CantonTimestamp,
@@ -332,6 +344,22 @@ object UpdateHistoryLoadFromBulkStorage {
 
   val loadBeforeKvStoreKey = "update_history_from_bulk_storage_load_before"
 
+  val completeKvStoreKey = "update_history_from_bulk_storage_complete"
+
+  /** Whether the load is recorded as complete: everything before the earliest
+    * update stored after the history start is loaded, or there was nothing to
+    * load (history from genesis, or the analyzable time window starting
+    * after that update).
+    */
+  def isComplete(kvProvider: ScanKeyValueProvider)(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Boolean] =
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure[Boolean](completeKvStoreKey)
+      .value
+      .map(_.getOrElse(false))
+
   /** Why the load does not run even when it is enabled, None if it runs.
     *
     * Update history from before the cutover to partitioned tables stays in
@@ -451,8 +479,8 @@ object UpdateHistoryLoadFromBulkStorage {
 
   private val readTimeout: FiniteDuration = 1.minute
 
-  /** Up to where to load and the last loaded segment, kept in the key-value
-    * store.
+  /** Up to where to load, the last loaded segment, and whether the load is
+    * complete, kept in the key-value store.
     */
   final class Progress(
       kvProvider: ScanKeyValueProvider,
@@ -495,8 +523,15 @@ object UpdateHistoryLoadFromBulkStorage {
         .setValue(lastLoadedSegmentKvStoreKey, segment)
         .map(_ => loadedUpTo.updateValue(segment.toTimestamp))
 
+    def isComplete()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
+      UpdateHistoryLoadFromBulkStorage.isComplete(kvProvider)
+
+    def markComplete()(implicit tc: TraceContext): Future[Unit] =
+      kvProvider.store.setValue(completeKvStoreKey, true)
+
     def reset()(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] =
       for {
+        _ <- kvProvider.store.deleteKey(completeKvStoreKey)
         _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
         _ <- kvProvider.store.deleteKey(loadBeforeKvStoreKey)
       } yield ()
@@ -546,4 +581,7 @@ object UpdateHistoryLoadFromBulkStorage {
   final case class SegmentLoaded(segment: UpdatesSegment, updates: Int) extends Step
   final case class Loaded(upTo: CantonTimestamp) extends Step
   case object NothingToLoad extends Step
+
+  /** The load was recorded as complete before this start. */
+  case object AlreadyLoaded extends Step
 }

@@ -60,6 +60,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         steps <- data.service().mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
         loaded <- data.progress.readLastLoadedSegment()
+        complete <- data.progress.isComplete()
       } yield {
         steps shouldBe Seq(
           SegmentLoaded(genesisSegment, 2),
@@ -69,6 +70,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           Loaded(firstIngested),
         )
         loaded shouldBe Some(segment(3, 4))
+        complete shouldBe true
       }
     }
 
@@ -92,6 +94,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           data.progress.readLastLoadedSegment().futureValue shouldBe Some(segment(1, 2))
         }
         _ = done.isCompleted shouldBe false
+        _ = data.progress.isComplete().futureValue shouldBe false
         _ = data.segments.commitUpTo(at(5, 0))
         steps <- done
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
@@ -169,12 +172,16 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           .runWith(Sink.seq)
         _ <- data.ingestOnDestinationToo(at(7, 0))
         _ = data.segments.commitUpTo(at(8, 0))
+        completeAfterFirstRun <- data.progress.isComplete()
         secondRun <- data.service().mksrc().runWith(Sink.seq)
         loaded <- data.progress.readLastLoadedSegment()
+        complete <- data.progress.isComplete()
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
+        completeAfterFirstRun shouldBe false
         secondRun shouldBe Seq(Loaded(firstIngested))
         loaded shouldBe Some(segment(1, 2))
+        complete shouldBe true
       }
     }
 
@@ -249,13 +256,43 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     "insert nothing twice when a loaded segment is loaded again" in {
       for {
         data <- setupTestData()
-        _ <- data.service().mksrc().runWith(Sink.seq)
-        // As if the last loaded segment had not been recorded after loading the
-        // segments after it
+        // Stopped before the load is complete
+        firstRun <- data.service().mksrc().take(4).runWith(Sink.seq)
+        // As if it had stopped after inserting the segments after this one,
+        // but before recording them as loaded
         _ <- data.progress.persistLastLoadedSegment(segment(1, 2))
+        completeAfterFirstRun <- data.progress.isComplete()
         steps <- data.service().mksrc().runWith(Sink.seq)
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
-      } yield steps.headOption shouldBe Some(SegmentLoaded(segment(2, 3), 0))
+        complete <- data.progress.isComplete()
+      } yield {
+        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(3, 4), 1))
+        completeAfterFirstRun shouldBe false
+        steps shouldBe Seq(
+          SegmentLoaded(segment(2, 3), 0),
+          SegmentLoaded(segment(3, 4), 0),
+          Loaded(firstIngested),
+        )
+        complete shouldBe true
+      }
+    }
+
+    "do nothing when restarted after the load is complete" in {
+      // The destination ingested up to 04:10, so a window of 30 minutes starts
+      // at 03:40, after the end of the load at 03:30: it is complete without
+      // loading a segment. Before it was recorded as complete, a restart
+      // deleted the updates before the end of the load again.
+      for {
+        data <- setupTestData(destinationAtw = NonNegativeDuration.tryFromDuration(30.minutes))
+        firstRun <- data.service().mksrc().runWith(Sink.seq)
+        _ <- data.loadOnDestination(at(2, 30))
+        secondRun <- data.service().mksrc().runWith(Sink.seq)
+        updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
+      } yield {
+        firstRun shouldBe Seq(Loaded(firstIngested))
+        secondRun shouldBe Seq(AlreadyLoaded)
+        updates.map(_.update.update.recordTime) should contain(at(2, 30))
+      }
     }
 
     "load everything again when restarted from scratch with another batch size" in {
@@ -372,9 +409,11 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         data <- setupTestData(start = Some(HistoryStart.Genesis))
         steps <- data.service().mksrc().runWith(Sink.seq)
         updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
+        complete <- data.progress.isComplete()
       } yield {
         steps shouldBe Seq(NothingToLoad)
         updates.map(_.update.update.recordTime) shouldBe Seq(at(3, 30), at(4, 10))
+        complete shouldBe true
       }
     }
 
