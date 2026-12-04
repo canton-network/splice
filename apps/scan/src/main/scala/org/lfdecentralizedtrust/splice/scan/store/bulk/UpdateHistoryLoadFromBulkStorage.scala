@@ -102,7 +102,10 @@ final class UpdateHistoryLoadFromBulkStorage(
           case Some(loadedFrom) =>
             lowerBound() match {
               case None => waitFor("the start of the analyzable time window to be known")
-              case Some(lower) if lower < loadedFrom => reopen(lower, loadedFrom)
+              // The window holds the updates after its start, and the
+              // update history has every update from loadedFrom on.
+              case Some(lower) if lower.immediateSuccessor < loadedFrom =>
+                reopen(lower, loadedFrom)
               case Some(_) => alreadyLoaded()
             }
         }
@@ -115,9 +118,9 @@ final class UpdateHistoryLoadFromBulkStorage(
 
   /** Loads the segments between the start of the analyzable time window,
     * which was widened, and the time from which the update history is loaded,
-    * as a load up to that time. Nothing is stored before that time but later
-    * migrations' ACS import updates, so the deletion before loading deletes
-    * nothing else.
+    * as a load up to that time. Before that time, only later migrations' ACS
+    * import updates, which stay, and segments loaded before a gap are stored,
+    * so the deletion before loading deletes only what is loaded again.
     */
   private def reopen(lower: CantonTimestamp, loadedFrom: CantonTimestamp)(implicit
       tc: TraceContext
@@ -225,7 +228,7 @@ final class UpdateHistoryLoadFromBulkStorage(
       loadBefore: CantonTimestamp,
       next: Next,
   )(implicit tc: TraceContext): Future[Option[(State, Step)]] =
-    if (next.loadedUpTo.exists(reaches(_, loadBefore))) finished(loadBefore)
+    if (next.loadedUpTo.exists(reaches(_, loadBefore))) finished(loadBefore, noGapsFrom = None)
     else
       lowerBound() match {
         // After a restart, until this Scan ingests its next update; loading
@@ -236,20 +239,28 @@ final class UpdateHistoryLoadFromBulkStorage(
             State.Loading(loadBefore, next),
             Waiting("the start of the analyzable time window to be known"),
           )
-        // Everything before loadBefore is before the start of the window
-        case Some(lower) if lower >= loadBefore => finished(loadBefore)
+        // Everything before loadBefore is before the start of the window.
+        // The segments not loaded leave a gap before loadBefore.
+        case Some(lower) if lower >= loadBefore =>
+          finished(loadBefore, noGapsFrom = Some(loadBefore))
         case Some(lower) => loadNextSegment(loadBefore, next, lower)
       }
 
-  private def finished(loadBefore: CantonTimestamp)(implicit
+  /** @param noGapsFrom from when the update history has no gaps, if the
+    *   load ends with segments it did not load; None if it loaded every
+    *   segment up to loadBefore since the recorded time
+    */
+  private def finished(loadBefore: CantonTimestamp, noGapsFrom: Option[CantonTimestamp])(implicit
       tc: TraceContext
   ): Future[Option[(State, Step)]] =
     for {
-      // Nothing was loaded: everything before loadBefore is before the start
-      // of the analyzable time window
-      _ <- progress.readLoadedFrom().flatMap {
-        case None => progress.persistLoadedFrom(loadBefore)
-        case Some(_) => Future.unit
+      _ <- noGapsFrom match {
+        case Some(from) => progress.persistLoadedFrom(from)
+        case None =>
+          progress.readLoadedFrom().flatMap {
+            case None => progress.persistLoadedFrom(loadBefore)
+            case Some(_) => Future.unit
+          }
       }
       _ <- progress.markLoadComplete()
     } yield {
@@ -268,18 +279,20 @@ final class UpdateHistoryLoadFromBulkStorage(
         logger.debug(s"No committed update segment after $after yet, waiting")
         waitThen(State.Loading(loadBefore, next), WaitingForSegment(after))
       // A segment found after skipping segments without objects can start
-      // at or after loadBefore; it holds nothing to load.
+      // at or after loadBefore; it holds nothing to load. Skipped segments
+      // before the lower bound leave a gap before it.
       case Some(segment) if reaches(segment.fromTimestamp, loadBefore) =>
-        finished(loadBefore)
+        finished(loadBefore, noGapsFrom = Some(lower))
       case Some(segment) =>
         for {
           inserted <- loadSegment(segment, loadBefore)
-          // The update history has no gaps from the start of the first segment
-          // on, up to loadBefore once all is loaded. Skipped segments leave a
-          // gap before the segment after them.
+          // The update history has no gaps after the start of the first
+          // segment, up to loadBefore once all is loaded. Skipped segments
+          // leave a gap before the segment after them. A segment holds the
+          // updates after its start.
           _ <-
             if (next.loadedUpTo.forall(_ < segment.fromTimestamp))
-              progress.persistLoadedFrom(segment.fromTimestamp)
+              progress.persistLoadedFrom(segment.fromTimestamp.immediateSuccessor)
             else Future.unit
           _ <- progress.persistLastLoadedSegment(segment)
           _ = logger.info(s"Loaded $inserted updates of the segment $segment from bulk storage")
@@ -416,18 +429,26 @@ object UpdateHistoryLoadFromBulkStorage {
       val loadRuns: Boolean,
   ) {
 
-    /** Whether the load is recorded as complete, or does not run. */
+    /** Whether the load is recorded as complete, or does not run and never
+      * started. A load turned off before it completed counts as incomplete,
+      * because it can leave a gap, until it is turned on again or the debug
+      * flags reset its progress.
+      */
     def isLoadComplete()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
-      if (loadRuns) readLoadComplete(kvProvider) else Future.successful(true)
+      readLoadComplete(kvProvider).flatMap {
+        case true => Future.successful(true)
+        case false if loadRuns => Future.successful(false)
+        case false => readLoadBeforeKv(kvProvider).map(_.isEmpty)
+      }
 
-    /** From when the loaded update history has no gaps, if the load runs and
-      * loaded anything ([[Progress.readLoadedFrom]]).
+    /** From when the loaded update history has no gaps, if the load loaded
+      * anything ([[Progress.readLoadedFrom]]).
       */
     def readLoadedFrom()(implicit
         tc: TraceContext,
         ec: ExecutionContext,
     ): Future[Option[CantonTimestamp]] =
-      if (loadRuns) readLoadedFromKv(kvProvider) else Future.successful(None)
+      readLoadedFromKv(kvProvider)
   }
 
   /** Forgets all progress of the load when `debugReresolveHistoryStart` or
@@ -470,6 +491,16 @@ object UpdateHistoryLoadFromBulkStorage {
       .readValueAndLogOnDecodingFailure[Boolean](loadCompleteKvStoreKey)
       .value
       .map(_.getOrElse(false))
+
+  private def readLoadBeforeKv(kvProvider: ScanKeyValueProvider)(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Option[TimestampWithMigrationId]] = {
+    import Progress.loadBeforeCodec
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure[TimestampWithMigrationId](loadBeforeKvStoreKey)
+      .value
+  }
 
   private def readLoadedFromKv(kvProvider: ScanKeyValueProvider)(implicit
       tc: TraceContext,
@@ -620,9 +651,7 @@ object UpdateHistoryLoadFromBulkStorage {
         tc: TraceContext,
         ec: ExecutionContext,
     ): Future[Option[TimestampWithMigrationId]] =
-      kvProvider.store
-        .readValueAndLogOnDecodingFailure[TimestampWithMigrationId](loadBeforeKvStoreKey)
-        .value
+      readLoadBeforeKv(kvProvider)
 
     def persistLoadBefore(loadBefore: TimestampWithMigrationId)(implicit
         tc: TraceContext
@@ -655,9 +684,10 @@ object UpdateHistoryLoadFromBulkStorage {
     def markLoadComplete()(implicit tc: TraceContext): Future[Unit] =
       kvProvider.store.setValue(loadCompleteKvStoreKey, true)
 
-    /** From when the update history has no gaps: the start of the first
-      * loaded segment, or of the first one after skipped segments, or the end
-      * of the load if none was loaded. None if nothing was to be loaded.
+    /** From when (inclusive) the update history has no gaps: after the start
+      * of the first loaded segment, or of the first one after skipped
+      * segments, or from the lower bound or the end of the load when the load
+      * ends with segments it did not load. None if nothing was to be loaded.
       */
     def readLoadedFrom()(implicit
         tc: TraceContext,

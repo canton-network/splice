@@ -144,9 +144,11 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
         secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 1), Loaded(firstIngested))
-        loadedFromFirst shouldBe Some(firstRun.headOption.value.segment.fromTimestamp)
-        // The skipped segment leaves a gap before 03:00
-        loadedFrom shouldBe Some(at(3, 0))
+        loadedFromFirst shouldBe Some(
+          firstRun.headOption.value.segment.fromTimestamp.immediateSuccessor
+        )
+        // The skipped segment leaves a gap up to 03:00
+        loadedFrom shouldBe Some(at(3, 0).immediateSuccessor)
         // Without the updates of the skipped segment, at 02:30 and 02:59
         updates.map(_.update.update.recordTime) shouldBe Seq(
           at(0, 10),
@@ -181,12 +183,15 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         secondRun <- data.service().mksrc().runWith(Sink.seq)
         loaded <- data.progress.readLastLoadedSegment()
         loadComplete <- data.progress.isLoadComplete()
+        loadedFrom <- data.progress.readLoadedFrom()
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
         loadCompleteAfterFirstRun shouldBe false
         secondRun shouldBe Seq(Loaded(firstIngested))
         loaded shouldBe Some(segment(1, 2))
         loadComplete shouldBe true
+        // The segments after 02:00 are not loaded
+        loadedFrom shouldBe Some(firstIngested)
       }
     }
 
@@ -274,9 +279,12 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         thirdRun <- widened.service().mksrc().runWith(Sink.seq)
       } yield {
         firstRun.headOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
-        loadedFromFirst shouldBe Some(at(1, 0))
-        secondRun shouldBe Seq(SegmentLoaded(genesisSegment, 2), Loaded(at(1, 0)))
-        loadedFrom shouldBe Some(CantonTimestamp.MinValue)
+        loadedFromFirst shouldBe Some(at(1, 0).immediateSuccessor)
+        secondRun shouldBe Seq(
+          SegmentLoaded(genesisSegment, 2),
+          Loaded(at(1, 0).immediateSuccessor),
+        )
+        loadedFrom shouldBe Some(CantonTimestamp.MinValue.immediateSuccessor)
         loadComplete shouldBe true
         thirdRun shouldBe Seq(AlreadyLoaded)
       }
@@ -321,6 +329,23 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         firstRun shouldBe Seq(Loaded(firstIngested))
         secondRun shouldBe Seq(AlreadyLoaded)
         updates.map(_.update.update.recordTime) should contain(at(2, 30))
+      }
+    }
+
+    "count a load turned off before it completed as incomplete, and one never started as complete" in {
+      for {
+        data <- setupTestData(committedUpTo = Some(at(2, 0)))
+        turnedOff = new ProgressReader(data.progressReader.kvProvider, loadRuns = false)
+        loadCompleteNeverStarted <- turnedOff.isLoadComplete()
+        _ <- data
+          .service()
+          .mksrc()
+          .collectWhile { case loaded: SegmentLoaded => loaded }
+          .runWith(Sink.seq)
+        loadCompleteTurnedOff <- turnedOff.isLoadComplete()
+      } yield {
+        loadCompleteNeverStarted shouldBe true
+        loadCompleteTurnedOff shouldBe false
       }
     }
 
@@ -590,6 +615,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       source: UpdateHistory,
       destination: UpdateHistory,
       segments: SourceSegments,
+      progressReader: ProgressReader,
       progress: Progress,
       start: Option[HistoryStart],
   ) {
@@ -779,12 +805,14 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         storage,
         loggerFactory,
       ).map(new ScanKeyValueProvider(_, loggerFactory))
+      progressReader = new ProgressReader(kvProvider, loadRuns = true)
     } yield TestData(
       source,
       migrated.getOrElse(destination),
       new SourceSegments(source, committedUpTo),
+      progressReader,
       new Progress(
-        new ProgressReader(kvProvider, loadRuns = true),
+        progressReader,
         HistoryMetrics(NoOpMetricsFactory, migration1).BulkStorage.updateHistoryLoadedUpTo,
         loggerFactory,
       ),

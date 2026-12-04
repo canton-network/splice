@@ -18,7 +18,7 @@ trait HistoryReadiness {
   def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean]
 
   /** Whether [[UpdateHistoryLoadFromBulkStorage]] recorded that it is
-    * complete, or does not run on this Scan.
+    * complete, or does not run on this Scan and never started.
     */
   def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
 
