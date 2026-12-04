@@ -146,6 +146,14 @@ runs:
         cmd: ./scripts/postgres.sh external wait
         additional_nix_args: "--keep POSTGRES_HOST --keep POSTGRES_PORT --keep POSTGRES_USER --keep POSTGRES_PASSWORD"
 
+    - name: Start Postgres sampler
+      uses: ./.github/actions/nix/run
+      with:
+        cmd: |
+          mkdir -p log
+          setsid nohup .github/actions/scripts/postgres-sampler.sh "$PWD/log/postgres-sampler.tsv" 1 > /dev/null 2>&1 < /dev/null &
+          echo "Postgres sampler started, writing log/postgres-sampler.tsv"
+
     # Starting canton before setting up SBT, to gain a bit of time doing both in parallel
     - name: Start Canton
       uses: ./.github/actions/nix/run
@@ -161,7 +169,8 @@ runs:
             echo "This job does not require Canton"
             exit 0
           fi
-          mkdir -p log
+          mkdir -p log/jfr
+          export ADDITIONAL_JAVA_TOOLS_OPTIONS="-XX:+SafepointTimeout -XX:SafepointTimeoutDelay=500 -Xlog:gc*,safepoint*:file=$PWD/log/canton-gc-%p.log:time,uptime,level,tags -XX:FlightRecorderOptions=repository=$PWD/log/jfr -XX:StartFlightRecording=settings=profile,disk=true,maxsize=4g,dumponexit=true,filename=$PWD/log/canton.jfr"
           ./start-canton.sh -p external -D ${{ inputs.start_canton_options }}
         additional_nix_args: "--keep POSTGRES_HOST --keep POSTGRES_PORT --keep POSTGRES_USER --keep POSTGRES_PASSWORD ${{ inputs.additional_nix_args }}"
 
@@ -352,7 +361,7 @@ runs:
     - name: Upload logs
       # We upload the logs on not success so that we also capture them for cancelled runs
       # Unfortunately when our apps don't init and stop with sys.exit(1) the run is considered cancelled (as it fails with a timeout) but we do need the logs
-      if: ${{ !success() }}
+      if: ${{ always() }}
       uses: ./.github/actions/sbt/upload_logs
       with:
         name: "logs-${{ inputs.test_suite_name }}-${{ inputs.runner_index }}"
