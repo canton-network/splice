@@ -256,7 +256,7 @@ class BulkStorage(
     loggerFactory,
   )
 
-  private val updateHistoryLoadProgress =
+  val updateHistoryLoadProgress =
     new UpdateHistoryLoadFromBulkStorage.Progress(
       kvProvider,
       historyMetrics.BulkStorage.updateHistoryLoadedUpTo,

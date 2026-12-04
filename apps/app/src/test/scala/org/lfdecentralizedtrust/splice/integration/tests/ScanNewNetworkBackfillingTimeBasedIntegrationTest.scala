@@ -85,9 +85,10 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
                 pollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
               ),
               // sv2 joins after genesis, so it turns update history
-              // backfilling from peers off by itself.
+              // backfilling from peers off by itself. sv1, the founder, has
+              // nothing to load.
               updateHistoryLoad = UpdateHistoryLoadConfig(
-                enabled = name == "sv2Scan",
+                enabled = true,
                 pollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
               ),
             ),
@@ -101,6 +102,15 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
     val connection = new S3BucketConnectionForTests(s3ConfigMock(bucketName), loggerFactory)
     val keys = connection.listObjects.futureValue.contents().asScala.map(_.key()).toSeq
     connection.getChecksums(keys).futureValue.map(o => o.key -> o.checksum).toMap
+  }
+
+  private def lastModifiedIn(bucketName: String): Map[String, java.time.Instant] = {
+    val connection = new S3BucketConnectionForTests(s3ConfigMock(bucketName), loggerFactory)
+    connection.listObjects.futureValue
+      .contents()
+      .asScala
+      .map(o => o.key() -> o.lastModified())
+      .toMap
   }
 
   private def folderRange(key: String): (CantonTimestamp, CantonTimestamp) =
@@ -132,10 +142,15 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         startAllSync(sv1ScanBackend, sv1Backend, sv1ValidatorBackend)
       }
 
-      clue("sv1 records genesis as its history start and completes its backfill without copying") {
+      clue(
+        "sv1 records genesis as its history start, and completes its backfill and its update history load without copying or loading"
+      ) {
         eventually() {
           sv1ScanBackend.appState.historyStart.get.futureValue shouldBe Some(HistoryStart.Genesis)
-          sv1ScanBackend.appState.bulkStorage.value.backfillingProgress.isComplete.futureValue shouldBe true
+          val bulkStorage = sv1ScanBackend.appState.bulkStorage.value
+          bulkStorage.backfillingProgress.isComplete.futureValue shouldBe true
+          bulkStorage.updateHistoryLoadProgress.isComplete().futureValue shouldBe true
+          bulkStorage.updateHistoryLoadProgress.readLastLoadedSegment().futureValue shouldBe None
         }
       }
 
@@ -153,6 +168,15 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
           }
         }
       val firstOwnSegmentStart = sv2HistoryStart.firstOwnSegmentStart(scanStorageConfigV1)
+
+      def sv2UpdateHistoryLoaded: Boolean =
+        sv2ScanBackend.appState.bulkStorage.value.updateHistoryLoadProgress
+          .isComplete()
+          .futureValue
+
+      clue("sv2's update history load is not complete before sv1 commits the segments to load") {
+        sv2UpdateHistoryLoaded shouldBe false
+      }
 
       def advanceHourlyTo(target: CantonTimestamp): Unit = {
         val hours = Duration.between(getLedgerTime.toInstant, target.toInstant).toHours + 1
@@ -246,12 +270,46 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
           encodedUpdatesUpTo(sv2ScanBackend, sv2HistoryStart.recordTime) shouldBe sv1Updates
         }
       }
+
+      clue("sv2 records its update history load as complete") {
+        eventually() {
+          sv2UpdateHistoryLoaded shouldBe true
+        }
+      }
+
+      clue("sv2 backfills its votes store") {
+        eventually(timeUntilSuccess = 2.minutes) {
+          sv2ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+        }
+      }
+
+      val sv2OwnWhenLoaded = ownUpdatesIn(bucket("sv2Scan", "committed"))
+      val sv2OwnWrittenWhenLoaded =
+        lastModifiedIn(bucket("sv2Scan", "committed")).view
+          .filterKeys(sv2OwnWhenLoaded.contains)
+          .toMap
+      val nextSegmentEnd = scanStorageConfigV1.computeBulkSnapshotTimeAfter(firstOwnSegmentEnd)
+
+      clue(s"Advance past the end of sv2's next segment $nextSegmentEnd") {
+        advanceHourlyTo(nextSegmentEnd.plus(Duration.ofHours(1)))
+      }
+
+      clue("sv2 commits further own segments, and none of those committed before again") {
+        eventually(timeUntilSuccess = 2.minutes) {
+          val sv2Own = ownUpdatesIn(bucket("sv2Scan", "committed"))
+          sv2Own.keySet should not be sv2OwnWhenLoaded.keySet
+          sv2Own.view.filterKeys(sv2OwnWhenLoaded.contains).toMap shouldBe sv2OwnWhenLoaded
+          lastModifiedIn(bucket("sv2Scan", "committed")).view
+            .filterKeys(sv2OwnWhenLoaded.contains)
+            .toMap shouldBe sv2OwnWrittenWhenLoaded
+        }
+      }
   }
 
   /** The updates of a Scan up to and including `recordTime`, encoded as bulk
     * storage encodes them, which leaves out what differs between participants.
     */
-  // TODO(#6311): read through the update history API once sv2 serves it
+  // TODO(#8799): read through the update history API once sv2 serves it
   private def encodedUpdatesUpTo(scan: ScanAppBackendReference, recordTime: CantonTimestamp) = {
     scan.appState.automation.updateHistory
       .getAllUpdates(None, PageLimit.tryCreate(1000))
