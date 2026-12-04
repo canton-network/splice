@@ -39,9 +39,7 @@ function createLedgerApiAudience(
   forceCreate: boolean = false // create the audience also for non-prod clusters. TODO(#2873): drop the manually-created legacy audience, always create via pulumi
 ): ResolvedOutput<string> {
   const audienceConfig = auth0Config.audiences.ledgerApi;
-  const identifier = forceCreate
-    ? `https://ledger_api.${namespace}.${clusterBasename}.canton.network`
-    : getApiAudience('ledgerApi', namespace);
+  const identifier = getApiAudience('ledgerApi', namespace);
   if (audienceConfig.type === 'namespaced-managed' || forceCreate) {
     // On prod clusters, we create a ledger API per SV namespace
     const resource = new auth0.ResourceServer(
@@ -140,6 +138,27 @@ function createParticipantAdminApiAudience(
       .join('')}`,
     {
       name: `Participant Admin API for node ${namespace} on ${clusterBasename} (Pulumi managed)`,
+      identifier,
+      tokenLifetime: tokenLifetime(),
+    },
+    { provider: auth0DomainProvider }
+  );
+  return { value: identifier, output: resource.identifier };
+}
+
+function createSyncOperatorApiAudience(
+  namespace: string,
+  clusterBasename: string,
+  auth0DomainProvider: auth0.Provider
+): ResolvedOutput<string> {
+  const identifier = getApiAudience('syncOperatorApi', namespace);
+  const resource = new auth0.ResourceServer(
+    `SyncOperatorApi${namespace
+      .split('-')
+      .map(s => _.capitalize(s))
+      .join('')}`,
+    {
+      name: `Sync Operator API for node ${namespace} on ${clusterBasename} (Pulumi managed)`,
       identifier,
       tokenLifetime: tokenLifetime(),
     },
@@ -630,7 +649,7 @@ function auth0ForDSyncNamespace(
 ): pulumi.Output<Auth0NamespaceConfig> {
   const id = namespace.replace(/-/g, '');
   const aud = createLedgerApiAudience(
-    `${id}LedgerApi`,
+    namespace,
     clusterBasename,
     provider,
     true // We create the audience also for non-prod clusters, as we did not create it manually and don't want to (as opposed to other tenants where we're still using hand-created legacy stuff).
@@ -640,6 +659,7 @@ function auth0ForDSyncNamespace(
     clusterBasename,
     provider
   );
+  const syncOperatorAud = createSyncOperatorApiAudience(namespace, clusterBasename, provider);
   const opApp = newM2MApp(
     `${id}DsyncOpApp`,
     `${id.toUpperCase()} dSync Operator`,
@@ -647,17 +667,18 @@ function auth0ForDSyncNamespace(
     clusterBasename,
     aud,
     participantAdminAud,
-    aud, // For now, no need for a separate audience for the app, as it doesn't have an admin API yet
+    syncOperatorAud,
     provider,
     false // We don't want to support the legacy audience for dSync, as its tenant does not have the manually created audience, and we'd rather not create it manually.
   );
   return pulumi
-    .all([aud.output, participantAdminAud.output, opApp.id])
-    .apply(([audValue, adminAudValue, opAppValue]) => {
+    .all([aud.output, participantAdminAud.output, syncOperatorAud.output, opApp.id])
+    .apply(([audValue, adminAudValue, syncOperatorAudValue, opAppValue]) => {
       return {
         audiences: {
           ledgerApi: audValue,
           participantAdminApi: adminAudValue,
+          syncOperatorApi: syncOperatorAudValue,
         },
         backendClientIds: {
           dSync: opAppValue,

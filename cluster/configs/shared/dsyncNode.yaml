@@ -15,6 +15,14 @@ participant:
     requests:
       cpu: "1"
       memory: "12Gi"
+syncOperator:
+  # TODO(splice#7780): figure out what resources are needed for the sync operator, and set them here.
+  resources:
+    limits:
+      memory: "1536Mi"
+    requests:
+      cpu: "0.2"
+      memory: "1536Mi"
 sequencer:
   enableAntiAffinity: false
   resources:

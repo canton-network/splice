@@ -12,6 +12,7 @@ export type Auth0NamespaceAudiences = {
   participantAdminApi: string;
   validatorApi?: string; // Empty for dSync namespaces
   svAppApi?: string; // Empty for validator-only namespaces
+  syncOperatorApi?: string; // Only set for dSync namespaces
 };
 
 export type Auth0NamespaceBackendClientIds = {

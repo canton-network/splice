@@ -14,7 +14,7 @@ import com.digitalasset.canton.console.{
   SequencerReference,
 }
 import com.digitalasset.canton.discard.Implicits.DiscardOps
-import com.digitalasset.canton.protocol.{DynamicSynchronizerParameters, SynchronizerLimits}
+import com.digitalasset.canton.protocol.{DynamicSynchronizerParameters, TopologyLimitsView}
 import com.digitalasset.canton.topology.transaction.SignedTopologyTransaction.GenericSignedTopologyTransaction
 import com.digitalasset.canton.topology.transaction.TopologyTransactionDeserializationContext
 import java.nio.file.{Files, Path, Paths}
@@ -23,8 +23,6 @@ val numNodes = 4
 val synchronizerName = "dedicated"
 // We have a threshold of three, so signing the bootstrapping transactions only with the first three sequencers.
 val numSigningSequencers = 3
-// The sequencer threshold set below: only this many sequencers need to submit each traffic update.
-val numTrafficSequencers = 2
 
 case class DsyncNode(
     index: Int,
@@ -46,7 +44,6 @@ val nodes = (1 to numNodes).map(i =>
   )
 )
 val signingNodes = nodes.take(numSigningSequencers)
-val trafficNodes = nodes.take(numTrafficSequencers)
 
 // ---------------------------------------------------------------------------------------------------------------
 // Exchanging files
@@ -75,7 +72,7 @@ def writeTransactions(
 def readTransactions(name: String): Seq[GenericSignedTopologyTransaction] =
   SignedTopologyTransactions
     .readFromTrustedFile(
-      TopologyTransactionDeserializationContext(SynchronizerLimits.default),
+      TopologyTransactionDeserializationContext(TopologyLimitsView.default),
       exchangeFile(name),
     )
     .fold(err => sys.error(s"Unable to read $name: $err"), _.transactions)
@@ -533,37 +530,9 @@ participantIds.foreach { participantId =>
   )
 }
 
-val maxTraffic = NonNegativeLong.tryCreate(Long.MaxValue)
-
 // Base traffic is zero, so every participant and mediator needs purchased traffic to be able to submit anything.
-// We always use serial 1: on reruns the sequencers ignore the update as outdated, which is fine
-// since the balance is already max.
-// The update is delivered as soon as a threshold of sequencers submitted it, and further submissions
-// of it are then refused, so only the 2 sequencers required by the threshold set above submit it.
-// Resubmitting within the same submission window would be refused for the same reason, so we skip
-// members that already have a traffic balance. The sequencers only report the traffic state of
-// members that are known in the topology, so for participants this only works once they have connected.
-// TODO(canton-network/splice-multi-sync#87): Once we integrate the dSync operator app, it will initialize the traffic
-// balances for mediators, so those can be skipped here.
-val trafficMembers: Seq[Member] = participantIds ++ mediatorIds
-trafficNodes.foreach { node =>
-  trafficMembers.foreach { member =>
-    val name = member.uid.identifier.unwrap
-    val hasTrafficBalance = node.sequencer.traffic_control
-      .traffic_state_of_members(Seq(member))
-      .trafficStates
-      .get(member)
-      .exists(_.serial.isDefined)
-    if (hasTrafficBalance) {
-      println(
-        s"$name already has a traffic balance in the view of ${node.sequencer.name}, skipping"
-      )
-    } else {
-      println(s"${node.sequencer.name} sets the traffic balance of $name to max...")
-      node.sequencer.traffic_control.set_traffic_balance(member, PositiveInt.one, maxTraffic)
-    }
-  }
-}
+// The sync operator apps grant unlimited traffic to all mediators and to all participants that have permission
+// to join the synchronizer (which they have by now), so there is nothing to do here.
 
 // ---------------------------------------------------------------------------------------------------------------
 // Phase 6: every operator connects its participant to the sequencer in its own namespace.
@@ -586,4 +555,9 @@ nodes.foreach { node =>
 }
 
 println("dSync bootstrapped and ready. Running ping test...")
-nodes(0).participant.health.ping(nodes(1).participant.id, 10.seconds, synchronizerId)
+// The nodes only work once the sync operators have granted them traffic, so we retry for a while.
+utils.retry_until_true(10.minutes) {
+  scala.util
+    .Try(nodes(0).participant.health.ping(nodes(1).participant.id, 10.seconds, synchronizerId))
+    .isSuccess
+}

@@ -74,7 +74,10 @@ function installSpliceHelmChartByNamespaceName(
   opts?: SpliceCustomResourceOptions,
   includeNamespaceInName = true,
   affinityAndTolerations: object = appsKubernetesScheduling,
-  timeout: number = HELM_CHART_TIMEOUT_SEC
+  timeout: number = HELM_CHART_TIMEOUT_SEC,
+  // Don't wait for the resources of the release to become ready, for apps that only become ready after something that
+  // happens outside of the pulumi deployment.
+  skipAwait: boolean = false
 ): InstalledHelmChart {
   if (spliceConfig.pulumiProjectConfig.installDataOnly) {
     return new SplicePlaceholderResource(name);
@@ -92,6 +95,7 @@ function installSpliceHelmChartByNamespaceName(
           ...imagePullPolicy,
         },
         timeout,
+        ...(skipAwait ? { skipAwait } : {}),
         maxHistory: HELM_MAX_HISTORY_SIZE,
       },
       opts
@@ -108,7 +112,8 @@ export function installSpliceHelmChart(
   opts?: SpliceCustomResourceOptions,
   includeNamespaceInName = true,
   affinityAndTolerations: object = appsKubernetesScheduling,
-  timeout: number = HELM_CHART_TIMEOUT_SEC
+  timeout: number = HELM_CHART_TIMEOUT_SEC,
+  skipAwait: boolean = false
 ): InstalledHelmChart {
   return installSpliceHelmChartByNamespaceName(
     xns.logicalName,
@@ -120,7 +125,8 @@ export function installSpliceHelmChart(
     opts,
     includeNamespaceInName,
     affinityAndTolerations,
-    timeout
+    timeout,
+    skipAwait
   );
 }
 

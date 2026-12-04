@@ -17,6 +17,8 @@ import {
   installParticipant,
 } from '@canton-network/splice-pulumi-common-sv';
 
+import { installSyncOperator, installSyncOperatorIngress } from './syncOperator';
+
 function installIngress(xns: ExactNamespace) {
   const dsyncMigrationConfig = dSyncMigrationConfigForNode(xns.logicalName);
 
@@ -57,7 +59,7 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   const config = configForDSyncNode(namespace);
   const dsyncMigrationConfig = dSyncMigrationConfigForNode(namespace);
   const ledgerApiUserSecret = await installLedgerApiUserSecret(auth0Client, xns, 'dsync', 'dsync');
-  await installParticipant(
+  const participant = await installParticipant(
     {
       xns,
       participant: config.participant,
@@ -72,4 +74,14 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
     },
     { dependsOn: [...imagePullDeps, ledgerApiUserSecret] }
   );
+  const syncOperator = installSyncOperator(
+    xns,
+    config.syncOperator,
+    dsyncMigrationConfig.active.version,
+    dsyncMigrationConfig.activeMigrationId,
+    auth0Client.getCfg(),
+    participant.db,
+    { dependsOn: [...imagePullDeps, participant.chart] }
+  );
+  installSyncOperatorIngress(xns, [syncOperator]);
 }
