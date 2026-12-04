@@ -125,16 +125,25 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
 
     "be accepted with its defaults and both buckets" in {
       val goodConfig = CantonConfig.mergeConfigs(config, Seq(withBulkStorage(bothBuckets)))
-      SpliceConfig.loadAndValidate(goodConfig).value.scanApps.values.headOption.value.bulkStorage
+      SpliceConfig
+        .loadAndValidate(goodConfig)
+        .value
+        .scanApps
+        .values
+        .headOption
+        .value
+        .bulkStorage
         .loadsUpdateHistory shouldBe true
     }
 
     "be rejected with only one bucket" in {
-      val buggyConfig =
-        CantonConfig.mergeConfigs(config, Seq(withBulkStorage(s"staging = ${bucket("staging")}")))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "bulk-storage needs both the staging and the committed bucket, or neither"
-      )
+      forAll(Seq("staging", "committed")) { name =>
+        val buggyConfig =
+          CantonConfig.mergeConfigs(config, Seq(withBulkStorage(s"$name = ${bucket(name)}")))
+        SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
+          "bulk-storage needs both the staging and the committed bucket, or neither"
+        )
+      }
     }
 
     "be rejected when only bulk storage backfilling is turned off" in {
@@ -156,7 +165,14 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
           )
         ),
       )
-      SpliceConfig.loadAndValidate(goodConfig).value.scanApps.values.headOption.value.bulkStorage
+      SpliceConfig
+        .loadAndValidate(goodConfig)
+        .value
+        .scanApps
+        .values
+        .headOption
+        .value
+        .bulkStorage
         .loadsUpdateHistory shouldBe false
     }
   }
