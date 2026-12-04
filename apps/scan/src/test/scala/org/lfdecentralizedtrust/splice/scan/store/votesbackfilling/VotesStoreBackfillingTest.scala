@@ -240,28 +240,27 @@ class VotesStoreBackfillingTest
       val store = new FakeStore(Some(ts(100)))
       val peers = new ScriptedPeers(Success(Seq.empty))
       val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))))
-      service(store, peers, local, historyReadiness = fromReadiness)
+      val steps = service(store, peers, local, historyReadiness = fromReadiness)
         .mksrc()
         .runWith(Sink.seq)
-        .map { steps =>
-          steps shouldBe Seq(Started(cursor(100)), Completed)
-          peers.calls.get().map(_._1) shouldBe Vector(cursor(100))
-          local.calls.get() shouldBe empty
-        }
+        .futureValue
+      steps shouldBe Seq(Started(cursor(100)), Completed)
+      peers.calls.get().map(_._1) shouldBe Vector(cursor(100))
+      local.calls.get() shouldBe empty
     }
 
     "copy from the update history while the history start is not determined yet" in {
       val store = new FakeStore(Some(ts(100)))
       val peers = new ScriptedPeers()
       val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))), noOlderUpdates)
-      service(store, peers, local, historyReadiness = new FakeHistoryReadiness(start = None))
-        .mksrc()
-        .runWith(Sink.seq)
-        .map { steps =>
-          steps shouldBe Seq(Started(cursor(100)), Completed)
-          local.calls.get() shouldBe Vector(ts(100) -> 2)
-          peers.calls.get() shouldBe empty
-        }
+      val steps =
+        service(store, peers, local, historyReadiness = new FakeHistoryReadiness(start = None))
+          .mksrc()
+          .runWith(Sink.seq)
+          .futureValue
+      steps shouldBe Seq(Started(cursor(100)), Completed)
+      local.calls.get() shouldBe Vector(ts(100) -> 2)
+      peers.calls.get() shouldBe empty
     }
 
     "wait until the update history has ingested up to where the votes store started" in {

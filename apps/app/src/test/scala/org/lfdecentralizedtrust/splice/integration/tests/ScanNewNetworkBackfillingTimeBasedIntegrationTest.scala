@@ -165,9 +165,8 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
           .isComplete()
           .futureValue
 
-      clue("sv2's update history load is not complete before sv1 commits the segments to load") {
-        sv2UpdateHistoryLoaded shouldBe false
-      }
+      sv2UpdateHistoryLoaded shouldBe false withClue
+        "sv2's update history load is not complete before sv1 commits the segments to load"
 
       def advanceHourlyTo(target: CantonTimestamp): Unit = {
         val hours = Duration.between(getLedgerTime.toInstant, target.toInstant).toHours + 1
@@ -224,7 +223,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
       clue(
         "sv2 commits its own update segments from its first own segment start, equal to sv1's"
       ) {
-        eventually(timeUntilSuccess = 2.minutes) {
+        eventually() {
           val sv2Own = ownUpdatesIn(bucket("sv2Scan", "committed"))
           val sv1Own = ownUpdatesIn(bucket("sv1Scan", "committed"))
           val sv1OwnStaging = ownUpdatesIn(bucket("sv1Scan", "staging"))
@@ -276,7 +275,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
       }
 
       clue("sv2 commits further own segments, and keeps those committed before") {
-        eventually(timeUntilSuccess = 2.minutes) {
+        eventually() {
           val sv2Own = ownUpdatesIn(bucket("sv2Scan", "committed"))
           sv2Own.keySet should not be sv2OwnWhenLoaded.keySet
           sv2Own.view.filterKeys(sv2OwnWhenLoaded.contains).toMap shouldBe sv2OwnWhenLoaded
