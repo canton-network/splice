@@ -414,8 +414,6 @@ class BftCallExecutorTest
 
       // On the first attempt, the scans hasData picks are 0, 1 and 2: scan 0 fails, 1 and 2 disagree, no consensus.
       // That attempt can only succeed if the retry re-runs hasData and thereby swaps scan 0 for scan 3.
-      // Scan 2's disagreement in the successful attempt is logged only after the call's future completes, so asserting
-      // on it would be racy. Logging it at INFO instead means no log assertion or suppression is needed.
       BftCallExecutor
         .bftCallForEventualConsistencyEndpoints(
           connections,
@@ -426,6 +424,7 @@ class BftCallExecutorTest
           getData,
           "test",
           callConfig,
+          // Log Scan 2's disagreement in the successful attempt at INFO to avoid triggering the warning checks.
           disagreementLogLevel = Level.INFO,
         )
         .map { outcome =>
