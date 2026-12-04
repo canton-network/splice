@@ -176,14 +176,18 @@ abstract class ValidatorPreflightIntegrationTestBase
       if (isDevNet) {
         tapAmulets(100)
 
-        clue(s"Creating transfer offer for: $bobPartyId") {
+        actAndCheck(s"Creating transfer offer for: $bobPartyId",
           createTransferOffer(
             PartyId.tryFromProtoPrimitive(bobPartyId),
             BigDecimal("10"),
             90,
             "p2ptransfer",
           )
-        }
+        )(
+          "UI navigated to /transactions upon creating transfer offer",
+          _ =>
+            webDriver.getCurrentUrl should endWith("/transactions")
+        )
       }
 
       logout()
