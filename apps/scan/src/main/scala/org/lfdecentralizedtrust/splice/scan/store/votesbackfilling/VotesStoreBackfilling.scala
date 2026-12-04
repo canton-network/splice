@@ -20,6 +20,7 @@ import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
   UndecodablePeerVoteResult,
   VotesBackfillCursor,
 }
+import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, HistoryStart}
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success}
@@ -33,7 +34,8 @@ import scala.util.{Failure, Success}
   *   `maxLocalHistory` before the votes store started ingesting, has all missing vote results in its own
   *   update history, and copies them from there. This is the Scan of the founding SV on a new network,
   *   which has no peers to ask. The bound keeps the amount of update history to read small: on a
-  *   long-running network, reading it all would take very long.
+  *   long-running network, reading it all would take very long. While the update history before
+  *   the Scan's history start is loaded from bulk storage, it has gaps, so the Scan reads from peers.
   * - All other Scans read from peer Scans, until the peers say that there is nothing older.
   *
   * One Pekko stream, walking backwards in time one page at a time; modeled on
@@ -46,6 +48,7 @@ class VotesStoreBackfilling(
     local: LocalVotesSource,
     peers: PeerVotesSource,
     votesStore: VotesBackfillingStore,
+    historyReadiness: HistoryReadiness,
     override val loggerFactory: NamedLoggerFactory,
 )(implicit actorSystem: ActorSystem, ec: ExecutionContext)
     extends NamedLogging
@@ -107,17 +110,19 @@ class VotesStoreBackfilling(
   /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet.
     *
     * The local update history is only used if it has everything between the start of the network and
-    * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
+    * `firstIngested`: it starts with the founding transaction, has ingested up to `firstIngested`, and,
+    * if this Scan's history starts after genesis, the update history before then is loaded from bulk
+    * storage. A load that has passed the founding transaction but is not complete leaves a gap.
     */
   private def chooseSource(
       firstIngested: CantonTimestamp
   )(implicit tc: TraceContext): Future[Option[BackfillingSource]] =
-    local.historyStart().map {
+    local.historyStart().flatMap {
       case LocalVotesSource.NotIngested =>
         logger.debug("The update history has not ingested anything yet, waiting")
-        None
+        Future.successful(None)
       case LocalVotesSource.NotFromGenesis =>
-        Some(FromPeers)
+        Future.successful(Some(FromPeers))
       case start: LocalVotesSource.FromGenesis =>
         val localHistory =
           java.time.Duration.between(start.foundingRecordTime.toInstant, firstIngested.toInstant)
@@ -127,15 +132,32 @@ class VotesStoreBackfilling(
               s"but that is more than $maxLocalHistory before the vote store started ingesting at $firstIngested: " +
               "backfilling from peers instead of reading that much update history"
           )
-          Some(FromPeers)
-        } else if (start.ingestedUpTo.exists(_ >= firstIngested)) {
-          Some(FromLocalHistory(start))
-        } else {
-          logger.debug(
-            s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
-          )
-          None
-        }
+          Future.successful(Some(FromPeers))
+        } else
+          isLoadedBeforeHistoryStart().map {
+            case false =>
+              logger.info(
+                s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+                  "but it is still being loaded from bulk storage: backfilling from peers instead"
+              )
+              Some(FromPeers)
+            case true if start.ingestedUpTo.exists(_ >= firstIngested) =>
+              Some(FromLocalHistory(start))
+            case true =>
+              logger.debug(
+                s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
+              )
+              None
+          }
+    }
+
+  /** False only while the update history before this Scan's history start is loaded from bulk
+    * storage. A Scan whose history start is not known yet has loaded nothing.
+    */
+  private def isLoadedBeforeHistoryStart()(implicit tc: TraceContext): Future[Boolean] =
+    historyReadiness.historyStart().flatMap {
+      case Some(HistoryStart.From(_)) => historyReadiness.isUpdateHistoryLoadComplete
+      case Some(HistoryStart.Genesis) | None => Future.successful(true)
     }
 
   private def localStep(

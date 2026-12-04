@@ -11,6 +11,7 @@ class FakeHistoryReadiness(
     backfilled: => Boolean = false,
     start: => Option[HistoryStart] = None,
     snapshotSeeded: => Boolean = false,
+    loadComplete: => Boolean = false,
 ) extends HistoryReadiness {
   override def isHistoryBackfilled(migrationId: Long)(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(backfilled)
@@ -20,4 +21,7 @@ class FakeHistoryReadiness(
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(snapshotSeeded)
+
+  override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
+    Future.successful(loadComplete)
 }

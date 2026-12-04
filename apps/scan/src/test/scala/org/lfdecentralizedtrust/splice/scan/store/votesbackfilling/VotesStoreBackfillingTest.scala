@@ -22,6 +22,11 @@ import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
   UndecodablePeerVoteResult,
   VotesBackfillCursor,
 }
+import org.lfdecentralizedtrust.splice.scan.store.historystart.{
+  FakeHistoryReadiness,
+  HistoryReadiness,
+  HistoryStart,
+}
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesStoreBackfilling.*
 import org.scalatest.wordspec.AsyncWordSpec
 import org.slf4j.event.Level
@@ -161,6 +166,7 @@ class VotesStoreBackfillingTest
       local: LocalVotesSource = notFromGenesis,
       pageSize: Int = 2,
       maxLocalHistorySeconds: Int = 1000,
+      historyReadiness: HistoryReadiness = genesisReadiness,
   ) =
     new VotesStoreBackfilling(
       NonNegativeFiniteDuration.ofMillis(10),
@@ -169,8 +175,14 @@ class VotesStoreBackfillingTest
       local,
       peers,
       store,
+      historyReadiness,
       loggerFactory,
     )
+
+  private val genesisReadiness = new FakeHistoryReadiness(start = Some(HistoryStart.Genesis))
+
+  private def loadingReadiness(loadComplete: Boolean) =
+    new FakeHistoryReadiness(start = Some(HistoryStart.From(ts(50))), loadComplete = loadComplete)
 
   "VotesStoreBackfilling" should {
 
@@ -221,6 +233,34 @@ class VotesStoreBackfillingTest
           peers.calls.get().map(_._1) shouldBe Vector(cursor(100))
           local.calls.get() shouldBe empty
       }
+    }
+
+    "backfill from peers while the update history before the history start is loaded from bulk storage" in {
+      val store = new FakeStore(Some(ts(100)))
+      val peers = new ScriptedPeers(Success(Seq.empty))
+      val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))))
+      service(store, peers, local, historyReadiness = loadingReadiness(loadComplete = false))
+        .mksrc()
+        .runWith(Sink.seq)
+        .map { steps =>
+          steps shouldBe Seq(Started(cursor(100)), Completed)
+          peers.calls.get().map(_._1) shouldBe Vector(cursor(100))
+          local.calls.get() shouldBe empty
+        }
+    }
+
+    "copy from the update history once it is loaded from bulk storage up to the history start" in {
+      val store = new FakeStore(Some(ts(100)))
+      val peers = new ScriptedPeers()
+      val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))), noOlderUpdates)
+      service(store, peers, local, historyReadiness = loadingReadiness(loadComplete = true))
+        .mksrc()
+        .runWith(Sink.seq)
+        .map { steps =>
+          steps shouldBe Seq(Started(cursor(100)), Completed)
+          local.calls.get() shouldBe Vector(ts(100) -> 2)
+          peers.calls.get() shouldBe empty
+        }
     }
 
     "wait until the update history has ingested up to where the votes store started" in {

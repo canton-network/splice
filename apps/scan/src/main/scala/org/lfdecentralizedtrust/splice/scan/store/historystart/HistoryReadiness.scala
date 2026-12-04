@@ -4,6 +4,8 @@
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
 import com.digitalasset.canton.tracing.TraceContext
+import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueProvider
+import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -14,6 +16,27 @@ trait HistoryReadiness {
   def historyStart()(implicit tc: TraceContext): Future[Option[HistoryStart]]
 
   def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean]
+
+  /** Whether [[org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage]]
+    * recorded that it is complete.
+    */
+  def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
+
+  /** Whether this Scan holds the update history it can hold in its database:
+    * from genesis, or from the start of the analyzable time window once the
+    * update history before its history start is loaded from bulk storage.
+    * Update history pruning and reading vote results from the local update
+    * history wait for it. False while the history start is not known.
+    */
+  final def isUpdateHistoryLoaded(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[Boolean] =
+    historyStart().flatMap {
+      case Some(HistoryStart.Genesis) => Future.successful(true)
+      case Some(HistoryStart.From(_)) => isUpdateHistoryLoadComplete
+      case None => Future.successful(false)
+    }
 
   final def acsSnapshotsMayStart(migrationId: Long)(implicit
       tc: TraceContext,
@@ -29,7 +52,11 @@ trait HistoryReadiness {
     }
 }
 
-class ScanHistoryReadiness(updateHistory: UpdateHistory, scanHistoryStart: ScanHistoryStart)
+class ScanHistoryReadiness(
+    updateHistory: UpdateHistory,
+    scanHistoryStart: ScanHistoryStart,
+    kvProvider: ScanKeyValueProvider,
+)(implicit ec: ExecutionContext)
     extends HistoryReadiness {
 
   override def isHistoryBackfilled(migrationId: Long)(implicit
@@ -43,4 +70,7 @@ class ScanHistoryReadiness(updateHistory: UpdateHistory, scanHistoryStart: ScanH
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(false)
+
+  override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
+    UpdateHistoryLoadFromBulkStorage.isComplete(kvProvider)
 }

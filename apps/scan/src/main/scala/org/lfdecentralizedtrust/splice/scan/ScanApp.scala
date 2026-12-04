@@ -289,6 +289,25 @@ class ScanApp(
         logger.info(s"Update history backfilling from peers is off: $reason")
         ScanApp.withoutHistoryBackfilling(config)
       }
+      historyStart = new ScanHistoryStart(
+        new KvHistoryStartStore(kvProvider),
+        new ParticipantHistoryStartSources(
+          config.isFirstSv,
+          effectiveConfig.updateHistoryBackfillEnabled &&
+            effectiveConfig.updateHistoryBackfillImportUpdatesEnabled,
+          updateHistory,
+          domainMigrationId,
+          participantAdminConnection,
+          config.globalSynchronizerAlias,
+          participantId,
+          dsoParty,
+        ),
+        loggerFactory,
+      )
+      _ <-
+        if (config.bulkStorage.debugReresolveHistoryStart) historyStart.forgetRecorded()
+        else Future.unit
+      historyReadiness = new ScanHistoryReadiness(updateHistory, historyStart, kvProvider)
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,
@@ -323,6 +342,7 @@ class ScanApp(
           ),
           peers,
           historicalVotesStore,
+          historyReadiness,
           loggerFactory,
         )
       }
@@ -356,25 +376,6 @@ class ScanApp(
         retryProvider,
         loggerFactory,
       )
-      historyStart = new ScanHistoryStart(
-        new KvHistoryStartStore(kvProvider),
-        new ParticipantHistoryStartSources(
-          config.isFirstSv,
-          effectiveConfig.updateHistoryBackfillEnabled &&
-            effectiveConfig.updateHistoryBackfillImportUpdatesEnabled,
-          updateHistory,
-          domainMigrationId,
-          participantAdminConnection,
-          config.globalSynchronizerAlias,
-          participantId,
-          dsoParty,
-        ),
-        loggerFactory,
-      )
-      _ <-
-        if (config.bulkStorage.debugReresolveHistoryStart) historyStart.forgetRecorded()
-        else Future.unit
-      historyReadiness = new ScanHistoryReadiness(updateHistory, historyStart)
       bulkStorage <- (config.bulkStorage.staging, config.bulkStorage.committed).tupled.traverse(_ =>
         appInitStep("Initialize bulk storage") {
           BulkStorage(
