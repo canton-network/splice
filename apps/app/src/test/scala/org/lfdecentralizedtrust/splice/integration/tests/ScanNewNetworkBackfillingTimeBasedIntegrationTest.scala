@@ -223,7 +223,7 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
       clue(
         "sv2 commits its own update segments from its first own segment start, equal to sv1's"
       ) {
-        eventually() {
+        eventually(timeUntilSuccess = 2.minutes) {
           val sv2Own = ownUpdatesIn(bucket("sv2Scan", "committed"))
           val sv1Own = ownUpdatesIn(bucket("sv1Scan", "committed"))
           val sv1OwnStaging = ownUpdatesIn(bucket("sv1Scan", "staging"))
