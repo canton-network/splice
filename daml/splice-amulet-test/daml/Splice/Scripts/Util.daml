@@ -578,8 +578,8 @@ getOpenRoundsSorted app = do
 
 getFeaturedAppRight : AmuletApp -> Party -> Script (Optional (ContractId FeaturedAppRight))
 getFeaturedAppRight app provider = do
-  rounds <- query @FeaturedAppRight provider
-  return $ DA.List.Total.head [ cid | (cid, round) <- rounds, round.dso == app.dso ]
+  rounds <- queryFilter @FeaturedAppRight app.dso (\r -> r.provider == provider && r.dso == app.dso)
+  return $ DA.List.Total.head $ fmap fst rounds
 
 getAppTransferContext : AmuletApp -> AmuletUser -> Script AppTransferContext
 getAppTransferContext app provider = do
@@ -648,14 +648,18 @@ tap app user amount = do
   WalletClientV2.expectTxHistoryReasons changes [(TSU.basicAccount user.primaryParty, ["tapped DevNet faucet"], "")]
   return result.amuletSum.amulet
 
-featureApp : AmuletApp -> AmuletUser -> Script (ContractId FeaturedAppRight)
-featureApp app provider = do
+featureApp' : AmuletApp -> AmuletUser -> Optional Bool -> Script (ContractId FeaturedAppRight)
+featureApp' app provider providerIsObserver = do
   result <- submitExerciseAmuletRulesByKey' app provider AmuletRules_DevNet_FeatureApp with
     provider = provider.primaryParty
     activityWeight = None
     appKind = None
     opsParties = None
+    providerIsObserver
   return result.featuredAppRightCid
+
+featureApp : AmuletApp -> AmuletUser -> Script (ContractId FeaturedAppRight)
+featureApp app provider = featureApp' app provider (Some False)
 
 getNormalizedBalance: Party -> Script Decimal
 getNormalizedBalance party = do

@@ -13,6 +13,7 @@ import DA.List as List hiding (all)
 import DA.Optional (isNone, fromSome, fromOptional, isSome)
 import qualified DA.Map as Map
 import DA.TextMap (TextMap)
+import qualified DA.TextMap as TextMap
 import qualified DA.Set as Set
 import qualified DA.Text as T
 import DA.Time
@@ -260,6 +261,10 @@ data DsoRules_UpdateFeaturedAppRightResult = DsoRules_UpdateFeaturedAppRightResu
 
 data DsoRules_MergeFeaturedAppRightsResult = DsoRules_MergeFeaturedAppRightsResult with
     featuredAppRight : Optional (ContractId FeaturedAppRight)
+  deriving (Show, Serializable)
+
+data DsoRules_SyncFeaturedAppRightsProviderIsObserverResult = DsoRules_SyncFeaturedAppRightsProviderIsObserverResult with
+    featuredAppRightCids : [ContractId FeaturedAppRight]
   deriving (Show, Serializable)
 
 data DsoRules_CreateFeaturedAppConfigUpdateInstructionResult = DsoRules_CreateFeaturedAppConfigUpdateInstructionResult with
@@ -657,6 +662,24 @@ data DsoRulesConfig = DsoRulesConfig with
 -- | Read the `voteCooldownTime` from the `DsoRulesConfig` with a default value of 1 minute.
 getVoteCooldownTime : DsoRulesConfig -> RelTime
 getVoteCooldownTime config = fromOptional (minutes 1) config.voteCooldownTime
+
+-- | Key of the `svOperationsSwitchOverTimes` entry after which featured app rights are hidden from their provider.
+hideFeaturedAppRightFromProviderSwitchOverKey : Text
+hideFeaturedAppRightFromProviderSwitchOverKey = "cip-127/hide-featured-app-right-from-provider"
+
+-- | Whether the switch-over for `key` configured in the `DsoRulesConfig` happened at or before `now`.
+hasSwitchedOverAsOf : DsoRulesConfig -> Text -> Time -> Bool
+hasSwitchedOverAsOf config key now =
+  case config.svOperationsSwitchOverTimes >>= TextMap.lookup key of
+    None -> False
+    Some switchOverTime -> now >= switchOverTime
+
+-- | The `providerIsObserver` value of featured app rights based on the switch over time.
+featuredAppRightProviderIsObserverTarget : DsoRulesConfig -> Update (Optional Bool)
+featuredAppRightProviderIsObserverTarget config = do
+  now <- getTime
+  let switchedOver = hasSwitchedOverAsOf config hideFeaturedAppRightFromProviderSwitchOverKey now
+  pure $ if switchedOver then Some False else None
 
 
 data SynchronizerUpgradeSchedule = SynchronizerUpgradeSchedule with
@@ -1210,6 +1233,7 @@ template DsoRules with
         opsParties : Optional [Party]
       controller dso
       do
+        providerIsObserver <- featuredAppRightProviderIsObserverTarget config
         featuredAppRight <- create FeaturedAppRight with
           dso
           provider
@@ -1217,6 +1241,7 @@ template DsoRules with
           appKind
           opsParties
           underlockPermanentAt = None
+          providerIsObserver
         return DsoRules_GrantFeaturedAppRightResult with ..
 
     nonconsuming choice DsoRules_RevokeFeaturedAppRight : DsoRules_RevokeFeaturedAppRightResult
@@ -1239,6 +1264,27 @@ template DsoRules with
         result <- exercise rightCid update
         return DsoRules_UpdateFeaturedAppRightResult with result
 
+    nonconsuming choice DsoRules_SyncFeaturedAppRightsProviderIsObserver : DsoRules_SyncFeaturedAppRightsProviderIsObserverResult
+      -- ^ Recreate the given featured app rights whose `providerIsObserver` differs from the value set by
+      -- the `cip-127/hide-featured-app-right-from-provider` switch-over: `Some False` once the switch-over
+      -- happened, `None` before. Rights that already have that value are kept as is.
+      with
+        featuredAppRightCids : [ContractId FeaturedAppRight]
+        sv : Party
+      controller sv
+      do
+        void $ getAndValidateSvParty this (Some sv)
+        TSU.require "non-empty featuredAppRightCids" (not $ null $ featuredAppRightCids)
+        targetProviderIsObserver <- featuredAppRightProviderIsObserverTarget config
+        featuredAppRightCids <- forA (dedup featuredAppRightCids) \rightCid -> do
+          right <- fetchAndArchive (ForDso with dso) rightCid
+          TSU.require'
+            ("providerIsObserver", getProviderIsObserver right.providerIsObserver)
+            (TSU.notR TSU.isEqualR)
+            ("target providerIsObserver", getProviderIsObserver targetProviderIsObserver)
+          create right with providerIsObserver = targetProviderIsObserver
+        pure DsoRules_SyncFeaturedAppRightsProviderIsObserverResult with featuredAppRightCids
+
     nonconsuming choice DsoRules_MergeFeaturedAppRights : DsoRules_MergeFeaturedAppRightsResult
       with
         sv : Party
@@ -1255,13 +1301,14 @@ template DsoRules with
           valueUnlessDefault None _ = None
 
           normalizeRight : FeaturedAppRight -> FeaturedAppRight
-          normalizeRight (FeaturedAppRight dso provider activityWeight appKind opsParties underlockPermanentAt) = FeaturedAppRight with
+          normalizeRight (FeaturedAppRight dso provider activityWeight appKind opsParties underlockPermanentAt providerIsObserver) = FeaturedAppRight with
             dso
             provider
             activityWeight = valueUnlessDefault activityWeight defaultAppActivityWeight
             appKind = valueUnlessDefault appKind defaultAppKind
             opsParties = dedupSort <$> valueUnlessDefault opsParties defaultOpsParties
             underlockPermanentAt
+            providerIsObserver = valueUnlessDefault providerIsObserver defaultProviderIsObserver
 
         featuredAppRight <- case rightCids of
           [] -> pure None
@@ -1279,28 +1326,33 @@ template DsoRules with
               getAppKind right = fromOptional defaultAppKind right.appKind
               getOpsParties right = Set.fromList $ fromOptional defaultOpsParties right.opsParties
 
-              (activityWeight, appKind, opsParties, underlockPermanentAt) = foldl
-                (\(accActivityWeight, accAppKind, accOpsParties, accUnderlockPermanentAt) right -> (
+              (activityWeight, appKind, opsParties, underlockPermanentAt, providerIsObserver) = foldl
+                (\(accActivityWeight, accAppKind, accOpsParties, accUnderlockPermanentAt, accProviderIsObserver) right -> (
                   max accActivityWeight (getActivityWeight right),
                   max accAppKind (getAppKind right),
                   accOpsParties <> getOpsParties right,
                   case (accUnderlockPermanentAt, right.underlockPermanentAt) of
                     (Some x, Some y) -> Some $ min x y
-                    _ -> optional right.underlockPermanentAt Some accUnderlockPermanentAt
+                    _ -> optional right.underlockPermanentAt Some accUnderlockPermanentAt,
+                  accProviderIsObserver || getProviderIsObserver right.providerIsObserver
                 ))
                 (
                   getActivityWeight firstRight,
                   getAppKind firstRight,
                   getOpsParties firstRight,
-                  firstRight.underlockPermanentAt
+                  firstRight.underlockPermanentAt,
+                  getProviderIsObserver firstRight.providerIsObserver
                 )
                 otherRights
 
-              mergedRight = normalizeRight firstRight with
+              mergedRight = normalizeRight FeaturedAppRight with
+                dso = firstRight.dso
+                provider = firstRight.provider
                 activityWeight = Some activityWeight
                 appKind = Some appKind
                 opsParties = Some (Set.toList opsParties)
                 underlockPermanentAt
+                providerIsObserver = Some providerIsObserver
 
             if mergedRight == normalizeRight firstRight
               then pure $ Some firstCid

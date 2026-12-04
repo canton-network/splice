@@ -37,6 +37,10 @@ data TransferCall = TransferCall with
   deriving (Eq, Show, Serializable)
 
 -- | A call to create featured app markers using a featured app right.
+--
+-- Creating the markers fetches the featured app right, which only works while the operator is an
+-- observer of that right. Do not pass a call if the featured app right is not visible to the operator,
+-- i.e., if its `providerIsObserver` field is set to `Some False`.
 data FeaturedAppRightCall = FeaturedAppRightCall with
     appRightCid : ContractId FeaturedAppRight
     beneficiaries : [AppRewardBeneficiary]

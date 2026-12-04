@@ -55,6 +55,29 @@
       Read the lock information from the `cip-127/memo:` memo in the reason
       (`splice.lfdecentralizedtrust.org/reason`) instead.
 
+  - Daml
+
+      - Allow SV automation to remove the provider as an observer of their
+        `FeaturedAppRight` to avoid that their vetting state can block
+        updating their featured app status as part of underlocking enforcement.
+
+        This is planned to be enabled after
+        [CIP-0104](https://github.com/canton-foundation/cips/blob/main/cip-0104/cip-0104.md) (traffic-based app rewards)
+        is activated: from then on, featured app activity markers no longer earn rewards, so providers no longer need
+        to use their `FeaturedAppRight` directly.
+        This removal is gated on the `cip-127/hide-featured-app-right-from-provider` switch-over time in the
+        `svOperationsSwitchOverTimes` of the `DsoRules` config. Until the SVs set it, nothing changes.
+        Once it has passed, featured app rights granted by the SVs are created with `providerIsObserver = Some False`,
+        and SV automation hides existing featured app rights with `DsoRules_SyncFeaturedAppRightsProviderIsObserver`.
+
+        **Apps** that read their `FeaturedAppRight` from the Ledger API should consider whether they still need to do so after
+        CIP-0104 is activated; and if they do so, read it from Scan instead, e.g., from `/v0/featured-apps/{provider_party_id}`.
+
+      - `splice-util-featured-app-proxies` and `splice-util-batched-markers` are deprecated.
+        Their templates fetch the featured app right of the provider, so they only work while the provider
+        is an observer of that right, and fail otherwise.
+        Use `splice-util-token-standard-wallet` for batch operations instead.
+
 ## Upcoming for next minor release (template):
 
 {/* If you introduce any breaking changes in the next minor release,

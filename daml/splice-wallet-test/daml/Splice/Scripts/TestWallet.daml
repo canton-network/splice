@@ -565,7 +565,8 @@ testSelfGrantFeaturedAppRight = script do
       activityWeight = Some 2.5
       appKind = Some FAK_AssetMoving
       opsParties = Some [bob.primaryParty]
-  Some customRight <- queryContractId alice.primaryParty customCid.featuredAppRight
+      providerIsObserver = Some False
+  Some customRight <- queryContractId app.dso customCid.featuredAppRight
   customRight === FeaturedAppRight with
     dso = app.dso
     provider = alice.primaryParty
@@ -573,6 +574,7 @@ testSelfGrantFeaturedAppRight = script do
     appKind = Some FAK_AssetMoving
     opsParties = Some [bob.primaryParty]
     underlockPermanentAt = None
+    providerIsObserver = Some False
 
   -- opsParties is limited to 20 entries
   opsParties <- forA [1..21] $ \i -> allocateParty ("ops" <> show i)
@@ -582,12 +584,14 @@ testSelfGrantFeaturedAppRight = script do
       activityWeight = None
       appKind = None
       opsParties = Some (take 20 opsParties)
+      providerIsObserver = Some False
   submitMustFail (actAs aliceValidator.primaryParty <> readAs app.dso) $
     exerciseCmd install WalletAppInstall_FeaturedAppRights_SelfGrant with
       amuletRulesCid
       activityWeight = None
       appKind = None
       opsParties = Some opsParties
+      providerIsObserver = Some False
 
   pure ()
 

@@ -353,6 +353,8 @@ class HttpWalletHandler(
                 activityWeight.toJava,
                 appKind.toJava,
                 opsParties.map(_.asJava).toJava,
+                // The right is always created visible to the provider. SV automation can hide it later.
+                None.toJava,
               )
               .map(_.exerciseResult.featuredAppRight)
           )
@@ -723,27 +725,40 @@ class HttpWalletHandler(
   )()(tuser: WalletUserRequest): Future[r0.CancelFeaturedAppRightsResponse] = {
     implicit val WalletUserRequest(user, userWallet, traceContext) = tuser
     withSpan(s"$workflowId.cancelFeaturedAppRights") { implicit traceContext => _ =>
-      for {
-        featuredAppRight <- userWallet.store.lookupFeaturedAppRight()
-        result <- featuredAppRight match {
-          case None =>
-            logger.info(s"No featured app right found for user ${user} - nothing to cancel")
-            Future.successful(r0.CancelFeaturedAppRightsResponseOK)
-          case Some(cid) =>
-            retryProvider.retryForClientCalls(
-              "cancel_featured_app_rights",
-              "Cancel featured app rights",
-              exerciseWalletAction((installCid, _) => {
-                Future.successful(
-                  installCid
-                    .exerciseWalletAppInstall_FeaturedAppRights_Cancel(cid.contractId)
-                    .map(_ => r0.CancelFeaturedAppRightsResponseOK)
+      retryProvider.retryForClientCalls(
+        "cancel_featured_app_rights",
+        "Cancel featured app rights",
+        for {
+          // Look up the right in scan, as the user is not necessarily a stakeholder of it.
+          // The lookup is part of the retry, so a retry uses a new right if scan returned an archived one.
+          featuredAppRight <- scanConnection.lookupFeaturedAppRight(
+            userWallet.store.key.endUserParty
+          )
+          result <- featuredAppRight match {
+            case None =>
+              logger.info(s"No featured app right found for user ${user} - nothing to cancel")
+              Future.successful(r0.CancelFeaturedAppRightsResponseOK)
+            case Some(right) =>
+              for {
+                amuletRules <- scanConnection.getAmuletRulesWithState()
+                result <- exerciseWalletAction((installCid, _) => {
+                  Future.successful(
+                    installCid
+                      .exerciseWalletAppInstall_FeaturedAppRights_Cancel(right.contractId)
+                      .map(_ => r0.CancelFeaturedAppRightsResponseOK)
+                  )
+                })(
+                  userWallet,
+                  // Approximating the state of featured app right to be the same as the AmuletRules
+                  // as scan currently does not return a ContractWithState.
+                  disclosedContracts =
+                    _.disclosedContracts(ContractWithState(right, amuletRules.state)),
                 )
-              })(userWallet),
-              logger,
-            )
-        }
-      } yield result
+              } yield result
+          }
+        } yield result,
+        logger,
+      )
     }
   }
 

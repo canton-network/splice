@@ -3,6 +3,12 @@
 
 -- | This module provides a BatchedMarkersProxy that can be used
 -- to create multiple markers in one view.
+--
+-- DEPRECATED: use `splice-util-token-standard-wallet` for batch operations instead.
+--
+-- The `BatchedMarkersProxy` fetches the featured app right of the provider, so it only works while the
+-- provider is an observer of that right. The choices fail if the featured app right is
+-- not visible to the provider, i.e., if its `providerIsObserver` field is set to `Some False`.
 module Splice.Util.FeaturedApp.BatchedMarkersProxy where
 
 import qualified Splice.Api.FeaturedAppRightV1 as FeaturedAppRightV1

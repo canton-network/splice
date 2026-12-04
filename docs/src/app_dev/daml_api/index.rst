@@ -63,6 +63,8 @@ Featured App Activity Markers API (CIP-0047)
 * The utility package below provides templates that allow to delegate the usage of featured app rights
   to other parties for the purpose of executing token standard actions.
   Use these templates to earn app rewards on token standard operations, and to potentially share some of them with your users.
+  This package is deprecated: its templates only work while the app provider is an observer of its featured app right.
+  Use :ref:`splice-util-token-standard-wallet <package-splice-util-token-standard-wallet>` for batch operations instead.
 
    .. toctree::
       :maxdepth: 1

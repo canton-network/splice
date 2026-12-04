@@ -614,7 +614,8 @@ template WalletAppInstall
         cid : ContractId FeaturedAppRight
       controller validatorParty
       do -- checks that the end user is the provider
-         _ <- fetchButArchiveLater (ForOwner with dso = dsoParty; owner = endUserParty) cid
+         -- The provider is not necessarily a stakeholder of the featured app right, so we fetch it via its choice
+         _ <- fetchPublicReferenceData (ForOwner with dso = dsoParty; owner = endUserParty) cid FeaturedAppRight_Fetch
          exercise cid $ FeaturedAppRight_Cancel
          pure WalletAppInstall_FeaturedAppRights_CancelResult
 
@@ -624,12 +625,14 @@ template WalletAppInstall
         activityWeight : Optional Decimal
         appKind : Optional FeaturedAppKind
         opsParties : Optional [Party]
+        providerIsObserver : Optional Bool
       controller validatorParty
       do result <- exercise amuletRulesCid $ AmuletRules_DevNet_FeatureApp with
            provider = endUserParty
            activityWeight
            appKind
            opsParties
+           providerIsObserver
          return WalletAppInstall_FeaturedAppRights_SelfGrantResult with
            featuredAppRight = result.featuredAppRightCid
 

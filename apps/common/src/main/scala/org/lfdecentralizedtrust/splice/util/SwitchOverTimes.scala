@@ -17,6 +17,13 @@ object SwitchOverTimes {
     */
   val UseCip104AmendedCalculationAfter = "cip-104/use-amended-calculation-after"
 
+  /** Featured app rights granted or synced at or after this time are hidden from their provider.
+    * Must match `hideFeaturedAppRightFromProviderSwitchOverKey` in `DsoRules.daml`.
+    *
+    * TODO(canton-network/splice-sv-fa-locking#297): make this a default
+    */
+  val HideFeaturedAppRightFromProvider = "cip-127/hide-featured-app-right-from-provider"
+
   /** The default switch-over times used when founding a new DSO. */
   val defaultSvOperationsSwitchOverTimes: Map[String, CantonTimestamp] = Map(
     NoFeaturedAppChoiceContext -> CantonTimestamp.MinValue,
@@ -41,4 +48,7 @@ object SwitchOverTimes {
 
   def omitFeaturedAppRightInChoiceContext(clock: Clock, dsoRules: DsoRules) =
     shouldSwitchOver(clock, dsoRules, NoFeaturedAppChoiceContext)
+
+  def hideFeaturedAppRightFromProvider(clock: Clock, dsoRules: DsoRules): Boolean =
+    shouldSwitchOver(clock, dsoRules, HideFeaturedAppRightFromProvider)
 }

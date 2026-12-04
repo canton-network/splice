@@ -241,7 +241,13 @@ object ValidatorStore {
           )
         },
         mkFilter(amuletCodegen.FeaturedAppRight.COMPANION)(co =>
-          co.payload.dso == dso && co.payload.provider == validator
+          co.payload.dso == dso && co.payload.provider == validator &&
+            // Our stores do not allow ingesting contracts for which the store's
+            // party is no stakeholder, as that would create a storage leak -- only
+            // the creation, but not the archival would be observed.
+            // We therefore have to add this filter to avoid tripping the assertion
+            // that enforces this safeguard.
+            FeaturedAppRightUtil.providerIsObserver(co.payload)
         ) { contract =>
           ValidatorAcsStoreRowData(
             contract = contract,

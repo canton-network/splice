@@ -46,7 +46,7 @@ arcGrantFeaturedAppRight provider f =
 grantFeaturedAppRight : AmuletApp -> Party -> Script (ContractId FeaturedAppRight, FeaturedAppRight)
 grantFeaturedAppRight app provider = do
   confirmAndExecutionAction app $ arcGrantFeaturedAppRight provider identity
-  [right] <- query @FeaturedAppRight provider
+  [right] <- queryFilter @FeaturedAppRight app.dso \r -> r.provider == provider
   pure right
 
 -- Vote Requests
@@ -61,7 +61,7 @@ testVoteRequestAcceptanceWithoutEffectivity = do
 
   -- allocate an app provider, and check that there is no app right
   provider <- allocateParty "provider"
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
 
   -- sv1 initiates the granting of the featured app right for the provider with no effective time
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
@@ -104,8 +104,15 @@ testVoteRequestAcceptanceWithoutEffectivity = do
     amuletRulesCid = None
     sv = Some sv1
 
-  [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = Some 11.0; appKind = None; opsParties = None; underlockPermanentAt = None
+  [(rightCid, right)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
+  right === FeaturedAppRight with
+    dso
+    provider
+    activityWeight = Some 11.0
+    appKind = None
+    opsParties = None
+    underlockPermanentAt = None
+    providerIsObserver = None
 
   -- the request has been archived
   [] <- query @VoteRequest dso
@@ -118,7 +125,7 @@ testVoteRequestAcceptanceWithoutEffectivity = do
         rightCid
 
   -- the right is now revoked
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   pure ()
 
 -- | Tests vote request machinery on featured app right granting and revoking with effectivity.
@@ -130,7 +137,7 @@ testVoteRequestAcceptanceWithEffectivity = do
 
   -- allocate an app provider, and check that there is no app right
   provider <- allocateParty "provider"
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
 
   now <- getTime
   let effectiveTime = addRelTime now (days 8)
@@ -196,8 +203,15 @@ testVoteRequestAcceptanceWithEffectivity = do
   result.abstainingSvs === []
   result.outcome === VRO_Accepted with effectiveAt = effectiveTime
 
-  [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = None; appKind = None; opsParties = None; underlockPermanentAt = None
+  [(rightCid, right)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
+  right === FeaturedAppRight with
+    dso
+    provider
+    activityWeight = None
+    appKind = None
+    opsParties = None
+    underlockPermanentAt = None
+    providerIsObserver = None
 
   -- the request has been archived
   [] <- query @VoteRequest dso
@@ -211,8 +225,15 @@ testVoteRequestAcceptanceWithEffectivity = do
           reason = "tier 1"
           newActivityWeight = 1.5
 
-  [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = Some 1.5; appKind = None; opsParties = None; underlockPermanentAt = None
+  [(rightCid, right)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
+  right === FeaturedAppRight with
+    dso
+    provider
+    activityWeight = Some 1.5
+    appKind = None
+    opsParties = None
+    underlockPermanentAt = None
+    providerIsObserver = None
 
   -- let's test updating the right back to the default
   initiateAndAcceptVote app [sv1, sv2, sv3, sv4] $
@@ -223,8 +244,15 @@ testVoteRequestAcceptanceWithEffectivity = do
           reason = "default tier"
           newActivityWeight = 1.0
 
-  [(rightCid, right)] <- query @FeaturedAppRight provider
-  right === FeaturedAppRight with dso; provider; activityWeight = None; appKind = None; opsParties = None; underlockPermanentAt = None
+  [(rightCid, right)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
+  right === FeaturedAppRight with
+    dso
+    provider
+    activityWeight = None
+    appKind = None
+    opsParties = None
+    underlockPermanentAt = None
+    providerIsObserver = None
 
   -- we can remove the granted right using a vote request, provided enough parties answer in time
   -- This uses early closure of the vote request, which is only possible if a super-majority of svs have voted
@@ -234,7 +262,7 @@ testVoteRequestAcceptanceWithEffectivity = do
         rightCid
 
   -- the right is now revoked
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   pure ()
 
 testVoteRequestRejectionWithoutEffectivity : Script ()
@@ -245,7 +273,7 @@ testVoteRequestRejectionWithoutEffectivity = do
 
   -- allocate an app provider, and check that there is no app right
   provider <- allocateParty "provider"
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
 
   -- sv1 initiates the granting of the featured app right for the provider
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
@@ -288,7 +316,7 @@ testVoteRequestRejectionWithEffectivityBeforeExpiration = do
 
   -- allocate an app provider, and check that there is no app right
   provider <- allocateParty "provider"
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
 
   -- sv1 initiates the granting of the featured app right for the provider
   result <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
@@ -331,7 +359,7 @@ testVoteRequestRejectionWithEffectivityAfterExpiration = do
 
   -- allocate an app provider, and check that there is no app right
   provider <- allocateParty "provider"
-  [] <- query @FeaturedAppRight provider
+  [] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
 
   -- voteRequests with an effective time set before the expiration date must fail
   submitMustFail (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
@@ -1181,7 +1209,7 @@ testFeaturedAppConfigUpdate = do
   instructionCid <- voteFeaturedAppConfigUpdateInstruction app svs provider baseConfig newConfig
 
   -- accepting the vote only records the instruction, the right is unchanged
-  [(rightCid', _)] <- query @FeaturedAppRight provider
+  [(rightCid', _)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   rightCid' === rightCid
 
   -- the instruction cannot be applied to another provider's right
@@ -1195,7 +1223,7 @@ testFeaturedAppConfigUpdate = do
     exerciseCmd dsoRulesCid DsoRules_ExecuteFeaturedAppConfigUpdateInstruction with
       instructionCid; rightCid; sv = sv3
 
-  [(_, updatedRight)] <- query @FeaturedAppRight provider
+  [(_, updatedRight)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   getFeaturedAppConfig updatedRight === newConfig
   updatedRight.activityWeight === Some 2.5
 
@@ -1232,7 +1260,7 @@ testFeaturedAppConfigUpdateMultiple = do
         _ <- svSubmits app sv1 $ \dsoRulesCid ->
           exerciseCmd dsoRulesCid DsoRules_ExecuteFeaturedAppConfigUpdateInstruction with
             instructionCid; rightCid; sv = sv1
-        [(_, updatedRight)] <- query @FeaturedAppRight provider
+        [(_, updatedRight)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
         getFeaturedAppConfig updatedRight === expectedConfig
 
   -- each instruction may be executed in any order
@@ -1298,7 +1326,7 @@ testFeaturedAppConfigUpdatePatch = do
       update = FeaturedAppRight_Update with reason = "tier 1"; newActivityWeight = 1.5
 
   let executeInstruction instructionCid = do
-        [(currentCid, _)] <- query @FeaturedAppRight provider
+        [(currentCid, _)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
         svSubmits app sv1 $ \dsoRulesCid ->
           exerciseCmd dsoRulesCid DsoRules_ExecuteFeaturedAppConfigUpdateInstruction with
             instructionCid; rightCid = currentCid; sv = sv1
@@ -1307,7 +1335,7 @@ testFeaturedAppConfigUpdatePatch = do
   _ <- executeInstruction kindInstructionCid
   _ <- executeInstruction opsInstructionCid
 
-  [(_, finalRight)] <- query @FeaturedAppRight provider
+  [(_, finalRight)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   getFeaturedAppConfig finalRight === FeaturedAppConfig with
     appKind = Some FAK_Asset
     activityWeight = Some 1.5
@@ -1319,7 +1347,7 @@ testFeaturedAppConfigUpdatePatch = do
     resetBaseConfig (resetBaseConfig with activityWeight = None)
   _ <- executeInstruction resetInstructionCid
 
-  [(_, resetRight)] <- query @FeaturedAppRight provider
+  [(_, resetRight)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   getFeaturedAppConfig resetRight === FeaturedAppConfig with
     appKind = Some FAK_Asset
     activityWeight = None
@@ -1336,7 +1364,7 @@ testGrantFeaturedAppRightWithConfig = do
     activityWeight = Some 2.0
     appKind = Some FAK_AssetMoving
     opsParties = Some [ops]
-  [(_, right)] <- query @FeaturedAppRight provider
+  [(_, right)] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   right === FeaturedAppRight with
     dso
     provider
@@ -1344,6 +1372,7 @@ testGrantFeaturedAppRightWithConfig = do
     appKind = Some FAK_AssetMoving
     opsParties = Some [ops]
     underlockPermanentAt = None
+    providerIsObserver = None
   getFeaturedAppConfig right === FeaturedAppConfig with
     appKind = Some FAK_AssetMoving
     activityWeight = Some 2.0
@@ -1364,7 +1393,7 @@ testGrantFeaturedAppRightWithConfig = do
     submitMustFail'' (expectMessageContains "Template precondition violated") (actAs sv1 <> readAs dso) $
       exerciseCmd dsoRulesCid DsoRules_CloseVoteRequest with
         requestCid; amuletRulesCid = Some amuletRulesCid; sv = Some sv1
-  [_] <- query @FeaturedAppRight provider
+  [_] <- queryFilter @FeaturedAppRight dso \r -> r.provider == provider
   pure ()
 
 
@@ -1446,6 +1475,7 @@ testMergeFeaturedAppRights = do
       appKind = None
       opsParties = None
       underlockPermanentAt = None
+      providerIsObserver = Some False
 
     mergeCommands : [ContractId FeaturedAppRight] -> Script (Commands DsoRules_MergeFeaturedAppRightsResult)
     mergeCommands rightCids = do
@@ -1464,7 +1494,7 @@ testMergeFeaturedAppRights = do
     submitAndGetMerged : Commands DsoRules_MergeFeaturedAppRightsResult -> Script (ContractId FeaturedAppRight, FeaturedAppRight)
     submitAndGetMerged cmds = do
       DsoRules_MergeFeaturedAppRightsResult{featuredAppRight = Some mergedCid} <- submit submitOpts cmds
-      Some merged <- queryContractId provider mergedCid
+      Some merged <- queryContractId dso mergedCid
       pure (mergedCid, merged)
 
   -- Merging zero rights is a no-op
@@ -1536,3 +1566,111 @@ testMergeFeaturedAppRights = do
   submitMustFail'' (expectMessageContains "unique rightCids") submitOpts =<< do
     ([rightCid], _) <- createAndMergeRights' [baseRight]
     mergeCommands [rightCid, rightCid]
+
+-- | Set the `cip-127/hide-featured-app-right-from-provider` switch-over time.
+setHideFeaturedAppRightFromProviderSwitchOverTime : AmuletApp -> Time -> Script ()
+setHideFeaturedAppRightFromProviderSwitchOverTime app switchOverTime = do
+  [(_, dsoRules)] <- query @DsoRules app.dso
+  confirmAndExecutionAction app $ ARC_DsoRules with
+    dsoAction = SRARC_SetConfig DsoRules_SetConfig with
+      newConfig = dsoRules.config with
+        svOperationsSwitchOverTimes = Some (TextMap.fromList [(hideFeaturedAppRightFromProviderSwitchOverKey, switchOverTime)])
+      baseConfig = Some dsoRules.config
+
+testGrantFeaturedAppRightProviderIsObserver : Script ()
+testGrantFeaturedAppRightProviderIsObserver = do
+  (app, _, _) <- initMainNet
+  now <- getTime
+  setHideFeaturedAppRightFromProviderSwitchOverTime app (addRelTime now (days 1))
+
+  -- Before the switch-over, the provider is an observer of a granted right
+  providerBefore <- allocateParty "providerBefore"
+  (rightCidBefore, rightBefore) <- grantFeaturedAppRight app providerBefore
+  rightBefore.providerIsObserver === None
+  Some _ <- queryContractId providerBefore rightCidBefore
+
+  -- After the switch-over, the provider is not an observer of a granted right
+  passTime (days 1)
+  providerAfter <- allocateParty "providerAfter"
+  (rightCidAfter, rightAfter) <- grantFeaturedAppRight app providerAfter
+  rightAfter.providerIsObserver === Some False
+  None <- queryContractId providerAfter rightCidAfter
+  pure ()
+
+testSyncFeaturedAppRightsProviderIsObserver : Script ()
+testSyncFeaturedAppRightsProviderIsObserver = do
+  (app, dso, (sv1, _, _, _)) <- initMainNet
+  provider <- allocateParty "provider"
+  nonSv <- allocateParty "nonSv"
+
+  let
+    baseRight = FeaturedAppRight with
+      dso
+      provider
+      activityWeight = Some 2.0
+      appKind = None
+      opsParties = None
+      underlockPermanentAt = None
+      providerIsObserver = None
+
+    syncCmd featuredAppRightCids = do
+      [(dsoRulesCid, _)] <- query @DsoRules dso
+      pure $ exerciseCmd dsoRulesCid DsoRules_SyncFeaturedAppRightsProviderIsObserver with
+        featuredAppRightCids; sv = sv1
+
+    sync featuredAppRightCids = do
+      DsoRules_SyncFeaturedAppRightsProviderIsObserverResult{featuredAppRightCids} <-
+        submit (actAs sv1 <> readAs dso) =<< syncCmd featuredAppRightCids
+      pure featuredAppRightCids
+
+    syncMustFail msg featuredAppRightCids =
+      submitMustFail'' (expectMessageContains msg) (actAs sv1 <> readAs dso) =<< syncCmd featuredAppRightCids
+
+    -- Sync one right per `providerIsObserver` value, and check that each one ends up with `expected`
+    checkSync expected = do
+      let
+        values = [None, Some True, Some False]
+        (toSync, alreadySynced) = partition
+          (\providerIsObserver -> getProviderIsObserver providerIsObserver /= getProviderIsObserver expected)
+          values
+
+      -- A right that is already in the expected state is rejected
+      forA_ alreadySynced \providerIsObserver -> do
+        rightCid <- submit dso $ createCmd baseRight with providerIsObserver
+        syncMustFail "'providerIsObserver' is equal to 'target providerIsObserver'" [rightCid]
+        submit dso $ archiveCmd rightCid
+
+      rightCids <- forA toSync \providerIsObserver -> submit dso $ createCmd baseRight with providerIsObserver
+      -- Duplicate contract IDs are ignored
+      syncedCids <- sync (rightCids <> rightCids)
+      length syncedCids === length toSync
+      forA_ (zip rightCids syncedCids) \(rightCid, syncedCid) -> do
+        -- The right is recreated with the expected value, and the other fields are kept
+        syncedCid =/= rightCid
+        Some synced <- queryContractId dso syncedCid
+        synced === baseRight with providerIsObserver = expected
+        providerView <- queryContractId provider syncedCid
+        (providerView /= None) === (expected /= Some False)
+        submit dso $ archiveCmd syncedCid
+
+  -- At least one right must be synced
+  syncMustFail "non-empty featuredAppRightCids" []
+
+  -- Without a switch-over time, rights are set to the default
+  checkSync None
+
+  -- Before the switch-over, rights are set to the default
+  now <- getTime
+  setHideFeaturedAppRightFromProviderSwitchOverTime app (addRelTime now (days 1))
+  checkSync None
+
+  -- After the switch-over, rights are hidden from the provider
+  passTime (days 1)
+  checkSync (Some False)
+
+  -- Only an SV can sync rights
+  rightCid <- submit dso $ createCmd baseRight
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  submitMustFail (actAs nonSv <> readAs dso) $
+    exerciseCmd dsoRulesCid DsoRules_SyncFeaturedAppRightsProviderIsObserver with
+      featuredAppRightCids = [rightCid]; sv = nonSv
