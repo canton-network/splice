@@ -7,6 +7,7 @@ import {
   exactNamespace,
   imagePullSecret,
   installLedgerApiUserSecret,
+  installParticipantAdminApiSecret,
   installSpliceHelmChart,
   type Auth0Client,
 } from '@canton-network/splice-pulumi-common';
@@ -59,6 +60,7 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   const config = configForDSyncNode(namespace);
   const dsyncMigrationConfig = dSyncMigrationConfigForNode(namespace);
   const ledgerApiUserSecret = await installLedgerApiUserSecret(auth0Client, xns, 'dsync', 'dsync');
+  await installParticipantAdminApiSecret(auth0Client, xns, 'dsync');
   const participant = await installParticipant(
     {
       xns,

@@ -140,6 +140,37 @@ export async function installLedgerApiUserSecret(
   );
 }
 
+/**
+ * Installs the credentials of the given client for the participant admin API, so that tooling
+ * (e.g. `cncluster bootstrap-dsync`) can fetch admin API tokens from Auth0 without needing the Auth0 management API.
+ */
+export async function installParticipantAdminApiSecret(
+  auth0Client: Auth0Client,
+  xns: ExactNamespace,
+  clientName: 'dsync'
+): Promise<k8s.core.v1.Secret> {
+  const cfg = auth0Client.getCfg();
+  const secrets = await auth0Client.getSecrets();
+  const clientSecrets = lookupClientSecrets(secrets, auth0Client, xns.logicalName, clientName);
+
+  return new k8s.core.v1.Secret(
+    `splice-auth0-participant-admin-api-${xns.logicalName}-${clientName}`,
+    {
+      metadata: {
+        name: `splice-app-${clientName}-participant-admin-api`,
+        namespace: xns.ns.metadata.name,
+      },
+      stringData: {
+        audience: getApiAudience('participantAdminApi', xns.logicalName),
+        url: `https://${cfg.auth0Domain}/.well-known/openid-configuration`,
+        'client-id': clientSecrets.client_id,
+        'client-secret': clientSecrets.client_secret,
+      },
+    },
+    { dependsOn: xns.ns }
+  );
+}
+
 // TODO(#2873): remove this after applying once
 function legacyResourceName(
   xns: ExactNamespace,

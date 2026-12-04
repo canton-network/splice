@@ -14,10 +14,8 @@ from typing import Any, NamedTuple
 from kubernetes import client, config  # type: ignore[import-untyped]  # no stubs available
 import time
 import os
-import re
-
-from auth0.authentication import GetToken  # type: ignore[import-untyped]  # no stubs available
-from auth0.management import Auth0  # type: ignore[import-untyped]  # no stubs available
+import base64
+import requests
 
 
 def parse_args() -> argparse.Namespace:
@@ -122,41 +120,33 @@ def require_env(key: str) -> str:
         raise RuntimeError(f"Environment variable {key} is undefined")
     return value
 
-def participant_env(pod: Any, name: str) -> str:
-    for container in pod.spec.containers:
-        for env in container.env or []:
-            if env.name == name and env.value is not None:
-                return str(env.value)
-    raise RuntimeError(f"Env var {name} not found in pod '{pod.metadata.name}'; is admin API auth enabled on it?")
+def read_admin_api_secret(namespace: str) -> dict[str, str]:
+    secret = client.CoreV1Api().read_namespaced_secret("splice-app-dsync-participant-admin-api", namespace)
+    return {k: base64.b64decode(v).decode() for k, v in secret.data.items()}
 
 def get_participant_admin_api_tokens(pods: list[NodePods]) -> dict[str, str]:
     """
     Returns, for each participant, the env var (PARTICIPANT<i>_ADMIN_API_AUTH_TOKEN, referenced from local-dsync.conf)
-    holding a token for its admin API. The credentials of the participants' admin API users are looked up
-    in Auth0, using the dsync Auth0 management API credentials from the environment.
+    holding a token for its admin API, fetched from Auth0 with the credentials installed by Pulumi in the node's namespace.
     """
-    mgmt_client_id = require_env("AUTH0_DSYNC_MANAGEMENT_API_CLIENT_ID")
-    mgmt_client_secret = require_env("AUTH0_DSYNC_MANAGEMENT_API_CLIENT_SECRET")
-    mgmt_clients: dict[str, Auth0] = {}
     tokens: dict[str, str] = {}
     for idx, node_pods in enumerate(pods):
         pod = node_pods.participant
-        user = participant_env(pod, "SPLICE_PARTICIPANT_ADMIN_API_USER")
-        audience = participant_env(pod, "SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE")
-        jwks_url = participant_env(pod, "SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL")
-        domain_match = re.match(r"https://([^/]+)/", jwks_url)
-        if not domain_match:
-            raise RuntimeError(f"Cannot extract the Auth0 domain from JWKS URL '{jwks_url}'")
-        domain = domain_match.group(1)
-        client_id = user.removesuffix("@clients")
-
-        if domain not in mgmt_clients:
-            mgmt_token = GetToken(domain, mgmt_client_id, mgmt_client_secret).client_credentials(f"https://{domain}/api/v2/")
-            mgmt_clients[domain] = Auth0(domain, mgmt_token["access_token"])
-        client_secret = mgmt_clients[domain].clients.get(client_id)["client_secret"]
-        token = GetToken(domain, client_id, client_secret).client_credentials(audience)
-        tokens[f"PARTICIPANT{idx+1}_ADMIN_API_AUTH_TOKEN"] = token["access_token"]
-        logging.info(f"Got admin API token for participant pod '{pod.metadata.name}' (client ID '{client_id}')")
+        creds = read_admin_api_secret(pod.metadata.namespace)
+        token_url = creds["url"].replace("/.well-known/openid-configuration", "/oauth/token")
+        response = requests.post(
+            token_url,
+            json={
+                "client_id": creds["client-id"],
+                "client_secret": creds["client-secret"],
+                "audience": creds["audience"],
+                "grant_type": "client_credentials",
+            },
+            timeout=30,
+        )
+        response.raise_for_status()
+        tokens[f"PARTICIPANT{idx+1}_ADMIN_API_AUTH_TOKEN"] = response.json()["access_token"]
+        logging.info(f"Got admin API token for participant pod '{pod.metadata.name}' (client ID '{creds['client-id']}')")
     return tokens
 
 def start_canton(console_only: bool = False, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
