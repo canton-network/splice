@@ -522,6 +522,14 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
               ...kubernetesScheduling,
             },
           },
+          ...(spliceConfig.pulumiProjectConfig.deletePostgresPvcsOnDelete
+            ? {
+                persistentVolumeClaimRetentionPolicy: {
+                  whenDeleted: 'Delete',
+                  whenScaled: 'Retain',
+                },
+              }
+            : {}),
           volumeClaimTemplates: [
             {
               metadata: { name: pvcTemplateName },
