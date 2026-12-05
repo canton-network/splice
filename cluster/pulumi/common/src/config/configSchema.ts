@@ -18,12 +18,10 @@ const PulumiProjectConfigSchema = z.object({
   }),
   allowDowngrade: z.boolean(),
   replacePostgresStatefulSetOnChanges: z.boolean().default(false),
-  // When true, the PVCs of in-cluster Postgres StatefulSets are deleted together with the
-  // StatefulSet (e.g. on `pulumi down`). By default Kubernetes retains them, leaving a volume with
-  // stale credentials that a later `up` reattaches (Postgres only applies POSTGRES_PASSWORD when
-  // initializing an empty data directory). Only enable on clusters whose data is disposable.
-  // Combined with `replacePostgresStatefulSetOnChanges` this also wipes the data whenever the
-  // StatefulSet is replaced.
+  // When deletePostgresPvcsOnDelete is true, the PVCs of in-cluster Postgres StatefulSets are deleted together with the
+  // StatefulSet. By default Kubernetes retains them, leaving a volume with
+  // stale credentials that a later `pulumi up` reattaches.
+  // Only enable on clusters whose data is disposable.
   deletePostgresPvcsOnDelete: z.boolean().default(false),
 });
 export type PulumiProjectConfig = z.infer<typeof PulumiProjectConfigSchema>;
