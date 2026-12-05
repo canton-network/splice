@@ -79,6 +79,16 @@
 
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
+
+    - SV participants now connect only to their own sequencer after onboarding,
+      including across logical synchronizer upgrades.
+      Existing SVs with BFT sequencer connections switch to their own sequencer after upgrading
+      and no longer fall back to other SVs' sequencers. Regular validators are unaffected.
+
+      The `bft-sequencer-connection` SV app option and the `disable-sv-validator-bft-sequencer-connection`
+      validator app option have been removed and are ignored. Remove them from your configuration,
+      and remove the `synchronizer` section from the SV validator's Helm values.
+
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.

@@ -40,7 +40,6 @@ class LsuTrigger(
     successorSynchronizerNode: LocalSynchronizerNode,
     participantAdminConnection: ParticipantAdminConnection,
     dumpPath: Path,
-    hasBftSequencerConnections: Boolean,
 )(implicit
     ec: ExecutionContext,
     mat: Materializer,
@@ -140,7 +139,7 @@ class LsuTrigger(
       _ <-
         if (needsManualLsu) {
           logger.info(
-            s"Participant is on physical synchronizer id $participantPsid, past upgrade time with no sequencer successor and BFT disabled, initiating manual LSU"
+            s"Participant is on physical synchronizer id $participantPsid, past upgrade time with no sequencer successor, initiating manual LSU"
           )
           for {
             successorSequencerId <-
@@ -198,28 +197,25 @@ class LsuTrigger(
       currentPsid: PhysicalSynchronizerId,
       announcements: Seq[LsuAnnouncement],
   )(implicit tc: TraceContext): Future[Boolean] = {
-    if (hasBftSequencerConnections) {
-      Future.successful(false)
-    } else
-      announcements.find(a => now.isAfter(a.upgradeTime)) match {
-        case Some(announcement) =>
-          for {
-            sequencerId <- currentSynchronizerNode.sequencerAdminConnection.getSequencerId
-            hasNoSuccessor <- currentSynchronizerNode.sequencerAdminConnection
-              .lookupSequencerSuccessors(
-                announcement.successorSynchronizerId.logical,
-                sequencerId,
-                Some(announcement.successorSynchronizerId.tryAsPhysical),
-                Some(TopologyChangeOp.Replace),
-              )
-              .map(_.isEmpty)
-            participantPsid <- participantAdminConnection
-              .getPhysicalSynchronizerId(currentPsid.logical)
-          } yield {
-            hasNoSuccessor && !hasBftSequencerConnections && participantPsid.opaque != announcement.successorSynchronizerId
-          }
-        case None => Future.successful(false)
-      }
+    announcements.find(a => now.isAfter(a.upgradeTime)) match {
+      case Some(announcement) =>
+        for {
+          sequencerId <- currentSynchronizerNode.sequencerAdminConnection.getSequencerId
+          hasNoSuccessor <- currentSynchronizerNode.sequencerAdminConnection
+            .lookupSequencerSuccessors(
+              announcement.successorSynchronizerId.logical,
+              sequencerId,
+              Some(announcement.successorSynchronizerId.tryAsPhysical),
+              Some(TopologyChangeOp.Replace),
+            )
+            .map(_.isEmpty)
+          participantPsid <- participantAdminConnection
+            .getPhysicalSynchronizerId(currentPsid.logical)
+        } yield {
+          hasNoSuccessor && participantPsid.opaque != announcement.successorSynchronizerId
+        }
+      case None => Future.successful(false)
+    }
   }
 }
 

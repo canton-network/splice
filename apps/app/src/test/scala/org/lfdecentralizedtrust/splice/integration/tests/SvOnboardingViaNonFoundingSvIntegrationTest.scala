@@ -100,8 +100,6 @@ class SvOnboardingViaNonFoundingSvIntegrationTest
         }(configuration)
       })
       .withManualStart
-      // Prevent flakes where the topology transaction gets dropped from outbox after disconnect and we're not retrying
-      .withSvBftSequencerConnectionDisabled()
 
   "A new SV can: 1) onboard via a non-sv1 while sv1 is offboarded from the DSO and " +
     "2) bootstrap using a sequencer that is not sv1's sequencer" in { implicit env =>
@@ -122,7 +120,6 @@ class SvOnboardingViaNonFoundingSvIntegrationTest
             sv2ScanBackend,
             sv1Backend,
             sv2Backend,
-            // We need the validator backend for sequencer url reconciliation
             sv2ValidatorBackend,
           ),
         )(
@@ -154,10 +151,6 @@ class SvOnboardingViaNonFoundingSvIntegrationTest
                 }
               }
             endpoints.toSet shouldBe Set(
-              // SV BFT sequencer connections are disabled
-//              LocalSynchronizerNode.toEndpoint(
-//                sv1Backend.config.localSynchronizerNodes.current.sequencer.internalApi
-//              ),
               LocalSynchronizerNode.toEndpoint(
                 sv2Backend.config.localSynchronizerNodes.current.sequencer.internalApi
               )
