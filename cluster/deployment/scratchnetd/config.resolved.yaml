@@ -206,7 +206,6 @@ pulumiProjectConfig:
         work_mem: '16384'
       protected: false
       tier: 'db-custom-2-7680'
-    deletePostgresPvcsOnDelete: true
     hasPublicInfo: false
     installDataOnly: false
     interAppsDependencies: true

@@ -522,14 +522,13 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
               ...kubernetesScheduling,
             },
           },
-          ...(spliceConfig.pulumiProjectConfig.deletePostgresPvcsOnDelete
-            ? {
-                persistentVolumeClaimRetentionPolicy: {
-                  whenDeleted: 'Delete',
-                  whenScaled: 'Retain',
-                },
-              }
-            : {}),
+          // Delete the PVCs together with the StatefulSet. Otherwise Kubernetes keeps them, and a later
+          // `pulumi up` reattaches a volume holding the previous password hash, which no longer matches
+          // the newly generated password.
+          persistentVolumeClaimRetentionPolicy: {
+            whenDeleted: 'Delete',
+            whenScaled: 'Retain',
+          },
           volumeClaimTemplates: [
             {
               metadata: { name: pvcTemplateName },

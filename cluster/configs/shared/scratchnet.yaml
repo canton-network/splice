@@ -20,8 +20,6 @@ pulumiProjectConfig:
   default:
     cloudSql:
       protected: false
-    # Scratchnet data is disposable: delete in-cluster Postgres PVCs on `pulumi down`
-    deletePostgresPvcsOnDelete: true
 validator1:
   participantPruningSchedule:
     cron: "0 /10 * * * ?" # Run every 10min
