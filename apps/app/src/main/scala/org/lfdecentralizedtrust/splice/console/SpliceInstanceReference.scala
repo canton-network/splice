@@ -299,8 +299,7 @@ class ParticipantClientReference(
     override val config: RemoteParticipantConfig,
 ) extends RemoteParticipantReference(consoleEnvironment, name) {
 
-  // TODO(DACH-NY/canton-network-node#5141) Consider removing this once Canton no longer explodes
-  // when uploading the same DAR twice.
+  // Canton fails when uploading the same DAR twice.
   def upload_dar_unless_exists(
       path: String
   ): String = {
