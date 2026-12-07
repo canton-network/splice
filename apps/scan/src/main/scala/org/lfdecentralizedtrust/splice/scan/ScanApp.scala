@@ -95,8 +95,13 @@ import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbScanAppRewardsStore,
   DbScanVerdictStore,
   DbVotesStore,
+  ScanTables,
 }
-import org.lfdecentralizedtrust.splice.store.db.{DbAppStore, InternedStringStore}
+import org.lfdecentralizedtrust.splice.store.db.{
+  DbAppStore,
+  InternedStringStore,
+  StoreDescriptorStore,
+}
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.{
   ChoiceContextContractFetcher,
@@ -111,6 +116,7 @@ import scala.concurrent.{ExecutionContextExecutor, Future, blocking}
 import cats.implicits.*
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
+import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.FutureUnlessShutdownOps
 
 /** Class representing a Scan app instance.
   *
@@ -249,6 +255,37 @@ class ScanApp(
           )
         ),
       )
+      _ <- appInitStep("Check store user-version downgrade") {
+        for {
+          acsMax <- StoreDescriptorStore
+            .maxStoredUserVersionWithData(
+              storage,
+              ScanTables.acsTableName,
+              store.acsStoreDescriptor,
+            )
+            .toFuture
+          txLogMax <- StoreDescriptorStore
+            .maxStoredUserVersionWithData(
+              storage,
+              ScanTables.txLogTableName,
+              store.txLogStoreDescriptor,
+            )
+            .toFuture
+        } yield {
+          exitIfDowngrade(
+            ScanTables.acsTableName,
+            "acs-store-descriptor-user-version",
+            config.acsStoreDescriptorUserVersion,
+            acsMax,
+          )
+          exitIfDowngrade(
+            ScanTables.txLogTableName,
+            "tx-log-store-descriptor-user-version",
+            config.txLogStoreDescriptorUserVersion,
+            txLogMax,
+          )
+        }
+      }
       internedStringStore <- InternedStringStore.createAndWarmupCache(
         storage,
         config.cache.internedStrings.maxSize,
@@ -733,6 +770,23 @@ class ScanApp(
 
   protected[this] override def automationServices(st: ScanApp.State) =
     Seq(st.automation, st.verdictAutomation)
+
+  private def exitIfDowngrade(
+      tableName: String,
+      configFieldName: String,
+      configured: Option[Long],
+      maxStoredWithData: Option[Long],
+      exitOnDowngrade: Boolean = true,
+  )(implicit tc: TraceContext): Unit =
+    if (StoreDescriptorStore.isUserVersionDowngrade(configured, maxStoredWithData)) {
+      logger.error(
+        s"Store user-version downgrade detected for table '$tableName': " +
+          s"configured=$configured, highest with committed data=$maxStoredWithData. " +
+          s"You likely removed or lowered the '$configFieldName' field in the scan app config. " +
+          s"Shutting down to prevent silently orphaning data."
+      )
+      if (exitOnDowngrade) sys.exit(1)
+    }
 }
 
 object ScanApp {

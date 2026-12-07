@@ -807,4 +807,8 @@ class DbScanStore private (
     } yield result.map(contractFromRow(VoteRequest.COMPANION)(_))
   }
 
+  override def acsStoreDescriptor: StoreDescriptor =
+    DbScanStore.acsStoreDescriptor(key, participantId, acsStoreDescriptorUserVersion)
+  override def txLogStoreDescriptor: StoreDescriptor =
+    DbScanStore.txLogStoreDescriptor(key, participantId, txLogStoreDescriptorUserVersion)
 }
