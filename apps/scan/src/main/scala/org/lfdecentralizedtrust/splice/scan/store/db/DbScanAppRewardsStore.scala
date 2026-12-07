@@ -751,7 +751,7 @@ class DbScanAppRewardsStore(
     import profile.api.jdbcActionExtensionMethods
 
     for {
-      _ <- activityRecordMetaStore.appAssertCompleteActivity(roundNumber)
+      _ <- activityRecordMetaStore.assertCompleteActivity(roundNumber)
       _ <- runUpdate(
         (for {
           _ <- aggregateActivityTotalsAction(roundNumber)
@@ -779,7 +779,7 @@ class DbScanAppRewardsStore(
       roundNumber: Long
   )(implicit tc: TraceContext): Future[Unit] =
     for {
-      _ <- activityRecordMetaStore.appAssertCompleteActivity(roundNumber)
+      _ <- activityRecordMetaStore.assertCompleteActivity(roundNumber)
       _ <- runUpdate(
         aggregateActivityTotalsAction(roundNumber)
           .map(_ => logger.debug(s"Aggregated activity totals for round $roundNumber.")),

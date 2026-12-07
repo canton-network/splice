@@ -236,6 +236,32 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
+    "fail assertCompleteActivity when the extra side is incomplete and extraReady = true" in {
+      // Guards the aggregation: when both sides are being ingested, the
+      // precondition must refuse rounds where only the app side has caught
+      // up. Under extraReady = () => false the combined fallback gives
+      // app-only semantics; this case pins the post-switchover behavior.
+      for {
+        metaStore <- newStores(extraReady = () => true)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          Some(5L),
+        )
+        result <- metaStore.assertCompleteActivity(8L).failed
+      } yield {
+        result.getMessage should include("Incomplete app activity")
+        result.getMessage should include(
+          "extra: earliest_ingested_round=Some(4), last_archived_round=Some(5)"
+        )
+      }
+    }
+
     "report CannotProvide for ingestionStatusForRound when either side does" in {
       for {
         metaStore <- newStores()

@@ -858,7 +858,7 @@ class DbAppActivityRecordStoreTest
     "fail when no meta row exists" in {
       for {
         (store, _) <- newStore()
-        result <- store.metaStore.appAssertCompleteActivity(10L).failed
+        result <- store.metaStore.assertCompleteActivity(10L).failed
       } yield {
         result.getMessage should include("Incomplete app activity")
       }
@@ -872,7 +872,7 @@ class DbAppActivityRecordStoreTest
           10L,
           None,
         )
-        result <- store.metaStore.appAssertCompleteActivity(11L).failed
+        result <- store.metaStore.assertCompleteActivity(11L).failed
       } yield {
         result.getMessage should include("Incomplete app activity")
       }
@@ -886,10 +886,10 @@ class DbAppActivityRecordStoreTest
           10L,
           Some(12L),
         )
-        _ <- store.metaStore.appAssertCompleteActivity(11L)
-        _ <- store.metaStore.appAssertCompleteActivity(12L)
-        tooEarly <- store.metaStore.appAssertCompleteActivity(10L).failed
-        tooLate <- store.metaStore.appAssertCompleteActivity(13L).failed
+        _ <- store.metaStore.assertCompleteActivity(11L)
+        _ <- store.metaStore.assertCompleteActivity(12L)
+        tooEarly <- store.metaStore.assertCompleteActivity(10L).failed
+        tooLate <- store.metaStore.assertCompleteActivity(13L).failed
       } yield {
         tooEarly.getMessage should include("Incomplete app activity")
         tooLate.getMessage should include("Incomplete app activity")

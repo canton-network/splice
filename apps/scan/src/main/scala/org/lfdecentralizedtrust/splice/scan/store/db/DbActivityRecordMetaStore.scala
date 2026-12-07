@@ -388,22 +388,23 @@ class DbActivityRecordMetaStore(
       "appActivity.lookupAppActivityRecordMeta",
     )
 
-  private[store] def appAssertCompleteActivity(roundNumber: Long)(implicit
+  private[store] def assertCompleteActivity(roundNumber: Long)(implicit
       tc: TraceContext
   ): Future[Unit] =
-    lookupAppActivityRecordMeta(ingestionVersions.code, ingestionVersions.user).map { metaO =>
-      val earliestO = metaO.map(_.earliestIngestedRound)
-      val lastArchivedO = metaO.flatMap(_.lastArchivedRound)
-      (earliestO, lastArchivedO) match {
-        case (Some(earliest), Some(lastArchived))
-            if roundNumber > earliest && roundNumber <= lastArchived =>
+    combinedMeta().map { combined =>
+      (combined.earliestComplete, combined.latestComplete) match {
+        case (Some(earliestComplete), Some(latestComplete))
+            if roundNumber >= earliestComplete && roundNumber <= latestComplete =>
           ()
         case _ =>
           throw Status.FAILED_PRECONDITION
             .withDescription(
               s"Incomplete app activity for round $roundNumber: we require " +
-                s"earliest_ingested_round < round <= last_archived_round, but " +
-                s"earliest_ingested_round=$earliestO, last_archived_round=$lastArchivedO"
+                s"earliest_ingested_round < round <= last_archived_round on both sides, but " +
+                s"app: earliest_ingested_round=${combined.appEarliestIngested}, " +
+                s"last_archived_round=${combined.appLastArchived}; " +
+                s"extra: earliest_ingested_round=${combined.extraEarliestIngested}, " +
+                s"last_archived_round=${combined.extraLastArchived}"
             )
             .asRuntimeException()
       }
