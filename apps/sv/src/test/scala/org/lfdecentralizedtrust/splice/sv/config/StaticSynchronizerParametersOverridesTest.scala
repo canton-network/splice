@@ -36,16 +36,12 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
   private val base: StaticSynchronizerParameters = build(StaticSynchronizerParametersOverrides())
 
   private val cryptoConfig = SvSynchronizerNodeConfig.staticParametersCryptoConfig
-  private val defaultCryptoConfig = SvSynchronizerNodeConfig.defaultStaticParametersCryptoConfig
 
   "StaticSynchronizerParametersOverrides" should {
 
     "leave the parameters unchanged when no override is set" in {
       StaticSynchronizerParametersOverrides().applyTo(base) shouldBe Right(base)
-      StaticSynchronizerParametersOverrides().validate(
-        cryptoConfig,
-        defaultCryptoConfig,
-      ) shouldBe Right(())
+      StaticSynchronizerParametersOverrides().validate(cryptoConfig) shouldBe Right(())
     }
 
     "apply signing spec overrides" in {
@@ -60,7 +56,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSigningAlgorithmSpecs = Some(algorithms),
         requiredSigningKeySpecs = Some(keys),
       )
-      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig) shouldBe Right(())
       val result = overrides.applyTo(base).value
       result.requiredSigningSpecs shouldBe RequiredSigningSpecs(algorithms, keys)
       result.copy(requiredSigningSpecs = base.requiredSigningSpecs) shouldBe base
@@ -87,7 +83,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSignatureFormats = Some(signatureFormats),
         enableTransparencyChecks = Some(true),
       )
-      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig) shouldBe Right(())
       overrides.applyTo(base).value shouldBe base.copy(
         requiredEncryptionSpecs = RequiredEncryptionSpecs(encryptionAlgorithms, encryptionKeys),
         requiredSymmetricKeySchemes = symmetric,
@@ -103,9 +99,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSigningAlgorithmSpecs =
           Some(NonEmpty(Set, SigningAlgorithmSpec.EcDsaSha384: SigningAlgorithmSpec)),
         requiredSigningKeySpecs = Some(NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec)),
-      ).validate(cryptoConfig, defaultCryptoConfig).left.value should (include(
-        "EC-DSA-SHA384"
-      ) and include(
+      ).validate(cryptoConfig).left.value should (include("EC-DSA-SHA384") and include(
         "required-signing-key-specs"
       ))
     }
@@ -116,20 +110,17 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
           Some(NonEmpty(Set, EncryptionAlgorithmSpec.RsaOaepSha256: EncryptionAlgorithmSpec)),
         requiredEncryptionKeySpecs =
           Some(NonEmpty(Set, EncryptionKeySpec.EcP256: EncryptionKeySpec)),
-      ).validate(cryptoConfig, defaultCryptoConfig).left.value should (include(
-        "RSA-OAEP-SHA256"
-      ) and include(
+      ).validate(cryptoConfig).left.value should (include("RSA-OAEP-SHA256") and include(
         "required-encryption-key-specs"
       ))
     }
 
-    "reject schemes the crypto config does not allow" in {
-      // The default crypto config does not allow ML-DSA
+    "reject schemes the crypto provider does not allow" in {
       StaticSynchronizerParametersOverrides(
-        requiredSigningKeySpecs = Some(NonEmpty(Set, SigningKeySpec.MlDsa65: SigningKeySpec))
-      ).validate(defaultCryptoConfig, defaultCryptoConfig).left.value should (include(
-        "ML-DSA-65"
-      ) and include("required-signing-key-specs"))
+        requiredCryptoKeyFormats = Some(NonEmpty(Set, CryptoKeyFormat.Symbolic: CryptoKeyFormat))
+      ).validate(cryptoConfig).left.value should (include("Symbolic") and include(
+        "required-crypto-key-formats"
+      ))
     }
 
     "allow ML-DSA without enableExperimentalCrypto" in {
@@ -145,7 +136,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSigningAlgorithmSpecs = Some(algorithms),
         requiredSigningKeySpecs = Some(keys),
       )
-      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig) shouldBe Right(())
       overrides.applyTo(base).value.requiredSigningSpecs shouldBe RequiredSigningSpecs(
         algorithms,
         keys,
@@ -154,20 +145,21 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
 
     "not change the defaults through enableExperimentalCrypto" in {
       val overrides = StaticSynchronizerParametersOverrides(enableExperimentalCrypto = true)
-      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig) shouldBe Right(())
       overrides.applyTo(base) shouldBe Right(base)
     }
 
     "derive the pinned defaults" in {
-      // The defaults are whatever Canton allows except PQC schemes, so a Canton upgrade can change
-      // them. That would change the static parameters of the next synchronizer: decide whether to
-      // adopt the change before updating the expected values.
+      // The defaults are whatever Canton allows, so a Canton upgrade can change them. That would
+      // change the static parameters of the next synchronizer: decide whether to adopt the change
+      // before updating the expected values.
       base.requiredSigningSpecs shouldBe RequiredSigningSpecs(
         NonEmpty(
           Set,
           SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
           SigningAlgorithmSpec.EcDsaSha256,
           SigningAlgorithmSpec.EcDsaSha384,
+          SigningAlgorithmSpec.MlDsa65,
         ),
         NonEmpty(
           Set,
@@ -175,6 +167,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
           SigningKeySpec.EcP256,
           SigningKeySpec.EcP384,
           SigningKeySpec.EcSecp256k1,
+          SigningKeySpec.MlDsa65,
         ),
       )
       base.requiredEncryptionSpecs shouldBe RequiredEncryptionSpecs(

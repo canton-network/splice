@@ -32,7 +32,6 @@ import com.digitalasset.canton.synchronizer.sequencer.config.RemoteSequencerConf
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.daml.lf.data.Ref.{PackageName, PackageVersion}
-import com.digitalasset.nonempty.NonEmpty
 import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.auth.AuthConfig
 import org.lfdecentralizedtrust.splice.codegen.java.splice
@@ -725,24 +724,8 @@ object SvSynchronizerNodeConfig {
     topologyLimits = TopologyLimits.default,
     acsCommitmentLimits = AcsCommitmentLimits.default,
   )
-  // The schemes that static synchronizer parameter overrides may require.
+  // Used both to derive the static synchronizer parameters and to validate their overrides.
   val staticParametersCryptoConfig: CryptoConfig = CryptoConfig(provider = CryptoProvider.Jce)
-  // The schemes that the static synchronizer parameters require unless overridden: excludes PQC schemes
-  // such as ML-DSA, because nodes on Canton versions that treat them as experimental cannot connect to a
-  // synchronizer that requires them.
-  val defaultStaticParametersCryptoConfig: CryptoConfig = {
-    val provider = staticParametersCryptoConfig.provider
-    staticParametersCryptoConfig.copy(signing =
-      SigningSchemeConfig(
-        algorithms = CryptoSchemeConfig(allowed =
-          NonEmpty.from(provider.signingAlgorithms.supported -- provider.signingAlgorithms.pqc)
-        ),
-        keys = CryptoSchemeConfig(allowed =
-          NonEmpty.from(provider.signingKeys.supported -- provider.signingKeys.pqc)
-        ),
-      )
-    )
-  }
 }
 
 final case class SvSynchronizerNodesConfig(
