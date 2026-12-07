@@ -30,7 +30,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
     LocalSynchronizerNode.staticSynchronizerParameters(
       nodeConfig.copy(staticParametersOverrides = overrides),
       NonNegativeInt.one,
-      ProtocolVersion.v38,
+      ProtocolVersion.v37,
     )
 
   private val base: StaticSynchronizerParameters = build(StaticSynchronizerParametersOverrides())
