@@ -169,6 +169,7 @@ java.lang.IllegalStateException: cannot enqueue after timer shutdown
 
 # Sometimes we deliberately break sequencer connections in tests
 Connection has failed validation
+Notification of GrpcInternalSequencerConnection-.* failed.*pool=temp/connection=.*java\.lang\.IllegalStateException: call was cancelled
 
 # During the LSU at upgrade time submissions time-out
 Submission timed out at
