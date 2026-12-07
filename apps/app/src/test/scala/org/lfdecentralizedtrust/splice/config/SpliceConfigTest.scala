@@ -5,6 +5,9 @@ import com.digitalasset.canton.config.CantonConfig
 import com.typesafe.config.ConfigFactory
 import org.scalatest.wordspec.AsyncWordSpec
 
+import com.digitalasset.canton.crypto.{SignatureFormat, SigningAlgorithmSpec, SigningKeySpec}
+import com.digitalasset.nonempty.NonEmpty
+import org.lfdecentralizedtrust.splice.sv.config.StaticSynchronizerParametersOverrides
 import org.lfdecentralizedtrust.splice.wallet.config.{
   AppRewardBeneficiaryConfig,
   RewardSharingConfig,
@@ -432,6 +435,116 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       val loaded =
         SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
       sharingConfigOf(loaded) shouldBe a[RewardSharingConfig.BuiltIn]
+    }
+  }
+
+  "additionalUnavailablePartiesErrorIds" should {
+    def errorIdsOf(cfg: SpliceConfig) =
+      cfg.svApps.values.headOption.value.additionalUnavailablePartiesErrorIds
+
+    "default to empty" in {
+      errorIdsOf(SpliceConfig.loadAndValidate(config).value) shouldBe empty
+    }
+
+    "be parsed from the sv app config" in {
+      val overwrite = ConfigFactory.parseString(
+        """
+          |canton.sv-apps.sv1.additional-unavailable-parties-error-ids = ["INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR"]
+          """.stripMargin
+      )
+      val loaded =
+        SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
+      errorIdsOf(loaded) shouldBe Set("INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR")
+    }
+  }
+
+  "static-parameters-overrides" should {
+    def withOverrides(overrides: String) =
+      SpliceConfig.loadAndValidate(
+        CantonConfig.mergeConfigs(
+          config,
+          Seq(
+            ConfigFactory.parseString(
+              s"canton.sv-apps.sv1.local-synchronizer-nodes.current.static-parameters-overrides { $overrides }"
+            )
+          ),
+        )
+      )
+
+    "default to no overrides" in {
+      SpliceConfig
+        .loadAndValidate(config)
+        .value
+        .svApps
+        .values
+        .headOption
+        .value
+        .localSynchronizerNodes
+        .current
+        .staticParametersOverrides shouldBe StaticSynchronizerParametersOverrides()
+    }
+
+    "be parsed" in {
+      withOverrides(
+        """
+          |required-signing-algorithm-specs = [ed-25519, ec-dsa-sha-256]
+          |required-signing-key-specs = [ec-curve-25519, ec-p-256]
+          |required-signature-formats = [der, concat]
+          |enable-transparency-checks = true
+          |""".stripMargin
+      ).value.svApps.values.headOption.value.localSynchronizerNodes.current.staticParametersOverrides shouldBe
+        StaticSynchronizerParametersOverrides(
+          requiredSigningAlgorithmSpecs = Some(
+            NonEmpty(
+              Set,
+              SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
+              SigningAlgorithmSpec.EcDsaSha256,
+            )
+          ),
+          requiredSigningKeySpecs =
+            Some(NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec, SigningKeySpec.EcP256)),
+          requiredSignatureFormats =
+            Some(NonEmpty(Set, SignatureFormat.Der: SignatureFormat, SignatureFormat.Concat)),
+          enableTransparencyChecks = Some(true),
+        )
+    }
+
+    "reject schemes the crypto provider does not allow" in {
+      withOverrides("required-signing-key-specs = [ml-dsa-65]").left.value.toString should include(
+        "required-signing-key-specs contains ML-DSA-65"
+      )
+    }
+
+    "accept experimental schemes with enable-experimental-crypto" in {
+      withOverrides(
+        """
+          |required-signing-algorithm-specs = [ed-25519, ml-dsa-65]
+          |required-signing-key-specs = [ec-curve-25519, ml-dsa-65]
+          |enable-experimental-crypto = true
+          |""".stripMargin
+      ) shouldBe a[Right[?, ?]]
+    }
+
+    "reject unknown keys" in {
+      withOverrides("required-signing-key-spec = [ec-curve-25519]") shouldBe a[Left[?, ?]]
+    }
+
+    "reject empty lists" in {
+      withOverrides("required-hash-algorithms = []") shouldBe a[Left[?, ?]]
+    }
+
+    "be written" in {
+      val writers = new SpliceConfig.ConfigWriters(confidential = false)
+      import writers.*
+      pureconfig
+        .ConfigWriter[StaticSynchronizerParametersOverrides]
+        .to(
+          StaticSynchronizerParametersOverrides(
+            requiredSigningKeySpecs =
+              Some(NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec))
+          )
+        )
+        .render() should include("ec-curve-25519")
     }
   }
 }

@@ -11,7 +11,7 @@ import com.digitalasset.canton.admin.api.client.data.SubscriptionLivenessLimitsA
 import com.digitalasset.canton.protocol.StaticSynchronizerParametersAccess.*
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
-import com.digitalasset.canton.config.{ClientConfig, CryptoConfig, CryptoProvider}
+import com.digitalasset.canton.config.ClientConfig
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.lifecycle.{FlagCloseable, LifeCycle}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
@@ -98,21 +98,8 @@ class LocalSynchronizerNode(
   def staticSynchronizerParameters(
       serial: NonNegativeInt,
       protocolVersion: ProtocolVersion,
-  ): StaticSynchronizerParameters = {
-    SynchronizerParametersConfig(synchronizerLimits =
-      config.synchronizerLimits
-        .map(_.toInternal)
-        .filter(_ => protocolVersion >= ProtocolVersion.v36)
-    )
-      .toStaticSynchronizerParameters(
-        CryptoConfig(provider = CryptoProvider.Jce),
-        protocolVersion,
-        config.serial
-          .getOrElse(serial),
-      )
-      .valueOr(err => throw new IllegalArgumentException(s"Invalid domain parameters config: $err"))
-      .copy(topologyChangeDelay = config.topologyChangeDelayDuration.toInternal)
-  }
+  ): StaticSynchronizerParameters =
+    LocalSynchronizerNode.staticSynchronizerParameters(config, serial, protocolVersion)
 
   private def containsIdentityTransactions(
       uid: UniqueIdentifier,
@@ -585,6 +572,26 @@ class LocalSynchronizerNode(
 
 object LocalSynchronizerNode {
   val SnapshotDownloadName = "sequencer"
+
+  def staticSynchronizerParameters(
+      config: SvSynchronizerNodeConfig,
+      serial: NonNegativeInt,
+      protocolVersion: ProtocolVersion,
+  ): StaticSynchronizerParameters =
+    SynchronizerParametersConfig(synchronizerLimits =
+      config.synchronizerLimits
+        .map(_.toInternal)
+        .filter(_ => protocolVersion >= ProtocolVersion.v36)
+    )
+      .toStaticSynchronizerParameters(
+        SvSynchronizerNodeConfig.staticParametersCryptoConfig,
+        protocolVersion,
+        config.serial
+          .getOrElse(serial),
+      )
+      .map(_.copy(topologyChangeDelay = config.topologyChangeDelayDuration.toInternal))
+      .flatMap(config.staticParametersOverrides.applyTo)
+      .valueOr(err => throw new IllegalArgumentException(s"Invalid domain parameters config: $err"))
 
   def toEndpoint(config: ClientConfig): Endpoint = Endpoint(config.address, config.port)
 

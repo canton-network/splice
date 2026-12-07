@@ -69,6 +69,7 @@ import com.digitalasset.canton.config.NonNegativeFiniteDurationAccess.*
 import com.digitalasset.canton.config.PositiveFiniteDurationAccess.*
 import com.digitalasset.canton.config.{PerClientIpRateLimitConfig as _, RateLimitersConfig as _, *}
 import com.digitalasset.canton.config.RequireTypes.NonNegativeNumeric
+import com.digitalasset.canton.crypto.SignatureFormat
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, TracedLogger}
 import com.digitalasset.canton.participant.config.RemoteParticipantConfig
@@ -669,6 +670,23 @@ object SpliceConfig {
       deriveReader[AcsCommitmentLimits]
     implicit val synchronizerLimitsReader: ConfigReader[SynchronizerLimits] =
       deriveReader[SynchronizerLimits]
+    implicit val staticSynchronizerParametersOverridesReader
+        : ConfigReader[StaticSynchronizerParametersOverrides] = {
+      import cantonConfigReaders.Crypto.*
+      import com.digitalasset.nonempty.NonEmptyUtil.instances.*
+      @nowarn("msg=Raw in object SignatureFormat is deprecated")
+      implicit val signatureFormatReader: ConfigReader[SignatureFormat] =
+        deriveEnumerationReader[SignatureFormat]
+      // A mistyped key would otherwise silently leave the parameter at its default.
+      implicit val hint: ProductHint[StaticSynchronizerParametersOverrides] =
+        ProductHint[StaticSynchronizerParametersOverrides](allowUnknownKeys = false)
+      deriveReader[StaticSynchronizerParametersOverrides].emap { overrides =>
+        overrides
+          .validate(SvSynchronizerNodeConfig.staticParametersCryptoConfig)
+          .leftMap(ConfigValidationFailed(_))
+          .map(_ => overrides)
+      }
+    }
     implicit val svSynchronizerNodeConfig: ConfigReader[SvSynchronizerNodeConfig] =
       deriveReader[SvSynchronizerNodeConfig]
     implicit val svSynchronizerNodesConfig: ConfigReader[SvSynchronizerNodesConfig] =
@@ -1212,6 +1230,15 @@ object SpliceConfig {
       deriveWriter[AcsCommitmentLimits]
     implicit val synchronizerLimitsWriter: ConfigWriter[SynchronizerLimits] =
       deriveWriter[SynchronizerLimits]
+    implicit val staticSynchronizerParametersOverridesWriter
+        : ConfigWriter[StaticSynchronizerParametersOverrides] = {
+      import writers.Crypto.*
+      import com.digitalasset.nonempty.NonEmptyUtil.instances.*
+      @nowarn("msg=Raw in object SignatureFormat is deprecated")
+      implicit val signatureFormatWriter: ConfigWriter[SignatureFormat] =
+        deriveEnumerationWriter[SignatureFormat]
+      deriveWriter[StaticSynchronizerParametersOverrides]
+    }
     implicit val svSynchronizerNodeConfig: ConfigWriter[SvSynchronizerNodeConfig] =
       deriveWriter[SvSynchronizerNodeConfig]
     implicit val svSynchronizerNodesConfig: ConfigWriter[SvSynchronizerNodesConfig] =
