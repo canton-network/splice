@@ -84,6 +84,14 @@
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
     - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
 
+    - The SV app config option `static-parameters-overrides` on a synchronizer node overrides static synchronizer
+      parameters such as `required-signing-algorithm-specs` and `required-signing-key-specs` when the SV app initializes
+      a new sequencer: on `local-synchronizer-nodes.successor` for a logical synchronizer upgrade, and on
+      `local-synchronizer-nodes.current` for a roll-forward upgrade. Set it, e.g. through an `ADDITIONAL_CONFIG_*`
+      entry in the `splice-sv-node` Helm chart's `additionalEnvVars`, only as agreed among the SVs: all SVs must set
+      identical values, as clients reject sequencers whose static parameters differ from the others'. The SV app checks
+      the overrides against the supported crypto schemes when it starts.
+
   - Validator
 
     - Fix bug causing the validator app to retry renewing transfer preapprovals that have already expired.
