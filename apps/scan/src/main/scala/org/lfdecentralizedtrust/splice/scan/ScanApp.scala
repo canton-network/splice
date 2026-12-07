@@ -7,6 +7,7 @@ import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.ProcessingTimeout
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.LifeCycle
 import com.digitalasset.canton.logging.{NamedLoggerFactory, TracedLogger}
 import com.digitalasset.canton.resource.{DbStorage, Storage}
@@ -107,7 +108,7 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
 }
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
-import org.lfdecentralizedtrust.splice.util.{HasHealth, ValueJsonCodecTranscode}
+import org.lfdecentralizedtrust.splice.util.{HasHealth, SwitchOverTimes, ValueJsonCodecTranscode}
 
 import scala.concurrent.{ExecutionContextExecutor, Future, blocking}
 import cats.implicits.*
@@ -388,6 +389,15 @@ class ScanApp(
         storage,
         loggerFactory,
       )
+      // EXPERIMENT (do not merge): demonstrate that `extraReady: () => Boolean`
+      // can be satisfied by a real clock-driven switchover check. Uses the
+      // existing CIP-104 switchover key as a stand-in; the real follow-up PR
+      // will introduce a dedicated key (e.g. `UseExtraActivityIngestionAfter`).
+      extraReadySwitchoverTime =
+        SwitchOverTimes.defaultSvOperationsSwitchOverTimes.getOrElse(
+          SwitchOverTimes.UseCip104AmendedCalculationAfter,
+          CantonTimestamp.MaxValue,
+        )
       activityRecordMetaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
@@ -397,9 +407,7 @@ class ScanApp(
           config.activityIngestionUserVersion.fold(0)(_.toInt),
         ),
         config.isFirstSv,
-        // TODO(#249): pinned off until the extra-activity ingestion pipeline
-        // is live. A later change passes `() => clock.now >= switchoverTime`.
-        extraReady = () => false,
+        extraReady = () => clock.now >= extraReadySwitchoverTime,
         loggerFactory,
       )
       appActivityRecordStore = new DbAppActivityRecordStore(
