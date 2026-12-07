@@ -693,15 +693,12 @@ class SvDsoAutomationService(
         new SequencerPruningTrigger(
           contextWithSpecificPolling,
           dsoStore,
-          config.scan,
-          upgradesConfig,
           sequencerContext.sequencerAdminConnection,
           sequencerContext.mediatorAdminConnection,
           clock,
           pruningConfig.retentionPeriod,
           pruningConfig.pruningSafetyCheckPercentage,
           participantAdminConnection,
-          dsoStore.domainMigrationId,
           grpcClientMetrics,
         )
       )
