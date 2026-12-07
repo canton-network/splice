@@ -6,6 +6,7 @@ import better.files.File.apply
 import cats.implicits.catsSyntaxOptionId
 import com.digitalasset.canton.{HasExecutionContext, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data
+import com.digitalasset.canton.admin.api.client.data.SynchronizerLimits
 import com.digitalasset.canton.concurrent.Threading
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
@@ -580,7 +581,7 @@ class LsuIntegrationTest
             eventuallySucceeds(3.minutes) {
               upgradeSequencerClient.physical_synchronizer_id shouldBe successorPsid
               val staticParameters = upgradeSequencerClient.synchronizer_parameters.static.get()
-              staticParameters.synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
+              staticParameters.synchronizerLimits shouldBe SynchronizerLimits.default
               staticParameters.toInternal.value.requiredSigningSpecs shouldBe successorSigningSpecs
             }
           }
