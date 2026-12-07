@@ -133,9 +133,6 @@ object BftCallExecutor {
 
       val timer = startTimer()
 
-      // The target success of the latest attempt, used to report a disagreement if all retries are exhausted.
-      val lastNTargetSuccess = new AtomicInteger(callConfig.targetSuccess)
-
       // Both phases are part of the retried operation: if getData fails to reach consensus, e.g. because a scan that
       // reported having the data has since lost it, the next attempt must re-run hasData to select a fresh set of scans,
       // rather than keep calling the same (possibly no longer valid) set.
@@ -157,7 +154,6 @@ object BftCallExecutor {
             // That means that we're accepting fewer scans than `targetSuccess` providing data for this case, but do
             // not tolerate any disagreement among those scans that actually have the data.
             val nTargetSuccess = math.min(scansWithData.size, callConfig.targetSuccess)
-            lastNTargetSuccess.set(nTargetSuccess)
             executeCall(
               getData,
               scansWithData,
@@ -175,7 +171,6 @@ object BftCallExecutor {
         logger,
         s"Bft call with eventual consistency (requires ${callConfig.targetSuccess} matching responses)",
         attempt(),
-        lastNTargetSuccess.get(),
         consensusFailureLogLevel,
       ).andThen(_ => stopTimer(timer))
     }
@@ -256,7 +251,6 @@ object BftCallExecutor {
         disagreementLogLevel,
         connectionMetrics,
       ).map(Right(_)),
-      nTargetSuccess,
       consensusFailureLogLevel,
     )
 
@@ -269,7 +263,6 @@ object BftCallExecutor {
       logger: TracedLogger,
       operationDescription: => String,
       operation: => Future[Either[BftOutcome.Failed[Nothing], (T, List[Uri])]],
-      nTargetSuccess: => Int,
       consensusFailureLogLevel: Level,
   )(implicit
       ec: ExecutionContext,
@@ -295,7 +288,7 @@ object BftCallExecutor {
         case Failure(c: ConsensusNotReached[T @unchecked]) =>
           LoggerUtil.logThrowableAtLevel(consensusFailureLogLevel, "Consensus not reached.", c)
           markBftCall("consensus_not_reached", connectionMetrics)
-          Success(BftOutcome.Disagreement(c.numRequests, nTargetSuccess, c.responses))
+          Success(BftOutcome.Disagreement(c.numRequests, c.nTargetSuccess, c.responses))
         case Failure(other) =>
           markBftCall("transport_error", connectionMetrics)
           Failure(other)
@@ -479,6 +472,7 @@ object BftCallExecutor {
               case None =>
                 val exception = ConsensusNotReached(
                   requestFrom.size,
+                  nTargetSuccess,
                   responses,
                   shortenResponsesForLog,
                 )
@@ -588,6 +582,7 @@ object BftCallExecutor {
 
   private[client] class ConsensusNotReached[T](
       val numRequests: Int,
+      val nTargetSuccess: Int,
       val responses: Seq[(ScanResponse[T], List[Uri])],
       shortenResponses: T => Any,
   ) extends RuntimeException(
@@ -597,10 +592,11 @@ object BftCallExecutor {
   private[client] object ConsensusNotReached {
     def apply[T](
         numRequests: Int,
+        nTargetSuccess: Int,
         responses: ConcurrentHashMap[ScanResponse[T], List[Uri]],
         shortenResponses: T => Any,
     ): ConsensusNotReached[T] =
-      new ConsensusNotReached(numRequests, responses.asScala.toSeq, shortenResponses)
+      new ConsensusNotReached(numRequests, nTargetSuccess, responses.asScala.toSeq, shortenResponses)
 
     private def shortened[T](
         responses: Seq[(ScanResponse[T], List[Uri])],
