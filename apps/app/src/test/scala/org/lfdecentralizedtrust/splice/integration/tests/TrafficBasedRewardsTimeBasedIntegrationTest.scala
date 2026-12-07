@@ -585,18 +585,20 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
         .futureValue
         .map(_.payload.round.number)
 
-    clue("CalculateRewards and ProcessRewards triggers consume contracts for rounds < 11") {
-      eventually(40.seconds) {
-        val remainingCalculate = sv1Backend.appState.dsoStore
-          .listCalculateRewardsV2()
-          .futureValue
-          .filter(c => c.payload.round.number < 11L)
-        remainingCalculate shouldBe empty withClue
-          "CalculateRewardsV2 contracts for rounds < 11 should be consumed"
-        val remainingProcess = listProcessRewardsV2Rounds()
-          .filter(r => r < 11L)
-        remainingProcess shouldBe empty withClue
-          "ProcessRewardsV2 contracts for rounds < 11 should be consumed"
+    (0L until 11L).foreach { round =>
+      clue(s"CalculateRewards and ProcessRewards triggers consume contracts for round $round") {
+        eventually() {
+          val remainingCalculate = sv1Backend.appState.dsoStore
+            .listCalculateRewardsV2()
+            .futureValue
+            .filter(c => c.payload.round.number == round)
+          remainingCalculate shouldBe empty withClue
+            s"CalculateRewardsV2 contracts for round $round should be consumed"
+          val remainingProcess = listProcessRewardsV2Rounds()
+            .filter(r => r == round)
+          remainingProcess shouldBe empty withClue
+            s"ProcessRewardsV2 contracts for round $round should be consumed"
+        }
       }
     }
   }
