@@ -7,8 +7,11 @@ import {
   CLUSTER_NAME,
   conditionalString,
   config,
+  supportsSvRunbookReset,
 } from '@canton-network/splice-pulumi-common';
 import { legacyMaxStalenessErrorTag } from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
+import { committedBulkStorageBucketName } from '@canton-network/splice-pulumi-common-sv/src/bulkStorage';
+import { svRunbookNodeName } from '@canton-network/splice-pulumi-common-sv/src/dsoConfig';
 
 import { slackAlertNotificationChannel, slackToken } from './alertings';
 import { type GcpQuotaAlertsConfig, monitoringConfig, type NatPortUsageConfig } from './config';
@@ -726,6 +729,42 @@ export function installLegacyBqMaxStalenessAlert(
         displayName,
         conditionMatchedLog: {
           filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${legacyMaxStalenessErrorTag(CLUSTER_BASENAME)}"`,
+        },
+      },
+    ],
+  });
+}
+
+// Scan only adds objects to a committed bulk storage bucket, so any
+// DeleteObject request on one is a mistake. The bucket's soft delete policy
+// keeps the deleted objects restorable. The SV runbook bucket on clusters
+// that reset the runbook SV is dropped with the stack and has no soft delete.
+export function installBulkStorageCommittedDeletesAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const excludedBuckets = supportsSvRunbookReset
+    ? `, bucket_name!="${committedBulkStorageBucketName(svRunbookNodeName)}"`
+    : '';
+  const displayName = `Objects deleted from a committed bulk storage bucket in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('bulkStorageCommittedDeletesAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        'Scan never deletes objects from a committed bulk storage bucket, so the history in the bucket was deleted by someone or something else.',
+        'The deleted objects are soft deleted and can be restored during the retention period of the soft delete policy of the bucket: `gcloud storage ls --soft-deleted gs://<bucket>/**` and `gcloud storage restore`.',
+        'The Cloud Audit Logs of the bucket tell who deleted them, if data access logging is enabled.',
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionPrometheusQueryLanguage: {
+          query: `sum by (bucket_name) (increase(storage_googleapis_com:api_request_count{monitored_resource="gcs_bucket", method="DeleteObject", bucket_name=~"${CLUSTER_BASENAME}-.*-bulk-committed"${excludedBuckets}}[10m])) > 0`,
+          duration: '0s',
+          evaluationInterval: '60s',
         },
       },
     ],
