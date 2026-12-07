@@ -133,7 +133,7 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
-    "return None for earliestRoundWithCompleteAppActivity when only one side has reached completeness" in {
+    "pass the app-side earliestRoundWithCompleteAppActivity through when the extra side is absent (TODO(#249))" in {
       for {
         metaStore <- newStores()
         _ <- metaStore.insertAppActivityRecordMetaForTesting(
@@ -143,7 +143,9 @@ class DbActivityRecordMetaStoreTest
         )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
-        combined shouldBe None
+        // App-only semantics under the TODO(#249) guard — earliest
+        // complete uses the app-side values.
+        combined shouldBe Some(5L)
       }
     }
 
@@ -189,7 +191,7 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
-    "return None for latestRoundWithCompleteAppActivity when only one side has a last_archived_round" in {
+    "pass the app-side latestRoundWithCompleteAppActivity through even when the extra side is partial (TODO(#249))" in {
       for {
         metaStore <- newStores()
         _ <- metaStore.insertAppActivityRecordMetaForTesting(
@@ -197,7 +199,32 @@ class DbActivityRecordMetaStoreTest
           4L,
           Some(10L),
         )
-        // Extra-side meta present, but no last_archived_round yet.
+        // Extra-side meta row is present, but no last_archived_round yet.
+        // Under the TODO(#249) guard, the combined readers use app-only
+        // semantics; the extra row is ignored until `extraReady` is flipped
+        // to `true` at switch-over.
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          None,
+        )
+        combined <- metaStore.latestRoundWithCompleteAppActivity()
+      } yield {
+        combined shouldBe Some(10L)
+      }
+    }
+
+    "return None for latestRoundWithCompleteAppActivity when the extra side is partial and extraReady = true" in {
+      // Mirror of the extraReady=false case above — proves the DB reader
+      // threads the flag through: with extraReady=true, partial extra state
+      // is NOT ignored, so latestComplete comes back as None.
+      for {
+        metaStore <- newStores(extraReady = () => true)
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
         _ <- metaStore.insertExtraActivityRecordMetaForTesting(
           CantonTimestamp.ofEpochMicro(200L),
           4L,
@@ -530,58 +557,188 @@ class DbActivityRecordMetaStoreTest
   "CombinedMeta" should {
     import DbActivityRecordMetaStore.CombinedMeta
 
-    "propagate None through earliestIngested when either side is None" in {
-      CombinedMeta(None, None, Some(4L), Some(5L)).earliestIngested shouldBe None
-      CombinedMeta(Some(4L), Some(5L), None, None).earliestIngested shouldBe None
+    "return None for earliestIngested when the app side is None" in {
+      CombinedMeta(
+        None,
+        None,
+        Some(4L),
+        Some(5L),
+        extraReady = true,
+      ).earliestIngested shouldBe None
+    }
+
+    "pass the app-side earliestIngested through when the extra side is absent" in {
+      // Backwards-compat guard: until the extra-activity ingestion pipeline
+      // is deployed, the extra-side meta row is never written. Treat its
+      // absence as "not required yet" so the merged readers don't halt
+      // reward processing on Scans running this code.
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        None,
+        None,
+        extraReady = false,
+      ).earliestIngested shouldBe Some(4L)
     }
 
     "take the max of the two earliest_ingested values when both are present" in {
-      CombinedMeta(Some(4L), None, Some(6L), None).earliestIngested shouldBe Some(6L)
-      CombinedMeta(Some(7L), None, Some(3L), None).earliestIngested shouldBe Some(7L)
+      CombinedMeta(
+        Some(4L),
+        None,
+        Some(6L),
+        None,
+        extraReady = true,
+      ).earliestIngested shouldBe Some(6L)
+      CombinedMeta(
+        Some(7L),
+        None,
+        Some(3L),
+        None,
+        extraReady = true,
+      ).earliestIngested shouldBe Some(7L)
     }
 
-    "propagate None through lastArchived when either side is None" in {
-      CombinedMeta(Some(4L), Some(10L), Some(5L), None).lastArchived shouldBe None
-      CombinedMeta(Some(4L), None, Some(5L), Some(12L)).lastArchived shouldBe None
+    "return None for lastArchived when the app side is None" in {
+      CombinedMeta(
+        None,
+        None,
+        Some(5L),
+        Some(12L),
+        extraReady = true,
+      ).lastArchived shouldBe None
+    }
+
+    "pass the app-side lastArchived through when the extra side is absent" in {
+      // Same backwards-compat guard as earliestIngested.
+      CombinedMeta(
+        Some(4L),
+        Some(10L),
+        None,
+        None,
+        extraReady = false,
+      ).lastArchived shouldBe Some(10L)
+    }
+
+    "return None for lastArchived when the app side has it but the extra side does not report it yet" in {
+      // Extra-side row present but no archived round — merged last_archived
+      // is still None (we need both sides archived through the round).
+      CombinedMeta(
+        Some(4L),
+        Some(10L),
+        Some(5L),
+        None,
+        extraReady = true,
+      ).lastArchived shouldBe None
     }
 
     "take the min of the two last_archived values when both are present" in {
-      CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).lastArchived shouldBe Some(5L)
-      CombinedMeta(Some(4L), Some(12L), Some(6L), Some(8L)).lastArchived shouldBe Some(8L)
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        Some(6L),
+        Some(7L),
+        extraReady = true,
+      ).lastArchived shouldBe Some(5L)
+      CombinedMeta(
+        Some(4L),
+        Some(12L),
+        Some(6L),
+        Some(8L),
+        extraReady = true,
+      ).lastArchived shouldBe Some(8L)
     }
 
     "return None for earliestComplete when the merged last_archived is below merged earliest_complete" in {
       // Reviewer's worked example: merged ei=6, merged la=5, complete=7.
-      CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).earliestComplete shouldBe None
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        Some(6L),
+        Some(7L),
+        extraReady = true,
+      ).earliestComplete shouldBe None
     }
 
     "return the merged earliest_complete when the merged last_archived has reached it" in {
       // Merged ei=4, merged la=10, complete=5, 10 >= 5.
-      CombinedMeta(Some(3L), Some(10L), Some(4L), Some(12L)).earliestComplete shouldBe Some(5L)
+      CombinedMeta(
+        Some(3L),
+        Some(10L),
+        Some(4L),
+        Some(12L),
+        extraReady = true,
+      ).earliestComplete shouldBe Some(5L)
     }
 
     "treat merged last_archived == merged earliest_complete as the boundary" in {
       // Merged ei=4, merged la=5, complete=5, 5 >= 5.
-      CombinedMeta(Some(4L), Some(5L), Some(4L), Some(5L)).earliestComplete shouldBe Some(5L)
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        Some(4L),
+        Some(5L),
+        extraReady = true,
+      ).earliestComplete shouldBe Some(5L)
     }
 
     "return the merged last_archived for latestComplete when the merged range is non-empty" in {
-      CombinedMeta(Some(3L), Some(10L), Some(4L), Some(12L)).latestComplete shouldBe Some(10L)
+      CombinedMeta(
+        Some(3L),
+        Some(10L),
+        Some(4L),
+        Some(12L),
+        extraReady = true,
+      ).latestComplete shouldBe Some(10L)
     }
 
     "return None for latestComplete when the merged range is empty" in {
-      CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).latestComplete shouldBe None
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        Some(6L),
+        Some(7L),
+        extraReady = true,
+      ).latestComplete shouldBe None
     }
 
-    "propagate None through earliestComplete / latestComplete when either side is None" in {
-      CombinedMeta(None, None, Some(4L), Some(5L)).earliestComplete shouldBe None
-      CombinedMeta(None, None, Some(4L), Some(5L)).latestComplete shouldBe None
-      CombinedMeta(Some(4L), Some(5L), None, None).earliestComplete shouldBe None
-      CombinedMeta(Some(4L), Some(5L), None, None).latestComplete shouldBe None
+    "propagate None through earliestComplete / latestComplete when the app side is None" in {
+      CombinedMeta(
+        None,
+        None,
+        Some(4L),
+        Some(5L),
+        extraReady = true,
+      ).earliestComplete shouldBe None
+      CombinedMeta(
+        None,
+        None,
+        Some(4L),
+        Some(5L),
+        extraReady = true,
+      ).latestComplete shouldBe None
+    }
+
+    "pass the app-side earliestComplete / latestComplete through when the extra side is absent (TODO(#249))" in {
+      // Under the TODO(#249) guard, extra-side absence is treated as "not
+      // required yet": the derived accessors fall back to the app-side values.
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        None,
+        None,
+        extraReady = false,
+      ).earliestComplete shouldBe Some(5L)
+      CombinedMeta(
+        Some(4L),
+        Some(5L),
+        None,
+        None,
+        extraReady = false,
+      ).latestComplete shouldBe Some(5L)
     }
 
     "report CannotProvide for ingestionStatus when either side places the round below its earliest_ingested" in {
-      val meta = CombinedMeta(Some(4L), None, Some(25L), None)
+      val meta = CombinedMeta(Some(4L), None, Some(25L), None, extraReady = true)
       meta.ingestionStatus(
         isFirstSv = false,
         round = 20L,
@@ -592,36 +749,38 @@ class DbActivityRecordMetaStoreTest
       ) shouldBe RoundIngestionStatus.CannotProvide
     }
 
-    "report CannotProvide for ingestionStatus on a late-joining Scan when a side has no meta" in {
-      val meta = CombinedMeta(Some(4L), None, None, None)
+    "report Undetermined for ingestionStatus on a late-joining Scan when the extra side is absent (TODO(#249))" in {
+      // With the guard in place, extra absence is not fatal: a late-joining
+      // Scan with app ei=4 and round=20 (> ei) returns Undetermined.
+      val meta = CombinedMeta(Some(4L), None, None, None, extraReady = false)
       meta.ingestionStatus(
         isFirstSv = false,
         round = 20L,
-      ) shouldBe RoundIngestionStatus.CannotProvide
+      ) shouldBe RoundIngestionStatus.Undetermined
     }
 
     "report Undetermined for ingestionStatus when every side is either beyond its earliest or absent on firstSV" in {
-      val both = CombinedMeta(Some(4L), None, Some(4L), None)
+      val both = CombinedMeta(Some(4L), None, Some(4L), None, extraReady = true)
       both.ingestionStatus(
         isFirstSv = false,
         round = 20L,
       ) shouldBe RoundIngestionStatus.Undetermined
-      val oneAbsent = CombinedMeta(Some(4L), None, None, None)
+      val oneAbsent = CombinedMeta(Some(4L), None, None, None, extraReady = false)
       oneAbsent.ingestionStatus(
         isFirstSv = true,
         round = 20L,
       ) shouldBe RoundIngestionStatus.Undetermined
     }
 
-    "report Undetermined for ingestionStatus on firstSV even when one side has meta below the round" in {
-      // Under firstSV = source of truth, `CannotProvide` is never the right
-      // answer: the merged `earliestIngested` is `None` whenever either side
-      // is absent, so the firstSV fallback (`Undetermined`) takes over.
-      val meta = CombinedMeta(Some(4L), None, None, None)
+    "report CannotProvide for ingestionStatus when the app side definitively lacks the round (TODO(#249))" in {
+      // With the guard, the app side is authoritative when extra is absent.
+      // Round 2 is below app's ei=4, so even firstSV returns CannotProvide:
+      // we know we don't have round 2.
+      val meta = CombinedMeta(Some(4L), None, None, None, extraReady = false)
       meta.ingestionStatus(
         isFirstSv = true,
         round = 2L,
-      ) shouldBe RoundIngestionStatus.Undetermined
+      ) shouldBe RoundIngestionStatus.CannotProvide
     }
   }
 
@@ -631,6 +790,9 @@ class DbActivityRecordMetaStoreTest
       versions: DbActivityRecordMetaStore.IngestionVersions =
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
       isFirstSv: Boolean = false,
+      // TODO(#249): default returns `false` until the switch-over; tests
+      // that exercise post-switch-over behavior pass `() => true`.
+      extraReady: () => Boolean = () => false,
   ): Future[DbActivityRecordMetaStore] = {
     val n = storeCounter.getAndIncrement()
     val participantId = mkParticipantId(s"activity-meta-test-$n")
@@ -664,6 +826,7 @@ class DbActivityRecordMetaStoreTest
       extraActivityRecordStore,
       versions,
       isFirstSv,
+      extraReady = extraReady,
       loggerFactory,
     )
   }
