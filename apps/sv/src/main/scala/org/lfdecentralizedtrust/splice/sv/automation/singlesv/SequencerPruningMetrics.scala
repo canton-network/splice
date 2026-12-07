@@ -34,7 +34,34 @@ class SequencerPruningMetrics(metricsFactory: LabeledMetricsFactory) extends Aut
       0,
     )(MetricsContext.Empty)
 
+  val unprunedSpanHours: Gauge[Long] =
+    metricsFactory.gauge(
+      MetricInfo(
+        name = prefix :+ "unpruned_span_hours",
+        summary = "How many hours of history the sequencer holds",
+        description =
+          "The hours between the earliest record time that is not pruned yet and the latest record time this SV app ingested. " +
+            "It stays close to the retention period while the sequencer is pruned, and keeps growing when pruning stops.",
+        qualification = Debug,
+      ),
+      0L,
+    )(MetricsContext.Empty)
+
+  val retentionHours: Gauge[Long] =
+    metricsFactory.gauge(
+      MetricInfo(
+        name = prefix :+ "retention_hours",
+        summary = "The configured retention period of sequencer pruning, in hours",
+        description =
+          "The retention period that sequencer pruning is configured with, to compare the unpruned span against.",
+        qualification = Debug,
+      ),
+      0L,
+    )(MetricsContext.Empty)
+
   override def close() = {
     disabledMembers.close()
+    unprunedSpanHours.close()
+    retentionHours.close()
   }
 }
