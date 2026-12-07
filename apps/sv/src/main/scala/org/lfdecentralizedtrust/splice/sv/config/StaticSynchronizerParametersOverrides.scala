@@ -28,6 +28,9 @@ final case class StaticSynchronizerParametersOverrides(
     requiredCryptoKeyFormats: Option[NonEmpty[Set[CryptoKeyFormat]]] = None,
     requiredSignatureFormats: Option[NonEmpty[Set[SignatureFormat]]] = None,
     enableTransparencyChecks: Option[Boolean] = None,
+    // Lets the overrides above use schemes Canton marks as experimental, e.g., ML-DSA; for testing only.
+    // Does not change the defaults.
+    enableExperimentalCrypto: Boolean = false,
 ) {
 
   def applyTo(base: StaticSynchronizerParameters): Either[String, StaticSynchronizerParameters] =
@@ -78,45 +81,57 @@ final case class StaticSynchronizerParametersOverrides(
     */
   def validate(cryptoConfig: CryptoConfig): Either[String, Unit] =
     for {
-      schemes <- CryptoSchemes.fromConfig(cryptoConfig)
-      signingAlgorithms <- allowedOrOverride(
+      // Unset fields keep the values derived from `cryptoConfig`, which never include experimental schemes.
+      defaults <- CryptoSchemes.fromConfig(cryptoConfig)
+      allowed <- CryptoSchemes.fromConfig(
+        cryptoConfig.copy(enableExperimental = enableExperimentalCrypto)
+      )
+      signingAlgorithms <- checkOverride(
         "required-signing-algorithm-specs",
         requiredSigningAlgorithmSpecs,
-        schemes.signingSchemes.algorithmSpecs.allowed,
+        allowed.signingSchemes.algorithmSpecs.allowed,
+        defaults.signingSchemes.algorithmSpecs.allowed,
       )
-      signingKeys <- allowedOrOverride(
+      signingKeys <- checkOverride(
         "required-signing-key-specs",
         requiredSigningKeySpecs,
-        schemes.signingSchemes.keySpecs.allowed,
+        allowed.signingSchemes.keySpecs.allowed,
+        defaults.signingSchemes.keySpecs.allowed,
       )
-      encryptionAlgorithms <- allowedOrOverride(
+      encryptionAlgorithms <- checkOverride(
         "required-encryption-algorithm-specs",
         requiredEncryptionAlgorithmSpecs,
-        schemes.encryptionSchemes.algorithmSpecs.allowed,
+        allowed.encryptionSchemes.algorithmSpecs.allowed,
+        defaults.encryptionSchemes.algorithmSpecs.allowed,
       )
-      encryptionKeys <- allowedOrOverride(
+      encryptionKeys <- checkOverride(
         "required-encryption-key-specs",
         requiredEncryptionKeySpecs,
-        schemes.encryptionSchemes.keySpecs.allowed,
+        allowed.encryptionSchemes.keySpecs.allowed,
+        defaults.encryptionSchemes.keySpecs.allowed,
       )
-      _ <- allowedOrOverride(
+      _ <- checkOverride(
         "required-symmetric-key-schemes",
         requiredSymmetricKeySchemes,
-        schemes.symmetricKeySchemes.allowed,
+        allowed.symmetricKeySchemes.allowed,
+        defaults.symmetricKeySchemes.allowed,
       )
-      _ <- allowedOrOverride(
+      _ <- checkOverride(
         "required-hash-algorithms",
         requiredHashAlgorithms,
-        schemes.hashAlgorithms.allowed,
+        allowed.hashAlgorithms.allowed,
+        defaults.hashAlgorithms.allowed,
       )
-      _ <- allowedOrOverride(
+      _ <- checkOverride(
         "required-crypto-key-formats",
         requiredCryptoKeyFormats,
         cryptoConfig.provider.supportedCryptoKeyFormats,
+        cryptoConfig.provider.supportedCryptoKeyFormats,
       )
-      _ <- allowedOrOverride(
+      _ <- checkOverride(
         "required-signature-formats",
         requiredSignatureFormats,
+        cryptoConfig.provider.supportedSignatureFormats,
         cryptoConfig.provider.supportedSignatureFormats,
       )
       _ <- signingAlgorithms
@@ -133,13 +148,15 @@ final case class StaticSynchronizerParametersOverrides(
         .toLeft(())
     } yield ()
 
-  private def allowedOrOverride[S](
+  /** The effective required set: the override if it only contains allowed schemes, or the default. */
+  private def checkOverride[S](
       field: String,
       configured: Option[NonEmpty[Set[S]]],
       allowed: NonEmpty[Set[S]],
+      default: NonEmpty[Set[S]],
   ): Either[String, NonEmpty[Set[S]]] =
     configured match {
-      case None => Right(allowed)
+      case None => Right(default)
       case Some(required) =>
         val unsupported = required.filterNot(allowed.contains)
         Either.cond(

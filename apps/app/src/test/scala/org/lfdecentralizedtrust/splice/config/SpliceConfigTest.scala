@@ -572,6 +572,16 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       )
     }
 
+    "accept experimental schemes with enable-experimental-crypto" in {
+      withOverrides(
+        """
+          |required-signing-algorithm-specs = [ed-25519, ml-dsa-65]
+          |required-signing-key-specs = [ec-curve-25519, ml-dsa-65]
+          |enable-experimental-crypto = true
+          |""".stripMargin
+      ) shouldBe a[Right[?, ?]]
+    }
+
     "reject unknown keys" in {
       withOverrides("required-signing-key-spec = [ec-curve-25519]") shouldBe a[Left[?, ?]]
     }

@@ -124,6 +124,84 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
       ))
     }
 
+    "allow experimental schemes only with enableExperimentalCrypto" in {
+      val algorithms: NonEmpty[Set[SigningAlgorithmSpec]] =
+        NonEmpty(
+          Set,
+          SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
+          SigningAlgorithmSpec.MlDsa65,
+        )
+      val keys: NonEmpty[Set[SigningKeySpec]] =
+        NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec, SigningKeySpec.MlDsa65)
+      val overrides = StaticSynchronizerParametersOverrides(
+        requiredSigningAlgorithmSpecs = Some(algorithms),
+        requiredSigningKeySpecs = Some(keys),
+        enableExperimentalCrypto = true,
+      )
+      overrides.validate(cryptoConfig) shouldBe Right(())
+      overrides.applyTo(base).value.requiredSigningSpecs shouldBe RequiredSigningSpecs(
+        algorithms,
+        keys,
+      )
+      overrides
+        .copy(enableExperimentalCrypto = false)
+        .validate(cryptoConfig)
+        .left
+        .value should include("ML-DSA-65")
+    }
+
+    "not change the defaults through enableExperimentalCrypto" in {
+      val overrides = StaticSynchronizerParametersOverrides(enableExperimentalCrypto = true)
+      overrides.validate(cryptoConfig) shouldBe Right(())
+      overrides.applyTo(base) shouldBe Right(base)
+    }
+
+    "derive the pinned defaults" in {
+      // The defaults are whatever Canton allows, so a Canton upgrade can change them, e.g., when
+      // ML-DSA stops being experimental. That would change the static parameters of the next
+      // synchronizer: decide whether to adopt the change before updating the expected values.
+      base.requiredSigningSpecs shouldBe RequiredSigningSpecs(
+        NonEmpty(
+          Set,
+          SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
+          SigningAlgorithmSpec.EcDsaSha256,
+          SigningAlgorithmSpec.EcDsaSha384,
+        ),
+        NonEmpty(
+          Set,
+          SigningKeySpec.EcCurve25519: SigningKeySpec,
+          SigningKeySpec.EcP256,
+          SigningKeySpec.EcP384,
+          SigningKeySpec.EcSecp256k1,
+        ),
+      )
+      base.requiredEncryptionSpecs shouldBe RequiredEncryptionSpecs(
+        NonEmpty(
+          Set,
+          EncryptionAlgorithmSpec.EciesHkdfHmacSha256Aes128Cbc: EncryptionAlgorithmSpec,
+          EncryptionAlgorithmSpec.RsaOaepSha256,
+        ),
+        NonEmpty(Set, EncryptionKeySpec.EcP256: EncryptionKeySpec, EncryptionKeySpec.Rsa2048),
+      )
+      base.requiredSymmetricKeySchemes shouldBe NonEmpty(
+        Set,
+        SymmetricKeyScheme.Aes128Gcm: SymmetricKeyScheme,
+      )
+      base.requiredHashAlgorithms shouldBe NonEmpty(Set, HashAlgorithm.Sha256: HashAlgorithm)
+      base.requiredCryptoKeyFormats shouldBe NonEmpty(
+        Set,
+        CryptoKeyFormat.Raw: CryptoKeyFormat,
+        CryptoKeyFormat.DerX509Spki,
+        CryptoKeyFormat.DerPkcs8Pki,
+      )
+      base.requiredSignatureFormats shouldBe NonEmpty(
+        Set,
+        SignatureFormat.Der: SignatureFormat,
+        SignatureFormat.Concat,
+      )
+      base.enableTransparencyChecks shouldBe false
+    }
+
     "be applied when building the parameters of a synchronizer node" in {
       build(
         StaticSynchronizerParametersOverrides(enableTransparencyChecks = Some(true))
