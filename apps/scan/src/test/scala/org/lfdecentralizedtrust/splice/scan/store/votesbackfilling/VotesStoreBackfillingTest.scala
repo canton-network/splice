@@ -45,28 +45,30 @@ class VotesStoreBackfillingTest
   /** The backfilling only passes votes on, so they only differ in what identifies them. */
   private def vote(seconds: Int, eventNumber: Int = 0): PeerVoteResult = {
     val at = ts(seconds).toInstant
+    val result = new DsoRules_CloseVoteRequestResult(
+      new VoteRequest(
+        "requester",
+        "dso",
+        new ExtActionRequiringConformation(com.daml.ledger.javaapi.data.Unit.getInstance()),
+        new Reason("", ""),
+        at,
+        java.util.Map.of(),
+        java.util.Optional.empty(),
+        java.util.Optional.empty(),
+      ),
+      at,
+      java.util.List.of(),
+      java.util.List.of(),
+      new VRO_Expired(com.daml.ledger.javaapi.data.Unit.getInstance()),
+    )
     PeerVoteResult(
       ts(seconds),
       "synchronizer",
       s"update-$seconds",
       eventNumber,
       "dso-rules",
-      new DsoRules_CloseVoteRequestResult(
-        new VoteRequest(
-          "requester",
-          "dso",
-          new ExtActionRequiringConformation(com.daml.ledger.javaapi.data.Unit.getInstance()),
-          new Reason("", ""),
-          at,
-          java.util.Map.of(),
-          java.util.Optional.empty(),
-          java.util.Optional.empty(),
-        ),
-        at,
-        java.util.List.of(),
-        java.util.List.of(),
-        new VRO_Expired(com.daml.ledger.javaapi.data.Unit.getInstance()),
-      ),
+      result,
+      result.toJson,
     )
   }
 

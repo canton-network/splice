@@ -118,8 +118,6 @@ function installParticipantChart(
     },
     adminApi: {
       ...defaultValues.adminApi,
-      // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-      disableAuth: participant?.disableParticipantAdminApiAuth ?? false,
       auth: {
         ...defaultValues.adminApi?.auth,
         additionalUsers: [`${getClientId(auth0, 'sv', xns.logicalName)}@clients`],
@@ -169,7 +167,7 @@ function loadDefaultParticipantValues(
         'participantAdminApi',
         xns.logicalName
       ),
-      VALIDATOR_CLIENT_ID: getClientId(auth0, 'validator', xns.logicalName),
+      VALIDATOR_CLIENT_SUB: `${getClientId(auth0, 'validator', xns.logicalName)}@clients`,
     }
   );
 }

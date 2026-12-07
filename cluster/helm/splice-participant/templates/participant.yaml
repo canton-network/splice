@@ -95,6 +95,12 @@ spec:
               type = unsafe-jwt-hmac-256
               target-audience = "https://ledger_api.example.com"
               secret = "unsafe"
+            }, {
+              # The validator API's audience without auth. The Wallet Gateway issues its users a
+              # single token, which the Portfolio UI uses for both the ledger API and the validator API.
+              type = unsafe-jwt-hmac-256
+              target-audience = "https://validator.example.com"
+              secret = "unsafe"
             }]
         {{- else }}
         - name: CANTON_PARTICIPANT_ADMIN_USER_NAME
@@ -127,8 +133,7 @@ spec:
             canton.participants.participant.init.identity = { type = manual }
             canton.participants.participant.init.generate-topology-transactions-and-keys = false
         {{- end }}
-        # TODO(DACH-NY/canton-network-internal#8256): change this condition to .Values.disableAuth and remove .Values.adminApi.disableAuth once we're ready to enable admin API auth by default
-        {{- if .Values.adminApi.disableAuth }}
+        {{- if or .Values.disableAuth .Values.adminApi.disableAuth }}
         - name: ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH
           value: canton.participants.participant.admin-api.auth-services=[]
         {{- else}}
@@ -147,7 +152,7 @@ spec:
             }
             {{- end }}
         {{- end}}
-        {{- if and (not .Values.adminApi.disableAuth) .Values.enableTopologyKeyMonitorAccess }}
+        {{- if and (not (or .Values.disableAuth .Values.adminApi.disableAuth)) .Values.enableTopologyKeyMonitorAccess }}
         - name: ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS
           value: |
             canton.participants.participant.admin-api.auth-services += {
@@ -231,7 +236,7 @@ spec:
           - name: participant-volume
             mountPath: /persistent-data
         {{- end }}
-        {{- if and (not .Values.adminApi.disableAuth) .Values.enableTopologyKeyMonitorAccess }}
+        {{- if and (not (or .Values.disableAuth .Values.adminApi.disableAuth)) .Values.enableTopologyKeyMonitorAccess }}
           - name: topology-key-monitor-access
             mountPath: /app/topology-key-monitor-access
             readOnly: true
@@ -334,7 +339,7 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-participant-pvc
         {{- end }}
-        {{- if and (not .Values.adminApi.disableAuth) .Values.enableTopologyKeyMonitorAccess }}
+        {{- if and (not (or .Values.disableAuth .Values.adminApi.disableAuth)) .Values.enableTopologyKeyMonitorAccess }}
         - name: topology-key-monitor-access
           configMap:
             name: topology-key-monitor-admin-api-token-public-key

@@ -106,6 +106,7 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
                 optTimeout = None,
                 tapsMaxPasses = None,
                 customEventFormat = None,
+                accountId = "",
               )
             )
           }

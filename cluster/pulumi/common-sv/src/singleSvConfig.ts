@@ -48,7 +48,6 @@ const SvParticipantConfigSchema = z
     additionalJvmOptions: z.string().optional(),
     cloudSql: CloudSqlWithOverrideConfigSchema,
     resources: K8sResourceSchema,
-    disableParticipantAdminApiAuth: z.boolean().optional(),
   })
   .strict();
 const Auth0ConfigSchema = z
@@ -75,9 +74,30 @@ const SvAppConfigSchema = z
     resources: K8sResourceSchema,
   })
   .strict();
-const BulkStorageConfigSchema = z.object({
-  enabled: z.boolean(),
-});
+const BulkStorageConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    // copy the bulk storage objects before the Scan's history start from
+    // other SVs
+    backfilling: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+    // load the update history before the Scan's history start from its bulk
+    // storage
+    updateHistoryLoad: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+  })
+  .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
+    message: 'updateHistoryLoad.enabled needs bulk storage enabled',
+  })
+  .refine(c => !c.updateHistoryLoad?.enabled || c.backfilling?.enabled, {
+    message: 'updateHistoryLoad.enabled needs backfilling.enabled',
+  });
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
 

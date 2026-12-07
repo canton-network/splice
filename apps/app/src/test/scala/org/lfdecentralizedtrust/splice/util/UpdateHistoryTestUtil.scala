@@ -71,6 +71,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
           filtersByParty = Seq(partyId.toLf -> transaction_filter.Filters(Nil)).toMap,
           filtersForAnyParty = None,
           verbose = false,
+          filtersByContractId = None,
         )
       ),
       transactionShape = transaction_filter.TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -82,6 +83,7 @@ trait UpdateHistoryTestUtil extends TestCommon {
           includeTransactions = Some(transactionFormat),
           includeReassignments = Some(transactionFormat.getEventFormat),
           includeTopologyEvents = None,
+          includeTransactionsAndReassignments = None,
         ),
         completeAfter = PositiveInt.MaxValue,
         beginOffsetExclusive = beginExclusive,

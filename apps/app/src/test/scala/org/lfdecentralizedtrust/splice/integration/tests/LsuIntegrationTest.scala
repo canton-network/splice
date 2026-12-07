@@ -6,6 +6,7 @@ import better.files.File.apply
 import cats.implicits.catsSyntaxOptionId
 import com.digitalasset.canton.{HasExecutionContext, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data
+import com.digitalasset.canton.admin.api.client.data.SynchronizerLimits
 import com.digitalasset.canton.concurrent.Threading
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
@@ -40,6 +41,7 @@ import org.lfdecentralizedtrust.splice.sv.config.{
 }
 import org.lfdecentralizedtrust.splice.sv.lsu.{LsuTransferTrafficTrigger, LsuTrigger}
 import org.lfdecentralizedtrust.splice.util.*
+import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponTrigger
 import org.lfdecentralizedtrust.splice.wallet.config.WalletAppClientConfig
 import org.lfdecentralizedtrust.splice.wallet.store.TxLogEntry.Http.BuyTrafficRequestStatus
 import org.scalatest.time.{Minutes, Span}
@@ -84,7 +86,7 @@ class LsuIntegrationTest
     SynchronizerUpgradeUtil.migrationDumpDir.delete(swallowIOExceptions = true)
   }
 
-  private val successorPv = ProtocolVersion.v37
+  private val successorPv = ProtocolVersion.v38
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -138,13 +140,14 @@ class LsuIntegrationTest
           .andThen(
             ConfigTransforms
               .updateAllValidatorAppConfigs { (name, config) =>
-                config.copy(
-                  parameters = config.parameters.copy(
-                    circuitBreakers =
-                      if (name == "sv4Validator") CircuitBreakersConfig.never
-                      else config.parameters.circuitBreakers
+                if (name == "sv4Validator")
+                  config.copy(
+                    parameters = config.parameters.copy(
+                      circuitBreakers = CircuitBreakersConfig.never
+                    ),
+                    automation = config.automation.withPausedTrigger[ReceiveFaucetCouponTrigger],
                   )
-                )
+                else config
               }
           )(config)
       })
@@ -558,7 +561,7 @@ class LsuIntegrationTest
               upgradeSequencerClient.physical_synchronizer_id shouldBe successorPsid
               upgradeSequencerClient.synchronizer_parameters.static
                 .get()
-                .synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
+                .synchronizerLimits shouldBe SynchronizerLimits.default
             }
           }
 
@@ -808,6 +811,7 @@ class LsuIntegrationTest
               )
             }
           }
+          sv4ValidatorBackend.validatorAutomation.trigger[ReceiveFaucetCouponTrigger].resume()
           clue("Validator also connects to the sv-4 sequencer") {
             eventually(60.seconds) {
               val clientWithAdminToken = aliceValidatorBackend.participantClientWithAdminToken

@@ -10,13 +10,14 @@ import cats.syntax.functor.*
 import cats.syntax.traverse.*
 import com.daml.nameof.NameOf.functionFullName
 import com.digitalasset.canton.concurrent.FutureSupervisor
+import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
-import com.digitalasset.canton.config.{BatchingConfig, ProcessingTimeout}
 import com.digitalasset.canton.data.UnassignmentData.ReassignmentGlobalOffset
 import com.digitalasset.canton.data.{CantonTimestamp, Offset, UnassignmentData}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, LifeCycle}
 import com.digitalasset.canton.logging.NamedLoggerFactory
+import com.digitalasset.canton.participant.config.ParticipantBatchingConfig
 import com.digitalasset.canton.participant.protocol.reassignment.{
   AssignmentData,
   IncompleteReassignmentData,
@@ -50,7 +51,7 @@ class DbReassignmentStore(
     indexedStringStore: IndexedStringStore,
     futureSupervisor: FutureSupervisor,
     exitOnFatalFailures: Boolean,
-    batchingConfig: BatchingConfig,
+    batchingConfig: ParticipantBatchingConfig,
     participantId: ParticipantId,
     offlineTopologyLookup: OfflineTopologyLookup,
     override protected val timeouts: ProcessingTimeout,
@@ -70,11 +71,6 @@ class DbReassignmentStore(
     synchronizerId.traverseSingleton((_, synchronizerId) =>
       IndexedSynchronizer.indexed(indexedStringStore)(synchronizerId)
     )
-
-  private def indexedSynchronizerET[E, T[_]: SingletonTraverse](
-      synchronizerId: T[SynchronizerId]
-  )(implicit traceContext: TraceContext): EitherT[FutureUnlessShutdown, E, T[IndexedSynchronizer]] =
-    EitherT.right[E](indexedSynchronizerF(synchronizerId))
 
   private def synchronizerIdF(
       idx: Int,
@@ -159,7 +155,7 @@ class DbReassignmentStore(
       unassignmentData: UnassignmentData
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, ReassignmentStoreError, Unit] = {
+  ): FutureUnlessShutdown[Unit] = {
     ErrorUtil.requireArgument(
       unassignmentData.targetPsid.map(_.logical) == targetSynchronizerId,
       s"Synchronizer $targetSynchronizerId: Reassignment store cannot store reassignment for synchronizer ${unassignmentData.targetPsid
@@ -197,14 +193,12 @@ class DbReassignmentStore(
       }
 
     for {
-      indexedSourceSynchronizer <- indexedSynchronizerET(
+      indexedSourceSynchronizer <- indexedSynchronizerF(
         unassignmentData.sourcePsid.map(_.logical)
       )
-      _ <- EitherT.right(
-        storage.update(
-          insert(indexedSourceSynchronizer),
-          functionFullName,
-        )
+      _ <- storage.update(
+        insert(indexedSourceSynchronizer),
+        functionFullName,
       )
     } yield ()
   }
@@ -215,7 +209,7 @@ class DbReassignmentStore(
     */
   def addAssignmentDataIfAbsent(assignmentData: AssignmentData)(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, ReassignmentStoreError, Unit] = {
+  ): FutureUnlessShutdown[Unit] = {
     // will be overwritten by the completion of the unassignment
 
     logger.debug(s"Add assignment data in the store: ${assignmentData.reassignmentId}")
@@ -237,14 +231,12 @@ class DbReassignmentStore(
           """
 
     for {
-      indexedSourceSynchronizer <- indexedSynchronizerET(
+      indexedSourceSynchronizer <- indexedSynchronizerF(
         assignmentData.sourceSynchronizer
       )
-      _ <- EitherT.right(
-        storage.update(
-          insert(indexedSourceSynchronizer),
-          functionFullName,
-        )
+      _ <- storage.update(
+        insert(indexedSourceSynchronizer),
+        functionFullName,
       )
     } yield ()
   }

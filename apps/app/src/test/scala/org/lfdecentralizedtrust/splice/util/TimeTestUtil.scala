@@ -288,7 +288,7 @@ trait TimeTestUtil extends TestCommon {
         },
       )
     if (synchronizeExternalPartyConfigStates) {
-      actAndCheck(
+      actAndCheck(timeUntilSuccess = 60.seconds)(
         "Resume UpdateExternalPartyConfigStateTrigger",
         activeSvs.foreach(
           _.dsoDelegateBasedAutomation.trigger[UpdateExternalPartyConfigStateTrigger].resume()

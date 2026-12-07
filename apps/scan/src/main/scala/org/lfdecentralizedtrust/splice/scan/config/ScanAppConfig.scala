@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.config
 
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.*
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.config.{
@@ -18,7 +19,6 @@ import org.lfdecentralizedtrust.splice.config.{
   SpliceParametersConfig,
   SplicePostgresConfig,
 }
-
 import org.lfdecentralizedtrust.splice.store.Limit
 
 import java.time.Instant
@@ -45,6 +45,26 @@ final case class BulkStorageBackfillingConfig(
     pageSize: Int = Limit.DefaultMaxPageSize,
 )
 
+/** Loading update history from this Scan's own bulk storage into the database,
+  * for the times before its history start.
+  *
+  * @param pollingInterval how long to wait when the next segment is not
+  *   committed in bulk storage yet
+  * @param batchSize number of updates inserted per database transaction
+  * @param maxLineBytes the longest encoded update that can be read from bulk
+  *   storage
+  */
+final case class UpdateHistoryLoadConfig(
+    enabled: Boolean = false,
+    pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
+    batchSize: Int = ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
+    maxLineBytes: Int = 64 * 1024 * 1024,
+) {
+  require(pollingInterval.underlying.toMillis > 0, "pollingInterval must be positive")
+  require(batchSize > 0, "batchSize must be positive")
+  require(maxLineBytes > 0, "maxLineBytes must be positive")
+}
+
 final case class BulkStorageConfig(
     /** When new snapshot is not yet available, how long to wait for a new one. */
     snapshotPollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
@@ -54,6 +74,8 @@ final case class BulkStorageConfig(
     bftRetryInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     // The maximum parallelization for uploading multiple parts of the same object
     maxParallelPartUploads: Int = 4,
+    maxParallelObjectCopy: PositiveInt = PositiveInt.tryCreate(5),
+    maxParallelObjectDelete: PositiveInt = PositiveInt.tryCreate(5),
     staging: Option[S3Config] = None,
     committed: Option[S3Config] = None,
     bftCheckEnabled: Boolean = true,
@@ -84,6 +106,7 @@ final case class BulkStorageConfig(
       */
     debugObjectsToNotCommit: Seq[String] = Seq.empty,
     backfilling: BulkStorageBackfillingConfig = BulkStorageBackfillingConfig(),
+    updateHistoryLoad: UpdateHistoryLoadConfig = UpdateHistoryLoadConfig(),
 )
 
 /** @param miningRoundsCacheTimeToLiveOverride Intended only for testing!
@@ -120,7 +143,8 @@ case class ScanAppBackendConfig(
     parameters: SpliceParametersConfig = SpliceParametersConfig(),
     spliceInstanceNames: SpliceInstanceNamesConfig,
     updateHistoryBackfillEnabled: Boolean = true,
-    updateHistoryBackfillBatchSize: Int = 100,
+    updateHistoryBackfillBatchSize: Int =
+      ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     updateHistoryBackfillImportUpdatesEnabled: Boolean = true,
     updateHistoryMaxPageSize: Int = Limit.DefaultMaxPageSize,
     updateHistoryPartitionRunwayDays: Int = 7,
@@ -207,6 +231,12 @@ final case class ScanRollForwardLsuConfig(
 )
 
 object ScanAppBackendConfig {
+
+  /** Updates inserted per database transaction when filling in update
+    * history, from peers or from bulk storage.
+    */
+  val DefaultUpdateHistoryBackfillBatchSize: Int = 100
+
   val DefaultExternalTransactionHashThresholdTime: Option[Instant] =
     Some(java.time.Instant.parse("2030-01-01T00:00:00Z"))
 }

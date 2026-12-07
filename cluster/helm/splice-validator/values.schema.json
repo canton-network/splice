@@ -65,11 +65,12 @@
             "trust-single",
             "bft",
             "bft-custom"
-          ]
+          ],
+          "description": "trust-single is deprecated for non-SV validators."
         },
         "url": {
           "type": "string",
-          "description": "Trusted sequencer Url."
+          "description": "Trusted sequencer Url. Deprecated for non-SV validators."
         },
         "svNames": {
           "type": "array",

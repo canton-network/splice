@@ -26,8 +26,6 @@ lazy val `canton-community-testing` = BuildCommon.`canton-community-testing`
 lazy val `canton-wartremover-extension` = BuildCommon.`canton-wartremover-extension`
 lazy val `canton-ledger-api-value` = BuildCommon.`canton-ledger-api-value`
 lazy val `canton-ledger-json-api` = BuildCommon.`canton-ledger-json-api`
-lazy val `canton-sequencer-driver-api` = BuildCommon.`canton-sequencer-driver-api`
-lazy val `canton-community-reference-driver` = BuildCommon.`canton-community-reference-driver`
 lazy val `canton-traffic-enforcement-component` = BuildCommon.`canton-traffic-enforcement-component`
 lazy val `daml-lf-transaction-test-lib` = BuildCommon.`daml-lf-transaction-test-lib`
 lazy val `daml-lf-data-scalacheck` = BuildCommon.`daml-lf-data-scalacheck`
@@ -2555,8 +2553,17 @@ updateTestConfigForParallelRuns := {
     ).exists(name.contains)
   def isDockerComposeBasedTest(name: String): Boolean =
     name contains "DockerCompose"
+  // Bulk storage tests that need neither S3 nor Canton
+  val bulkStorageTestsWithoutS3 = Seq(
+    "BulkStorageBackfillingTest",
+    "BulkStorageUpdateDecoderTest",
+    "BulkStorageWritersGateTest",
+    "UpdateHistoryLoadFromBulkStorageTest",
+  )
+  def isBulkStorageTestWithS3(name: String): Boolean =
+    name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))
   def isWithDockerWithoutCantonTest(name: String): Boolean =
-    name.contains("LocalNet") || name.contains("BulkStorage") || name.contains("S3Upload")
+    name.contains("LocalNet") || isBulkStorageTestWithS3(name) || name.contains("S3Upload")
   def isWithDockerWithSimtimeCantonTest(name: String): Boolean =
     Seq("ScanTimeBasedIntegrationTest", "ScanNewNetworkBackfillingTimeBasedIntegrationTest")
       .exists(name.contains)

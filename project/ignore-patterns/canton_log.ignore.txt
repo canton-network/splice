@@ -160,6 +160,8 @@ SEQUENCER_SUBMISSION_REQUEST_REFUSED.* The estimated sequencing time .* is alrea
 
 # Sometimes the CI executor seems to take a break, which leads to spurious failed DB activeness checks
 DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*Connection is not available, request timed out
+# Workaround: the same stall, seen as a closed connection instead of a timeout (DACH-NY/cn-test-failures/11888)
+DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*This connection has been closed
 Sequencer is unhealthy, so disconnecting all members. (Can't|BFT orderer can't) connect to database
 
 # Likely a race in the shutdown of the actor system vs us scheduling something else on it
@@ -199,7 +201,7 @@ Mempool received client request but this node is currently blacklisted, rejectin
 # This should go away with latest Canton bump
 Flyway upgrade recommended: PostgreSQL 18.4 is newer than this version of Flyway and support has not been tested. The latest supported version of PostgreSQL is 17
 
-# TODO(DACH-NY/cn-test-failures#9055) can be removed when it's no longer a warn.
+# can be removed when we consume canton 3.9
 LOCAL_VERDICT_FAILED_MODEL_CONFORMANCE_CHECK.*Rejected transaction due to a failed model conformance check: UnvettedPackages.*
 
 # Make sure to have a trailing newline

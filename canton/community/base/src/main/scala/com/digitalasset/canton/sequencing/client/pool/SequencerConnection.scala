@@ -10,6 +10,7 @@ import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.networking.grpc.CantonGrpcUtil
 import com.digitalasset.canton.sequencing.MaybeCompressedSequencedEventHandler
 import com.digitalasset.canton.sequencing.client.SendAsyncClientError.SendAsyncClientResponseError
+import com.digitalasset.canton.sequencing.client.pool.SequencerPenalties.PenaltyKind
 import com.digitalasset.canton.sequencing.client.{
   SequencerSubscription,
   SequencerSubscriptionPekko,
@@ -55,6 +56,23 @@ trait SequencerConnection extends FlagCloseable with NamedLogging {
   def fail(reason: String)(implicit traceContext: TraceContext): Unit
 
   def fatal(reason: String)(implicit traceContext: TraceContext): Unit
+
+  /** Increase the penalty of the sequencer this connection is connected to, i.e., the penalty is
+    * attributed to the sequencer identified by `attributes.sequencerId`, not to this particular
+    * connection. Sequencers with a lower penalty are preferred when the connection pool selects
+    * connections. Penalties decay over time.
+    *
+    * As a guideline, `amount` should be around 1 per adverse event, with larger values for more
+    * severe events.
+    *
+    * @param amount
+    *   the positive amount by which to increase the penalty
+    * @param reason
+    *   a human-readable reason for the penalty increase, for logging and debugging purposes
+    */
+  def increasePenalty(kind: PenaltyKind, reason: String)(implicit
+      traceContext: TraceContext
+  ): Unit
 
   def sendAsync(
       request: SignedContent[SubmissionRequest],

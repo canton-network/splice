@@ -1068,6 +1068,7 @@ function createGrafanaAlerting(namespace: Input<string>) {
                 monitoringConfig.alerting.alerts.acsSnapshots.updateLatencyThresholdSeconds.toString()
               ),
             'update_history_alerts.yaml': readGrafanaAlertingFile('update_history_alerts.yaml'),
+            'votes_store_alerts.yaml': readGrafanaAlertingFile('votes_store_alerts.yaml'),
             'sv-status-report_alerts.yaml': readAndSetAlertRulesGrafanaAlertingFile(
               'sv-status-report_alerts.yaml',
               [

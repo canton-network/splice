@@ -19,11 +19,11 @@ import com.digitalasset.canton.config.{
 }
 import com.digitalasset.canton.crypto.provider.jce.JcePrivateCrypto
 import com.digitalasset.canton.crypto.{Fingerprint, SigningKeySpec, SigningKeyUsage}
-import com.digitalasset.canton.integration.plugins.UseBftSequencer.UseStandaloneConfig
-import com.digitalasset.canton.integration.plugins.UseReferenceBlockSequencer.{
+import com.digitalasset.canton.integration.plugins.UseBftSequencer.{
   MultiSynchronizer,
   SequencerSynchronizerGroups,
   SingleSynchronizer,
+  UseStandaloneConfig,
 }
 import com.digitalasset.canton.integration.{EnvironmentSetupPlugin, TestConsoleEnvironment}
 import com.digitalasset.canton.logging.NamedLoggerFactory
@@ -87,6 +87,9 @@ import scala.concurrent.duration.{DurationInt, FiniteDuration}
   * @param dynamicallyOnboardedSequencerNames
   *   Names of sequencers that are not part of the initial network config, and can be added later as
   *   part of a test.
+  * @param sequencingParameters
+  *   If provided, the plugin will propose the given sequencing parameters. This only works if the
+  *   environment is automatically initialized, else the test must do it manually.
   * @param shouldGenerateEndpointsOnly
   *   If true, replaces addresses and ports only (instead of building a full config) to avoid their
   *   clashes. Useful for config file integration tests.
@@ -172,18 +175,17 @@ final class UseBftSequencer(
     new SingleUseCell()
 
   override def beforeEnvironmentCreated(config: CantonConfig): CantonConfig =
-    if (shouldGenerateEndpointsOnly) generateEndpoints(config, sequencingParameters)
-    else createFullConfig(config, sequencingParameters)
+    if (shouldGenerateEndpointsOnly) generateEndpoints(config)
+    else createFullConfig(config)
 
   override def afterEnvironmentCreated(
       config: CantonConfig,
       environment: TestConsoleEnvironment,
   ): Unit =
+    // Propose sequencing parameters if provided. This only works if the environment
+    //  is automatically initialized, else the test must do it manually.
     sequencingParameters.foreach { sequencingParameters =>
       val sequencingParametersByteString = sequencingParameters.toByteString
-      // > PV34: take the sequencer parameters from the topology.
-      //  This only works if the environment is automatically initialized,
-      //  else the test must do it manually.
       environment.runOnAllInitializedSynchronizersForAllOwners { case (owner, synchronizer) =>
         owner.topology.sequencing_parameters.propose(
           synchronizer.synchronizerId,
@@ -194,8 +196,7 @@ final class UseBftSequencer(
 
   // Only called if `shouldGenerateEndpointsOnly` is true
   private def generateEndpoints(
-      config: CantonConfig,
-      sequencingParameters: Option[topology.SequencingParameters],
+      config: CantonConfig
   ): CantonConfig = {
     val instanceNameToPort =
       config.sequencers.keys.map(_ -> UniquePortGenerator.next).toMap
@@ -212,10 +213,6 @@ final class UseBftSequencer(
                 blockSequencerConfig,
                 bftOrdererConfig
                   .copy(
-                    leaderSelectionPolicyConfigForPv34 = getLeaderSelectionPolicyConfigForPv34(
-                      sequencingParameters,
-                      bftOrdererConfig,
-                    ),
                     consensusEmptyBlockCreationTimeout = consensusEmptyBlockCreationTimeout,
                     consensusNewEpochTopologyWarnTimeout = consensusNewEpochTopologyWarnTimeout,
                     consensusWindowSizeForRetransmissionOfCommitCertificates =
@@ -309,8 +306,7 @@ final class UseBftSequencer(
 
   // Only called if `shouldGenerateEndpointsOnly` is false
   private def createFullConfig(
-      config: CantonConfig,
-      sequencingParameters: Option[topology.SequencingParameters],
+      config: CantonConfig
   ): CantonConfig = {
     // Contains all sequencers from the environment definition. Typically, the environment definition also contains
     //  sequencers that are onboarded dynamically by tests (i.e, not initialized from the very beginning).
@@ -372,7 +368,6 @@ final class UseBftSequencer(
             val existingBlockSequencerConfig =
               config.sequencers.get(selfInstanceName).map(_.sequencer) match {
                 case Some(bft: SequencerConfig.BftSequencer) => bft.block
-                case Some(external: SequencerConfig.External) => external.block
                 case _ => BlockSequencerConfig()
               }
             if (shouldBenchmarkBftSequencer)
@@ -387,10 +382,6 @@ final class UseBftSequencer(
             block = blockSequencerConfig,
             config = BftBlockOrdererConfig(
               initialNetwork = Some(network),
-              leaderSelectionPolicyConfigForPv34 = getLeaderSelectionPolicyConfigForPv34(
-                sequencingParameters,
-                BftBlockOrdererConfig(),
-              ),
               consensusEmptyBlockCreationTimeout = consensusEmptyBlockCreationTimeout,
               consensusNewEpochTopologyWarnTimeout = consensusNewEpochTopologyWarnTimeout,
               consensusWindowSizeForRetransmissionOfCommitCertificates =
@@ -429,7 +420,7 @@ final class UseBftSequencer(
       case (name, cfg) =>
         (
           name,
-          cfg.focus(_.sequencer).replace(sequencersToConfig(name)),
+          sequencersToConfig.get(name).fold(cfg)(cfg.focus(_.sequencer).replace(_)),
         )
     }
 
@@ -550,14 +541,6 @@ final class UseBftSequencer(
         )
     })
 
-  private def getLeaderSelectionPolicyConfigForPv34(
-      sequencingParameters: Option[topology.SequencingParameters],
-      bftOrdererConfig: BftBlockOrdererConfig,
-  ): Option[BlacklistLeaderSelectionPolicyConfig] =
-    sequencingParameters
-      .map(_.blacklistLeaderSelectionPolicyConfig)
-      .orElse(bftOrdererConfig.leaderSelectionPolicyConfigForPv34)
-
   private def standaloneSequencerId(instanceName: InstanceName): String =
     SequencerId
       .tryCreate(instanceName.unwrap, Namespace(Fingerprint.tryFromString("default")))
@@ -616,4 +599,22 @@ object UseBftSequencer {
       stricterDetectionOfRequestsPotentiallyChangingOrderingTopology: Boolean,
       testSlowdown: Option[TestSlowdownConfig],
   )
+
+  sealed trait SequencerSynchronizerGroups {
+    def numberOfSynchronizers: Int
+  }
+
+  case object SingleSynchronizer extends SequencerSynchronizerGroups {
+    override val numberOfSynchronizers: Int = 1
+  }
+
+  final case class MultiSynchronizer(sequencerGroups: Seq[Set[InstanceName]])
+      extends SequencerSynchronizerGroups {
+    override val numberOfSynchronizers: Int = sequencerGroups.size
+  }
+
+  object MultiSynchronizer {
+    def tryCreate(sequencerGroups: Set[String]*): MultiSynchronizer =
+      MultiSynchronizer(sequencerGroups.map(_.map(InstanceName.tryCreate)))
+  }
 }

@@ -54,17 +54,6 @@ trait ReceivedAcsCommitmentValidator {
 }
 
 object ReceivedAcsCommitmentValidator {
-  object Noop extends ReceivedAcsCommitmentValidator {
-    override def validateAndPublish(
-        ts: CantonTimestamp,
-        envelopes: NonEmpty[Seq[OpenEnvelope[AcsCommitmentProtocolMessage]]],
-        publish: PublishUpdateViaRecordOrderPublisher[ReceivedAcsCommitment],
-    )(implicit traceContext: TraceContext): HandlerResult = {
-      publish.apply(None)
-      HandlerResult.done
-    }
-  }
-
   def updateId(
       localParticipantId: ParticipantId,
       synchronizerId: PhysicalSynchronizerId,
@@ -183,8 +172,7 @@ class ReceivedAcsCommitmentValidatorImpl(
       timestamp: CantonTimestamp,
       messages: NonEmpty[Seq[AcsCommitmentProtocolMessage]],
   )(implicit traceContext: TraceContext): ReceivedAcsCommitment = {
-    val serializedMessages =
-      ReceivedAcsCommitments(messages).toByteString(ProtocolVersion.v36)
+    val serializedMessages = ReceivedAcsCommitments(messages).toByteString(ProtocolVersion.latest)
     ReceivedAcsCommitment(
       synchronizerId = physicalSynchronizerId.logical,
       recordTime = timestamp,
@@ -219,7 +207,7 @@ object ReceivedAcsCommitments
   override def supportedProtoVersions: SupportedProtoVersions =
     SupportedProtoVersions(
       ProtoVersion(30) -> ProtoCodec(
-        ProtocolVersion.v36,
+        ProtocolVersion.minimum,
         supportedProtoVersion(v30participant.ReceivedAcsCommitments)(fromProtoV30),
         _.toProtoV30,
       )

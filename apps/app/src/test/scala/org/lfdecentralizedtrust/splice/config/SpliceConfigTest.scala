@@ -97,6 +97,52 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
     }
   }
 
+  "loading update history from bulk storage" should {
+    "be rejected without bulk storage buckets" in {
+      val overwrite = ConfigFactory.parseString(
+        """
+      |canton.scan-apps.sv1Scan.bulk-storage.update-history-load.enabled = true
+     """.stripMargin
+      )
+      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
+      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
+        "update-history-load.enabled needs both the staging and the committed bucket"
+      )
+    }
+
+    def withBuckets(backfilling: Boolean) = ConfigFactory.parseString(
+      s"""
+      |canton.scan-apps.sv1Scan.bulk-storage {
+      |  staging = ${bucket("staging")}
+      |  committed = ${bucket("committed")}
+      |  backfilling.enabled = $backfilling
+      |  update-history-load.enabled = true
+      |}
+     """.stripMargin
+    )
+
+    def bucket(name: String) =
+      s"""{
+      |    endpoint = "http://example.com"
+      |    region = "us-east-1"
+      |    bucket-name = "$name"
+      |    access-key-id = "key"
+      |    secret-access-key = "secret"
+      |  }""".stripMargin
+
+    "be rejected without bulk storage backfilling" in {
+      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = false)))
+      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
+        "update-history-load.enabled needs backfilling.enabled"
+      )
+    }
+
+    "be accepted with both buckets and bulk storage backfilling" in {
+      val goodConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = true)))
+      SpliceConfig.loadAndValidate(goodConfig) shouldBe a[Right[?, ?]]
+    }
+  }
+
   "rate limiting config" should {
 
     def perClientIpOf(cfg: SpliceConfig) =
@@ -443,6 +489,26 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       val loaded =
         SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
       sharingConfigOf(loaded) shouldBe a[RewardSharingConfig.BuiltIn]
+    }
+  }
+
+  "additionalUnavailablePartiesErrorIds" should {
+    def errorIdsOf(cfg: SpliceConfig) =
+      cfg.svApps.values.headOption.value.additionalUnavailablePartiesErrorIds
+
+    "default to empty" in {
+      errorIdsOf(SpliceConfig.loadAndValidate(config).value) shouldBe empty
+    }
+
+    "be parsed from the sv app config" in {
+      val overwrite = ConfigFactory.parseString(
+        """
+          |canton.sv-apps.sv1.additional-unavailable-parties-error-ids = ["INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR"]
+          """.stripMargin
+      )
+      val loaded =
+        SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
+      errorIdsOf(loaded) shouldBe Set("INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR")
     }
   }
 }

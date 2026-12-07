@@ -22,8 +22,7 @@
           "jwksUrl": "https://auth0Domain/.well-known/jwks.json",
           "targetAudience": "https://participant_admin_api.example.com",
           "user": "validator-client-id@clients"
-        },
-        "disableAuth": false
+        }
       },
       "affinity": {
         "nodeAffinity": {

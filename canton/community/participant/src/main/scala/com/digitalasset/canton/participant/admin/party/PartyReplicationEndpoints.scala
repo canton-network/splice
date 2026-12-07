@@ -202,16 +202,13 @@ class PartyReplicationEndpointsImpl(
     )
       .leftMap(err => toStatusRuntimeException(Status.INVALID_ARGUMENT)(err))
 
-    status <- partyReplicator
+    apiStatus <- partyReplicator
       .getAddPartyStatus(partyId, synchronizerId, targetParticipantId)
       .toRight(
         toStatusRuntimeException(Status.NOT_FOUND)(
           s"Party replication status not found for party ${request.partyId} on synchronizer ${request.synchronizerId}"
         )
       )
-
-    apiStatus = com.digitalasset.canton.participant.admin.data.PartyReplicationStatus
-      .fromInternal(status)
   } yield GetAddPartyStatusResponse(Some(apiStatus.toLapiProto))).toFuture(identity)
 
   private def toStatusRuntimeException(status: Status)(err: String): StatusRuntimeException =
@@ -294,15 +291,6 @@ class PartyReplicationEndpointsImpl(
         ),
       )
 
-      // TODO(#33975) – Use configurable size to limit the unbounded signature collection (once it is available)
-      _ <- EitherT.cond[FutureUnlessShutdown](
-        request.signatures.sizeIs <= 10,
-        (),
-        toStatusRuntimeException(Status.INVALID_ARGUMENT)(
-          s"Too many signatures provided. Maximum allowed is 10, but got ${request.signatures.size}."
-        ),
-      )
-
       parsedSignatures <- EitherT.fromEither[FutureUnlessShutdown](
         request.signatures.toList.traverse(
           CryptoValidator.validateSignature(_, "signatures")
@@ -323,7 +311,7 @@ class PartyReplicationEndpointsImpl(
           .fromByteString(
             ProtocolVersionValidation(protocolVersion),
             TopologyTransactionDeserializationContext(
-              connectedSynchronizer.staticSynchronizerParameters.synchronizerLimits
+              connectedSynchronizer.staticSynchronizerParameters.synchronizerLimits.topologyLimitsView
             ),
             txBytes,
           )

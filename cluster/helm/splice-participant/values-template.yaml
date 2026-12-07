@@ -93,8 +93,8 @@ securityContexts:
     persistence:
       security_context_profile: persistent_security_context
 
-# TODO(DACH-NY/canton-network-internal#8256): remove this when we're ready to enable admin API auth by default
 adminApi:
-  disableAuth: true
+  # set to true to disable authentication for the admin API (not recommended)
+  disableAuth: false
 
 enableTopologyKeyMonitorAccess: false

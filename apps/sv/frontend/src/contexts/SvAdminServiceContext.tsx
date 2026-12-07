@@ -279,6 +279,10 @@ export const SvAdminClientProvider: React.FC<React.PropsWithChildren<SvAdminProp
   return <SvAdminContext.Provider value={friendlyClient}>{children}</SvAdminContext.Provider>;
 };
 
+// Undefined in dApp mode, where there is no SV app to talk to.
+export const useOptionalSvAdminClient: () => SvAdminClient | undefined = () =>
+  useContext<SvAdminClient | undefined>(SvAdminContext);
+
 export const useSvAdminClient: () => SvAdminClient = () => {
   const client = useContext<SvAdminClient | undefined>(SvAdminContext);
   if (!client) {

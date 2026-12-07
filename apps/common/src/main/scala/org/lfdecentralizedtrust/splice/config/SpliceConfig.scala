@@ -149,5 +149,7 @@ case class SharedSpliceAppParameters(
 
   override def enableTestingFeatures = false
 
+  override def enableScopeOnlyJwt: Boolean = false
+
   override def devVersionSupport = false
 }

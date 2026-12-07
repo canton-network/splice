@@ -122,7 +122,10 @@ export function installScanBulkStorage(
   };
 }
 
-export function scanBulkStorageValues(buckets: BulkStorageBuckets | undefined): ChartValues {
+export function scanBulkStorageValues(
+  buckets: BulkStorageBuckets | undefined,
+  bulkStorage?: Pick<BulkStorageConfig, 'backfilling' | 'updateHistoryLoad'>
+): ChartValues {
   if (!buckets) {
     return {};
   }
@@ -136,6 +139,10 @@ export function scanBulkStorageValues(buckets: BulkStorageBuckets | undefined): 
     bulkStorage: {
       staging: values(buckets.staging),
       committed: values(buckets.committed),
+      ...(bulkStorage?.backfilling ? { backfilling: bulkStorage.backfilling } : {}),
+      ...(bulkStorage?.updateHistoryLoad
+        ? { updateHistoryLoad: bulkStorage.updateHistoryLoad }
+        : {}),
     },
   };
 }

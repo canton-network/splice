@@ -43,8 +43,12 @@ org.lfdecentralizedtrust.splice.scan.store.DbScanAppRewardsStoreTest
 org.lfdecentralizedtrust.splice.scan.store.QueryAcsSnapshotPaginationTokenTest
 org.lfdecentralizedtrust.splice.scan.store.ScanEventStoreTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkObjectsAvailabilityTest
+org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageUpdateDecoderTest
+org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageWritersGateTest
+org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorageTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.ZstdTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.backfilling.BftBulkObjectListingTest
+org.lfdecentralizedtrust.splice.scan.store.bulk.backfilling.BulkStorageBackfillingTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.backfilling.KvBackfillingProgressTest
 org.lfdecentralizedtrust.splice.scan.store.db.CheckMetaVersionsTest
 org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStoreTest
@@ -78,10 +82,12 @@ org.lfdecentralizedtrust.splice.sv.admin.api.client.SvStreamClientTest
 org.lfdecentralizedtrust.splice.sv.admin.http.OnboardSvSnapshotHandlerTest
 org.lfdecentralizedtrust.splice.sv.automation.VoteRequestMetricsTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.confirmation.SummarizingMiningRoundTriggerTest
+org.lfdecentralizedtrust.splice.sv.automation.singlesv.SequencerPruningTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.singlesv.offboarding.SvOffboardingPartyToParticipantProposalTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.singlesv.onboarding.SvOnboardingPartyToParticipantProposalTriggerTest
 org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesDetectorTest
 org.lfdecentralizedtrust.splice.sv.onboarding.SequencerBftPeerReconcilerSpec
+org.lfdecentralizedtrust.splice.sv.onboarding.SynchronizerNodeReconcilerTest
 org.lfdecentralizedtrust.splice.sv.onboarding.joining.SvOnboardingSnapshotDownloadTest
 org.lfdecentralizedtrust.splice.sv.onboarding.sponsor.SvOnboardingSnapshotServiceTest
 org.lfdecentralizedtrust.splice.sv.util.SvOnboardingTokenTest

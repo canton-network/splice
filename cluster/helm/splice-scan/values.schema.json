@@ -226,6 +226,32 @@
           },
           "required": ["snapshots"]
         },
+        "bulkStorage": {
+          "type": "object",
+          "$comment": "TODO(#8877): declare staging and committed (endpoint, region, bucketName, secretName, secretOverrides)",
+          "properties": {
+            "backfilling": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Copy the bulk storage objects before this Scan's history start from other SVs. Needed by updateHistoryLoad."
+                }
+              },
+              "required": ["enabled"]
+            },
+            "updateHistoryLoad": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Load the update history before this Scan's history start from its bulk storage into the database."
+                }
+              },
+              "required": ["enabled"]
+            }
+          }
+        },
         "cluster": {
           "type": "object",
           "properties": {

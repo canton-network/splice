@@ -31,7 +31,6 @@ import com.digitalasset.canton.config.RequireTypes.{
   PositiveNumeric,
 }
 import com.digitalasset.canton.config.{
-  BatchingConfig,
   CommitmentSendDelay,
   PositiveDurationSeconds,
   ProcessingTimeout,
@@ -63,6 +62,7 @@ import com.digitalasset.canton.logging.pretty.{
   PrettyPrintingCompanion,
   PrettyPrintingFromCompanion,
 }
+import com.digitalasset.canton.participant.config.ParticipantBatchingConfig
 import com.digitalasset.canton.participant.event.{AcsChangeListener, RecordTime}
 import com.digitalasset.canton.participant.metrics.CommitmentMetrics
 import com.digitalasset.canton.participant.pruning.AcsCommitmentProcessor.Errors.DegradationError
@@ -246,7 +246,7 @@ class AcsCommitmentProcessor private (
     testingConfig: TestingConfigInternal,
     clock: Clock,
     exitOnFatalFailures: Boolean,
-    batchingConfig: BatchingConfig,
+    batchingConfig: ParticipantBatchingConfig,
     commitmentSendDelay: Option[CommitmentSendDelay],
     increasePerceivedComputationTimeForCommitments: Option[java.time.Duration],
     doNotAwaitOnCheckingIncomingCommitments: Boolean,
@@ -1282,9 +1282,6 @@ class AcsCommitmentProcessor private (
       // Unfortunately, we can't do anything anymore to reliably prevent corruption of the running snapshot in the DB,
       // as the data may already be corrupted by now.
       failureMessage = s"Producing ACS commitments failed.",
-      // If the failure is due to the DB instance transitioning to pasive, then failing to produce commitments is
-      // expected, and we shouldn't log it as an error.
-      logPassiveInstanceAtInfo = true,
     )
   }
 
@@ -1350,7 +1347,6 @@ class AcsCommitmentProcessor private (
         logger.info(s"Giving up on persisting running commitments at $rt")
       ),
       failureMessage = "Persisting running commitments failed.",
-      logPassiveInstanceAtInfo = true,
     )
   }
 
@@ -1436,7 +1432,6 @@ class AcsCommitmentProcessor private (
         // Close ourselves so that we don't process any more messages
         close()
       },
-      logPassiveInstanceAtInfo = true,
     )
 
     HandlerResult.asynchronousUnit(result)
@@ -2332,7 +2327,6 @@ class AcsCommitmentProcessor private (
             result <- FutureUnlessShutdownUtil.logOnFailureUnlessShutdown(
               sendUnlessClosing(msgsActiveParticipants).value,
               message,
-              logPassiveInstanceAtInfo = true,
             )
           } yield result,
           NoExceptionRetryPolicy,
@@ -2350,7 +2344,6 @@ class AcsCommitmentProcessor private (
               at,
             ),
           s"Failed to schedule sending commitment message batch for period $period at time $at}",
-          logPassiveInstanceAtInfo = true,
         )
         .discard
     }
@@ -2588,9 +2581,6 @@ class AcsCommitmentProcessor private (
           logger.info("Giving up on reinitializing ACS commitment due to shutdown")
         ),
         failureMessage = s"Reinitializing ACS commitments failed.",
-        // If the failure is due to the DB instance transitioning to pasive, then failing to produce commitments is
-        // expected, and we shouldn't log it as an error.
-        logPassiveInstanceAtInfo = true,
       )
       true
     } else false
@@ -2625,7 +2615,7 @@ class AcsCommitmentProcessor private (
       activeContractStore: ActiveContractStore,
       contractStore: ContractStore,
       acsToc: TimeOfChange,
-      batchingConfig: BatchingConfig,
+      batchingConfig: ParticipantBatchingConfig,
   )(implicit
       ec: ExecutionContext,
       traceContext: TraceContext,
@@ -2709,7 +2699,7 @@ class AcsCommitmentProcessor private (
       enableAdditionalConsistencyChecks: Boolean,
       commitmentMismatchDebugging: Boolean,
       completedPeriod: LegacyCommitmentPeriod,
-      batchingConfig: BatchingConfig,
+      batchingConfig: ParticipantBatchingConfig,
       lastIntervalActivations: TrieMap[(LfContractId, ReassignmentCounter), Int],
       lastIntervalDeactivations: TrieMap[(LfContractId, ReassignmentCounter), Int],
   )(implicit
@@ -2896,7 +2886,7 @@ object AcsCommitmentProcessor extends HasLoggerName {
       testingConfig: TestingConfigInternal,
       clock: Clock,
       exitOnFatalFailures: Boolean,
-      batchingConfig: BatchingConfig,
+      batchingConfig: ParticipantBatchingConfig,
       asynchronousInitialization: Boolean,
       maxCommitmentSendDelayMillis: Option[CommitmentSendDelay] = None,
       increasePerceivedComputationTimeForCommitments: Option[java.time.Duration] = None,
@@ -3000,7 +2990,6 @@ object AcsCommitmentProcessor extends HasLoggerName {
     FutureUnlessShutdownUtil.logOnFailureUnlessShutdown(
       executed,
       "Failed to initialize the ACS commitment processor.",
-      logPassiveInstanceAtInfo = true,
     )
   }
 

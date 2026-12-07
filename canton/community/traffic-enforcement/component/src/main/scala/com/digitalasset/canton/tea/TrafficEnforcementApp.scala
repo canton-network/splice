@@ -11,7 +11,7 @@ import com.digitalasset.canton.lifecycle.{FlagCloseable, LifeCycle}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.platform.apiserver.InProcessGrpcName
 import com.digitalasset.canton.platform.apiserver.services.metrics.TrafficEnforcementMetrics
-import com.digitalasset.canton.platform.config.TrafficEnforcementServerConfig
+import com.digitalasset.canton.platform.config.{TopUpConfig, TrafficEnforcementServerConfig}
 import com.digitalasset.canton.resource.Storage
 import com.digitalasset.canton.tea.ingestion.{
   TeaCreditIngestionService,
@@ -20,6 +20,7 @@ import com.digitalasset.canton.tea.ingestion.{
 }
 import com.digitalasset.canton.tea.projection.{
   CloseableProjection,
+  CompletionAccountingPolicy,
   EventSource,
   ProjectionEvent,
   TeaProjectionFactory,
@@ -39,12 +40,19 @@ import scala.concurrent.ExecutionContext
 
 /** Top level TEA class. Creates an in-process gRPC server that exposes the
   * [[com.digitalasset.canton.tea.v1.TrafficServiceGrpc.TrafficService]] via
-  * [[TrafficEnforcementServiceGrpc]].
+  * [[TrafficEnforcementServiceGrpc]] and the participant-internal
+  * [[com.digitalasset.canton.tea.v1.SubmissionAccountingServiceGrpc.SubmissionAccountingService]]
+  * via [[TeaSubmissionAccountingServiceGrpc]].
+  *
+  * The app may be started before the participant's Ledger API server: the ingestion streams retry
+  * until the Ledger API is reachable. Debit ingestion starts from `ledgerEndAtStart` while it has
+  * no persisted offset, so completions recorded during the retries are not missed.
   */
 class TrafficEnforcementApp(
     config: TrafficEnforcementServerConfig.Internal,
     instanceName: InstanceName,
     ledgerApiPort: Port,
+    ledgerEndAtStart: Long,
     service: TrafficEnforcementService,
     ledgerResources: TeaLedgerResources,
     projectionFactory: TeaProjectionFactory,
@@ -70,6 +78,7 @@ class TrafficEnforcementApp(
     .forName(serverName)
     .intercept(TraceContextGrpc.reportingServerInterceptor(tracer))
     .addService(new TrafficEnforcementServiceGrpc(service, loggerFactory))
+    .addService(new TeaSubmissionAccountingServiceGrpc(service, loggerFactory))
     .build()
 
   private def createProjection(
@@ -80,7 +89,18 @@ class TrafficEnforcementApp(
     new CloseableProjection(
       projectionId,
       untypedSystem.spawn(
-        projectionFactory.projection(projectionId, eventSource, grpcSourceFactory),
+        projectionFactory.projection(
+          projectionId,
+          eventSource,
+          // Reconnect right away when the stream is retried after a failed connection attempt.
+          // Pairs with the retry of the source in TeaProjectionFactory.createSourceProvider: without
+          // the reset, the channel's own reconnect backoff (up to 2 minutes) would delay ingestion
+          // after the Ledger API comes up. The reset lives here because the app owns the channel.
+          offset => {
+            ledgerResources.resetConnectBackoff()
+            grpcSourceFactory(offset)
+          },
+        ),
         s"${projectionId.name}-$instanceId",
       ),
       loggerFactory,
@@ -93,19 +113,18 @@ class TrafficEnforcementApp(
     EventSource.LedgerAPICompletions,
     new TeaDebitIngestionService(
       ledgerResources.client.completionService,
-      ledgerResources.client.stateService,
+      ledgerEndAtStart,
       config.projection,
       loggerFactory,
     ).grpcSource,
   )
 
-  // Projection for credits, only started when paymasters are configured: without them no top-up can
-  // be trusted, and the top-up package might not even be uploaded on this participant.
-  private val creditIngestion: Option[CloseableProjection] =
-    if (config.projection.topUpPaymasters.isEmpty) {
-      noTracingLogger.info("No top-up paymasters configured, top-up ingestion is disabled")
+  // Projection for credits by daml top-ups
+  private val creditIngestion: Option[CloseableProjection] = config.topUp match {
+    case TopUpConfig.Disabled =>
+      noTracingLogger.info("Top-up ingestion is disabled")
       None
-    } else
+    case damlCredit: TopUpConfig.DamlCredit =>
       Some(
         createProjection(
           ProjectionId("credit-ingestion", "grpc-stream"),
@@ -113,11 +132,12 @@ class TrafficEnforcementApp(
           new TeaCreditIngestionService(
             ledgerResources.client.updateService,
             ledgerResources.client.stateService,
-            config.projection,
+            damlCredit,
             loggerFactory,
           ).grpcSource,
         )
       )
+  }
 
   // Start the in process gRPC server
   server.start().discard
@@ -137,6 +157,7 @@ object TrafficEnforcementApp {
       storage: Storage,
       instanceName: InstanceName,
       ledgerApiPort: Port,
+      ledgerEndAtStart: Long,
       config: TrafficEnforcementServerConfig.Internal,
       minimumPruningRetention: NonNegativeFiniteDuration,
       token: () => Option[String],
@@ -144,6 +165,7 @@ object TrafficEnforcementApp {
       timeouts: ProcessingTimeout,
       clock: Clock,
       metrics: TrafficEnforcementMetrics,
+      completionAccountingPolicy: CompletionAccountingPolicy,
       onEventCommitted: () => Unit = () => (),
   )(implicit
       ec: ExecutionContext,
@@ -178,7 +200,9 @@ object TrafficEnforcementApp {
         loggerFactory,
         timeouts,
         config.databaseQueryTimeout,
+        config.accountLookupTimeout,
         metrics,
+        completionAccountingPolicy,
         onEventCommitted,
       )
 
@@ -193,6 +217,7 @@ object TrafficEnforcementApp {
       config,
       instanceName,
       ledgerApiPort,
+      ledgerEndAtStart,
       service,
       ledgerResources,
       projectionFactory,
