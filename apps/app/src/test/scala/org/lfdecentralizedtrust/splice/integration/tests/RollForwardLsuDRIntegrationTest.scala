@@ -6,6 +6,7 @@ import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.{HasExecutionContext, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data
 import com.digitalasset.canton.concurrent.Threading
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
@@ -37,6 +38,7 @@ import org.scalatest.TryValues
 
 import java.time.{Duration, Instant}
 import scala.collection.parallel.CollectionConverters.seqIsParallelizable
+import scala.concurrent.Future
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.MapHasAsScala
 import scala.jdk.OptionConverters.RichOptional
@@ -482,6 +484,8 @@ class RollForwardLsuDRIntegrationTest
           allSvLocalBackends.par.foreach(
             _.participantClient.synchronizers.disconnect_all()
           )
+          Future(aliceValidatorWalletClient.tap(1.0)).discard
+          Threading.sleep(300)
           aliceValidatorBackend.participantClient.synchronizers.disconnect_all()
         }
       }
