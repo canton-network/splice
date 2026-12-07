@@ -83,11 +83,12 @@ groups:
               editorMode: code
               # Containers of Job-owned pods that are in a bad waiting state. A pod in e.g. ImagePullBackOff stays
               # Pending and keeps retrying, so the Job itself never becomes Failed (KubeJobFailed does not fire).
-              # max by(...) keeps one series per container. reason is deliberately not kept as a label: kubelet can alternate a stuck
+              # max by(...) keeps one series per container.
+              # reason is deliberately not kept as a label: kubelet can alternate a stuck
               # container between ErrImagePull and ImagePullBackOff, which would change the alert instance identity and keep resetting the for timer.
-              # max_over_time(...[10m]) bridges gaps in the metric: a crash-looping container (restart backoff is capped at 5m)
+              # max_over_time(...[10m]): a crash-looping container (restart backoff is capped at 5m)
               # is not in the waiting state for ~1-2 min of every cycle, so the series disappears. Without the lookback, an
-              # evaluation landing in that window returns no data and resets the for timer (alert flaps Firing/Resolved).
+              # evaluation landing in that window returns no data and resets the timer
               expr: max by (namespace, pod, container) ((max_over_time(kube_pod_container_status_waiting_reason{reason=~"ImagePullBackOff|ErrImagePull|CrashLoopBackOff|CreateContainerConfigError"}[10m]) > 0) * on (namespace, pod) group_left () kube_pod_owner{owner_kind="Job"})
               instant: true
               intervalMs: 1000
