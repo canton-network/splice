@@ -36,12 +36,16 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
   private val base: StaticSynchronizerParameters = build(StaticSynchronizerParametersOverrides())
 
   private val cryptoConfig = SvSynchronizerNodeConfig.staticParametersCryptoConfig
+  private val defaultCryptoConfig = SvSynchronizerNodeConfig.defaultStaticParametersCryptoConfig
 
   "StaticSynchronizerParametersOverrides" should {
 
     "leave the parameters unchanged when no override is set" in {
       StaticSynchronizerParametersOverrides().applyTo(base) shouldBe Right(base)
-      StaticSynchronizerParametersOverrides().validate(cryptoConfig) shouldBe Right(())
+      StaticSynchronizerParametersOverrides().validate(
+        cryptoConfig,
+        defaultCryptoConfig,
+      ) shouldBe Right(())
     }
 
     "apply signing spec overrides" in {
@@ -56,7 +60,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSigningAlgorithmSpecs = Some(algorithms),
         requiredSigningKeySpecs = Some(keys),
       )
-      overrides.validate(cryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
       val result = overrides.applyTo(base).value
       result.requiredSigningSpecs shouldBe RequiredSigningSpecs(algorithms, keys)
       result.copy(requiredSigningSpecs = base.requiredSigningSpecs) shouldBe base
@@ -83,7 +87,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSignatureFormats = Some(signatureFormats),
         enableTransparencyChecks = Some(true),
       )
-      overrides.validate(cryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
       overrides.applyTo(base).value shouldBe base.copy(
         requiredEncryptionSpecs = RequiredEncryptionSpecs(encryptionAlgorithms, encryptionKeys),
         requiredSymmetricKeySchemes = symmetric,
@@ -99,7 +103,9 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
         requiredSigningAlgorithmSpecs =
           Some(NonEmpty(Set, SigningAlgorithmSpec.EcDsaSha384: SigningAlgorithmSpec)),
         requiredSigningKeySpecs = Some(NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec)),
-      ).validate(cryptoConfig).left.value should (include("EC-DSA-SHA384") and include(
+      ).validate(cryptoConfig, defaultCryptoConfig).left.value should (include(
+        "EC-DSA-SHA384"
+      ) and include(
         "required-signing-key-specs"
       ))
     }
@@ -110,21 +116,23 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
           Some(NonEmpty(Set, EncryptionAlgorithmSpec.RsaOaepSha256: EncryptionAlgorithmSpec)),
         requiredEncryptionKeySpecs =
           Some(NonEmpty(Set, EncryptionKeySpec.EcP256: EncryptionKeySpec)),
-      ).validate(cryptoConfig).left.value should (include("RSA-OAEP-SHA256") and include(
+      ).validate(cryptoConfig, defaultCryptoConfig).left.value should (include(
+        "RSA-OAEP-SHA256"
+      ) and include(
         "required-encryption-key-specs"
       ))
     }
 
-    "reject schemes the crypto provider does not allow" in {
-      // ML-DSA is experimental and therefore not allowed without `enable-experimental`
+    "reject schemes the crypto config does not allow" in {
+      // The default crypto config does not allow ML-DSA
       StaticSynchronizerParametersOverrides(
         requiredSigningKeySpecs = Some(NonEmpty(Set, SigningKeySpec.MlDsa65: SigningKeySpec))
-      ).validate(cryptoConfig).left.value should (include("ML-DSA-65") and include(
-        "required-signing-key-specs"
-      ))
+      ).validate(defaultCryptoConfig, defaultCryptoConfig).left.value should (include(
+        "ML-DSA-65"
+      ) and include("required-signing-key-specs"))
     }
 
-    "allow experimental schemes only with enableExperimentalCrypto" in {
+    "allow ML-DSA without enableExperimentalCrypto" in {
       val algorithms: NonEmpty[Set[SigningAlgorithmSpec]] =
         NonEmpty(
           Set,
@@ -136,30 +144,24 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
       val overrides = StaticSynchronizerParametersOverrides(
         requiredSigningAlgorithmSpecs = Some(algorithms),
         requiredSigningKeySpecs = Some(keys),
-        enableExperimentalCrypto = true,
       )
-      overrides.validate(cryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
       overrides.applyTo(base).value.requiredSigningSpecs shouldBe RequiredSigningSpecs(
         algorithms,
         keys,
       )
-      overrides
-        .copy(enableExperimentalCrypto = false)
-        .validate(cryptoConfig)
-        .left
-        .value should include("ML-DSA-65")
     }
 
     "not change the defaults through enableExperimentalCrypto" in {
       val overrides = StaticSynchronizerParametersOverrides(enableExperimentalCrypto = true)
-      overrides.validate(cryptoConfig) shouldBe Right(())
+      overrides.validate(cryptoConfig, defaultCryptoConfig) shouldBe Right(())
       overrides.applyTo(base) shouldBe Right(base)
     }
 
     "derive the pinned defaults" in {
-      // The defaults are whatever Canton allows, so a Canton upgrade can change them, e.g., when
-      // ML-DSA stops being experimental. That would change the static parameters of the next
-      // synchronizer: decide whether to adopt the change before updating the expected values.
+      // The defaults are whatever Canton allows except PQC schemes, so a Canton upgrade can change
+      // them. That would change the static parameters of the next synchronizer: decide whether to
+      // adopt the change before updating the expected values.
       base.requiredSigningSpecs shouldBe RequiredSigningSpecs(
         NonEmpty(
           Set,

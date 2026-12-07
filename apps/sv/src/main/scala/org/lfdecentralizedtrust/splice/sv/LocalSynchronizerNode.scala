@@ -584,7 +584,7 @@ object LocalSynchronizerNode {
         .filter(_ => protocolVersion >= ProtocolVersion.v36)
     )
       .toStaticSynchronizerParameters(
-        SvSynchronizerNodeConfig.staticParametersCryptoConfig,
+        SvSynchronizerNodeConfig.defaultStaticParametersCryptoConfig,
         protocolVersion,
         config.serial
           .getOrElse(serial),

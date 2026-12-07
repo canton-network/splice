@@ -490,17 +490,16 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
     }
 
     "reject schemes the crypto provider does not allow" in {
-      withOverrides("required-signing-key-specs = [ml-dsa-65]").left.value.toString should include(
-        "required-signing-key-specs contains ML-DSA-65"
+      withOverrides("required-crypto-key-formats = [symbolic]").left.value.toString should include(
+        "required-crypto-key-formats contains Symbolic"
       )
     }
 
-    "accept experimental schemes with enable-experimental-crypto" in {
+    "accept ML-DSA" in {
       withOverrides(
         """
           |required-signing-algorithm-specs = [ed-25519, ml-dsa-65]
           |required-signing-key-specs = [ec-curve-25519, ml-dsa-65]
-          |enable-experimental-crypto = true
           |""".stripMargin
       ) shouldBe a[Right[?, ?]]
     }

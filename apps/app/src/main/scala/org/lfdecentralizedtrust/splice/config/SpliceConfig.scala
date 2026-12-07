@@ -682,7 +682,10 @@ object SpliceConfig {
         ProductHint[StaticSynchronizerParametersOverrides](allowUnknownKeys = false)
       deriveReader[StaticSynchronizerParametersOverrides].emap { overrides =>
         overrides
-          .validate(SvSynchronizerNodeConfig.staticParametersCryptoConfig)
+          .validate(
+            SvSynchronizerNodeConfig.staticParametersCryptoConfig,
+            SvSynchronizerNodeConfig.defaultStaticParametersCryptoConfig,
+          )
           .leftMap(ConfigValidationFailed(_))
           .map(_ => overrides)
       }

@@ -28,7 +28,7 @@ final case class StaticSynchronizerParametersOverrides(
     requiredCryptoKeyFormats: Option[NonEmpty[Set[CryptoKeyFormat]]] = None,
     requiredSignatureFormats: Option[NonEmpty[Set[SignatureFormat]]] = None,
     enableTransparencyChecks: Option[Boolean] = None,
-    // Lets the overrides above use schemes Canton marks as experimental, e.g., ML-DSA; for testing only.
+    // Lets the overrides above use schemes Canton marks as experimental; for testing only.
     // Does not change the defaults.
     enableExperimentalCrypto: Boolean = false,
 ) {
@@ -75,14 +75,17 @@ final case class StaticSynchronizerParametersOverrides(
           .leftMap(err => s"Invalid static synchronizer parameter overrides: ${err.getMessage}")
     }
 
-  /** Checks the overrides against the schemes allowed by the crypto provider and that every
-    * required algorithm supports at least one required key spec. Independent of the protocol
-    * version, so it can run when the config is loaded.
+  /** Checks the overrides against the schemes allowed by `cryptoConfig` and that every required
+    * algorithm supports at least one required key spec, where unset fields keep the values derived
+    * from `defaultCryptoConfig`. Independent of the protocol version, so it can run when the config
+    * is loaded.
     */
-  def validate(cryptoConfig: CryptoConfig): Either[String, Unit] =
+  def validate(
+      cryptoConfig: CryptoConfig,
+      defaultCryptoConfig: CryptoConfig,
+  ): Either[String, Unit] =
     for {
-      // Unset fields keep the values derived from `cryptoConfig`, which never include experimental schemes.
-      defaults <- CryptoSchemes.fromConfig(cryptoConfig)
+      defaults <- CryptoSchemes.fromConfig(defaultCryptoConfig)
       allowed <- CryptoSchemes.fromConfig(
         cryptoConfig.copy(enableExperimental = enableExperimentalCrypto)
       )
