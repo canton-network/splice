@@ -596,7 +596,12 @@ object BftCallExecutor {
         responses: ConcurrentHashMap[ScanResponse[T], List[Uri]],
         shortenResponses: T => Any,
     ): ConsensusNotReached[T] =
-      new ConsensusNotReached(numRequests, nTargetSuccess, responses.asScala.toSeq, shortenResponses)
+      new ConsensusNotReached(
+        numRequests,
+        nTargetSuccess,
+        responses.asScala.toSeq,
+        shortenResponses,
+      )
 
     private def shortened[T](
         responses: Seq[(ScanResponse[T], List[Uri])],
