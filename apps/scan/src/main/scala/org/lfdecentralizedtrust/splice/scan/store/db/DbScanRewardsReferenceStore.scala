@@ -203,7 +203,7 @@ class DbScanRewardsReferenceStore private (
   )(implicit
       tc: TraceContext
   ): Future[ScanRewardsReferenceStore.FeaturedAppParties] =
-    lookupFeaturedAppRightsAsOf(asOf).map { rights =>
+    lookupValidFeaturedAppRightsAsOf(asOf).map { rights =>
       // Combine all the FeaturedAppRights of a provider
       val perProvider = rights.foldLeft(
         Map.empty[String, (BigDecimal, FeaturedAppKind, Set[String])]
@@ -269,12 +269,23 @@ class DbScanRewardsReferenceStore private (
       upperBoundIncl,
     )
 
-  def lookupFeaturedAppRightsAsOf(
+  def lookupValidFeaturedAppRightsAsOf(
       asOf: CantonTimestamp
   )(implicit
       tc: TraceContext
   ): Future[Seq[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
-    tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+    for {
+      dsoRules <- lookupDsoRulesAsOf(asOf)
+      rights <- tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+    } yield {
+      val enforcementEnabled = dsoRules.exists(
+        _.config.governanceLockManagementConfig.toScala
+          .flatMap(_.featuredAppUnderlockEnforcementEnabled.toScala)
+          .exists(_.booleanValue)
+      )
+      if (enforcementEnabled) rights.filterNot(_.contract.payload.underlockPermanentAt.isPresent)
+      else rights
+    }
 
   def lookupOpenMiningRoundsAsOf(
       asOf: CantonTimestamp

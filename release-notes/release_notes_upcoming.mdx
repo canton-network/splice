@@ -44,6 +44,10 @@
     - The deprecated `/v0/dso` endpoint has been removed. Use `/v1/dso` instead, and `/v0/sv-info`
       for the `sv_user` and `sv_party_id` fields.
 
+    - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
+      because the provider is underlocked. This applies to rounds that open while `featuredAppUnderlockEnforcementEnabled`
+      is set in the `governanceLockManagementConfig` of the `DsoRules` config.
+
   - Validator App
 
     - The deprecated `/v0/scan-proxy/dso` endpoint has been removed. Use `/v1/scan-proxy/dso` instead.
