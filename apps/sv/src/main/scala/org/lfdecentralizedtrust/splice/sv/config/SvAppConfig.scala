@@ -699,6 +699,8 @@ final case class SvSynchronizerNodeConfig(
     synchronizerLimits: Option[SynchronizerLimits] = Some(
       SvSynchronizerNodeConfig.defaultSynchronizerLimits
     ),
+    staticParametersOverrides: StaticSynchronizerParametersOverrides =
+      StaticSynchronizerParametersOverrides(),
 )
 
 object SvSynchronizerNodeConfig {
@@ -722,6 +724,8 @@ object SvSynchronizerNodeConfig {
     topologyLimits = TopologyLimits.default,
     acsCommitmentLimits = AcsCommitmentLimits.default,
   )
+  // Used both to derive the static synchronizer parameters and to validate their overrides.
+  val staticParametersCryptoConfig: CryptoConfig = CryptoConfig(provider = CryptoProvider.Jce)
 }
 
 final case class SvSynchronizerNodesConfig(
