@@ -6,11 +6,16 @@ package org.lfdecentralizedtrust.splice.sv.automation.unavailableparties
 import com.daml.metrics.api.testing.{InMemoryMetricsFactory, MetricValues}
 import com.digitalasset.canton.HasExecutionContext
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.error.MediatorError
+import com.digitalasset.canton.error.TransactionRoutingError.ConfigurationErrors.InvalidPrescribedSynchronizerId
+import com.digitalasset.canton.logging.NoLogging
+import com.digitalasset.canton.participant.protocol.submission.UsableSynchronizers
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.topology.{PartyId, PhysicalSynchronizerId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.daml.lf.data.Ref.PackageVersion
 import com.google.rpc.{Code, ErrorInfo, Status}
 import io.grpc.StatusRuntimeException
@@ -111,6 +116,24 @@ class UnavailablePartiesDetectorTest
         )
         .build()
     )
+
+  /** The routing error Canton raises when parties have no active participant on the prescribed synchronizer. */
+  private def withoutActiveParticipant(parties: PartyId*): StatusRuntimeException = {
+    val synchronizerId = SynchronizerId.tryFromString("sync::1220deadbeef")
+    val physicalSynchronizerId = PhysicalSynchronizerId(
+      synchronizerId,
+      NonNegativeInt.zero,
+      ProtocolVersion.latest,
+    )
+    InvalidPrescribedSynchronizerId
+      .Generic(
+        synchronizerId,
+        UsableSynchronizers
+          .MissingActiveParticipant(physicalSynchronizerId, parties.map(_.toLf).toSet)
+          .toString,
+      )
+      .toGrpcError(NoLogging)
+  }
 
   private def splitting(
       store: UnavailablePartiesStore,
@@ -339,6 +362,31 @@ class UnavailablePartiesDetectorTest
             store.listParties().futureValue.toSet shouldBe Set(charlie)
             // the contracts that do not involve charlie are retried right away
             submissions.get() shouldBe Seq(Seq("c1", "c2", "c3"), Seq("c1", "c2"))
+          }
+      }
+    }
+
+    "ignore the parties without an active participant on the prescribed synchronizer without splitting" in {
+      mkStore().flatMap { store =>
+        val contracts = Seq(
+          Contract("c1", Set(alice, dso)),
+          Contract("c2", Set(bob, dso)),
+          Contract("c3", Set(charlie, dso)),
+        )
+        splitting(store, Map.empty)
+          .processBatch[Contract](
+            contracts,
+            _.parties,
+            batch =>
+              if (batch.exists(_.id == "c3")) Future.failed(withoutActiveParticipant(charlie))
+              else Future.unit,
+          )
+          .map { result =>
+            result.splits shouldBe 0
+            result.ignoredParties shouldBe Set(charlie)
+            result.failedTasks shouldBe 1
+            result.submittedTasks shouldBe 2
+            store.listParties().futureValue.toSet shouldBe Set(charlie)
           }
       }
     }
