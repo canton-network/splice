@@ -664,6 +664,12 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           namespace: namespaceName,
           additionalLabels: { release: 'prometheus-grafana-monitoring' },
         },
+        persistentVolume: {
+          enabled: true,
+          size: '4Gi',
+          storageClass: infraStandardStorageClassName,
+        },
+        extraArgs: ['--persistence.file=/data/pushgateway.data'],
         ...infraKubernetesScheduling,
       },
       maxHistory: HELM_MAX_HISTORY_SIZE,
