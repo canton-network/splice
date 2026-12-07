@@ -465,8 +465,7 @@ function mainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Outpu
     provider,
     [sv1, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'DO_NOT_USE'
+    auth0MgtClientId
   );
 }
 
@@ -500,8 +499,7 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     provider,
     [...standardSvs, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'auth0-fixed-token-cache'
+    auth0MgtClientId
   );
 
   const validator1UiApp = newUiApp(
@@ -840,8 +838,7 @@ export function configureAuth0(
       'https://ledger_api.example.com',
       'https://participant_admin_api.example.com',
       'https://sv.example.com/api',
-      'https://validator.example.com/api',
-      'auth0-fixed-token-cache-sv-test'
+      'https://validator.example.com/api'
     );
     const validatorRunbookAuth0Cfg = validatorRunbookAuth0(clusterBasename, dnsNames);
 
