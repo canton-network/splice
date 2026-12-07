@@ -758,8 +758,6 @@ object BuildCommon {
           "daml/canton-builtin-admin-workflow-ping/daml.yaml",
           "daml/canton-builtin-admin-workflow-acs-replication-alpha/daml.yaml",
         ),
-        // TODO(DACH-NY/canton-network-node#16168) Before creating the first stable release with backwards compatibility guarantees,
-        //  make "AdminWorkflows.dar" stable again
         damlFixedDars := Seq(),
         // commented out from Canton OS repo as settings don't apply to us (yet)
         //      addProtobufFilesToHeaderCheck(Compile),
