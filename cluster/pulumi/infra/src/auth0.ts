@@ -398,8 +398,7 @@ function svsOnlyAuth0(
   provider: auth0.Provider,
   svs: svAuth0Params[],
   auth0Domain: string,
-  auth0MgtClientId: string,
-  fixedTokenCacheName: string
+  auth0MgtClientId: string
 ): pulumi.Output<Auth0Config> {
   const svAuth0CfgPromises = svs.map(sv => {
     const auth0NamespaceConfig = auth0ForSvNamespace(
@@ -428,7 +427,6 @@ function svsOnlyAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: fixedTokenCacheName,
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       // TODO(tech-debt) We don't seem to set this anywhere?
@@ -633,8 +631,7 @@ function svRunbookAuth0(
   ledgerApiAudience: string,
   participantAdminApiAudience: string,
   svApiAudience: string,
-  validatorApiAudience: string,
-  fixedTokenCacheName: string
+  validatorApiAudience: string
 ): pulumi.Output<Auth0Config> {
   const provider = new auth0.Provider(auth0ProviderName, {
     domain: auth0Domain,
@@ -697,7 +694,6 @@ function svRunbookAuth0(
 
       return {
         namespacedConfigs: namespacedConfig,
-        fixedTokenCacheName: fixedTokenCacheName,
         auth0Domain: auth0Domain,
         auth0MgtClientId: auth0MgtClientId,
         auth0MgtClientSecret: '',
@@ -808,7 +804,6 @@ function validatorRunbookAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: 'auth0-fixed-token-cache-validator-test',
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       auth0MgtClientSecret: '',
