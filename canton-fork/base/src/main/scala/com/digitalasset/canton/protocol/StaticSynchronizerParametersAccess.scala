@@ -3,8 +3,17 @@
 
 package com.digitalasset.canton.protocol
 
+import com.digitalasset.canton.crypto.{
+  CryptoKeyFormat,
+  HashAlgorithm,
+  RequiredEncryptionSpecs,
+  RequiredSigningSpecs,
+  SignatureFormat,
+  SymmetricKeyScheme,
+}
 import com.digitalasset.canton.time.NonNegativeFiniteDuration
 import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
 
 object StaticSynchronizerParametersAccess {
   implicit class `StaticSynchronizerParameters access`(
@@ -15,19 +24,27 @@ object StaticSynchronizerParametersAccess {
       * because the constructor is private.
       */
     def copy(
+        requiredSigningSpecs: RequiredSigningSpecs = self.requiredSigningSpecs,
+        requiredEncryptionSpecs: RequiredEncryptionSpecs = self.requiredEncryptionSpecs,
+        requiredSymmetricKeySchemes: NonEmpty[Set[SymmetricKeyScheme]] =
+          self.requiredSymmetricKeySchemes,
+        requiredHashAlgorithms: NonEmpty[Set[HashAlgorithm]] = self.requiredHashAlgorithms,
+        requiredCryptoKeyFormats: NonEmpty[Set[CryptoKeyFormat]] = self.requiredCryptoKeyFormats,
+        requiredSignatureFormats: NonEmpty[Set[SignatureFormat]] = self.requiredSignatureFormats,
         topologyChangeDelay: NonNegativeFiniteDuration = self.topologyChangeDelay,
+        enableTransparencyChecks: Boolean = self.enableTransparencyChecks,
         protocolVersion: ProtocolVersion = self.protocolVersion,
     ): StaticSynchronizerParameters =
       StaticSynchronizerParameters
         .create(
-          self.requiredSigningSpecs,
-          self.requiredEncryptionSpecs,
-          self.requiredSymmetricKeySchemes,
-          self.requiredHashAlgorithms,
-          self.requiredCryptoKeyFormats,
-          self.requiredSignatureFormats,
+          requiredSigningSpecs,
+          requiredEncryptionSpecs,
+          requiredSymmetricKeySchemes,
+          requiredHashAlgorithms,
+          requiredCryptoKeyFormats,
+          requiredSignatureFormats,
           topologyChangeDelay,
-          self.enableTransparencyChecks,
+          enableTransparencyChecks,
           protocolVersion,
           self.serial,
           self.synchronizerLimits,
