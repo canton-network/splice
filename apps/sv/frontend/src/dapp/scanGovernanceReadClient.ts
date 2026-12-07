@@ -19,7 +19,7 @@ export const scanGovernanceReadClient = (scan: openapi.ScanApi): GovernanceReadC
     return { dso_rules_vote_requests: vote_requests };
   },
   // Unlike the SV app, Scan fails these two requests with 503 until it holds all vote results of
-  // the network, and includes the bounds of the effective date filters.
+  // the network.
   listVoteRequestResults: async (
     limit,
     actionName,

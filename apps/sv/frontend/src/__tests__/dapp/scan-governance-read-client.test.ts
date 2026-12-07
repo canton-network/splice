@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as openapi from '@canton-network/scan-openapi';
 import { DsoRules_CloseVoteRequestResult } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules/module';
-import { http } from 'msw';
+import { List } from '@daml/types';
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { GovernanceVoteResultsResponse } from '../../contexts/GovernanceReadClientContext';
 import { scanGovernanceReadClient } from '../../dapp/scanGovernanceReadClient';
@@ -10,6 +11,7 @@ import { scanUrl, server } from '../setup/setup';
 import {
   activeProposalCid,
   closedVoteCid,
+  voteRequests,
   voteResultsAmuletRules,
   voteResultsDsoRules,
 } from '../mocks/constants';
@@ -42,6 +44,53 @@ describe('scanGovernanceReadClient', () => {
     expect(found.vote_requests.map(c => c.contract_id)).toEqual([activeProposalCid]);
     const none = await client.listVoteRequestsByTrackingCid([closedVoteCid]);
     expect(none.vote_requests).toEqual([]);
+  });
+  test('finds a vote request that was voted on by its tracking id, not its contract id', async () => {
+    const [first, ...others] = voteRequests.dso_rules_vote_requests;
+    const voted = {
+      ...first,
+      contract_id: 'cid-after-a-vote',
+      payload: { ...(first.payload as object), trackingCid: first.contract_id },
+    };
+    server.use(
+      http.get(`${scanUrl}/v1/vote-requests`, () =>
+        HttpResponse.json({ vote_requests: [voted, ...others] })
+      )
+    );
+    const byTrackingCid = await client.listVoteRequestsByTrackingCid([first.contract_id]);
+    expect(byTrackingCid.vote_requests.map(c => c.contract_id)).toEqual(['cid-after-a-vote']);
+    const byContractId = await client.listVoteRequestsByTrackingCid(['cid-after-a-vote']);
+    expect(byContractId.vote_requests).toEqual([]);
+  });
+  test('vote results in the ledger_api_json encoding decode', async () => {
+    // ledger_api_json omits record fields that are null at the end of a record.
+    const withoutNulls = JSON.parse(
+      JSON.stringify(voteResultsDsoRules.dso_rules_vote_results[1], (_, v) =>
+        v === null ? undefined : v
+      )
+    );
+    expect(withoutNulls.request).not.toHaveProperty('trackingCid');
+    server.use(
+      http.post(`${scanUrl}/v1/vote-results`, () =>
+        HttpResponse.json({
+          vote_results: [
+            {
+              record_time: '2024-10-01T22:10:01.253341Z',
+              synchronizer_id: 'global-domain::1220mock',
+              update_id: 'update-0',
+              event_number: 0,
+              dso_rules_contract_id: 'dso-rules-cid',
+              vote_result: withoutNulls,
+            },
+          ],
+        })
+      )
+    );
+    const r = await client.listVoteRequestResults(1);
+    const [decoded] = List(DsoRules_CloseVoteRequestResult).decoder.runWithException(
+      r.dso_rules_vote_results
+    );
+    expect(decoded.request.trackingCid).toBeNull();
   });
   test('paginates vote results with the page token of the previous page', async () => {
     const all = voteResultsAmuletRules.dso_rules_vote_results.concat(

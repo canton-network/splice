@@ -27,13 +27,10 @@ type ListResponse = {
   next_page_token?: string;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type VoteResult = any;
-
-const matching = (filters: Filters = {}): VoteResult[] =>
+const matching = (filters: Filters = {}) =>
   voteResultsAmuletRules.dso_rules_vote_results
     .concat(voteResultsDsoRules.dso_rules_vote_results)
-    .filter((r: VoteResult) => {
+    .filter(r => {
       const accepted = r.outcome.tag === 'VRO_Accepted';
       // Only accepted vote results have an effectiveAt, and only those match the date filters.
       const effectiveAt = accepted ? dayjs(r.outcome.value.effectiveAt) : undefined;
