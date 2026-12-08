@@ -927,6 +927,8 @@ template DsoRules with
         voterParty : Optional Party
       controller requester, voterParty
       do
+        -- otherwise the operator, acting alone, would be recorded as a voter party
+        require "The voter party differs from the requester" (voterParty /= Some requester)
         requesterName <- case requester `Map.lookup` svs of
           None -> fail "Requester is not an SV"
           Some info -> pure (info.name)
@@ -966,6 +968,8 @@ template DsoRules with
         voterParty : Optional Party
       controller vote.sv, voterParty
       do
+        -- otherwise the operator, acting alone, would be recorded as a voter party
+        require "The voter party differs from the SV" (voterParty /= Some vote.sv)
         -- validate vote parameters
         requireWellformedVote config vote
         voterName <- case Map.lookup vote.sv svs of

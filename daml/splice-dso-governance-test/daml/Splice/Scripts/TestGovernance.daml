@@ -1722,6 +1722,24 @@ testVoteDelegationRecordsVoterParty = do
   recorded <- recordedVoterParties
   recorded === (Some voterParty, Map.fromList [("sv1", Some voterParty)])
 
+  -- an operator cannot name itself as the voter party of its vote or vote request
+  submitMustFail (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
+    requestCid = delegated.voteRequest
+    vote = mkVote sv2 None
+    voterParty = Some sv2
+  submitMustFail (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
+    requester = sv2
+    voterParty = Some sv2
+    action = ARC_DsoRules with
+      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
+        provider
+        activityWeight = None
+        appKind = None
+        opsParties = None
+    reason = Reason with url = ""; body = "request"
+    targetEffectiveAt = None
+    voteRequestTimeout = Some (days 7)
+
   -- an operator cannot claim that a voter party cast its vote
   sv2Voted <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
     requestCid = delegated.voteRequest
