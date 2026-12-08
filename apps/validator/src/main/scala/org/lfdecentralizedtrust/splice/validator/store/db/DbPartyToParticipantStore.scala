@@ -60,7 +60,9 @@ class DbPartyToParticipantStore(
       .queryAndUpdate(
         readOffsetAction().flatMap {
           case None =>
-            DBIOAction.seq(insertChunks ++ insertCounts :+ updateOffset(offset): _*)
+            DBIOAction.seq(
+              (insertOffsetRow +: insertChunks) ++ insertCounts :+ updateOffset(offset): _*
+            )
           case Some(`offset`) =>
             logger.info(
               s"PartyToParticipantStore is already initialized at offset $offset, skipping database actions. This is expected if the SQL query was automatically retried after a transient database error."
@@ -139,8 +141,14 @@ class DbPartyToParticipantStore(
           where store_id = $storeId and migration_id = $domainMigrationId
        """
       .as[Option[String]]
-      .head
-      .map(_.map(LegacyOffset.Api.assertFromStringToLong))
+      .headOption
+      .map(_.flatten.map(LegacyOffset.Api.assertFromStringToLong))
+
+  private def insertOffsetRow =
+    sql"""insert into store_last_ingested_offsets (store_id, migration_id)
+          values ($storeId, $domainMigrationId)
+          on conflict do nothing
+       """.asUpdate
 
   // Must run in the same SQL transaction as the changes at the given offset.
   private def updateOffset(offset: Long) =
@@ -276,7 +284,11 @@ object DbPartyToParticipantStore {
     ParticipantId(UniqueIdentifier.tryFromProtoPrimitive(participant))
 
   // Any change in the store descriptor will lead to the store being re-initialized from a topology snapshot.
-  def storeDescriptor(validatorParty: PartyId, participantId: ParticipantId): StoreDescriptor =
+  def storeDescriptor(
+      validatorParty: PartyId,
+      participantId: ParticipantId,
+      userVersion: Option[Long],
+  ): StoreDescriptor =
     StoreDescriptor(
       version = 1,
       name = "DbPartyToParticipantStore",
@@ -285,9 +297,10 @@ object DbPartyToParticipantStore {
       key = Map(
         "validatorParty" -> validatorParty.toProtoPrimitive
       ),
+      userVersion = userVersion,
     )
 
-  def apply(
+  def create(
       descriptor: StoreDescriptor,
       domainMigrationId: Long,
       storage: DbStorage,
@@ -296,20 +309,10 @@ object DbPartyToParticipantStore {
       ec: ExecutionContext,
       cc: CloseContext,
       tc: TraceContext,
-  ): Future[DbPartyToParticipantStore] = {
-    for {
-      storeId <- futureUnlessShutdownToFuture(
-        StoreDescriptorStore.getStoreIdForDescriptor(descriptor, storage)
-      )
-      _ <- futureUnlessShutdownToFuture(
-        storage.update(
-          sql"""insert into store_last_ingested_offsets (store_id, migration_id)
-                values ($storeId, $domainMigrationId)
-                on conflict do nothing
-             """.asUpdate,
-          "partyToParticipant.initializeOffsetRow",
-        )
-      )
-    } yield new DbPartyToParticipantStore(storage, storeId, domainMigrationId, loggerFactory)
-  }
+  ): Future[DbPartyToParticipantStore] =
+    futureUnlessShutdownToFuture(
+      StoreDescriptorStore.getStoreIdForDescriptor(descriptor, storage)
+    ).map(storeId =>
+      new DbPartyToParticipantStore(storage, storeId, domainMigrationId, loggerFactory)
+    )
 }

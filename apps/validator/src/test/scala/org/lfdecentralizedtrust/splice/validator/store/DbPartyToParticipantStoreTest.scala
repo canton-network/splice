@@ -13,7 +13,7 @@ import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.environment.ledger.api.TopologyTransactionUpdate
 import org.lfdecentralizedtrust.splice.environment.ledger.api.TopologyTransactionUpdate.*
 import org.lfdecentralizedtrust.splice.store.StoreTestBase
-import org.lfdecentralizedtrust.splice.store.db.SplicePostgresTest
+import org.lfdecentralizedtrust.splice.store.db.{SplicePostgresTest, StoreDescriptor}
 import org.lfdecentralizedtrust.splice.validator.store.db.DbPartyToParticipantStore
 import org.scalatest.matchers.should.Matchers
 import org.slf4j.event.Level
@@ -27,10 +27,21 @@ class DbPartyToParticipantStoreTest
     with SplicePostgresTest {
 
   private val storeDescriptor =
-    DbPartyToParticipantStore.storeDescriptor(mkPartyId("validator"), mkParticipantId("validator"))
+    DbPartyToParticipantStore.storeDescriptor(
+      mkPartyId("validator"),
+      mkParticipantId("validator"),
+      userVersion = None,
+    )
 
-  private def mkStore(): Future[PartyToParticipantStore] =
-    DbPartyToParticipantStore(storeDescriptor, domainMigrationId = 0L, storage, loggerFactory)
+  private def mkStore(
+      descriptor: StoreDescriptor = storeDescriptor
+  ): Future[PartyToParticipantStore] =
+    DbPartyToParticipantStore.create(
+      descriptor,
+      domainMigrationId = 0L,
+      storage,
+      loggerFactory,
+    )
 
   private val alice = mkPartyId("alice")
   private val bob = mkPartyId("bob")
@@ -283,6 +294,23 @@ class DbPartyToParticipantStoreTest
         _ <- store.initialize(10, initial)
         topologyStats <- store.topologyStats()
       } yield topologyStats shouldBe stats(25000, p1 -> 16666, p2 -> 16666)
+    }
+
+    "start uninitialized when the userVersion is bumped, and keep the old data" in {
+      for {
+        oldStore <- mkStore()
+        _ <- oldStore.initialize(10, Map(alice -> Seq(p1)))
+        newStore <- mkStore(storeDescriptor.copy(userVersion = Some(1L)))
+        newOffset <- newStore.lastIngestedOffset()
+        newStats <- newStore.topologyStats()
+        oldOffset <- oldStore.lastIngestedOffset()
+        oldStats <- oldStore.topologyStats()
+      } yield {
+        newOffset shouldBe None
+        newStats shouldBe noStats
+        oldOffset shouldBe Some(10)
+        oldStats shouldBe stats(1, p1 -> 1)
+      }
     }
   }
 

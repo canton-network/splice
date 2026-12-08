@@ -689,12 +689,18 @@ class ValidatorApp(
       partyToParticipantStoreOpt <-
         if (config.automation.topologyMetricsPollingInterval.isDefined)
           appInitStep("Initialize party to participant store") {
-            DbPartyToParticipantStore(
-              DbPartyToParticipantStore.storeDescriptor(validatorParty, participantId),
-              domainMigrationId,
-              storage,
-              loggerFactory,
-            ).map(Some(_))
+            DbPartyToParticipantStore
+              .create(
+                DbPartyToParticipantStore.storeDescriptor(
+                  validatorParty,
+                  participantId,
+                  config.partyToParticipantStoreDescriptorUserVersion,
+                ),
+                domainMigrationId,
+                storage,
+                loggerFactory,
+              )
+              .map(Some(_))
           }
         else Future.successful(None)
       domainTimeAutomationService = new DomainTimeAutomationService(
