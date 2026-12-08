@@ -26,9 +26,9 @@ import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.TransferInstructionV1 qualified as V1
 import Splice.Api.Token.TransferInstructionV2 qualified as V2
 import Splice.GovernanceLock
-import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
+import Splice.TokenStandard.Utils hiding (require, require', reasonMetaKey)
 import Splice.Types
-import Splice.Util (HasCheckedFetch(..))
+import Splice.Util
 
 -- | Arguments of `createGovernanceLockTransfer`.
 data LockTransferArgs = LockTransferArgs with
