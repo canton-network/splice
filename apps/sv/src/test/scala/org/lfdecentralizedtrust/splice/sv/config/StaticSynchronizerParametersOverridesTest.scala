@@ -116,44 +116,11 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
     }
 
     "reject schemes the crypto provider does not allow" in {
-      // ML-DSA is experimental and therefore not allowed without `enable-experimental`
       StaticSynchronizerParametersOverrides(
-        requiredSigningKeySpecs = Some(NonEmpty(Set, SigningKeySpec.MlDsa65: SigningKeySpec))
-      ).validate(cryptoConfig).left.value should (include("ML-DSA-65") and include(
-        "required-signing-key-specs"
+        requiredCryptoKeyFormats = Some(NonEmpty(Set, CryptoKeyFormat.Symbolic: CryptoKeyFormat))
+      ).validate(cryptoConfig).left.value should (include("Symbolic") and include(
+        "required-crypto-key-formats"
       ))
-    }
-
-    "allow experimental schemes only with enableExperimentalCrypto" in {
-      val algorithms: NonEmpty[Set[SigningAlgorithmSpec]] =
-        NonEmpty(
-          Set,
-          SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
-          SigningAlgorithmSpec.MlDsa65,
-        )
-      val keys: NonEmpty[Set[SigningKeySpec]] =
-        NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec, SigningKeySpec.MlDsa65)
-      val overrides = StaticSynchronizerParametersOverrides(
-        requiredSigningAlgorithmSpecs = Some(algorithms),
-        requiredSigningKeySpecs = Some(keys),
-        enableExperimentalCrypto = true,
-      )
-      overrides.validate(cryptoConfig) shouldBe Right(())
-      overrides.applyTo(base).value.requiredSigningSpecs shouldBe RequiredSigningSpecs(
-        algorithms,
-        keys,
-      )
-      overrides
-        .copy(enableExperimentalCrypto = false)
-        .validate(cryptoConfig)
-        .left
-        .value should include("ML-DSA-65")
-    }
-
-    "not change the defaults through enableExperimentalCrypto" in {
-      val overrides = StaticSynchronizerParametersOverrides(enableExperimentalCrypto = true)
-      overrides.validate(cryptoConfig) shouldBe Right(())
-      overrides.applyTo(base) shouldBe Right(base)
     }
 
     "derive the pinned defaults" in {
