@@ -21,7 +21,7 @@
     "@mui/material": "9.6.0",
     "@tanstack/react-query": "5.108.4",
     "dompurify": "^3.5.0",
-    "jose": "^6.2.18",
+    "jose": "^6.2.19",
     "jsondiffpatch": "^0.7.7",
     "msw": "^3.0.8",
     "oidc-client-ts": "3.5.0",

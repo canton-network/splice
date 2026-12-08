@@ -25,7 +25,7 @@
     "@tanstack/react-form": "^1.33.6",
     "dayjs": "^1.11.23",
     "dompurify": "^3.5.0",
-    "jose": "^6.2.18",
+    "jose": "^6.2.19",
     "jsondiffpatch": "^0.7.7",
     "oidc-client-ts": "3.5.0",
     "react": "19.3.1",
