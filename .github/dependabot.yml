@@ -140,8 +140,6 @@ updates:
       - "krzysztofczyz-da"
       - "pawelperek-da"
       - "martinflorian-da"
-    labels:
-      - "static"
     cooldown:
       default-days: 7
       semver-major-days: 30
