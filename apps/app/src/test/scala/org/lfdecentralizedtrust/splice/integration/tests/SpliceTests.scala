@@ -50,6 +50,7 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.concurrent.duration.*
 import scala.language.implicitConversions
 import scala.util.{Failure, Success, Try}
+import scala.util.control.NonFatal
 
 /** Analogue to Canton's CommunityTests */
 object SpliceTests extends LazyLogging with HasRetryProvider {
@@ -65,6 +66,16 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
   type IsolatedSpliceEnvironments =
     BaseIsolatedEnvironments[SpliceConfig, SpliceEnvironment]
 
+  private def closeEnvironmentIfDestroyFails(
+      environment: SpliceTestConsoleEnvironment
+  )(destroy: () => Unit): Unit =
+    try destroy()
+    catch {
+      case NonFatal(e) =>
+        Try(environment.close()).failed.foreach(e.addSuppressed)
+        throw e
+    }
+
   trait IntegrationTestWithIsolatedEnvironment
       extends BaseIntegrationTest[SpliceConfig, SpliceEnvironment]
       with IsolatedSpliceEnvironments
@@ -73,6 +84,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     override def environmentFactory: EnvironmentFactory[SpliceConfig, SpliceEnvironment] =
       SpliceEnvironmentFactory
+
+    override protected def manualDestroyEnvironment(
+        environment: SpliceTestConsoleEnvironment
+    ): Unit =
+      closeEnvironmentIfDestroyFails(environment)(() => super.manualDestroyEnvironment(environment))
 
     type SpliceEnvironmentDefinition =
       BaseEnvironmentDefinition[SpliceConfig, SpliceEnvironment]
@@ -141,6 +157,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     override def environmentFactory: EnvironmentFactory[SpliceConfig, SpliceEnvironment] =
       SpliceEnvironmentFactory
+
+    override protected def manualDestroyEnvironment(
+        environment: SpliceTestConsoleEnvironment
+    ): Unit =
+      closeEnvironmentIfDestroyFails(environment)(() => super.manualDestroyEnvironment(environment))
 
     type SpliceEnvironmentDefinition =
       BaseEnvironmentDefinition[SpliceConfig, SpliceEnvironment]

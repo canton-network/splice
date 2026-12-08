@@ -42,6 +42,10 @@ case class UseToxiproxy(
 
   private def addProxy(name: String, listenAddress: String, upstreamAddress: String) = {
     logger.info(s"Setting up proxy: ${name}: ${listenAddress} -> ${upstreamAddress}")
+    Option(client.getProxyOrNull(name)).foreach { leftover =>
+      logger.info(s"Deleting leftover proxy ${name} of an earlier environment")
+      leftover.delete()
+    }
     val proxy = client.createProxy(name, listenAddress, upstreamAddress)
     proxies += (name -> proxy)
   }
