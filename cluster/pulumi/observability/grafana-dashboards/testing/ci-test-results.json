@@ -38,7 +38,7 @@
         "spec": {
           "id": 1,
           "title": "Consecutive Failures by Test & Cluster",
-          "description": "Consecutive failed runs per flow. This is the panel that says whether a flow is broken.",
+          "description": "Consecutive failed runs per flow. post_merge_ci is red at the first failure, as a broken main needs a fix at once; the periodic flows are yellow at 1 and red at 3.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -172,7 +172,32 @@
                     "mode": "thresholds"
                   }
                 },
-                "overrides": []
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "A"
+                    },
+                    "properties": [
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "green"
+                            },
+                            {
+                              "value": 1,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -183,7 +208,7 @@
         "spec": {
           "id": 2,
           "title": "Time Since Last Success (weekends not counted)",
-          "description": "Time since the last successful run, not counting Saturday and Sunday, as the periodic flows run on weekdays. Red when a flow has missed about one scheduled run: after 20 h for post_merge_ci, upgrade and sv_reonboard, after 28 h for LSU.",
+          "description": "Time since the last successful run, not counting Saturday and Sunday. Red when a flow is overdue: after 10 h for post_merge_ci (cimain deploys follow merges to main, so quiet nights take up to about 10 h), after 20 h for upgrade and sv_reonboard (about one missed run), after 28 h for LSU.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -333,7 +358,7 @@
                               "color": "green"
                             },
                             {
-                              "value": 72000,
+                              "value": 36000,
                               "color": "red"
                             }
                           ]
