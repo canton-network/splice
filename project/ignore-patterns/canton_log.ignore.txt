@@ -213,6 +213,10 @@ INTERNAL/Missing package-id.*in package metadata view
 # We can get temporarily blacklisted during onboarding triggering a retry for this.
 Now retrying operation 'request current time'
 
+# TODO(canton-network/splice#8979) remove once Canton logs the indexer's wait for the synchronizer
+# processing to drain on reconnect below WARN (retryLogLevel INFO on that retry).
+operation 'Ensure no processing for synchronizer
+
 # TODO(DACH-NY/cn-test-failures#9445) remove once Canton stops failing the whole
 # GetConnectedSynchronizers call for one synchronizer that is mid-reconnect.
 StateService/GetConnectedSynchronizers.*INTERNAL/Failed retrieving SynchronizerTopologyClient
