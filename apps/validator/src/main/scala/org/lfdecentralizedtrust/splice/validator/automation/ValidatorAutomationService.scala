@@ -36,10 +36,7 @@ import org.lfdecentralizedtrust.splice.store.DomainTimeSynchronization
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.validator.domain.SynchronizerConnector
 import org.lfdecentralizedtrust.splice.validator.lsu.RollForwardLsuTrigger
-import org.lfdecentralizedtrust.splice.validator.store.{
-  InMemoryPartyToParticipantStore,
-  ValidatorStore,
-}
+import org.lfdecentralizedtrust.splice.validator.store.{PartyToParticipantStore, ValidatorStore}
 import org.lfdecentralizedtrust.splice.wallet.UserWalletManager
 import org.lfdecentralizedtrust.splice.wallet.automation.{
   OffboardUserPartyTrigger,
@@ -65,6 +62,8 @@ class ValidatorAutomationService(
     walletManagerOpt: Option[UserWalletManager], // None when config.enableWallet=false
     store: ValidatorStore,
     storage: DbStorage,
+    // Defined iff automationConfig.topologyMetricsPollingInterval is defined
+    partyToParticipantStoreOpt: Option[PartyToParticipantStore],
     scanConnection: BftScanConnection,
     ledgerClient: SpliceLedgerClient,
     participantAdminConnection: ParticipantAdminConnection,
@@ -106,8 +105,10 @@ class ValidatorAutomationService(
       : org.lfdecentralizedtrust.splice.validator.automation.ValidatorAutomationService.type =
     ValidatorAutomationService
 
-  automationConfig.topologyMetricsPollingInterval.foreach { topologyPollingInterval =>
-    val partyToParticipantStore = new InMemoryPartyToParticipantStore()
+  for {
+    topologyPollingInterval <- automationConfig.topologyMetricsPollingInterval
+    partyToParticipantStore <- partyToParticipantStoreOpt
+  } {
     registerService(
       new PartyToParticipantIngestionService(
         partyToParticipantStore,
