@@ -23,7 +23,7 @@
     "@daml/types": "^3.4.11",
     "@mojotech/json-type-validation": "^3.1.0",
     "bignumber.js": "^9.2.1",
-    "commander": "^13.1.0",
+    "commander": "^15.1.0",
     "dayjs": "^1.11.13"
   },
   "devDependencies": {
