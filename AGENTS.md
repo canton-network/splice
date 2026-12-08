@@ -110,7 +110,7 @@ Before writing or reviewing `.daml` files, read the [Daml Style Guide](DAML_STYL
 
 Frontend code projects are managed via `npm workspaces`.
 
-The generated Daml TS bindings (`apps/common/frontend/daml.js`) and OpenAPI clients (`*/openapi-ts-client`) are not npm dependencies or workspaces: `apps/generated-packages.json` lists them and `apps/scripts/link-generated-packages.mjs` links them into `node_modules` on `npm install`. A new OpenAPI client must be added to that file; a Daml version bump updates its aliases (`sbt damlBumpPackageVersions` does this). `token-standard` links its generated packages the same way from its own `generated-packages.json`. Do not declare generated packages as `file:` dependencies or workspaces: Dependabot cannot fetch them and then fails every update for that directory.
+The generated Daml TS bindings (`apps/common/frontend/daml.js`) and OpenAPI clients (`*/openapi-ts-client`) are not npm dependencies or workspaces: `apps/generated-packages.json` lists them and `apps/scripts/link-generated-packages.mjs` links them into `node_modules` on `npm install`. A new OpenAPI client must be added to that file; a Daml version bump updates its aliases (`sbt damlBumpPackageVersions` does this). `token-standard` and `party-allocator` link their generated packages the same way, each from its own `generated-packages.json`. Do not declare generated packages as `file:` dependencies or workspaces: Dependabot cannot fetch them and then fails every update for that directory.
 
 ### New Packages
 
