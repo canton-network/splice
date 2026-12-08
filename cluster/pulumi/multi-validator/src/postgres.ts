@@ -31,6 +31,7 @@ export function installPostgres(
       db: {
         volumeSize: config.postgresPvcSize,
         maxConnections: 1000,
+        maxWalSize: '8GB',
         volumeStorageClass: standardStorageClassName,
         pvcTemplateName: 'pg-data-hd',
       },
