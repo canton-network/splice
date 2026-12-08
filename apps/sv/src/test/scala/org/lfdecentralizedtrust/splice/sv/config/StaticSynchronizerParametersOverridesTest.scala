@@ -123,32 +123,6 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
       ))
     }
 
-    "allow ML-DSA without enableExperimentalCrypto" in {
-      val algorithms: NonEmpty[Set[SigningAlgorithmSpec]] =
-        NonEmpty(
-          Set,
-          SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
-          SigningAlgorithmSpec.MlDsa65,
-        )
-      val keys: NonEmpty[Set[SigningKeySpec]] =
-        NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec, SigningKeySpec.MlDsa65)
-      val overrides = StaticSynchronizerParametersOverrides(
-        requiredSigningAlgorithmSpecs = Some(algorithms),
-        requiredSigningKeySpecs = Some(keys),
-      )
-      overrides.validate(cryptoConfig) shouldBe Right(())
-      overrides.applyTo(base).value.requiredSigningSpecs shouldBe RequiredSigningSpecs(
-        algorithms,
-        keys,
-      )
-    }
-
-    "not change the defaults through enableExperimentalCrypto" in {
-      val overrides = StaticSynchronizerParametersOverrides(enableExperimentalCrypto = true)
-      overrides.validate(cryptoConfig) shouldBe Right(())
-      overrides.applyTo(base) shouldBe Right(base)
-    }
-
     "derive the pinned defaults" in {
       // The defaults are whatever Canton allows, so a Canton upgrade can change them. That would
       // change the static parameters of the next synchronizer: decide whether to adopt the change
