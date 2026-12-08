@@ -36,84 +36,76 @@ object Headers {
       )
   )
 
-  // ---------------------------------------------------------------------------
-  // File collection
-  //
-  // Files are listed with `git ls-files` instead of sbt's `base ** "*.ext"` walks. The walks
-  // descend into node_modules, target and canton/ (and every exclusion needs another full walk),
-  // which dominated the runtime of headerCheck/headerCreate. Git only lists tracked files plus
-  // untracked files that are not ignored, which is exactly the set that needs a header.
-  //
-  // Paths handed to the predicates are relative to the project's base directory and use '/'.
-  // ---------------------------------------------------------------------------
-
-  // Environment variable naming the commit that `.daml` files are compared against, see
-  // `changedDamlFiles`. Needed on shallow clones (CI) where `origin/main` is not available.
+  // Commit that changed `.daml` files are compared against; set it on shallow clones (CI),
+  // which have no `origin/main`.
   val HeaderBaseRefEnv = "HEADER_BASE_REF"
 
-  private def git(dir: File, args: String*): Option[String] =
-    scala.util
-      .Try(
-        scala.sys.process
-          .Process(Seq("git", "-C", dir.getAbsolutePath) ++ args)
-          .!!(scala.sys.process.ProcessLogger(_ => ()))
-      )
-      .toOption
-
-  // NUL-separated output of `git ... -z`
-  private def paths(output: String): Seq[String] =
-    output.split('\u0000').toSeq.filter(_.nonEmpty)
+  // Runs git in `dir` and returns its NUL-separated output (see `-z` below) as a list of paths.
+  private def gitPaths(dir: File, args: String*): Seq[String] =
+    BuildUtil
+      .runCommandOptionalLog(Seq("git", "-C", dir.getAbsolutePath) ++ args)
+      .split('\u0000')
+      .toSeq
+      .filter(_.nonEmpty)
 
   private def fileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
 
-  // Is `path` below a directory called `dirName` (at any depth)?
+  // Is `path` below a directory called `dirName`, at any depth?
   private def inDir(path: String, dirName: String): Boolean =
     path.split('/').dropRight(1).contains(dirName)
 
-  // Tracked and untracked-but-not-ignored files below `base`, matching one of `pathspecs` (git
-  // globs; `*` also matches `/`) and the `keep` predicate.
+  // Lists files with `git ls-files` instead of `base ** "*.ext"` walks, which crawl node_modules,
+  // target and canton/. `keep` gets paths relative to `base`, with '/' as separator.
   private def gitFiles(base: File, pathspecs: String*)(keep: String => Boolean): Seq[File] =
     if (!base.isDirectory) Seq.empty
-    else {
-      val listed = git(
+    else
+      gitPaths(
         base,
-        Seq("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--") ++ pathspecs: _*
-      ).getOrElse(sys.error(s"`git ls-files` failed in $base; are the sources inside a git checkout?"))
-      paths(listed).distinct.filter(keep).map(base / _).filter(_.isFile)
-    }
+        Seq(
+          "ls-files",
+          "-z", // NUL-separated output, so unusual file names are not quoted
+          "--cached", // tracked files
+          "--others", // plus untracked files ...
+          "--exclude-standard", // ... unless they are ignored via .gitignore
+          "--",
+        ) ++ pathspecs: _*
+      ).distinct.filter(keep).map(base / _).filter(_.isFile)
 
-  // Policy for `.daml` files: their header is only updated when the file is modified anyway,
-  // because rewriting the header of an otherwise unchanged file changes its dar (and hence needs a
-  // new package version, see `dars.lock`). So we only include `.daml` files that are new or modified
-  // compared to the merge base with `origin/main` (or `$HEADER_BASE_REF`, if set), including
-  // uncommitted changes. Untouched files keep whatever header they have, and are neither
-  // checked nor rewritten.
+  // Header changes alter a dar, so `.daml` files only get the new header when they are modified
+  // anyway. Hence only `.daml` files new or changed since the merge base with `origin/main`
+  // (or `$HEADER_BASE_REF`) are included.
   private def changedDamlFiles(base: File, log: Logger): Seq[File] =
     if (!base.isDirectory) Seq.empty
     else {
-      val explicitRef = sys.env.get(HeaderBaseRefEnv).map(_.trim).filter(_.nonEmpty)
-      val mergeBase = explicitRef.orElse(
-        git(base, "merge-base", "HEAD", "origin/main").map(_.trim).filter(_.nonEmpty)
-      )
-      val comparedTo = mergeBase.getOrElse {
-        log.warn(
-          s"Header check: no merge base with origin/main found (set $HeaderBaseRefEnv to override); " +
-            "only considering uncommitted changes to .daml files"
+      val comparedTo = sys.env
+        .get(HeaderBaseRefEnv)
+        .filter(_.nonEmpty)
+        .orElse(
+          scala.util
+            .Try(gitPaths(base, "merge-base", "HEAD", "origin/main").headOption)
+            .toOption
+            .flatten
         )
-        "HEAD"
-      }
-      val modified = git(
+        .map(_.trim)
+        .getOrElse {
+          log.warn(
+            s"No merge base with origin/main found (set $HeaderBaseRefEnv); " +
+              "only checking uncommitted .daml changes"
+          )
+          "HEAD"
+        }
+      val modified = gitPaths(
         base,
         "diff",
-        "--relative",
-        "--name-only",
+        "--relative", // paths relative to `base` instead of the repository root
+        "--name-only", // only list file names
         "-z",
-        "--diff-filter=ACMR",
-        comparedTo,
+        "--diff-filter=ACMR", // added, copied, modified and renamed files (not deleted ones)
+        comparedTo, // compares the working tree (incl. uncommitted changes) to this commit
         "--",
         "*.daml",
-      ).getOrElse(sys.error(s"`git diff $comparedTo` failed in $base"))
-      val untracked = git(
+      )
+      val untracked = gitPaths(
         base,
         "ls-files",
         "-z",
@@ -121,10 +113,9 @@ object Headers {
         "--exclude-standard",
         "--",
         "*.daml",
-      ).getOrElse(sys.error(s"`git ls-files` failed in $base"))
-      // Daml's own build output in `.daml` directories is never ours to header
-      (paths(modified) ++ paths(untracked)).distinct
-        .filterNot(inDir(_, ".daml"))
+      )
+      (modified ++ untracked).distinct
+        .filterNot(inDir(_, ".daml")) // build output of the Daml compiler
         .map(base / _)
         .filter(_.isFile)
     }
