@@ -652,7 +652,7 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
   def empty(testName: String): EnvironmentDefinition =
     EnvironmentDefinition(SpliceConfig.empty, context = testName)
 
-  // TODO(DACH-NY/cn-test-failures#11373): This is a workaround. An SV takes about 4 minutes to initialize in these
+  // TODO(DACH-NY/cn-test-failures#11913): This is a workaround. An SV takes about 4 minutes to initialize in these
   // tests on a normal runner, and longer on a slow runner or when sequencing is slow. Shorten this once SV
   // initialization is fast again.
   private val nodeInitializationTimeout = 10.minutes
