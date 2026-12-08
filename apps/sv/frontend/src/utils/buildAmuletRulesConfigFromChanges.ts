@@ -228,6 +228,11 @@ export function buildAmuletRulesConfigFromChanges(
         getValue('governanceLockConfigFeaturedAppLockVestingDuration', true)
       ),
     }),
+
+    vaultConfig: nullIfAllNull({
+      maximumReleaseDelay: wrapMicroseconds(getValue('vaultConfigMaximumReleaseDelay', true)),
+      minimumAmount: getValue('vaultConfigMinimumAmount', true),
+    }),
   };
 
   return amuletConfig;

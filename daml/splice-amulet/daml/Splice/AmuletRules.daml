@@ -1066,6 +1066,7 @@ template AmuletRules
           rewardCalculationVersion = (.mintingVersion) <$> validatedRounds.latestUsableRound.rewardConfig
           amuletSwitchOverTimes = config.amuletSwitchOverTimes
           governanceLockConfig = config.governanceLockConfig
+          vaultConfig = config.vaultConfig
         pure AmuletRules_UpdateExternalPartyConfigStatesResult with ..
 
     -- Migrate the contract state schema to latest version and create necessary contracts
@@ -2583,6 +2584,7 @@ bootstrapExternalPartyConfigState AmuletRules{..} openMiningRoundTriple = do
         rewardCalculationVersion = (.mintingVersion) <$> validatedRounds.latestUsableRound.rewardConfig
         amuletSwitchOverTimes = config.amuletSwitchOverTimes
         governanceLockConfig = config.governanceLockConfig
+        vaultConfig = config.vaultConfig
       configState1 = configState0 with
         targetArchiveAfter = configState0.targetArchiveAfter `addRelTime` getExternalPartyConfigStateTickDuration config
   create configState0

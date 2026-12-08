@@ -1,0 +1,101 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Tests of the DsoRules choices for time-locked vaults.
+module Splice.Scripts.DsoTestVaults where
+
+import DA.Assert
+import DA.Map qualified as Map
+import DA.Time
+
+import Daml.Script
+
+import Splice.Amulet (Amulet, LockedAmulet, LockedAmulet_OwnerExpireLockV2(..))
+import Splice.DsoRules (DsoRules, DsoRules_Vault_DsoExpire(..), DsoRules_Vault_DsoExpireResult)
+import Splice.Scripts.DsoTestUtils (initDevNet)
+import Splice.Scripts.TestVaults (expectFailure, expectPendingVault, expectSuccess, submitVaultRequestToRegistryV2)
+import Splice.Scripts.Util
+import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
+import Splice.Testing.TokenStandard.MultiRegistry qualified as MultiRegistry
+import Splice.Testing.TokenStandard.WalletClientV2 qualified as WalletClientV2
+import Splice.TokenStandard.Utils qualified as TSU
+import Splice.Vault
+import Splice.Vault.Memo
+
+-- | An SV collects a released vault, and the released funds stay with the owner.
+testDsoRulesExpireVault : Script ()
+testDsoRulesExpireVault = do
+  env <- setupVaultEnv
+  let owner = env.owner
+      releaseDelay = hours 2
+  lockedVaultCid <- submitVaultRequest env 15000.5 (encodeCreateVaultRequestMemo CreateVaultRequest with
+    releaseDelay
+    watchtowers = [])
+  now <- getTime
+  let releaseTime = now `addRelTime` (releaseDelay + minutes 30)
+  releasingVaultCid <- submitVaultRequest env 0.0 (encodeReleaseRequestMemo ReleaseRequest with
+    releaseAmount = 15000.5
+    releaseTime
+    releaseDelay
+    watchtowers = [])
+  None <- queryContractId owner lockedVaultCid
+
+  -- releasing vaults cannot be collected before their release time
+  expectFailure "Ledger time is strictly before deadline 'releaseTime'" (expireAsSv1 env releasingVaultCid)
+
+  setTime (releaseTime `addRelTime` seconds 1)
+  Some vault <- queryContractId owner releasingVaultCid
+  expectSuccess (expireAsSv1 env releasingVaultCid)
+  None <- queryContractId owner releasingVaultCid
+
+  -- the funds stay with the owner, who can unlock them on their own
+  Some lockedAmulet <- queryContractId @LockedAmulet owner vault.lockedAmulet
+  lockedAmulet.amulet.amount.initialAmount === 15000.5
+  lockedAmulet.lock.expiresAt === releaseTime
+  result <- submit owner $ exerciseCmd vault.lockedAmulet LockedAmulet_OwnerExpireLockV2
+  Some amulet <- queryContractId @Amulet owner result.amuletCid
+  amulet.owner === owner
+  amulet.amount.initialAmount === 15000.5
+
+-- | Locked vaults cannot be collected by the DSO party, even long after their release delay.
+testDsoRulesExpireLockedVaultFails : Script ()
+testDsoRulesExpireLockedVaultFails = do
+  env <- setupVaultEnv
+  vaultCid <- submitVaultRequest env 10000.0 (encodeCreateVaultRequestMemo CreateVaultRequest with
+    releaseDelay = hours 2
+    watchtowers = [])
+  passTime (days 365)
+  expectFailure "Only releasing vaults can be expired" (expireAsSv1 env vaultCid)
+  Some _ <- queryContractId env.owner vaultCid
+  pure ()
+
+data VaultEnv = VaultEnv with
+  app : AmuletApp
+  sv1 : Party
+  dsoRulesCid : ContractId DsoRules
+  owner : Party
+  registry : AmuletRegistryV2.AmuletRegistry
+  registries : MultiRegistry.MultiRegistry
+
+setupVaultEnv : Script VaultEnv
+setupVaultEnv = do
+  (app, _, (sv1, _, _, _)) <- initDevNet
+  [(dsoRulesCid, _)] <- query @DsoRules app.dso
+  alice <- setupUser app "alice" app.dso
+  tap app alice 20000.0
+  let owner = alice.primaryParty
+      registry = TSU.upcast app.registry : AmuletRegistryV2.AmuletRegistry
+      registries = Map.singleton app.dso (MultiRegistry.mkRegistryApisV1V2 app.registry registry)
+  WalletClientV2.createBatchingUtility owner
+  pure VaultEnv with ..
+
+-- | Submits a vault request of the owner, and returns the resulting vault.
+submitVaultRequest : VaultEnv -> Decimal -> Text -> Script (ContractId Vault)
+submitVaultRequest env amount memo =
+  expectPendingVault =<< submitVaultRequestToRegistryV2 env.registries env.registry.instrumentId env.owner amount memo
+
+expireAsSv1 : VaultEnv -> ContractId Vault -> Script (Either SubmitError DsoRules_Vault_DsoExpireResult)
+expireAsSv1 env vaultCid = trySubmit (actAs env.sv1 <> readAs env.app.dso) $
+  exerciseCmd env.dsoRulesCid DsoRules_Vault_DsoExpire with
+    vaultCid
+    sv = env.sv1

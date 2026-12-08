@@ -1,0 +1,382 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+{-# LANGUAGE ApplicativeDo #-}
+
+-- | The memos of time-locked vaults and vault requests, as specified in the
+-- "Memo Encoding" section of the CIP on time-locked vaults (CIP-XXXX).
+--
+-- Vaults and vault requests are self-transfers of the vault owner, whose memo,
+-- i.e., the transfer reason, starts with `vaultMemoPrefix` and encodes the
+-- vault parameters and the request as `key=value` pairs joined by `&`.
+module Splice.Vault.Memo (
+  -- * Memo prefix and lock context
+  vaultCipPrefix,
+  vaultMemoPrefix,
+  vaultLockContext,
+  reasonIsVaultMemo,
+
+  -- * Vault state and requests
+  VaultStatus(..),
+  VaultRequest(..),
+  CreateVaultRequest(..),
+  ReleaseRequest(..),
+
+  -- * Encoding
+  encodeVaultMemo,
+  encodeCreateVaultRequestMemo,
+  encodeReleaseRequestMemo,
+  encodeMemoDecimal,
+  encodeReleaseDelayHours,
+  encodeMemoTime,
+
+  -- * Parsing
+  vaultRequestParser,
+  parseVaultRequest,
+  memoDecimalParser,
+  releaseDelayHoursParser,
+  memoTimeParser,
+
+  -- * Memo keys
+  requestMemoKey,
+  releaseAmountMemoKey,
+  releaseTimeMemoKey,
+  vaultStatusMemoKey,
+  vaultReleaseTimeMemoKey,
+  vaultReleaseDelayHoursMemoKey,
+  vaultWatchtowersMemoKey,
+) where
+
+import DA.Date
+import DA.List (dedupSort)
+import DA.Optional (fromOptional)
+import DA.Text qualified as Text
+import DA.TextMap qualified as TextMap
+import DA.Time
+import DA.Validation
+
+import Splice.Api.Token.MetadataV1 (Metadata)
+import Splice.TokenStandard.Utils (reasonFromMeta)
+import Splice.Util.Memo
+import Splice.Util.Parser
+
+-- Memo prefix and lock context
+-------------------------------
+
+-- | The identifier of the CIP on time-locked vaults.
+--
+-- TODO(tech-debt): replace `XXXX` with the number of the CIP once it is assigned.
+vaultCipPrefix : Text
+vaultCipPrefix = "cip-XXXX"
+
+-- | The prefix of all memos of vaults and vault requests.
+vaultMemoPrefix : Text
+vaultMemoPrefix = vaultCipPrefix <> "/memo:"
+
+-- | The context of the locks of the holdings that back vaults.
+vaultLockContext : Text
+vaultLockContext = vaultCipPrefix <> " vault"
+
+-- | Whether the reason of the given metadata is a vault memo, ignoring case,
+-- so that transfers whose memo is a vault memo with a typo in its case are
+-- rejected instead of being executed as ordinary transfers.
+reasonIsVaultMemo : Metadata -> Bool
+reasonIsVaultMemo meta =
+  Text.asciiToLower vaultMemoPrefix `Text.isPrefixOf` Text.asciiToLower (reasonFromMeta meta)
+
+-- Vault state and requests
+---------------------------
+
+-- | The state of a vault.
+data VaultStatus
+  = VS_Locked
+    -- ^ The funds are locked until a release is requested.
+  | VS_Releasing with
+      releaseTime : Time
+        -- ^ Time at which the funds become available to the owner, unless the release is cancelled before.
+  deriving (Eq, Show, Serializable)
+
+-- | A vault request, given by the memo of a self-transfer of the vault owner.
+data VaultRequest
+  = VR_CreateVault CreateVaultRequest
+  | VR_RequestRelease ReleaseRequest
+  deriving (Eq, Show)
+
+-- | A request to create a vault from the funds of the transfer.
+data CreateVaultRequest = CreateVaultRequest with
+    releaseDelay : RelTime
+    watchtowers : [Party]
+      -- ^ Sorted and deduplicated.
+  deriving (Eq, Show)
+
+-- | A request to release `releaseAmount` from the locked vaults with the given parameters.
+data ReleaseRequest = ReleaseRequest with
+    releaseAmount : Decimal
+    releaseTime : Time
+    releaseDelay : RelTime
+      -- ^ Release delay of the locked vaults to release from.
+    watchtowers : [Party]
+      -- ^ Watchtowers of the locked vaults to release from. Sorted and deduplicated.
+  deriving (Eq, Show)
+
+-- Memo keys
+------------
+
+requestMemoKey = "request"
+releaseAmountMemoKey = "release-amount"
+releaseTimeMemoKey = "release-time"
+vaultStatusMemoKey = "vault-status"
+vaultReleaseTimeMemoKey = "vault-release-time"
+vaultReleaseDelayHoursMemoKey = "vault-release-delay-hours"
+vaultWatchtowersMemoKey = "vault-watchtowers"
+
+-- | All keys, in the order in which they appear in memos.
+allMemoKeys : [Text]
+allMemoKeys =
+  [ requestMemoKey
+  , releaseAmountMemoKey
+  , releaseTimeMemoKey
+  , vaultStatusMemoKey
+  , vaultReleaseTimeMemoKey
+  , vaultReleaseDelayHoursMemoKey
+  , vaultWatchtowersMemoKey
+  ]
+
+createVaultRequestTag = "create-vault"
+requestReleaseRequestTag = "request-release"
+
+lockedStatusText = "locked"
+releasingStatusText = "releasing"
+
+-- Encoding
+-----------
+
+vaultParameterFields : RelTime -> [Party] -> [(Text, Text)]
+vaultParameterFields releaseDelay watchtowers =
+  (vaultReleaseDelayHoursMemoKey, encodeReleaseDelayHours releaseDelay) ::
+    case watchtowers of
+      [] -> []
+      _ -> [(vaultWatchtowersMemoKey, encodeMemoPartiesList watchtowers)]
+
+vaultFields : VaultStatus -> RelTime -> [Party] -> [(Text, Text)]
+vaultFields status releaseDelay watchtowers =
+  statusFields <> vaultParameterFields releaseDelay watchtowers
+  where
+    statusFields = case status of
+      VS_Locked -> [(vaultStatusMemoKey, lockedStatusText)]
+      VS_Releasing releaseTime ->
+        [ (vaultStatusMemoKey, releasingStatusText)
+        , (vaultReleaseTimeMemoKey, encodeMemoTime releaseTime)
+        ]
+
+-- | The memo of a vault with the given state and parameters.
+encodeVaultMemo : VaultStatus -> RelTime -> [Party] -> Text
+encodeVaultMemo status releaseDelay watchtowers =
+  encodeMemoFields vaultMemoPrefix $ vaultFields status releaseDelay watchtowers
+
+-- | The memo of a request to create a vault.
+encodeCreateVaultRequestMemo : CreateVaultRequest -> Text
+encodeCreateVaultRequestMemo request =
+  encodeMemoFields vaultMemoPrefix $
+    (requestMemoKey, createVaultRequestTag) :: vaultParameterFields request.releaseDelay request.watchtowers
+
+-- | The memo of a request to release funds from a locked vault.
+encodeReleaseRequestMemo : ReleaseRequest -> Text
+encodeReleaseRequestMemo request =
+  encodeMemoFields vaultMemoPrefix $
+    [ (requestMemoKey, requestReleaseRequestTag)
+    , (releaseAmountMemoKey, encodeMemoDecimal request.releaseAmount)
+    , (releaseTimeMemoKey, encodeMemoTime request.releaseTime)
+    ] <> vaultFields VS_Locked request.releaseDelay request.watchtowers
+
+-- | Decimals are shown in their shortest form with at least one digit after the decimal point, e.g. `72.0`.
+encodeMemoDecimal : Decimal -> Text
+encodeMemoDecimal = show
+
+microsecondsPerHour : Int
+microsecondsPerHour = 3600 * 1000000
+
+-- | A release delay as a decimal number of hours.
+--
+-- The result is exact for all release delays parsed by `releaseDelayHoursParser`.
+encodeReleaseDelayHours : RelTime -> Text
+encodeReleaseDelayHours releaseDelay =
+  encodeMemoDecimal $ intToDecimal (convertRelTimeToMicroseconds releaseDelay) / intToDecimal microsecondsPerHour
+
+-- | A time in ISO 8601 format in UTC, e.g. `2030-01-04T00:00:00Z`, with as many
+-- digits of fractional seconds as needed to represent it exactly.
+encodeMemoTime : Time -> Text
+encodeMemoTime t =
+  let day = toDateUTC t
+      (year, month, dayOfMonth) = toGregorian day
+      microsOfDay = convertRelTimeToMicroseconds (t `subTime` time day 0 0 0)
+      secondsOfDay = microsOfDay / 1000000
+      fraction = microsOfDay % 1000000
+      fractionText
+        | fraction == 0 = ""
+        | otherwise = "." <> dropTrailingZeros (padInt 6 fraction)
+  in padInt 4 year <> "-" <> padInt 2 (fromEnum month + 1) <> "-" <> padInt 2 dayOfMonth
+      <> "T" <> padInt 2 (secondsOfDay / 3600) <> ":" <> padInt 2 ((secondsOfDay / 60) % 60) <> ":" <> padInt 2 (secondsOfDay % 60)
+      <> fractionText <> "Z"
+
+-- | Show a non-negative integer with at least `n` digits, padded with leading zeros.
+padInt : Int -> Int -> Text
+padInt n i = let digits = show i in Text.implode (replicate (n - Text.length digits) "0") <> digits
+
+dropTrailingZeros : Text -> Text
+dropTrailingZeros text = case Text.stripSuffix "0" text of
+  Some shorter -> dropTrailingZeros shorter
+  None -> text
+
+-- Parsing
+----------
+
+-- | Parse the memo of a vault request.
+--
+-- Reports all errors at once where the errors do not depend on each other.
+vaultRequestParser : Parser Text VaultRequest
+vaultRequestParser = do
+  noWhitespaceParser
+  keyOrderParser
+  memo <- memoParserWithKnownKeys allMemoKeys vaultMemoPrefix
+  request <- validationParser $ runParser requestParser memo
+  pure request
+
+-- | Parse the memo of a vault request, failing with all errors if it is invalid.
+parseVaultRequest : CanAssert m => Text -> m VaultRequest
+parseVaultRequest = assertParsed vaultRequestParser
+
+noWhitespaceParser : Parser Text ()
+noWhitespaceParser = do
+  memo <- inputParser
+  if any (\c -> c `elem` [" ", "\t", "\n", "\r"]) (Text.explode memo)
+    then assertFail "Vault memos must not contain whitespace"
+    else pure ()
+
+keyOrderParser : Parser Text ()
+keyOrderParser = do
+  memo <- inputParser
+  case Text.stripPrefix vaultMemoPrefix memo of
+    -- the memo parser reports the missing prefix
+    None -> pure ()
+    Some params -> do
+      let keys = filter (`elem` allMemoKeys) $ map fieldKey $ Text.splitOn "&" params
+      if keys == filter (`elem` keys) allMemoKeys
+        then pure ()
+        else assertFail $ "The keys of a vault memo must appear in the order " <> Text.intercalate ", " allMemoKeys
+  where
+    fieldKey field = case Text.splitOn "=" field of
+      key :: _ -> key
+      [] -> field
+
+requestParser : Parser Memo VaultRequest
+requestParser = do
+  request <- requiredMemoFieldParser requestMemoKey
+  result <- case request of
+    "create-vault" -> do
+      allowedKeysParser request [requestMemoKey, vaultReleaseDelayHoursMemoKey, vaultWatchtowersMemoKey]
+      releaseDelay <- releaseDelayFieldParser
+      watchtowers <- watchtowersFieldParser
+      pure $ VR_CreateVault CreateVaultRequest with releaseDelay; watchtowers
+    "request-release" -> do
+      allowedKeysParser request
+        [ requestMemoKey, releaseAmountMemoKey, releaseTimeMemoKey
+        , vaultStatusMemoKey, vaultReleaseDelayHoursMemoKey, vaultWatchtowersMemoKey
+        ]
+      releaseAmount <- requiredFieldParser memoDecimalParser releaseAmountMemoKey
+      releaseTime <- requiredFieldParser memoTimeParser releaseTimeMemoKey
+      lockedStatusParser
+      releaseDelay <- releaseDelayFieldParser
+      watchtowers <- watchtowersFieldParser
+      pure $ VR_RequestRelease ReleaseRequest with releaseAmount; releaseTime; releaseDelay; watchtowers
+    _ -> assertFail $ "Unknown vault request '" <> request <> "': expected " <> createVaultRequestTag <> " or " <> requestReleaseRequestTag
+  pure result
+  where
+    releaseDelayFieldParser = requiredFieldParser releaseDelayHoursParser vaultReleaseDelayHoursMemoKey
+    watchtowersFieldParser = do
+      optWatchtowers <- optionalPartiesListMemoFieldParser vaultWatchtowersMemoKey
+      pure $ dedupSort $ fromOptional [] optWatchtowers
+    lockedStatusParser = do
+      status <- requiredMemoFieldParser vaultStatusMemoKey
+      if status == lockedStatusText
+        then pure ()
+        else assertFail $ invalidMemoValueMessage "vault status" vaultStatusMemoKey status <> ": releases can only be requested from locked vaults"
+
+-- | Fails for keys of the memo that are not allowed in the given request.
+allowedKeysParser : Text -> [Text] -> Parser Memo ()
+allowedKeysParser request allowedKeys = do
+  memo <- inputParser
+  case filter (\key -> not (key `elem` allowedKeys)) (map fst (TextMap.toList memo.fields)) of
+    [] -> pure ()
+    disallowedKeys -> assertFail $ "Keys not allowed in a " <> request <> " request: " <> Text.intercalate ", " disallowedKeys
+
+-- | Parse the required field `key` with the given parser of its value, naming the key in errors.
+requiredFieldParser : Parser Text a -> Text -> Parser Memo a
+requiredFieldParser parser key = do
+  value <- requiredMemoFieldParser key
+  validationParser $ case runParser parser value of
+    Success result -> Success result
+    Errors errors -> Errors $ fmap (errorInMemoKeyMessage key) errors
+
+-- | A decimal number with at least one digit after the decimal point, without sign, commas, spaces, or units.
+memoDecimalParser : Parser Text Decimal
+memoDecimalParser = do
+  input <- inputParser
+  let isDigits text = not (Text.isEmpty text) && all (\c -> c >= "0" && c <= "9") (Text.explode text)
+  case Text.splitOn "." input of
+    [integral, fractional] | isDigits integral && isDigits fractional && Text.length fractional <= 10 ->
+      validationParser $ runParser decimalParser input
+    _ -> assertFail $ "Invalid decimal: '" <> input <> "', expected digits with a decimal point, e.g. '72.0'"
+
+-- | A positive release delay as a decimal number of hours that is a whole number of microseconds.
+releaseDelayHoursParser : Parser Text RelTime
+releaseDelayHoursParser = do
+  input <- inputParser
+  hours <- validationParser $ runParser memoDecimalParser input
+  -- Bound the hours to avoid overflows on conversion. The registry bounds them much further.
+  if hours > 1000000.0
+    then assertFail $ "Release delay too large: " <> input <> " hours"
+    else do
+      let micros = hours * intToDecimal microsecondsPerHour
+      if intToDecimal (truncate micros) /= micros
+        then assertFail $ "Release delay is not a whole number of microseconds: " <> input <> " hours"
+        else pure $ convertMicrosecondsToRelTime (truncate micros)
+
+-- | A time in ISO 8601 format in UTC, i.e., `YYYY-MM-DDTHH:MM:SS` optionally followed
+-- by 1 to 6 digits of fractional seconds, and ending in `Z`.
+memoTimeParser : Parser Text Time
+memoTimeParser = do
+  input <- inputParser
+  case parseIsoTime input of
+    Some t -> pure t
+    None -> assertFail $ "Invalid time: '" <> input <> "', expected ISO 8601 in UTC, e.g. '2030-01-04T00:00:00Z'"
+
+parseIsoTime : Text -> Optional Time
+parseIsoTime input = do
+  body <- Text.stripSuffix "Z" input
+  [datePart, timePart] <- pure $ Text.splitOn "T" body
+  [yearText, monthText, dayText] <- pure $ Text.splitOn "-" datePart
+  (secondsPart, fractionText) <- case Text.splitOn "." timePart of
+    [secondsPart] -> pure (secondsPart, "")
+    [secondsPart, fractionText] | Text.length fractionText >= 1 && Text.length fractionText <= 6 -> pure (secondsPart, fractionText)
+    _ -> None
+  [hourText, minuteText, secondText] <- pure $ Text.splitOn ":" secondsPart
+  year <- digits 4 yearText
+  month <- digits 2 monthText
+  dayOfMonth <- digits 2 dayText
+  hour <- digits 2 hourText
+  minute <- digits 2 minuteText
+  second <- digits 2 secondText
+  fraction <- if Text.isEmpty fractionText then pure 0 else digits (Text.length fractionText) fractionText
+  guard (year >= 1)
+  -- not a guard followed by a let, as ApplicativeDo would evaluate `toEnum` even if the guard fails
+  monthEnum <- if month >= 1 && month <= 12 then Some (toEnum (month - 1)) else None
+  guard (dayOfMonth >= 1 && dayOfMonth <= monthDayCount year monthEnum)
+  guard (hour <= 23 && minute <= 59 && second <= 59)
+  let fractionMicros = fraction * 10 ^ (6 - Text.length fractionText)
+  pure $ time (date year monthEnum dayOfMonth) hour minute second `addRelTime` convertMicrosecondsToRelTime fractionMicros
+  where
+    digits : Int -> Text -> Optional Int
+    digits n text = do
+      guard (Text.length text == n && all (\c -> c >= "0" && c <= "9") (Text.explode text))
+      Text.parseInt text

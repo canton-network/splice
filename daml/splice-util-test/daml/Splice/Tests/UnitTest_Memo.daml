@@ -151,6 +151,22 @@ test_optionalPartiesListsMemoFieldParser = do
   expectError "Invalid JSON list: '[\"alice::1220ab\", \"bob::1220cd\"'" "[[\"alice::1220ab\", \"bob::1220cd\"]"
   expectError "Invalid or unsupported JSON string: '\"alice!::1220ab\"'" "[[\"alice!::1220ab\"]]"
 
+test_optionalPartiesListMemoFieldParser : Script ()
+test_optionalPartiesListMemoFieldParser = do
+  let run input = fromSome <$> runParser (optionalPartiesListMemoFieldParser "key") (mkMemo [("key", input)])
+      expectError err input = expectErrors [errorInMemoKeyMessage "key" err] (run input)
+
+  expectSuccess None $ runParser (optionalPartiesListMemoFieldParser "key") (mkMemo [])
+  expectSuccess [] $ run "[]"
+  expectSuccess [alice] $ run "[\"alice::1220ab\"]"
+  expectSuccess [alice, bob] $ run "[\"alice::1220ab\",\"bob::1220cd\"]"
+
+  expectError "Invalid JSON list: ''" ""
+  expectError "Invalid JSON list: '\"alice::1220ab\"'" "\"alice::1220ab\""
+  expectError "Invalid or unsupported JSON string: '[]'" "[[]]"
+  expectError "Invalid or unsupported JSON string: ' \"alice::1220ab\"'" "[ \"alice::1220ab\"]"
+  expectError "Invalid or unsupported JSON string: '\"alice!::1220ab\"'" "[\"alice!::1220ab\"]"
+
 -- Encoders
 -----------
 
@@ -173,6 +189,12 @@ test_encodeMemoPartiesLists = do
   encodeMemoPartiesLists [[alice]] === "[[\"alice::1220ab\"]]"
   encodeMemoPartiesLists [[alice, bob], [carol]] === "[[\"alice::1220ab\",\"bob::1220cd\"],[\"carol::1220ef\"]]"
   encodeMemoPartiesLists [[alice, bob], [carol]] === "[[\"alice::1220ab\",\"bob::1220cd\"],[\"carol::1220ef\"]]"
+
+test_encodeMemoPartiesList : Script ()
+test_encodeMemoPartiesList = do
+  encodeMemoPartiesList [] === "[]"
+  encodeMemoPartiesList [alice] === "[\"alice::1220ab\"]"
+  encodeMemoPartiesList [alice, bob] === "[\"alice::1220ab\",\"bob::1220cd\"]"
 
 -- JSON encoding
 ----------------

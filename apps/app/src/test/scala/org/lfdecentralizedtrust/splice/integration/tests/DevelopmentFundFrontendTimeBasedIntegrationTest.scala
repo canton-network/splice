@@ -480,6 +480,7 @@ class DevelopmentFundFrontendTimeBasedIntegrationTest
       existingConfig.minDevelopmentFundMintingDelay,
       existingConfig.amuletSwitchOverTimes,
       existingConfig.governanceLockConfig,
+      existingConfig.vaultConfig,
     )
 
     val action = new ARC_AmuletRules(

@@ -200,6 +200,7 @@ class UnsupportedPackageVettingIntegrationTest
           currentConfig.minDevelopmentFundMintingDelay,
           currentConfig.amuletSwitchOverTimes,
           currentConfig.governanceLockConfig,
+          currentConfig.vaultConfig,
         )
         setAmuletConfig(Seq((None, newAmuletConfig, currentConfig)))
       }

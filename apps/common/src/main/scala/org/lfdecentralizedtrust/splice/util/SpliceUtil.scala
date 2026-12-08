@@ -408,6 +408,8 @@ object SpliceUtil {
       // amuletSwitchOverTimes
       Optional.empty(),
       initialGovernanceLockConfig.toJava,
+      // vaultConfig
+      Optional.empty(),
     )
 
   def defaultAnsConfig(

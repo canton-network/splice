@@ -131,6 +131,7 @@ data AmuletConfig unit = AmuletConfig with
     amuletSwitchOverTimes : Optional (TextMap Time)
       -- ^ Timepoints for synchronized switch-overs of amulet functionality both on and off-ledger.
     governanceLockConfig : Optional GovernanceLockConfig -- ^ Governance lock configuration.
+    vaultConfig : Optional VaultConfig -- ^ Time-locked vault configuration.
   deriving (Eq, Show, Serializable)
 
 getExternalPartyConfigStateTickDuration : AmuletConfig a -> RelTime
@@ -262,6 +263,24 @@ governanceLockSuperValidatorLockVestingDuration = getGovernanceLockConfigValue (
 governanceLockFeaturedAppLockVestingDuration : Optional GovernanceLockConfig -> RelTime
 governanceLockFeaturedAppLockVestingDuration = getGovernanceLockConfigValue (days 60) (.featuredAppLockVestingDuration)
 
+-- | Config record grouping config values for time-locked vaults.
+--
+-- All fields are optional to support changes to individual fields without requiring
+-- the specification of the default values for other fields.
+data VaultConfig = VaultConfig with
+    maximumReleaseDelay : Optional RelTime
+      -- ^ Maximum release delay of newly created vaults. Default: 30 days.
+    minimumAmount : Optional Decimal
+      -- ^ Minimum amount of a newly created vault, and of the locked vault remaining after a partial release.
+      -- Default: 10k Amulet.
+  deriving (Show, Eq, Serializable)
+
+vaultMaximumReleaseDelay : Optional VaultConfig -> RelTime
+vaultMaximumReleaseDelay config = fromOptional (days 30) $ config >>= (.maximumReleaseDelay)
+
+vaultMinimumAmount : Optional VaultConfig -> Decimal
+vaultMinimumAmount config = fromOptional 10000.0 $ config >>= (.minimumAmount)
+
 instance Patchable RewardVersion where
   patch = patchScalar
 
@@ -283,6 +302,7 @@ instance Patchable (AmuletConfig USD) where
     minDevelopmentFundMintingDelay = patch new.minDevelopmentFundMintingDelay base.minDevelopmentFundMintingDelay current.minDevelopmentFundMintingDelay
     amuletSwitchOverTimes = patch new.amuletSwitchOverTimes base.amuletSwitchOverTimes current.amuletSwitchOverTimes
     governanceLockConfig = patch new.governanceLockConfig base.governanceLockConfig current.governanceLockConfig
+    vaultConfig = patch new.vaultConfig base.vaultConfig current.vaultConfig
 
 instance Patchable RewardConfig where
   patch new base current = RewardConfig with
@@ -321,3 +341,8 @@ instance Patchable GovernanceLockConfig where
     minimumLockAmount = patch new.minimumLockAmount base.minimumLockAmount current.minimumLockAmount
     superValidatorLockVestingDuration = patch new.superValidatorLockVestingDuration base.superValidatorLockVestingDuration current.superValidatorLockVestingDuration
     featuredAppLockVestingDuration = patch new.featuredAppLockVestingDuration base.featuredAppLockVestingDuration current.featuredAppLockVestingDuration
+
+instance Patchable VaultConfig where
+  patch new base current = VaultConfig with
+    maximumReleaseDelay = patch new.maximumReleaseDelay base.maximumReleaseDelay current.maximumReleaseDelay
+    minimumAmount = patch new.minimumAmount base.minimumAmount current.minimumAmount
