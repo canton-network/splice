@@ -10,6 +10,7 @@ import cats.syntax.functor.*
 import cats.syntax.functorFilter.*
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
+import com.digitalasset.canton.crypto.SigningKeySpec
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.networking.grpc.ClientChannelParams
 import com.digitalasset.canton.participant.config.{
@@ -92,6 +93,7 @@ object ConfigValidations extends NamedLogging {
       engineExtensionRetryDelaysParticipants,
       validateSelectedSchemes,
       sessionSigningKeysOnlyWithKmsAndSchemesAreSupported,
+      mlDsaDefaultSigningKeyNotWithEncryptedPrivateStore,
       sessionSigningKeysParamsValidation,
       distinctScopesAndAudiencesOnAuthServices,
       scopeOnlyJwtRequiresDeprecatedFeatureFlag,
@@ -595,6 +597,24 @@ object ConfigValidations extends NamedLogging {
           encryptionAlgoCheck ++ encryptionKeyCheck ++ encryptionKeySpecRelationCheck ++ encryptionAlgoSpecRelationCheck
 
       prefixErrors(allChecksForNode)
+    }
+    toValidated(errors)
+  }
+
+  private def mlDsaDefaultSigningKeyNotWithEncryptedPrivateStore(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    val errors: Seq[String] = config.allLocalNodes.toSeq.flatMap { case (nodeName, nodeConfig) =>
+      val cryptoConfig = nodeConfig.crypto
+      Option.when(
+        cryptoConfig.privateKeyStore.encryption.exists(!_.reverted) &&
+          cryptoConfig.signing.keys.default.contains(SigningKeySpec.MlDsa65)
+      )(
+        s"${nodeConfig.nodeTypeName} $nodeName: The default signing key specification " +
+          s"${SigningKeySpec.MlDsa65} is not supported with an encrypted private key store: its private " +
+          "keys exceed the 4096 bytes that the KMS can encrypt. To use ML-DSA-65 with a KMS, store the keys " +
+          "in the KMS (`crypto.provider = kms`) instead."
+      )
     }
     toValidated(errors)
   }
