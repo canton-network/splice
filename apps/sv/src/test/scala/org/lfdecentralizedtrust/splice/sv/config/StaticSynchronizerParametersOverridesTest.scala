@@ -157,15 +157,16 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
     }
 
     "derive the pinned defaults" in {
-      // The defaults are whatever Canton allows, so a Canton upgrade can change them, e.g., when
-      // ML-DSA stops being experimental. That would change the static parameters of the next
-      // synchronizer: decide whether to adopt the change before updating the expected values.
+      // The defaults are whatever Canton allows, so a Canton upgrade can change them. That would
+      // change the static parameters of the next synchronizer: decide whether to adopt the change
+      // before updating the expected values.
       base.requiredSigningSpecs shouldBe RequiredSigningSpecs(
         NonEmpty(
           Set,
           SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
           SigningAlgorithmSpec.EcDsaSha256,
           SigningAlgorithmSpec.EcDsaSha384,
+          SigningAlgorithmSpec.MlDsa65,
         ),
         NonEmpty(
           Set,
@@ -173,6 +174,7 @@ class StaticSynchronizerParametersOverridesTest extends AnyWordSpec with BaseTes
           SigningKeySpec.EcP256,
           SigningKeySpec.EcP384,
           SigningKeySpec.EcSecp256k1,
+          SigningKeySpec.MlDsa65,
         ),
       )
       base.requiredEncryptionSpecs shouldBe RequiredEncryptionSpecs(
