@@ -835,10 +835,10 @@ export function configureAuth0(
       'sv',
       'bUfFRpl2tEfZBB7wzIo9iRNGTj8wMeIn',
       'uxeQGIBKueNDmugVs1RlMWEUZhZqyLyr',
-      'https://ledger_api.example.com',
-      'https://participant_admin_api.example.com',
-      'https://sv.example.com/api',
-      'https://validator.example.com/api'
+      getApiAudience('ledgerApi', 'sv'),
+      getApiAudience('participantAdminApi', 'sv'),
+      getApiAudience('svAppApi', 'sv'),
+      getApiAudience('validatorApi', 'sv')
     );
     const validatorRunbookAuth0Cfg = validatorRunbookAuth0(clusterBasename, dnsNames);
 
