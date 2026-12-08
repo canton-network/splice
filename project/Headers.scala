@@ -36,23 +36,107 @@ object Headers {
       )
   )
 
+  // ---------------------------------------------------------------------------
+  // File collection
+  //
+  // Files are listed with `git ls-files` instead of sbt's `base ** "*.ext"` walks. The walks
+  // descend into node_modules, target and canton/ (and every exclusion needs another full walk),
+  // which dominated the runtime of headerCheck/headerCreate. Git only lists tracked files plus
+  // untracked files that are not ignored, which is exactly the set that needs a header.
+  //
+  // Paths handed to the predicates are relative to the project's base directory and use '/'.
+  // ---------------------------------------------------------------------------
+
+  // Environment variable naming the commit that `.daml` files are compared against, see
+  // `changedDamlFiles`. Needed on shallow clones (CI) where `origin/main` is not available.
+  val HeaderBaseRefEnv = "HEADER_BASE_REF"
+
+  private def git(dir: File, args: String*): Option[String] =
+    scala.util
+      .Try(
+        scala.sys.process
+          .Process(Seq("git", "-C", dir.getAbsolutePath) ++ args)
+          .!!(scala.sys.process.ProcessLogger(_ => ()))
+      )
+      .toOption
+
+  // NUL-separated output of `git ... -z`
+  private def paths(output: String): Seq[String] =
+    output.split('\u0000').toSeq.filter(_.nonEmpty)
+
+  private def fileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
+
+  // Is `path` below a directory called `dirName` (at any depth)?
+  private def inDir(path: String, dirName: String): Boolean =
+    path.split('/').dropRight(1).contains(dirName)
+
+  // Tracked and untracked-but-not-ignored files below `base`, matching one of `pathspecs` (git
+  // globs; `*` also matches `/`) and the `keep` predicate.
+  private def gitFiles(base: File, pathspecs: String*)(keep: String => Boolean): Seq[File] =
+    if (!base.isDirectory) Seq.empty
+    else {
+      val listed = git(
+        base,
+        Seq("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--") ++ pathspecs: _*
+      ).getOrElse(sys.error(s"`git ls-files` failed in $base; are the sources inside a git checkout?"))
+      paths(listed).distinct.filter(keep).map(base / _).filter(_.isFile)
+    }
+
+  // Policy for `.daml` files: their header is only updated when the file is modified anyway,
+  // because rewriting the header of an otherwise unchanged file changes its dar (and hence needs a
+  // new package version, see `dars.lock`). So we only include `.daml` files that are new or modified
+  // compared to the merge base with `origin/main` (or `$HEADER_BASE_REF`, if set), including
+  // uncommitted changes. Untouched files keep whatever header they have, and are neither
+  // checked nor rewritten.
+  private def changedDamlFiles(base: File, log: Logger): Seq[File] =
+    if (!base.isDirectory) Seq.empty
+    else {
+      val explicitRef = sys.env.get(HeaderBaseRefEnv).map(_.trim).filter(_.nonEmpty)
+      val mergeBase = explicitRef.orElse(
+        git(base, "merge-base", "HEAD", "origin/main").map(_.trim).filter(_.nonEmpty)
+      )
+      val comparedTo = mergeBase.getOrElse {
+        log.warn(
+          s"Header check: no merge base with origin/main found (set $HeaderBaseRefEnv to override); " +
+            "only considering uncommitted changes to .daml files"
+        )
+        "HEAD"
+      }
+      val modified = git(
+        base,
+        "diff",
+        "--relative",
+        "--name-only",
+        "-z",
+        "--diff-filter=ACMR",
+        comparedTo,
+        "--",
+        "*.daml",
+      ).getOrElse(sys.error(s"`git diff $comparedTo` failed in $base"))
+      val untracked = git(
+        base,
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "*.daml",
+      ).getOrElse(sys.error(s"`git ls-files` failed in $base"))
+      // Daml's own build output in `.daml` directories is never ours to header
+      (paths(modified) ++ paths(untracked)).distinct
+        .filterNot(inDir(_, ".daml"))
+        .map(base / _)
+        .filter(_.isFile)
+    }
+
   lazy val ApacheDAHeaderSettings = Seq(
     headerLicense := ApacheDAHeaderLicense,
     headerSources / excludeFilter := HiddenFileFilter,
     headerResources / excludeFilter := HiddenFileFilter,
     Compile / headerSources ++= {
-      // Include all daml files, except those in .daml subdirectories
-      val damlSources = (
-        ((Compile / baseDirectory).value ** "*.daml") ---
-          ((Compile / baseDirectory).value ** ".daml" ** "*.daml")
-      ).get
-
-      val rstSources = (
-        ((Compile / baseDirectory).value ** "*.rst") ---
-          ((Compile / baseDirectory).value / "src" / "app_dev" / "api" ** "*.rst")
-      ).get
-
-      damlSources ++ rstSources
+      val base = (Compile / baseDirectory).value
+      val rstSources = gitFiles(base, "*.rst")(!_.startsWith("src/app_dev/api/"))
+      changedDamlFiles(base, sLog.value) ++ rstSources
     },
     headerMappings := allHeaderMappings,
   )
@@ -65,20 +149,17 @@ object Headers {
     headerLicense := ApacheDAHeaderLicense,
     headerSources / excludeFilter := HiddenFileFilter,
     headerResources / excludeFilter := HiddenFileFilter,
-    Compile / headerSources ++= ((Compile / baseDirectory).value ** "*.tsx").get ++
-      (
-        ((Compile / baseDirectory).value ** "*.ts") ---
-          ((Compile / baseDirectory).value ** "node_modules" ** "*") ---
-          ((Compile / baseDirectory).value ** "daml.js" ** "*")
-      ).get ++
-      (
-        ((Compile / baseDirectory).value ** "*.js") ---
-          ((Compile / baseDirectory).value ** "node_modules" ** "*") ---
-          ((Compile / baseDirectory).value ** "daml.js" ** "*") ---
-          ((Compile / baseDirectory).value ** "lib" ** "*") ---
+    Compile / headerSources ++= {
+      val base = (Compile / baseDirectory).value
+      gitFiles(base, "*.tsx", "*.ts", "*.js") { path =>
+        val generatedOrVendored = inDir(path, "node_modules") || inDir(path, "daml.js")
+        path.endsWith(".tsx") ||
+        (path.endsWith(".ts") && !generatedOrVendored) ||
+        (path.endsWith(".js") && !generatedOrVendored && !inDir(path, "lib") &&
           // shipped verbatim by msw (MIT), copied from node_modules/msw/lib on upgrades
-          ((Compile / baseDirectory).value ** "mockServiceWorker.js")
-      ).get,
+          fileName(path) != "mockServiceWorker.js")
+      }
+    },
     headerMappings := allHeaderMappings,
     headerEmptyLine := false,
   )
@@ -90,37 +171,23 @@ object Headers {
     headerSources / excludeFilter := HiddenFileFilter,
     headerResources / excludeFilter := HiddenFileFilter,
     Compile / headerSources := {
-      val pySources = (
-        ((Compile / baseDirectory).value ** "*.py") ---
-          ((Compile / baseDirectory).value ** "configs" ** "*") ---
-          ((Compile / baseDirectory).value ** "configs-private" ** "*") ---
-          ((Compile / baseDirectory).value ** "community" ** "*") ---
-          ((Compile / baseDirectory).value ** "node_modules" ** "*")
-      ).get
+      val base = (Compile / baseDirectory).value
+      val notOurs = Seq("configs", "configs-private", "community", "node_modules")
 
-      val shSources = (
-        ((Compile / baseDirectory).value ** "*.sh") ---
-          ((Compile / baseDirectory).value ** "node_modules" ** "*") ---
-          ((Compile / baseDirectory).value ** "configs" ** "*") ---
-          ((Compile / baseDirectory).value ** "configs-private" ** "*") ---
-          ((Compile / baseDirectory).value ** "community" ** "*") ---
-          ((Compile / baseDirectory).value ** "*ts-client" ** "*") ---
-          ((Compile / baseDirectory).value ** "target" ** "*") ---
-          ((Compile / baseDirectory).value ** "cmd-*.sh") ---
-          ((Compile / baseDirectory).value ** "example-script.sh")
-      ).get
+      val pySources = gitFiles(base, "*.py")(path => !notOurs.exists(inDir(path, _)))
 
-      val sbtScalaSources = (
-        (Compile / baseDirectory).value / "project" ** "*.scala"
-      ).get
+      val shSources = gitFiles(base, "*.sh") { path =>
+        !(notOurs ++ Seq("target")).exists(inDir(path, _)) &&
+        !path.split('/').dropRight(1).exists(_.endsWith("ts-client")) &&
+        !fileName(path).startsWith("cmd-") &&
+        fileName(path) != "example-script.sh"
+      }
 
-      val mkSources = (
-        (Compile / baseDirectory).value ** "*.mk"
-      ).get
+      val sbtScalaSources = gitFiles(base / "project", "*.scala")(_ => true)
 
-      val helmSources = (
-        (Compile / baseDirectory).value / "cluster" / "helm" ** "*.yaml"
-      ).get
+      val mkSources = gitFiles(base, "*.mk")(_ => true)
+
+      val helmSources = gitFiles(base / "cluster" / "helm", "*.yaml")(_ => true)
 
       pySources ++ shSources ++ sbtScalaSources ++ mkSources ++ helmSources
     },
