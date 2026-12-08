@@ -16,6 +16,7 @@ import {
   infraKubernetesScheduling,
   SpliceCustomResourceOptions,
 } from './helm';
+import { tunedSettingsForMemory } from './postgresTuning';
 import { installPostgresPasswordSecret } from './secrets';
 import { standardStorageClassName } from './storage/storageClass';
 import { CLUSTER_BASENAME, ExactNamespace, GCP_ZONE } from './utils';
@@ -368,6 +369,9 @@ type PostgresChartValues = Partial<{
     volumeStorageClass: string;
     pvcTemplateName: string;
     maxWalSize: string;
+    // Additional postgres server settings, passed as `-c name=value`. They take precedence over the
+    // settings derived from the memory limit.
+    extraSettings: Record<string, string>;
     dataSource: pulumi.Input<k8s.types.input.core.v1.TypedLocalObjectReference>;
   }>;
   appsAffinityAndTolerations: unknown;
@@ -429,6 +433,10 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
       { limits: { memory: '12Gi' }, requests: { cpu: '0.5', memory: '1Gi' } },
       values?.resources || {}
     );
+    const extraSettings: Record<string, string> = {
+      ...tunedSettingsForMemory(resources.limits.memory, maxConnections),
+      ...(values?.db?.extraSettings ?? {}),
+    };
     const kubernetesScheduling = useinfraKubernetesScheduling
       ? infraKubernetesScheduling
       : appsKubernetesScheduling;
@@ -491,6 +499,10 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
                     `max_connections=${maxConnections}`,
                     '-c',
                     `max_wal_size=${maxWalSize}`,
+                    ...Object.entries(extraSettings).flatMap(([name, value]) => [
+                      '-c',
+                      `${name}=${value}`,
+                    ]),
                   ],
                   env: [
                     {
