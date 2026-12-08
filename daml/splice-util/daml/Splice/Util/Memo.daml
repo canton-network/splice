@@ -33,10 +33,12 @@ module Splice.Util.Memo (
   partyMemoFieldParser,
   optionalPartyMemoFieldParser,
   optionalPartiesListsMemoFieldParser,
+  optionalPartiesListMemoFieldParser,
 
   -- * Encoding
   encodeMemoFields,
   encodeMemoPartiesLists,
+  encodeMemoPartiesList,
 
   -- * Error messages
   errorInMemoKeyMessage,
@@ -136,6 +138,9 @@ optionalPartyMemoFieldParser = optionalMemoFieldParserFromTextParser partyParser
 optionalPartiesListsMemoFieldParser : Text -> Parser Memo (Optional [[Party]])
 optionalPartiesListsMemoFieldParser = optionalMemoFieldParserFromTextParser jsonPartiesListsParser
 
+optionalPartiesListMemoFieldParser : Text -> Parser Memo (Optional [Party])
+optionalPartiesListMemoFieldParser = optionalMemoFieldParserFromTextParser jsonPartiesListParser
+
 -- Encoding
 -----------
 
@@ -148,6 +153,10 @@ encodeMemoFields prefix fields =
 -- | Encode a list of lists of parties for use in a memo.
 encodeMemoPartiesLists : [[Party]] -> Text
 encodeMemoPartiesLists = jsonEncodePartiesLists
+
+-- | Encode a list of parties for use in a memo.
+encodeMemoPartiesList : [Party] -> Text
+encodeMemoPartiesList = jsonEncodePartiesList
 
 -- Error messages
 -----------------
@@ -258,6 +267,9 @@ jsonPartyParser = jsonStringParser do
 jsonPartiesListsParser : Parser Text [[Party]]
 jsonPartiesListsParser = jsonListsParser jsonPartyParser
 
+jsonPartiesListParser : Parser Text [Party]
+jsonPartiesListParser = jsonListParser jsonPartyParser
+
 -- JSON encoding
 ----------------
 
@@ -283,3 +295,6 @@ jsonEncodeParty = jsonEncodeString partyToText
 
 jsonEncodePartiesLists : [[Party]] -> Text
 jsonEncodePartiesLists = jsonEncodeLists jsonEncodeParty
+
+jsonEncodePartiesList : [Party] -> Text
+jsonEncodePartiesList = jsonEncodeList jsonEncodeParty

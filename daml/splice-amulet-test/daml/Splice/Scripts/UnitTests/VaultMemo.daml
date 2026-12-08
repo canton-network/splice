@@ -1,0 +1,188 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Unit tests of the memos of time-locked vaults.
+module Splice.Scripts.UnitTests.VaultMemo where
+
+import DA.Assert ((===))
+import DA.Date
+import DA.Foldable (toList)
+import DA.Optional (fromSome)
+import DA.Text qualified as Text
+import DA.Time
+import DA.Validation
+
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import Splice.TokenStandard.Utils (reasonToMeta)
+import Splice.Util.Parser
+import Splice.Vault.Memo
+
+watchtower : Party
+watchtower = fromSome $ partyFromText "W::1220cd"
+watchtower2 : Party
+watchtower2 = fromSome $ partyFromText "W2::1220ef"
+
+expectParsed : (Eq a, Show a) => Parser Text a -> Text -> a -> Script ()
+expectParsed parser input expected = case runParser parser input of
+  Success actual -> actual === expected
+  Errors errors -> fail $ "Expected to parse '" <> input <> "', but got errors: " <> show errors
+
+expectParseError : Show a => Parser Text a -> Text -> Text -> Script ()
+expectParseError parser input expectedError = case runParser parser input of
+  Success actual -> fail $ "Expected '" <> input <> "' to fail to parse, but got: " <> show actual
+  Errors errors ->
+    if any (Text.isInfixOf expectedError) (toList errors)
+      then pure ()
+      else fail $ "Expected an error containing '" <> expectedError <> "', got: " <> show errors
+
+test_memoTime : Script ()
+test_memoTime = do
+  let t0 = time (date 2030 Jan 4) 0 0 0
+      roundTrip input expected = do
+        encodeMemoTime expected === input
+        expectParsed memoTimeParser input expected
+
+  roundTrip "2030-01-04T00:00:00Z" t0
+  roundTrip "2030-01-04T13:05:09Z" (time (date 2030 Jan 4) 13 5 9)
+  roundTrip "2030-01-04T00:00:00.5Z" (t0 `addRelTime` convertMicrosecondsToRelTime 500000)
+  roundTrip "2030-01-04T00:00:00.000001Z" (t0 `addRelTime` convertMicrosecondsToRelTime 1)
+  roundTrip "2030-01-04T23:59:59.123456Z" (time (date 2030 Jan 4) 23 59 59 `addRelTime` convertMicrosecondsToRelTime 123456)
+  roundTrip "2028-02-29T00:00:00Z" (time (date 2028 Feb 29) 0 0 0)
+  roundTrip "0001-01-01T00:00:00Z" (time (date 1 Jan 1) 0 0 0)
+  roundTrip "9999-12-31T23:59:59.999999Z" maxBound
+
+  -- fractional seconds that are not in their shortest form are accepted
+  expectParsed memoTimeParser "2030-01-04T00:00:00.500Z" (t0 `addRelTime` convertMicrosecondsToRelTime 500000)
+
+  let invalid input = expectParseError memoTimeParser input ("Invalid time: '" <> input <> "'")
+  invalid "2030-01-04T00:00:00"
+  invalid "2030-01-04 00:00:00Z"
+  invalid "2030-01-04T00:00Z"
+  invalid "2030-1-04T00:00:00Z"
+  invalid "2030-01-04T00:00:00.Z"
+  invalid "2030-01-04T00:00:00.1234567Z"
+  invalid "2030-02-29T00:00:00Z"
+  invalid "2030-13-01T00:00:00Z"
+  invalid "2030-01-00T00:00:00Z"
+  invalid "2030-01-04T24:00:00Z"
+  invalid "2030-01-04T00:60:00Z"
+  invalid "2030-01-04T00:00:60Z"
+  invalid "2030-01-04T00:00:00+01:00"
+  invalid "0000-01-01T00:00:00Z"
+  invalid "+030-01-04T00:00:00Z"
+
+test_releaseDelayHours : Script ()
+test_releaseDelayHours = do
+  let roundTrip input expected = do
+        encodeReleaseDelayHours expected === input
+        expectParsed releaseDelayHoursParser input expected
+
+  roundTrip "72.0" (hours 72)
+  roundTrip "720.0" (days 30)
+  roundTrip "0.5" (minutes 30)
+  roundTrip "1.25" (hours 1 + minutes 15)
+  roundTrip "0.0" (hours 0)
+  -- the smallest release delay that is exact both in microseconds and hours
+  roundTrip "0.0000000025" (convertMicrosecondsToRelTime 9)
+
+  expectParsed releaseDelayHoursParser "72.00" (hours 72)
+  expectParseError releaseDelayHoursParser "72" "Invalid decimal: '72'"
+  expectParseError releaseDelayHoursParser ".5" "Invalid decimal: '.5'"
+  expectParseError releaseDelayHoursParser "1.0e3" "Invalid decimal: '1.0e3'"
+  expectParseError releaseDelayHoursParser "1,000.0" "Invalid decimal: '1,000.0'"
+  expectParseError releaseDelayHoursParser "-1.0" "Invalid decimal: '-1.0'"
+  expectParseError releaseDelayHoursParser "0.0000000001" "Release delay is not a whole number of microseconds: 0.0000000001 hours"
+  expectParseError releaseDelayHoursParser "1000000.5" "Release delay too large: 1000000.5 hours"
+
+test_memoDecimal : Script ()
+test_memoDecimal = do
+  encodeMemoDecimal 500000.0 === "500000.0"
+  encodeMemoDecimal 0.1 === "0.1"
+  expectParsed memoDecimalParser "500000.0" 500000.0
+  expectParsed memoDecimalParser "0.0000000001" 0.0000000001
+  expectParseError memoDecimalParser "0.00000000001" "Invalid decimal: '0.00000000001'"
+  expectParseError memoDecimalParser "500000" "Invalid decimal: '500000'"
+  expectParseError memoDecimalParser "500 000.0" "Invalid decimal: '500 000.0'"
+
+-- | The memos of the examples of the CIP.
+test_specificationExamples : Script ()
+test_specificationExamples = do
+  let w = "[\"W::1220cd\"]"
+      createMemo = "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=72.0&vault-watchtowers=" <> w
+      createRequest = CreateVaultRequest with
+        releaseDelay = hours 72
+        watchtowers = [watchtower]
+      releaseMemo = "cip-XXXX/memo:request=request-release&release-amount=500000.0&release-time=2030-01-04T00:00:00Z&vault-status=locked&vault-release-delay-hours=72.0&vault-watchtowers=" <> w
+      releaseTime = time (date 2030 Jan 4) 0 0 0
+      releaseRequest = ReleaseRequest with
+        releaseAmount = 500000.0
+        releaseTime
+        releaseDelay = hours 72
+        watchtowers = [watchtower]
+
+  encodeCreateVaultRequestMemo createRequest === createMemo
+  expectParsed vaultRequestParser createMemo (VR_CreateVault createRequest)
+  encodeReleaseRequestMemo releaseRequest === releaseMemo
+  expectParsed vaultRequestParser releaseMemo (VR_RequestRelease releaseRequest)
+
+  encodeVaultMemo VS_Locked (hours 72) [watchtower] ===
+    "cip-XXXX/memo:vault-status=locked&vault-release-delay-hours=72.0&vault-watchtowers=" <> w
+  encodeVaultMemo (VS_Releasing releaseTime) (hours 72) [watchtower] ===
+    "cip-XXXX/memo:vault-status=releasing&vault-release-time=2030-01-04T00:00:00Z&vault-release-delay-hours=72.0&vault-watchtowers=" <> w
+  -- the key for the watchtowers is omitted for vaults without watchtowers
+  encodeVaultMemo VS_Locked (minutes 30) [] === "cip-XXXX/memo:vault-status=locked&vault-release-delay-hours=0.5"
+
+  -- a release request is the memo of the locked vault with the request inserted after the prefix
+  let lockedVaultMemo = encodeVaultMemo VS_Locked (hours 72) [watchtower]
+  vaultMemoPrefix <> "request=request-release&release-amount=500000.0&release-time=2030-01-04T00:00:00Z&"
+    <> fromSome (Text.stripPrefix vaultMemoPrefix lockedVaultMemo) === releaseMemo
+
+test_vaultRequestParser : Script ()
+test_vaultRequestParser = do
+  -- watchtowers are sorted and deduplicated, where 'W2::...' < 'W::...'
+  expectParsed vaultRequestParser
+    "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0&vault-watchtowers=[\"W2::1220ef\",\"W::1220cd\",\"W2::1220ef\"]"
+    (VR_CreateVault CreateVaultRequest with
+      releaseDelay = hours 1
+      watchtowers = [watchtower2, watchtower])
+  -- watchtowers are optional
+  expectParsed vaultRequestParser
+    "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0"
+    (VR_CreateVault CreateVaultRequest with
+      releaseDelay = hours 1
+      watchtowers = [])
+
+  let invalid memo err = expectParseError vaultRequestParser memo err
+  invalid "cip-XXXX/memo:" "Invalid memo field ''"
+  invalid "cip-XXXY/memo:request=create-vault&vault-release-delay-hours=1.0" "Memo must start with cip-XXXX/memo:"
+  invalid "cip-XXXX/memo:vault-release-delay-hours=1.0&request=create-vault" "The keys of a vault memo must appear in the order"
+  invalid "cip-XXXX/memo:request=create-vault&vault-watchtowers=[]&vault-release-delay-hours=1.0" "The keys of a vault memo must appear in the order"
+  invalid "cip-XXXX/memo:request=create-vault&vault-status=locked&vault-release-delay-hours=1.0" "Keys not allowed in a create-vault request: vault-status"
+  invalid "cip-XXXX/memo:request=request-release&release-amount=1.0&release-time=2030-01-04T00:00:00Z&vault-status=locked&vault-release-time=2030-01-04T00:00:00Z&vault-release-delay-hours=1.0"
+    "Keys not allowed in a request-release request: vault-release-time"
+  invalid "cip-XXXX/memo:request=request-release&release-time=2030-01-04T00:00:00Z&vault-status=locked&vault-release-delay-hours=1.0"
+    "Missing memo key 'release-amount'"
+  invalid "cip-XXXX/memo:request=request-release&release-amount=1.0&release-time=2030-01-04T00:00:00Z&vault-release-delay-hours=1.0"
+    "Missing memo key 'vault-status'"
+  invalid "cip-XXXX/memo:request=request-release&release-amount=1.0&release-time=2030-01-04&vault-status=locked&vault-release-delay-hours=1.0"
+    "Error in memo key 'release-time': Invalid time: '2030-01-04'"
+  invalid "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0&vault-watchtowers=[\"W::1220cd\",\"W!\"]"
+    "Error in memo key 'vault-watchtowers': Invalid or unsupported JSON string: '\"W!\"'"
+  invalid "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0&vault-watchtowers=[\"W::1220cd\", \"W2::1220ef\"]"
+    "Vault memos must not contain whitespace"
+
+  -- all independent errors are reported
+  case runParser vaultRequestParser "cip-XXXX/memo:request=request-release&release-amount=1&release-time=now&vault-status=locked&vault-release-delay-hours=1" of
+    Success request -> fail $ "Expected errors, got " <> show request
+    Errors errors -> length (toList errors) === 3
+
+test_reasonIsVaultMemo : Script ()
+test_reasonIsVaultMemo = do
+  let isVaultMemo reason = reasonIsVaultMemo (reasonToMeta reason emptyMetadata)
+  isVaultMemo "cip-XXXX/memo:request=create-vault" === True
+  isVaultMemo "CIP-xxxx/MEMO:request=create-vault" === True
+  isVaultMemo "cip-XXXX/memo" === False
+  isVaultMemo "cip-127/memo:request=create-lock" === False
+  isVaultMemo "" === False

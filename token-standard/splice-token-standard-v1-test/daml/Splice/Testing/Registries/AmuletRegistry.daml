@@ -66,6 +66,7 @@ import Splice.Issuance
 import Splice.Schedule
 import Splice.Round
 import Splice.ValidatorLicense
+import Splice.Vault (Vault(..))
 
 import Splice.Testing.Utils
 import Splice.Testing.Registries.AmuletRegistry.Parameters
@@ -310,7 +311,18 @@ registryApi_getTransferInstruction_abortContext registry instrCid = do
         pure expireLockC
   governanceLockSubstitutionC <- registryApi_getTransferInstruction_governanceLockSubstitution registry (coerceContractId instrCid)
   governanceLockTransferC <- registryApi_getTransferInstruction_governanceLockTransfer registry (coerceContractId instrCid)
-  pure $ fold amuletTransferInstrC <> fold governanceLockSubstitutionC <> fold governanceLockTransferC
+  vaultC <- registryApi_getTransferInstruction_vault registry (coerceContractId instrCid)
+  pure $ fold amuletTransferInstrC <> fold governanceLockSubstitutionC <> fold governanceLockTransferC <> fold vaultC
+
+registryApi_getTransferInstruction_vault
+  : AmuletRegistry -> ContractId Vault -> Script (Optional OpenApiChoiceContext)
+registryApi_getTransferInstruction_vault registry vaultCid =
+  registryApi_getTransferFactory_optGetContext registry vaultCid \vault -> do
+    -- relocking the funds of a cancelled release needs the external party config state
+    transferC <- getExternalPartyConfigStateContext registry
+    -- watchtowers are not stakeholders of the locked amulet backing the vault, so disclose it
+    lockedAmuletD <- queryDisclosure' @LockedAmulet registry.dso vault.lockedAmulet
+    pure $ withExtraDisclosures lockedAmuletD transferC
 
 registryApi_getTransferFactory_optGetContext
   :  forall t o. (HasEnsure t, Template t)

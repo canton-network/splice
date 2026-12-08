@@ -1,0 +1,557 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Tests of time-locked vaults, see "Splice.Vault".
+module Splice.Scripts.TestVaults where
+
+import DA.Action (unless)
+import DA.Assert ((===))
+import DA.List (sort, sortOn)
+import DA.Map qualified as Map
+import DA.Optional (isNone)
+import DA.Text qualified as Text
+import DA.Time
+
+import Daml.Script
+
+import Splice.Amulet
+import Splice.AmuletConfig (VaultConfig(..))
+import Splice.Api.Token.HoldingV2 qualified as V2
+import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.TransferInstructionV1 qualified as V1
+import Splice.Api.Token.TransferInstructionV2 qualified as V2
+import Splice.Expiry (TimeLock(..))
+import Splice.ExternalPartyConfigState
+import Splice.Scripts.TokenStandard.TestAmuletTokenStandardTestEnv
+import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
+import Splice.Testing.TokenStandard.MultiRegistry qualified as MultiRegistry
+import Splice.Testing.TokenStandard.WalletClientV2 qualified as WalletClientV2
+import Splice.Testing.Utils
+import Splice.TokenStandard.Utils
+import Splice.Vault
+import Splice.Vault.Memo
+
+
+-- Specification examples
+-------------------------
+
+-- | The examples of the CIP: a vault with a watchtower, a release, and a cancelled malicious release.
+testVaultSpecificationExamples : Script ()
+testVaultSpecificationExamples = do
+  env <- setupTest
+  let alice = env.alice
+      dso = env.registriesEnv.amuletV2.dso
+  watchtower <- allocatePartyExact "watchtower"
+  WalletClientV2.createBatchingUtility watchtower
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 2500000.0
+  let watchtowersText = "[\"" <> partyToText watchtower <> "\"]"
+
+  -- Creating a vault
+  vaultCid <- expectPendingVault =<< submitVaultRequestV2 env alice 2000000.0
+    ("cip-XXXX/memo:request=create-vault&vault-release-delay-hours=72.0&vault-watchtowers=" <> watchtowersText)
+  Some vault <- queryContractId alice vaultCid
+  now <- getTime
+  vault === Vault with
+    dso
+    owner = alice
+    amount = 2000000.0
+    lockedAmulet = vault.lockedAmulet
+    releaseDelay = hours 72
+    watchtowers = [watchtower]
+    status = VS_Locked
+    requestedAt = now
+    originalVaultCid = None
+  checkVaultLock dso vault maxBound
+  -- the vault is displayed as a pending self-transfer
+  Some viewV1 <- queryInterfaceContractId @V1.TransferInstruction alice (toInterfaceContractId vaultCid)
+  viewV1.transfer.sender === alice
+  viewV1.transfer.receiver === alice
+  viewV1.transfer.amount === 2000000.0
+  viewV1.transfer.executeBefore === maxBound
+  viewV1.transfer.inputHoldingCids === [toInterfaceContractId vault.lockedAmulet]
+  reasonFromMeta viewV1.transfer.meta === "cip-XXXX/memo:vault-status=locked&vault-release-delay-hours=72.0&vault-watchtowers=" <> watchtowersText
+  viewV1.status === V1.TransferPendingInternalWorkflow with pendingActions = Map.empty
+  Some viewV2 <- queryInterfaceContractId @V2.TransferInstruction alice (toInterfaceContractId vaultCid)
+  viewV2.expiresAt === None
+  viewV2.availableActions === Map.empty
+  -- watchtowers do not see locked vaults
+  noVault <- queryContractId watchtower vaultCid
+  unless (isNone noVault) $ fail "Watchtowers must not see locked vaults"
+  checkBalances env alice (500000.0 + 1000.0, 2000000.0)
+
+  -- Requesting a release with release time t0 + 1 minute + 72 hours
+  t0 <- getTime
+  let releaseTime = t0 `addRelTime` (minutes 1 + hours 72)
+  releasingCid <- expectPendingVault =<< submitVaultRequestV2 env alice 0.0
+    ("cip-XXXX/memo:request=request-release&release-amount=2000000.0&release-time=" <> encodeMemoTime releaseTime
+      <> "&vault-status=locked&vault-release-delay-hours=72.0&vault-watchtowers=" <> watchtowersText)
+  Some releasing <- queryContractId alice releasingCid
+  releasing === vault with
+    lockedAmulet = releasing.lockedAmulet
+    status = VS_Releasing with releaseTime
+  checkVaultLock dso releasing releaseTime
+  Some releasingViewV2 <- queryInterfaceContractId @V2.TransferInstruction alice (toInterfaceContractId releasingCid)
+  reasonFromMeta releasingViewV2.transfer.meta ===
+    "cip-XXXX/memo:vault-status=releasing&vault-release-time=" <> encodeMemoTime releaseTime <> "&vault-release-delay-hours=72.0&vault-watchtowers=" <> watchtowersText
+  releasingViewV2.expiresAt === Some releaseTime
+  releasingViewV2.availableActions === Map.fromList [(V2.TIA_Reject, [[alice], [watchtower]])]
+  Some releasingViewV1 <- queryInterfaceContractId @V1.TransferInstruction alice (toInterfaceContractId releasingCid)
+  releasingViewV1.status === V1.TransferPendingInternalWorkflow with
+    pendingActions = Map.fromList [(alice, "reject to cancel the release")]
+  -- all funds of the vault were released, so there is no locked vault left
+  lockedAmounts <- lockedVaultAmountsOf alice
+  lockedAmounts === []
+
+  -- The watchtower sees the release, and cancels it
+  Some _ <- queryContractId watchtower releasingCid
+  passTime (seconds 5)
+  WalletClientV2.rejectTransferInstructionV2 env.registries watchtower (toInterfaceContractId releasingCid)
+  [(relockedCid, relocked)] <- lockedVaultsOf alice
+  relocked === vault with lockedAmulet = relocked.lockedAmulet
+  checkVaultLock dso relocked maxBound
+  noRelocked <- queryContractId watchtower relockedCid
+  unless (isNone noRelocked) $ fail "Watchtowers must not see locked vaults"
+  checkBalances env alice (500000.0 + 1000.0, 2000000.0)
+
+-- | The funds of a release become available at the release time, and can then be used like any other holdings.
+testVaultReleaseCompletes : Script ()
+testVaultReleaseCompletes = do
+  env <- setupTest
+  let alice = env.alice
+      dso = env.registriesEnv.amuletV2.dso
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 123456.7
+  vaultCid <- createVault env alice 120000.3 (hours 2) []
+
+  -- partial release
+  now <- getTime
+  let releaseTime = now `addRelTime` (hours 2 + minutes 30)
+  releasingCid <- expectPendingVault =<< requestRelease env alice 20000.1 releaseTime (hours 2) []
+  [(remainingCid, remaining)] <- lockedVaultsOf alice
+  Some releasing <- queryContractId alice releasingCid
+  releasing.amount === 20000.1
+  remaining.amount === 100000.2
+  remaining.originalVaultCid === Some vaultCid
+  checkBalances env alice (1000.0 + 3456.4, 120000.3)
+
+  -- the released funds are locked until the release time
+  passTime (hours 2 + minutes 29)
+  checkBalances env alice (1000.0 + 3456.4, 120000.3)
+  -- a release cannot be expired before its release time
+  expectFailure "Ledger time is strictly before deadline 'releaseTime'" $
+    trySubmit (actAs dso) $ exerciseCmd releasingCid Vault_DsoExpire
+  passTime (minutes 1)
+  checkBalances env alice (1000.0 + 3456.4 + 20000.1, 100000.2)
+
+  -- the release can no longer be cancelled
+  expectFailure "Ledger time is at or past deadline 'releaseTime'" $
+    WalletClientV2.tryRejectTransferInstructionV2Result env.registries alice (toInterfaceContractId releasingCid)
+
+  -- the released funds can be used as inputs to transfers
+  inputs <- WalletClientV2.listUnlockedHoldingCidsFor (basicAccount alice) alice env.instrId
+  now <- getTime
+  WalletClientV2.transferV2 env.registries alice V2.TransferFactory_Transfer with
+    transfer = V2.Transfer with
+      sender = basicAccount alice
+      receiver = basicAccount alice
+      amount = 24456.5
+      instrumentId = env.instrId
+      requestedAt = now
+      executeBefore = now `addRelTime` hours 1
+      inputHoldingCids = inputs
+      meta = emptyMetadata
+    actors = [alice]
+    extraArgs = emptyExtraArgs
+  WalletClientV2.checkHoldingWithAmountExists alice env.instrId 24456.5
+
+  -- the DSO party garbage-collects the releasing vault, while the locked vault stays
+  expectFailure "Only releasing vaults can be expired" $
+    trySubmit (actAs dso) $ exerciseCmd remainingCid Vault_DsoExpire
+  submit (actAs dso) $ exerciseCmd releasingCid Vault_DsoExpire
+  None <- queryContractId alice releasingCid
+  [(remainingCid', _)] <- lockedVaultsOf alice
+  remainingCid' === remainingCid
+
+-- Cancellation
+---------------
+
+-- | Owners and watchtowers cancel releases, also several at once; locked vaults with the same parameters are merged.
+testVaultCancellations : Script ()
+testVaultCancellations = do
+  env <- setupTest
+  let alice = env.alice
+      bob = env.bob
+  watchtower1 <- allocatePartyExact "watchtower1"
+  watchtower2 <- allocatePartyExact "watchtower2"
+  WalletClientV2.createBatchingUtility watchtower2
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 1000000.0
+
+  -- watchtowers are sorted and deduplicated
+  let watchtowers = sort [watchtower1, watchtower2]
+  vaultCid <- createVault env alice 1000000.0 (days 3) [watchtower2, watchtower1, watchtower2]
+  Some vault <- queryContractId alice vaultCid
+  vault.watchtowers === watchtowers
+
+  -- an attacker splits the vault into several releases
+  now <- getTime
+  let releaseTime = now `addRelTime` (days 3 + hours 1)
+  release1 <- expectPendingVault =<< requestRelease env alice 100000.1 releaseTime (days 3) watchtowers
+  release2 <- expectPendingVault =<< requestRelease env alice 200000.2 releaseTime (days 3) watchtowers
+  lockedAmounts <- lockedVaultAmountsOf alice
+  lockedAmounts === [699999.7]
+
+  -- a party that is neither the owner nor a watchtower cannot cancel a release
+  rejectContext <- AmuletRegistryV2.getExternalPartyConfigStateContext env.registriesEnv.amuletV2
+  vaultD <- queryDisclosure' @Vault alice release1
+  expectFailure "allowed actors" $ trySubmit (actAs bob <> discloseMany' (vaultD <> rejectContext.disclosures)) $
+    exerciseCmd (toInterfaceContractId @V2.TransferInstruction release1) V2.TransferInstruction_Reject with
+      actors = [bob]
+      extraArgs = emptyExtraArgs
+
+  -- a watchtower cancels both releases in a single transaction
+  batch1 <- WalletClientV2.mkTransferInstruction_RejectV2 env.registries watchtower2 (toInterfaceContractId release1)
+  batch2 <- WalletClientV2.mkTransferInstruction_RejectV2 env.registries watchtower2 (toInterfaceContractId release2)
+  WalletClientV2.executeTSABatch env.registries watchtower2 (batch1 <> batch2)
+  None <- queryContractId alice release1
+  None <- queryContractId alice release2
+  lockedAmounts <- lockedVaultAmountsOf alice
+  lockedAmounts === [100000.1, 200000.2, 699999.7]
+  checkBalances env alice (1000.0, 1000000.0)
+
+  -- the next release merges all locked vaults with the same parameters
+  fullRelease <- expectPendingVault =<< requestRelease env alice 1000000.0 releaseTime (days 3) watchtowers
+  lockedAmounts <- lockedVaultAmountsOf alice
+  lockedAmounts === []
+
+  -- the owner cancels a release with V1
+  WalletClientV2.rejectTransferInstructionV1 env.registries alice (toInterfaceContractId fullRelease)
+  [(lockedCid, locked)] <- lockedVaultsOf alice
+  locked.amount === 1000000.0
+
+  -- locked vaults cannot be accepted, rejected or withdrawn
+  expectFailure "Vaults cannot be accepted" $
+    WalletClientV2.tryAcceptTransferInstructionV1Result env.registries alice (toInterfaceContractId lockedCid)
+  expectFailure "Only releasing vaults can be rejected" $
+    WalletClientV2.tryRejectTransferInstructionV1Result env.registries alice (toInterfaceContractId lockedCid)
+  expectFailure "Vaults cannot be withdrawn" $
+    WalletClientV2.tryWithdrawTransferInstructionV1Result env.registries alice (toInterfaceContractId lockedCid) emptyMetadata
+  expectFailure "Vaults cannot be accepted" $
+    WalletClientV2.tryAcceptTransferInstructionV2Result env.registries alice (toInterfaceContractId lockedCid)
+  expectFailure "Only releasing vaults can be rejected" $
+    WalletClientV2.tryRejectTransferInstructionV2Result env.registries alice (toInterfaceContractId lockedCid)
+  expectFailure "Vaults cannot be withdrawn" $
+    WalletClientV2.tryWithdrawTransferInstructionV2Result env.registries alice (toInterfaceContractId lockedCid)
+
+  -- releasing vaults cannot be accepted or withdrawn either
+  releasingCid <- expectPendingVault =<< requestRelease env alice 1000000.0 releaseTime (days 3) watchtowers
+  expectFailure "Vaults cannot be accepted" $
+    WalletClientV2.tryAcceptTransferInstructionV2Result env.registries alice (toInterfaceContractId releasingCid)
+  expectFailure "Vaults cannot be withdrawn" $
+    WalletClientV2.tryWithdrawTransferInstructionV2Result env.registries alice (toInterfaceContractId releasingCid)
+  expectFailure "Vaults cannot be accepted" $
+    WalletClientV2.tryAcceptTransferInstructionV1Result env.registries alice (toInterfaceContractId releasingCid)
+  checkBalances env alice (1000.0, 1000000.0)
+
+-- Validation of requests
+-------------------------
+
+-- | Vault creation requests must be within the registry bounds.
+testVaultCreationValidation : Script ()
+testVaultCreationValidation = do
+  env <- setupTest
+  let alice = env.alice
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 50000.0
+  let create amount releaseDelayHours = submitVaultRequestV2 env alice amount
+        ("cip-XXXX/memo:request=create-vault&vault-release-delay-hours=" <> releaseDelayHours)
+
+  expectFailure "'transfer.amount' is less than 'minimum vault amount'" $ create 9999.9 "1.0"
+  expectFailure "'release delay' is not greater than 'zero'" $ create 10000.0 "0.0"
+  expectFailure "'release delay' is greater than 'maximum release delay'" $ create 10000.0 "720.0000025"
+  expectFailure "Release delay is not a whole number of microseconds: 0.0000000001 hours" $ create 10000.0 "0.0000000001"
+  expectFailure "Invalid decimal: '72'" $ create 10000.0 "72"
+  expectFailure "Invalid decimal: '-1.0'" $ create 10000.0 "-1.0"
+
+  -- the bounds are inclusive
+  expectPendingVault =<< create 10000.0 "720.0"
+  -- the smallest release delay that is exact in microseconds and hours
+  expectPendingVault =<< create 10000.0 "0.0000000025"
+  checkBalances env alice (1000.0 + 30000.0, 20000.0)
+
+  -- the transfer factory checks the sender's authority
+  now <- getTime
+  inputs <- WalletClientV2.listUnlockedHoldingCidsFor (basicAccount alice) alice env.instrId
+  expectFailure "" $ submitVaultRequestAsV2 env env.bob alice 10000.0 "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0" inputs now
+
+  -- the memo must be a self-transfer
+  expectFailure "Transfers with a vault memo must be self-transfers" $
+    WalletClientV2.tryTransferV2Result env.registries alice V2.TransferFactory_Transfer with
+      transfer = V2.Transfer with
+        sender = basicAccount alice
+        receiver = basicAccount env.bob
+        amount = 10000.0
+        instrumentId = env.instrId
+        requestedAt = now
+        executeBefore = now `addRelTime` hours 1
+        inputHoldingCids = inputs
+        meta = reasonToMeta "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0" emptyMetadata
+      actors = [alice]
+      extraArgs = emptyExtraArgs
+  -- also if the prefix differs in case
+  expectFailure "Transfers with a vault memo must be self-transfers" $
+    WalletClientV2.tryTransferV2Result env.registries alice V2.TransferFactory_Transfer with
+      transfer = V2.Transfer with
+        sender = basicAccount alice
+        receiver = basicAccount env.bob
+        amount = 10000.0
+        instrumentId = env.instrId
+        requestedAt = now
+        executeBefore = now `addRelTime` hours 1
+        inputHoldingCids = inputs
+        meta = reasonToMeta "CIP-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0" emptyMetadata
+      actors = [alice]
+      extraArgs = emptyExtraArgs
+
+  -- the V1 transfer factory supports vault requests too
+  Some _ <- WalletClientV2.transferV1 env.registries alice V1.TransferFactory_Transfer with
+    expectedAdmin = env.instrId.admin
+    transfer = V1.Transfer with
+      sender = alice
+      receiver = alice
+      amount = 10000.0
+      instrumentId = downcast env.instrId
+      requestedAt = now
+      executeBefore = now `addRelTime` hours 1
+      inputHoldingCids = map downcast inputs
+      meta = reasonToMeta "cip-XXXX/memo:request=create-vault&vault-release-delay-hours=1.0" emptyMetadata
+    extraArgs = emptyExtraArgs
+  checkBalances env alice (1000.0 + 20000.0, 30000.0)
+
+-- | Release requests must refer to existing locked vaults, and respect the bounds on release times and amounts.
+testVaultReleaseValidation : Script ()
+testVaultReleaseValidation = do
+  env <- setupTest
+  let alice = env.alice
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 50000.0
+  createVault env alice 25000.5 (hours 10) []
+  now <- getTime
+  let release amount releaseTime = requestRelease env alice amount releaseTime (hours 10) []
+
+  -- release time bounds
+  expectFailure "Ledger time is at or past deadline 'release-time - vault-release-delay-hours'" $
+    release 10000.0 (now `addRelTime` hours 10)
+  expectFailure "Ledger time is strictly before deadline 'release-time - vault-release-delay-hours - 1 day'" $
+    release 10000.0 (now `addRelTime` (hours 34 + seconds 1))
+  -- amount bounds
+  expectFailure "'release-amount' is not greater than 'zero'" $
+    release 0.0 (now `addRelTime` hours 11)
+  expectFailure "'release-amount' is greater than 'vault amount'" $
+    release 25000.6 (now `addRelTime` hours 11)
+  expectFailure "'remaining vault amount' is less than 'minimum vault amount'" $
+    release 15000.6 (now `addRelTime` hours 11)
+  -- the parameters must match a locked vault
+  expectFailure "No locked vault found with the parameters of the release request" $
+    requestRelease env alice 1000.0 (now `addRelTime` hours 12) (hours 11) []
+  expectFailure "No locked vault found with the parameters of the release request" $
+    requestRelease env alice 1000.0 (now `addRelTime` hours 11) (hours 10) [env.bob]
+  -- releases can only be requested from locked vaults
+  expectFailure "releases can only be requested from locked vaults" $
+    submitVaultRequestV2 env alice 0.0
+      ("cip-XXXX/memo:request=request-release&release-amount=1000.0&release-time=" <> encodeMemoTime (now `addRelTime` hours 11)
+        <> "&vault-status=releasing&vault-release-delay-hours=10.0")
+  -- other parties cannot release
+  inputs <- WalletClientV2.listUnlockedHoldingCidsFor (basicAccount alice) alice env.instrId
+  expectFailure "" $ submitVaultRequestAsV2 env env.bob alice 0.0
+    (encodeReleaseRequestMemo ReleaseRequest with
+      releaseAmount = 1000.0
+      releaseTime = now `addRelTime` hours 11
+      releaseDelay = hours 10
+      watchtowers = [])
+    inputs now
+
+  -- a release of exactly the minimum, and of the whole remainder, below the minimum
+  expectPendingVault =<< release 15000.5 (now `addRelTime` hours 11)
+  expectPendingVault =<< release 10000.0 (now `addRelTime` (hours 34 - seconds 1))
+  lockedAmounts <- lockedVaultAmountsOf alice
+  lockedAmounts === []
+
+  -- release requests ignore the transfer amount and return the input holdings unchanged
+  createVault env alice 10000.0 (hours 10) []
+  inputs <- WalletClientV2.listUnlockedHoldingCidsFor (basicAccount alice) alice env.instrId
+  result <- expectSuccess $ submitVaultRequestAsV2 env alice alice 123.0
+    (encodeReleaseRequestMemo ReleaseRequest with
+      releaseAmount = 10000.0
+      releaseTime = now `addRelTime` hours 11
+      releaseDelay = hours 10
+      watchtowers = [])
+    inputs now
+  result.senderChangeCids === inputs
+
+-- | Malformed memos are rejected.
+testVaultMemoValidation : Script ()
+testVaultMemoValidation = do
+  env <- setupTest
+  let alice = env.alice
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 20000.0
+  let create memo = submitVaultRequestV2 env alice 10000.0 ("cip-XXXX/memo:" <> memo)
+
+  expectFailure "The keys of a vault memo must appear in the order" $
+    create "vault-release-delay-hours=1.0&request=create-vault"
+  expectFailure "Unknown key in memo: foo" $
+    create "request=create-vault&vault-release-delay-hours=1.0&foo=bar"
+  expectFailure "Duplicate key in memo: vault-release-delay-hours" $
+    create "request=create-vault&vault-release-delay-hours=1.0&vault-release-delay-hours=2.0"
+  expectFailure "Keys not allowed in a create-vault request: release-amount" $
+    create "request=create-vault&release-amount=1.0&vault-release-delay-hours=1.0"
+  expectFailure "Vault memos must not contain whitespace" $
+    create "request=create-vault&vault-release-delay-hours=1.0 "
+  expectFailure "Invalid memo field ''" $
+    create "&request=create-vault&vault-release-delay-hours=1.0"
+  expectFailure "Missing memo key 'vault-release-delay-hours'" $
+    create "request=create-vault"
+  expectFailure "Unknown vault request 'create'" $
+    create "request=create&vault-release-delay-hours=1.0"
+  expectFailure "Error in memo key 'vault-watchtowers': Invalid JSON list" $
+    create "request=create-vault&vault-release-delay-hours=1.0&vault-watchtowers=alice"
+  checkBalances env alice (21000.0, 0.0)
+
+-- Registry bounds
+------------------
+
+-- | The registry bounds are configured in the `AmuletConfig`, and only apply to subsequent requests.
+testVaultConfig : Script ()
+testVaultConfig = do
+  env <- setupTest
+  let alice = env.alice
+      dso = env.registriesEnv.amuletV2.dso
+  AmuletRegistryV2.tapFaucet env.registriesEnv.amuletV2 alice 30000.0
+  createVault env alice 15000.0 (days 30) []
+
+  -- lower the bounds, by creating a newer config state
+  configStates <- query @ExternalPartyConfigState dso
+  latest <- case reverse (sortOn (\(_, state) -> state.targetArchiveAfter) configStates) of
+    (_, latest) :: _ -> pure latest
+    [] -> fail "No ExternalPartyConfigState found"
+  submit (actAs dso) $ createCmd latest with
+    targetArchiveAfter = latest.targetArchiveAfter `addRelTime` seconds 1
+    vaultConfig = Some VaultConfig with
+      maximumReleaseDelay = Some (days 1)
+      minimumAmount = Some 100.0
+
+  expectFailure "'release delay' is greater than 'maximum release delay'" $
+    createVaultResult env alice 1000.0 (hours 25) []
+  createVault env alice 100.0 (days 1) []
+  expectFailure "'transfer.amount' is less than 'minimum vault amount'" $
+    createVaultResult env alice 99.9 (days 1) []
+
+  -- existing vaults keep their release delay, and the new minimum applies to the remainder of partial releases
+  now <- getTime
+  expectPendingVault =<< requestRelease env alice 14900.0 (now `addRelTime` (days 30 + hours 1)) (days 30) []
+  lockedAmounts <- lockedVaultAmountsOf alice
+  lockedAmounts === [100.0, 100.0]
+
+-- Helpers
+----------
+
+lockedVaultsOf : Party -> Script [(ContractId Vault, Vault)]
+lockedVaultsOf owner = queryFilter @Vault owner \vault -> vault.owner == owner && vault.status == VS_Locked
+
+-- | The sorted amounts of the locked vaults of `owner`.
+lockedVaultAmountsOf : Party -> Script [Decimal]
+lockedVaultAmountsOf owner = do
+  vaults <- lockedVaultsOf owner
+  pure $ sort $ map (\(_, vault) -> vault.amount) vaults
+
+-- | Checks that the holding backing the vault holds the funds of the vault with the given lock expiry.
+checkVaultLock : Party -> Vault -> Time -> Script ()
+checkVaultLock dso vault expiresAt = do
+  Some lockedAmulet <- queryContractId @LockedAmulet vault.owner vault.lockedAmulet
+  lockedAmulet.amulet.amount.initialAmount === vault.amount
+  lockedAmulet.lock === TimeLock with
+    holders = [dso]
+    expiresAt
+    optContext = Some "cip-XXXX vault"
+
+-- | Checks the unlocked and locked balances of a party.
+checkBalances : TestEnv -> Party -> (Decimal, Decimal) -> Script ()
+checkBalances env party (unlocked, locked) = do
+  WalletClientV2.checkUnlockedBalance party env.instrId unlocked
+  WalletClientV2.checkBalance party env.instrId (unlocked + locked)
+
+createVault : TestEnv -> Party -> Decimal -> RelTime -> [Party] -> Script (ContractId Vault)
+createVault env owner amount releaseDelay watchtowers =
+  createVaultResult env owner amount releaseDelay watchtowers >>= expectPendingVault
+
+createVaultResult : TestEnv -> Party -> Decimal -> RelTime -> [Party] -> Script (Either SubmitError V2.TransferInstructionResult)
+createVaultResult env owner amount releaseDelay watchtowers =
+  submitVaultRequestV2 env owner amount $ encodeCreateVaultRequestMemo CreateVaultRequest with
+    releaseDelay
+    watchtowers
+
+requestRelease : TestEnv -> Party -> Decimal -> Time -> RelTime -> [Party] -> Script (Either SubmitError V2.TransferInstructionResult)
+requestRelease env owner releaseAmount releaseTime releaseDelay watchtowers =
+  submitVaultRequestV2 env owner 0.0 $ encodeReleaseRequestMemo ReleaseRequest with
+    releaseAmount
+    releaseTime
+    releaseDelay
+    watchtowers
+
+-- | Submit a vault request of `owner` with the given memo via the V2 transfer factory, using all
+-- unlocked holdings as inputs if the amount is positive.
+submitVaultRequestV2 : TestEnv -> Party -> Decimal -> Text -> Script (Either SubmitError V2.TransferInstructionResult)
+submitVaultRequestV2 env = submitVaultRequestToRegistryV2 env.registries env.instrId
+
+-- | `submitVaultRequestV2` for test environments other than `TestEnv`.
+submitVaultRequestToRegistryV2
+  : MultiRegistry.MultiRegistry -> V2.InstrumentId -> Party -> Decimal -> Text
+  -> Script (Either SubmitError V2.TransferInstructionResult)
+submitVaultRequestToRegistryV2 registries instrId owner amount memo = do
+  inputHoldingCids <- if amount > 0.0
+    then WalletClientV2.listUnlockedHoldingCidsFor (basicAccount owner) owner instrId
+    else pure []
+  now <- getTime
+  WalletClientV2.tryTransferV2Result registries owner V2.TransferFactory_Transfer with
+    transfer = V2.Transfer with
+      sender = basicAccount owner
+      receiver = basicAccount owner
+      amount
+      instrumentId = instrId
+      requestedAt = now
+      executeBefore = now `addRelTime` hours 1
+      inputHoldingCids
+      meta = reasonToMeta memo emptyMetadata
+    actors = [owner]
+    extraArgs = emptyExtraArgs
+
+submitVaultRequestAsV2
+  : TestEnv -> Party -> Party -> Decimal -> Text -> [ContractId V2.Holding] -> Time
+  -> Script (Either SubmitError V2.TransferInstructionResult)
+submitVaultRequestAsV2 env actor owner amount memo inputHoldingCids requestedAt =
+  WalletClientV2.tryTransferV2Result env.registries actor V2.TransferFactory_Transfer with
+    transfer = V2.Transfer with
+      sender = basicAccount owner
+      receiver = basicAccount owner
+      amount
+      instrumentId = env.instrId
+      requestedAt
+      executeBefore = requestedAt `addRelTime` hours 1
+      inputHoldingCids
+      meta = reasonToMeta memo emptyMetadata
+    actors = [actor]
+    extraArgs = emptyExtraArgs
+
+expectPendingVault : Either SubmitError V2.TransferInstructionResult -> Script (ContractId Vault)
+expectPendingVault (Left err) = fail $ "Expected a pending vault, but the request failed with " <> show err
+expectPendingVault (Right result) = case result.output of
+  V2.TransferInstructionResult_Pending cid -> pure $ fromInterfaceContractId cid
+  output -> fail $ "Expected a pending vault, got " <> show output
+
+expectSuccess : Script (Either SubmitError a) -> Script a
+expectSuccess action = action >>= \case
+  Left err -> fail $ "Expected success, but failed with " <> show err
+  Right result -> pure result
+
+-- | Expect the action to fail with an error containing the given text.
+expectFailure : Text -> Script (Either SubmitError a) -> Script ()
+expectFailure needle action = action >>= \case
+  Right _ -> fail $ "Expected a failure containing '" <> needle <> "', but the submission succeeded"
+  Left err -> unless (needle `Text.isInfixOf` show err) $
+    fail $ "Expected a failure containing '" <> needle <> "', got: " <> show err

@@ -39,6 +39,8 @@ import Splice.Round (OpenMiningRound(..))
 import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.Util hiding (require')
+import Splice.Vault (vault_transferFactoryV1_transferImpl)
+import Splice.Vault.Memo (reasonIsVaultMemo)
 
 data ExternalPartyAmuletRules_ExpireAmuletAllocationInput = ExternalPartyAmuletRules_ExpireAmuletAllocationInput
   with
@@ -379,6 +381,9 @@ amulet_transferFactoryV1_transferImpl
   -> Update Api.Token.TransferInstructionV1.TransferInstructionResult
 amulet_transferFactoryV1_transferImpl this actors arg | arg.transfer.receiver == lockManagerParty =
   governanceLock_transferFactoryV1_transferImpl this.dso actors arg
+amulet_transferFactoryV1_transferImpl this actors arg | reasonIsVaultMemo arg.transfer.meta =
+  -- vault requests, see "Splice.Vault"
+  vault_transferFactoryV1_transferImpl this.dso actors arg
 amulet_transferFactoryV1_transferImpl this actors arg = do
   let Api.Token.TransferInstructionV1.TransferFactory_Transfer {expectedAdmin, transfer, extraArgs} = arg
   let dso = this.dso

@@ -40,6 +40,7 @@ scaleAmuletConfig amuletPrice config = AmuletConfig with
   minDevelopmentFundMintingDelay = config.minDevelopmentFundMintingDelay
   amuletSwitchOverTimes = config.amuletSwitchOverTimes
   governanceLockConfig = None
+  vaultConfig = None
 
 test : Script ()
 test = script do

@@ -34,6 +34,7 @@ template ExternalPartyConfigState
     trafficPrice : Optional Decimal -- ^ USD price per MB for traffic
     supportedSynchronizerIds : Optional [Text] -- ^ Synchronizers traffic can be bought for, at the time the config state was created.
     minTrafficTopupAmount : Optional Int -- ^ Minimum traffic top-up amount at the time the config state was created.
+    vaultConfig : Optional VaultConfig -- ^ Time-locked vault configuration.
   where
     signatory dso
 

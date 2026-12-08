@@ -1,0 +1,433 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Time-locked vaults of Amulet, as specified in the CIP on time-locked vaults (CIP-XXXX).
+--
+-- A vault locks funds of its owner, such that releasing them always takes a release delay
+-- that the owner chose when creating the vault. During that delay, the owner and the
+-- watchtowers they chose can cancel the release. Vaults thereby protect owners against
+-- attackers who can sign transactions as the owner, but cannot change the owner's keys.
+--
+-- Vaults are represented as self-transfers of the owner via the token standard transfer
+-- APIs: vault requests are calls of `TransferFactory_Transfer` with a vault memo, and vaults
+-- implement the `TransferInstruction` interfaces. See `Splice.Vault.Memo` for the memos.
+module Splice.Vault (
+  -- * Templates and choices
+  Vault(..),
+  VaultKey(..),
+  Vault_DsoExpire(..),
+  Vault_DsoExpireResult(..),
+  VaultStatus(..),
+
+  -- * Token standard implementation
+  vault_transferFactoryV1_transferImpl,
+
+  -- * Utilities
+  vaultTransfer,
+  vaultCancelActors,
+  maxNumVaultsToMerge,
+) where
+
+import DA.Action (unless, when)
+import DA.Assert (assertDeadlineExceeded, assertWithinDeadline)
+import DA.ContractKeys (lookupNByKey)
+import DA.Foldable (forA_)
+import DA.List (dedupSort, sortOn)
+import DA.List.Total (head)
+import DA.Map qualified as Map
+import DA.Optional (optionalToList)
+import DA.Time
+
+import Splice.Amulet
+import Splice.Amulet.TokenApiUtils
+import Splice.Amulet.TwoStepTransfer (holdingToTransferInputs)
+import Splice.AmuletConfig (vaultMaximumReleaseDelay, vaultMinimumAmount)
+import Splice.AmuletRules
+import Splice.Api.Token.HoldingV1 (Holding)
+import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.TransferInstructionV1 qualified as V1
+import Splice.Api.Token.TransferInstructionV2 qualified as V2
+import Splice.Expiry (TimeLock(..))
+import Splice.ExternalPartyConfigState
+import Splice.GovernanceLock (unfeaturedPaymentContextAndConfigFromChoiceContext, unlockAmulet)
+import Splice.TokenStandard.Utils hiding (require, require', reasonMetaKey)
+import Splice.Types
+import Splice.Util
+import Splice.Vault.Memo
+
+-- | The key of a vault. Vaults with the same key are merged on a best-effort basis.
+data VaultKey = VaultKey with
+    dso : Party
+    owner : Party
+    releaseDelay : RelTime
+    watchtowers : [Party]
+      -- ^ Sorted and deduplicated.
+    status : VaultStatus
+  deriving (Eq, Show, Serializable)
+
+-- | A time-locked vault of Amulet.
+--
+-- Signed by the DSO party and the owner. The owner creates vaults and requests releases
+-- through `TransferFactory_Transfer`. The owner and the watchtowers cancel releases by
+-- rejecting the releasing vault through `TransferInstruction_Reject`.
+--
+-- Releasing vaults are visible to the watchtowers; locked vaults are not, so that the
+-- vaulted balances of an owner stay private from its watchtowers.
+template Vault
+  with
+    dso : Party
+    owner : Party
+    amount : Decimal
+    lockedAmulet : ContractId LockedAmulet
+      -- ^ The funds of the vault, locked for the DSO party: without expiry for a locked vault,
+      -- and until the release time for a releasing vault.
+    releaseDelay : RelTime
+      -- ^ The minimum time from a release request until the release time.
+    watchtowers : [Party]
+      -- ^ Parties that can cancel releases. Sorted and deduplicated.
+    status : VaultStatus
+    requestedAt : Time
+      -- ^ Time of the request that created the vault.
+    originalVaultCid : Optional (ContractId Vault)
+      -- ^ The vault that this vault continues, if any, e.g., the locked vault that a partial release
+      -- or a merge split off from.
+  where
+    signatory dso, owner
+    observer case status of
+      VS_Locked -> []
+      VS_Releasing _ -> watchtowers
+    ensure amount > 0.0 && releaseDelay > aunit && watchtowers == dedupSort watchtowers
+    key (VaultKey with dso; owner; releaseDelay; watchtowers; status) : VaultKey
+    maintainer key.dso
+
+    choice Vault_DsoExpire : Vault_DsoExpireResult
+      -- ^ Archive a releasing vault after its release time, so that SV nodes do not store
+      -- vaults whose funds are already available to the owner.
+      --
+      -- There is nothing to do with `lockedAmulet`: its lock expired at the release time,
+      -- so wallets already treat it as available funds of the owner.
+      controller dso
+      do
+        case status of
+          VS_Locked -> fail "Only releasing vaults can be expired"
+          VS_Releasing releaseTime -> assertDeadlineExceeded "releaseTime" releaseTime
+        pure Vault_DsoExpireResult
+
+    interface instance V1.TransferInstruction for Vault where
+      view = V1.TransferInstructionView with
+        originalInstructionCid = toInterfaceContractId <$> originalVaultCid
+        transfer = vaultTransfer this
+        status = V1.TransferPendingInternalWorkflow with
+          pendingActions = case status of
+            VS_Locked -> Map.empty
+            VS_Releasing _ -> Map.singleton owner "reject to cancel the release"
+        meta = emptyMetadata
+
+      transferInstruction_acceptImpl _ _ = fail "Vaults cannot be accepted"
+      -- The V1 choice is consuming, and its controller is the receiver, i.e., the owner.
+      transferInstruction_rejectImpl _ arg = vault_cancelReleaseImpl this arg.extraArgs
+      transferInstruction_withdrawImpl _ _ = fail "Vaults cannot be withdrawn"
+      transferInstruction_updateImpl _ _ = fail "Vaults cannot be updated"
+
+    interface instance V2.TransferInstruction for Vault where
+      view = V2.TransferInstructionView with
+        originalInstructionCid = toInterfaceContractId <$> originalVaultCid
+        transfer = upcast (vaultTransfer this)
+        expiresAt = case status of
+          VS_Locked -> None
+          VS_Releasing releaseTime -> Some releaseTime
+        availableActions = case status of
+          VS_Locked -> Map.empty
+          VS_Releasing _ -> Map.singleton V2.TIA_Reject (vaultCancelActors this)
+        meta = emptyMetadata
+
+      transferInstruction_acceptImpl _ _ = fail "Vaults cannot be accepted"
+      transferInstruction_rejectImpl self arg = do
+        requireReleasing this
+        archiveAndCheckActors self arg.actors (vaultCancelActors this)
+        upcast <$> vault_cancelReleaseImpl this arg.extraArgs
+      transferInstruction_withdrawImpl _ _ = fail "Vaults cannot be withdrawn"
+
+      transferInstruction_acceptExtraObservers _ = observer this
+      transferInstruction_rejectExtraObservers _ = observer this
+      transferInstruction_withdrawExtraObservers _ = observer this
+
+data Vault_DsoExpireResult = Vault_DsoExpireResult {}
+  deriving (Serializable)
+
+-- | The maximum number of vaults that a request merges.
+maxNumVaultsToMerge : Int
+maxNumVaultsToMerge = 20
+
+-- | The self-transfer that represents a vault.
+vaultTransfer : Vault -> V1.Transfer
+vaultTransfer vault = V1.Transfer with
+  sender = vault.owner
+  receiver = vault.owner
+  amount = vault.amount
+  instrumentId = amuletInstrumentId vault.dso
+  requestedAt = vault.requestedAt
+  executeBefore = maxBound
+  inputHoldingCids = [toInterfaceContractId vault.lockedAmulet]
+  meta = reasonToMeta (encodeVaultMemo vault.status vault.releaseDelay vault.watchtowers) emptyMetadata
+
+-- | The alternative sets of actors that can cancel a release: the owner or any of the watchtowers.
+vaultCancelActors : Vault -> [[Party]]
+vaultCancelActors vault = [vault.owner] :: map (\watchtower -> [watchtower]) vault.watchtowers
+
+requireReleasing : Vault -> Update Time
+requireReleasing vault = case vault.status of
+  VS_Locked -> fail "Only releasing vaults can be rejected, which cancels their release"
+  VS_Releasing releaseTime -> pure releaseTime
+
+-- | Cancel the release of a releasing vault by relocking its funds in a locked vault with
+-- the same parameters. Callers MUST archive the releasing vault.
+--
+-- The locked vault is not merged with the other locked vaults with the same parameters,
+-- as watchtowers can cancel releases, and must not learn the vaulted balances of the owner.
+-- Later requests of the owner merge it.
+vault_cancelReleaseImpl : Vault -> ExtraArgs -> Update V1.TransferInstructionResult
+vault_cancelReleaseImpl vault extraArgs = do
+  releaseTime <- requireReleasing vault
+  assertWithinDeadline "releaseTime" releaseTime
+  (context, _) <- unfeaturedPaymentContextAndConfigFromChoiceContext vault.dso extraArgs.context
+  let forOwner = ForOwner with dso = vault.dso; owner = vault.owner
+      reason = encodeVaultMemo VS_Locked vault.releaseDelay vault.watchtowers
+  (amuletCid, (unlockedAmount, _)) <- unlockAmulet forOwner vault.lockedAmulet
+  requireMatchExpected ("locked amount", unlockedAmount) vault.amount
+  (lockedAmuletCids, changeCid) <- lockVaultFunds forOwner [(vault.amount, maxBound)] [toInterfaceContractId amuletCid] context reason
+  lockedAmulet <- requireSingleLockWithoutChange lockedAmuletCids changeCid
+  create Vault with
+    dso = vault.dso
+    owner = vault.owner
+    amount = vault.amount
+    lockedAmulet
+    releaseDelay = vault.releaseDelay
+    watchtowers = vault.watchtowers
+    status = VS_Locked
+    requestedAt = vault.requestedAt
+    originalVaultCid = None
+  pure V1.TransferInstructionResult with
+    senderChangeCids = []
+    output = V1.TransferInstructionResult_Failed
+    meta = emptyMetadata
+
+-- Vault requests
+-----------------
+
+-- | Handle a self-transfer with a vault memo, i.e., a vault request, or reject a transfer with a vault memo
+-- that is not a self-transfer.
+vault_transferFactoryV1_transferImpl
+  :  Party
+  -> [Party]
+  -> V1.TransferFactory_Transfer
+  -> Update V1.TransferInstructionResult
+vault_transferFactoryV1_transferImpl dso actors arg = do
+  let transfer = arg.transfer
+  require "Transfers with a vault memo must be self-transfers" (transfer.sender == transfer.receiver)
+  checkActors actors [[transfer.sender]]
+
+  -- validate call to factory
+  requireMatchExpected ("admin", arg.expectedAdmin) dso
+  requireMatchExpected ("instrumentId", transfer.instrumentId) (amuletInstrumentId dso)
+  assertInPast24Hours "transfer.requestedAt" transfer.requestedAt
+  assertWithinDeadline "transfer.executeBefore" transfer.executeBefore
+  ensureNoAccountMeta "transfer" "sender" transfer.meta
+  ensureNoAccountMeta "transfer" "receiver" transfer.meta
+
+  let reason = reasonFromMeta transfer.meta
+  request <- parseVaultRequest reason
+  (context, state) <- unfeaturedPaymentContextAndConfigFromChoiceContext dso arg.extraArgs.context
+  let forOwner = ForOwner with dso; owner = transfer.sender
+  case request of
+    VR_CreateVault createRequest -> vault_createImpl forOwner transfer reason context state createRequest
+    VR_RequestRelease releaseRequest -> vault_requestReleaseImpl forOwner transfer reason context state releaseRequest
+
+vault_createImpl
+  :  ForOwner
+  -> V1.Transfer
+  -> Text
+  -> ExternalPartyTransferContext
+  -> ExternalPartyConfigState
+  -> CreateVaultRequest
+  -> Update V1.TransferInstructionResult
+vault_createImpl forOwner transfer reason context state request = do
+  require' ("transfer.amount", transfer.amount) isGreaterOrEqualR ("minimum vault amount", vaultMinimumAmount state.vaultConfig)
+  require' ("release delay", request.releaseDelay) isGreaterR ("zero", aunit)
+  require' ("release delay", request.releaseDelay) isLessOrEqualR ("maximum release delay", vaultMaximumReleaseDelay state.vaultConfig)
+  require "At least one input holding must be provided" (not $ null transfer.inputHoldingCids)
+
+  -- merge the new funds with the existing locked vaults with the same parameters
+  let key = VaultKey with
+        dso = forOwner.dso
+        owner = forOwner.owner
+        releaseDelay = request.releaseDelay
+        watchtowers = request.watchtowers
+        status = VS_Locked
+  existingVaults <- lookupVaultsToMerge key
+  (unlockedCids, existingAmount) <- unlockVaults forOwner existingVaults
+  let totalAmount = transfer.amount + existingAmount
+  -- the unlocked holdings sum up to exactly the locked amounts, so any change comes from the new inputs
+  (lockedAmuletCids, changeCid) <- lockVaultFunds forOwner [(totalAmount, maxBound)] (unlockedCids <> transfer.inputHoldingCids) context reason
+  lockedAmulet <- requireSingleLock lockedAmuletCids
+  vaultCid <- create Vault with
+    dso = forOwner.dso
+    owner = forOwner.owner
+    amount = totalAmount
+    lockedAmulet
+    releaseDelay = request.releaseDelay
+    watchtowers = request.watchtowers
+    status = VS_Locked
+    requestedAt = transfer.requestedAt
+    originalVaultCid = vaultLineage existingVaults
+  pure V1.TransferInstructionResult with
+    senderChangeCids = toInterfaceContractId <$> optionalToList changeCid
+    output = V1.TransferInstructionResult_Pending with
+      transferInstructionCid = toInterfaceContractId vaultCid
+    meta = emptyMetadata
+
+vault_requestReleaseImpl
+  :  ForOwner
+  -> V1.Transfer
+  -> Text
+  -> ExternalPartyTransferContext
+  -> ExternalPartyConfigState
+  -> ReleaseRequest
+  -> Update V1.TransferInstructionResult
+vault_requestReleaseImpl forOwner transfer reason context state request = do
+  require' ("release-amount", request.releaseAmount) isGreaterR ("zero", 0.0)
+  -- the release time must be at least the release delay, and at most the release delay plus 24 hours in the future
+  assertInNext24Hours "release-time - vault-release-delay-hours" (request.releaseTime `addRelTime` negate request.releaseDelay)
+
+  -- draw the released amount from the locked vaults with the given parameters, merging them
+  let key = VaultKey with
+        dso = forOwner.dso
+        owner = forOwner.owner
+        releaseDelay = request.releaseDelay
+        watchtowers = request.watchtowers
+        status = VS_Locked
+  existingVaults <- lookupVaultsToMerge key
+  when (null existingVaults) $
+    fail $ "No locked vault found with the parameters of the release request: " <> show key
+  (unlockedCids, totalAmount) <- unlockVaults forOwner existingVaults
+  require' ("release-amount", request.releaseAmount) isLessOrEqualR ("vault amount", totalAmount)
+  let remainingAmount = totalAmount - request.releaseAmount
+  -- a release of the whole vault is allowed even if it is below the minimum vault amount
+  when (remainingAmount > 0.0) $
+    require' ("remaining vault amount", remainingAmount) isGreaterOrEqualR ("minimum vault amount", vaultMinimumAmount state.vaultConfig)
+
+  let remainingLock = if remainingAmount > 0.0 then [(remainingAmount, maxBound)] else []
+  (lockedAmuletCids, changeCid) <- lockVaultFunds forOwner ((request.releaseAmount, request.releaseTime) :: remainingLock) unlockedCids context reason
+  (releasingLockedAmulet, optRemainingLockedAmulet) <- case (lockedAmuletCids, changeCid) of
+    ([releasing], None) -> pure (releasing, None)
+    ([releasing, remaining], None) -> pure (releasing, Some remaining)
+    _ -> fail $ "Unexpected result of locking the vault funds: " <> show (lockedAmuletCids, changeCid)
+
+  releasingVaultCid <- create Vault with
+    dso = forOwner.dso
+    owner = forOwner.owner
+    amount = request.releaseAmount
+    lockedAmulet = releasingLockedAmulet
+    releaseDelay = request.releaseDelay
+    watchtowers = request.watchtowers
+    status = VS_Releasing with releaseTime = request.releaseTime
+    requestedAt = transfer.requestedAt
+    originalVaultCid = None
+  forA_ optRemainingLockedAmulet \lockedAmulet -> create Vault with
+    dso = forOwner.dso
+    owner = forOwner.owner
+    amount = remainingAmount
+    lockedAmulet
+    releaseDelay = request.releaseDelay
+    watchtowers = request.watchtowers
+    status = VS_Locked
+    requestedAt = transfer.requestedAt
+    originalVaultCid = vaultLineage existingVaults
+
+  pure V1.TransferInstructionResult with
+    -- release requests ignore the transfer amount, and return the input holdings unchanged
+    senderChangeCids = transfer.inputHoldingCids
+    output = V1.TransferInstructionResult_Pending with
+      transferInstructionCid = toInterfaceContractId releasingVaultCid
+    meta = emptyMetadata
+
+-- Helpers
+----------
+
+-- | Look up the vaults with the given key to merge, largest first.
+lookupVaultsToMerge : VaultKey -> Update [(ContractId Vault, Vault)]
+lookupVaultsToMerge key = do
+  vaults <- lookupNByKey @Vault maxNumVaultsToMerge key
+  pure $ sortOn (\(_, vault) -> negate vault.amount) vaults
+
+-- | The lineage of a vault that merges the given vaults: it continues the first one.
+vaultLineage : [(ContractId Vault, Vault)] -> Optional (ContractId Vault)
+vaultLineage vaults = do
+  (vaultCid, vault) <- head vaults
+  pure $ case vault.originalVaultCid of
+    Some originalVaultCid -> originalVaultCid
+    None -> vaultCid
+
+-- | Archive the given vaults and unlock their funds, returning the unlocked holdings and their total amount.
+unlockVaults : ForOwner -> [(ContractId Vault, Vault)] -> Update ([ContractId Holding], Decimal)
+unlockVaults forOwner vaults = do
+  unlocked <- forA vaults \(vaultCid, vault) -> do
+    -- double-check the vault found by key, as the key only constrains its maintainer
+    requireMatchExpected ("vault.owner", vault.owner) forOwner.owner
+    requireMatchExpected ("vault.dso", vault.dso) forOwner.dso
+    -- safe, as the vault was fetched by key just before and its fields are checked above
+    potentiallyUnsafeArchive vaultCid
+    (amuletCid, (unlockedAmount, _)) <- unlockAmulet forOwner vault.lockedAmulet
+    requireMatchExpected ("locked amount", unlockedAmount) vault.amount
+    pure (toInterfaceContractId amuletCid, unlockedAmount)
+  pure (map fst unlocked, sum (map snd unlocked))
+
+requireSingleLock : [ContractId LockedAmulet] -> Update (ContractId LockedAmulet)
+requireSingleLock lockedAmuletCids = case lockedAmuletCids of
+  [lockedAmulet] -> pure lockedAmulet
+  _ -> fail $ "Expected exactly one locked amulet, got: " <> show lockedAmuletCids
+
+requireSingleLockWithoutChange : [ContractId LockedAmulet] -> Optional (ContractId Amulet) -> Update (ContractId LockedAmulet)
+requireSingleLockWithoutChange lockedAmuletCids changeCid = do
+  unless (changeCid == None) $ fail $ "Unexpected change when relocking vault funds: " <> show changeCid
+  requireSingleLock lockedAmuletCids
+
+-- | Lock the given amounts until the given expiry times for the owner, funded by the given holdings of the owner.
+-- `reason` is the memo of the request being handled, which the transfer reports as its reason.
+lockVaultFunds
+  :  ForOwner
+  -> [(Decimal, Time)]
+  -> [ContractId Holding]
+  -> ExternalPartyTransferContext
+  -> Text
+  -> Update ([ContractId LockedAmulet], Optional (ContractId Amulet))
+lockVaultFunds forOwner locks inputHoldingCids context reason = do
+  inputs <- holdingToTransferInputs forOwner inputHoldingCids
+  let mkOutput (amount, expiresAt) = TransferOutput with
+        receiver = forOwner.owner
+        amount
+        receiverFeeRatio = 0.0 -- irrelevant as fees are always zero
+        lock = Some TimeLock with
+          expiresAt
+          holders = [forOwner.dso]
+          optContext = Some vaultLockContext
+        meta = Some $ reasonToMeta reason emptyMetadata
+  result <- executeExternalPartyTransfer forOwner.dso context Splice.AmuletRules.Transfer with
+    sender = forOwner.owner
+    provider = forOwner.owner -- the sender is serving as its own "app provider"
+    outputs = map mkOutput locks
+    inputs
+    beneficiaries = None
+  lockedAmuletCids <- forA result.createdAmulets \case
+    TransferResultLockedAmulet lockedAmulet -> pure lockedAmulet
+    createdAmulet -> fail $ "Expected a locked amulet, got: " <> show createdAmulet
+  pure (lockedAmuletCids, result.senderChangeAmulet)
+
+-- Instances
+------------
+
+instance HasCheckedFetch Vault ForOwner where
+  contractGroupId vault = ForOwner with dso = vault.dso; owner = vault.owner
+
+instance HasCheckedFetch Vault ForDso where
+  contractGroupId vault = ForDso with dso = vault.dso
