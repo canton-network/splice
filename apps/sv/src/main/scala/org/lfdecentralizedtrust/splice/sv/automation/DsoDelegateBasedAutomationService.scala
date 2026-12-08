@@ -124,6 +124,14 @@ class DsoDelegateBasedAutomationService(
         svTaskContext,
       )
     )
+    registerTrigger(
+      new ExpireFeaturedAppUnderlockInstructionTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
 
     registerTrigger(new MergeUnclaimedRewardsTrigger(triggerContext, svTaskContext))
     registerTrigger(
@@ -356,5 +364,6 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[ExecuteRevokeFeaturedAppRightInstructionTrigger],
     aTrigger[ExpireRevokeFeaturedAppRightInstructionTrigger],
     aTrigger[ExecuteFeaturedAppUnderlockInstructionTrigger],
+    aTrigger[ExpireFeaturedAppUnderlockInstructionTrigger],
   )
 }

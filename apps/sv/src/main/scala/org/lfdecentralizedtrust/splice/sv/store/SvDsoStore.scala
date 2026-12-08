@@ -1196,6 +1196,20 @@ trait SvDsoStore
       tc: TraceContext
   ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]]
 
+  /** Lists the `FeaturedAppUnderlockInstruction`s past their `expiresAt`,
+    * whether or not their provider has a `FeaturedAppRight`.
+    *
+    * Unavailable parties are not filtered out: the DSO party is the only
+    * stakeholder of an instruction, and it is always available.
+    */
+  def listExpiredFeaturedAppUnderlockInstructions: ListExpiredContracts[
+    splice.dso.instruction.FeaturedAppUnderlockInstruction.ContractId,
+    splice.dso.instruction.FeaturedAppUnderlockInstruction,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.dso.instruction.FeaturedAppUnderlockInstruction.COMPANION
+    )
+
   /** List the featured app providers whose underlock status differs from the one on their `FeaturedAppRight`.
     *
     * A provider is underlocked if enforcement is enabled and its full featured app locks sum to less than

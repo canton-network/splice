@@ -536,6 +536,8 @@ case class SvAppBackendConfig(
     delegatelessAutomationProvisionalFeaturedAppLockConversionBatchSize: Int = 50,
     // How many featured app rights past their underlock deadline to archive per batch
     delegatelessAutomationFeaturedAppPermanentUnderlockBatchSize: Int = 100,
+    // How many expired underlock instructions to archive per batch
+    delegatelessAutomationExpiredFeaturedAppUnderlockInstructionBatchSize: Int = 100,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
     // Skip synchronizer initialization and synchronizer config reconciliation.

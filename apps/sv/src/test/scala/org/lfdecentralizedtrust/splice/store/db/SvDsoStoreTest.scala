@@ -3956,6 +3956,65 @@ class DbSvDsoStoreTest
     }
   }
 
+  "listExpiredFeaturedAppUnderlockInstructions" should {
+
+    def cidsAt(store: SvDsoStore, now: CantonTimestamp, limit: Int = 10) =
+      store
+        .listExpiredFeaturedAppUnderlockInstructions(
+          now,
+          PageLimit.tryCreate(limit),
+        )(TraceContext.empty)
+        .futureValue
+        .map(_.contract.contractId)
+
+    "return expired instructions, whether or not their provider has a right" in {
+      val unfeatured = featuredAppUnderlockInstruction(userParty(1))
+      val featured = featuredAppUnderlockInstruction(userParty(3))
+      val later = featuredAppUnderlockInstruction(
+        userParty(2),
+        expiresAt = time(4).toInstant,
+      )
+      val otherDso =
+        featuredAppUnderlockInstruction(userParty(1), dso = userParty(4))
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(featuredAppRight(userParty(3)))(
+          store.multiDomainAcsStore
+        )
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(unfeatured, featured, later, otherDso)
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+      } yield {
+        // An instruction is not expired at its own expiresAt.
+        cidsAt(store, time(2)) shouldBe empty
+        cidsAt(store, time(3)) should contain theSameElementsAs Seq(
+          unfeatured.contractId,
+          featured.contractId,
+        )
+        cidsAt(store, time(5)) should contain theSameElementsAs Seq(
+          unfeatured.contractId,
+          featured.contractId,
+          later.contractId,
+        )
+      }
+    }
+
+    "return at most limit instructions" in {
+      val instructions =
+        (1 to 3).map(i => featuredAppUnderlockInstruction(userParty(i)))
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(instructions)(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+      } yield {
+        val result = cidsAt(store, time(3), limit = 2)
+        result should have size 2
+        instructions.map(_.contractId) should contain allElementsOf result
+      }
+    }
+  }
+
   "listFeaturedAppUnderlockStatusChanges" should {
 
     // Different thresholds per kind so the tests show which one applies

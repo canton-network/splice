@@ -1,6 +1,7 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppUnderlockInstruction
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
@@ -15,8 +16,13 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   SpliceTestConsoleEnvironment,
 }
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
-import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.FeaturedAppPermanentUnderlockTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
+  ExecuteFeaturedAppUnderlockInstructionTrigger,
+  ExpireFeaturedAppUnderlockInstructionTrigger,
+  FeaturedAppPermanentUnderlockTrigger,
+}
 import org.lfdecentralizedtrust.splice.util.*
+import org.slf4j.event.Level
 
 import java.time.Instant
 import scala.concurrent.duration.*
@@ -142,18 +148,47 @@ class FeaturedAppUnderlockIntegrationTest
     }
   }
 
-  // TODO(canton-network/splice-sv-fa-locking#205): pause the trigger that
-  // expires underlock instructions here, once it exists.
-  "execute an expired instruction that has not been archived yet" in { implicit env =>
+  "archive an expired instruction by expiring or executing it" in { implicit env =>
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-    withStatusUpdateTriggerPaused {
+    val expiredAt = Instant.now().minusSeconds(60)
+
+    // expiry trigger runs
+    setTriggersWithin(
+      triggersToPauseAtStart = Seq(statusUpdateTrigger, executeTrigger)
+    ) {
       grantFeaturedAppRight(aliceWalletClient)
-      actAndCheck(
-        "the DSO party creates an underlock instruction for alice " +
-          "that expired a minute ago",
-        createUnderlockInstruction(alice, Instant.now().minusSeconds(60)),
+      loggerFactory.assertEventuallyLogsSeq(
+        SuppressionRule.LevelAndAbove(Level.WARN)
       )(
-        "the instruction is archived and alice's right is suspended",
+        actAndCheck(
+          "the DSO party creates an expired instruction for alice, who has " +
+            "a right",
+          createUnderlockInstruction(alice, expiredAt),
+        )(
+          "the expiry trigger archives it, and alice's right is not suspended",
+          _ => {
+            underlockInstructionsFor(alice) shouldBe empty
+            isSuspended(alice) shouldBe false
+          },
+        ),
+        entries =>
+          forAtLeast(1, entries)(
+            _.warningMessage should include(
+              "Expired FeaturedAppUnderlockInstruction"
+            )
+          ),
+      )
+    }
+
+    // execute trigger runs
+    setTriggersWithin(
+      triggersToPauseAtStart = Seq(statusUpdateTrigger, expireTrigger)
+    ) {
+      actAndCheck(
+        "the DSO party creates another expired instruction for alice",
+        createUnderlockInstruction(alice, expiredAt),
+      )(
+        "the execute trigger executes it and suspends alice's right",
         _ => {
           underlockInstructionsFor(alice) shouldBe empty
           isSuspended(alice) shouldBe true
@@ -204,12 +239,18 @@ class FeaturedAppUnderlockIntegrationTest
   private def withStatusUpdateTriggerPaused[T](block: => T)(implicit
       env: SpliceTestConsoleEnvironment
   ): T =
-    setTriggersWithin(
-      triggersToPauseAtStart = Seq(
-        sv1Backend.dsoAutomation
-          .trigger[FeaturedAppUnderlockStatusUpdateTrigger]
-      )
-    )(block)
+    setTriggersWithin(triggersToPauseAtStart = Seq(statusUpdateTrigger))(block)
+
+  private def statusUpdateTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoAutomation.trigger[FeaturedAppUnderlockStatusUpdateTrigger]
+
+  private def executeTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation
+      .trigger[ExecuteFeaturedAppUnderlockInstructionTrigger]
+
+  private def expireTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation
+      .trigger[ExpireFeaturedAppUnderlockInstructionTrigger]
 
   private def createUnderlockInstruction(
       provider: PartyId,
