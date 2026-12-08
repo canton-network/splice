@@ -30,6 +30,7 @@
       "autoscaleMax": 30,
       "autoscaleMin": 2,
       "global": {
+        "hub": "docker.io/istio",
         "istioNamespace": "cluster-ingress",
         "logAsJson": true,
         "proxy": {
