@@ -14,7 +14,13 @@ from typing import Callable, Optional
 
 STATIC_GROUPS = ("python", "daml", "gha", "grafana", "base_images", "npm_names")
 FULL_SBT_CMD = "lintStatic"
-ALL_NPM_LINTS = ("apps-frontends", "pulumi", "load-tester", "party-allocator")
+ALL_NPM_LINTS = (
+    "apps-frontends",
+    "pulumi",
+    "load-tester",
+    "party-allocator",
+    "token-standard-cli",
+)
 
 RUN_ALL = re.compile(
     r"^(nix/|\.github/actions/scripts/select_checks\.py$"
@@ -51,6 +57,7 @@ NPM_LINT_SOURCES = {
     "pulumi": re.compile(r"^cluster/"),
     "load-tester": re.compile(r"^load-tester/"),
     "party-allocator": re.compile(r"^party-allocator/|^daml/"),
+    "token-standard-cli": re.compile(r"^token-standard/"),
 }
 KNOWN = re.compile(
     r"\.(scala|sbt|java|py|daml|sh|md|mdx|rst|txt)$"

@@ -20,18 +20,19 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@daml/types": "^3.4.11",
+    "@daml/types": "^3.7.4",
     "@mojotech/json-type-validation": "^3.1.0",
-    "bignumber.js": "^9.2.1",
+    "bignumber.js": "^11.1.5",
     "commander": "^15.1.0",
-    "dayjs": "^1.11.13"
+    "dayjs": "^1.11.23"
   },
   "devDependencies": {
-    "@types/node": "^22.13.5",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.6",
     "@typescript-eslint/eslint-plugin": "^8.72.1",
-    "eslint": "8.57.0",
+    "eslint": "10.14.0",
     "msw": "^2.7.3",
-    "prettier": "^3.5.3",
+    "prettier": "^3.10.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.7.3",
     "vitest": "^4.1.11"

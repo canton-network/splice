@@ -129,6 +129,15 @@ interned_strings
 key_value_store
   primary key uc_key_value_store (store_id integer, key text)
 
+party_to_participant_participant_counts
+  primary key party_to_participant_participant_counts_pkey (store_id integer, participant text)
+
+party_to_participant_party_counts
+  primary key party_to_participant_party_counts_pkey (store_id integer)
+
+party_to_participant_store
+  primary key party_to_participant_store_pkey (store_id integer, party text)
+
 round_party_totals
   primary key round_party_totals_pkey (store_id integer, closed_round bigint, party text)
 
