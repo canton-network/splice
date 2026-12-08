@@ -152,7 +152,7 @@ class DistributedDomainIntegrationTest
       bobWalletClient.tap(1000)
     }
 
-    clue("sv4's and bob's participants sign with ML-DSA, the others keep the default") {
+    clue("sv4's and bob's participants sign with ML-DSA, the others keep the EC default") {
       def signingKeySpecs(participant: ParticipantClientReference) =
         participant.keys.secret
           .list(filterPurpose = Set(KeyPurpose.Signing))

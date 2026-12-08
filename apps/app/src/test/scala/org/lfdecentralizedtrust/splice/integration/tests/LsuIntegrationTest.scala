@@ -88,8 +88,8 @@ class LsuIntegrationTest
 
   private val successorPv = ProtocolVersion.v37
 
-  // Narrower than the defaults, but covers all keys used in this test
-  // (Ed25519/Curve25519, and ML-DSA for sv4's participant from the shared Canton).
+  // Narrower than the defaults (e.g., we remove EcSecp256k1)
+  // but covers all keys used in this test (sv-4 uses MlDsa65)
   private val successorSigningSpecs = RequiredSigningSpecs(
     algorithms = NonEmpty(
       Set,
