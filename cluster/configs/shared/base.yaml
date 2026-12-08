@@ -1,4 +1,12 @@
 # Reference configuration options
+auth0:
+  audiences:
+    ledgerApi:
+      type: 'namespaced-managed'
+    validatorApi:
+      type: 'namespaced-managed'
+    svAppApi:
+      type: 'namespaced-managed'
 cluster:
   nodePools:
     apps:
