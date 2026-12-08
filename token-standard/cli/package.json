@@ -27,9 +27,10 @@
     "dayjs": "^1.11.23"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.6",
     "@typescript-eslint/eslint-plugin": "^8.72.1",
-    "eslint": "8.57.0",
+    "eslint": "10.14.0",
     "msw": "^2.7.3",
     "prettier": "^3.10.1",
     "ts-node": "^10.9.2",
