@@ -477,7 +477,9 @@ class RollForwardLsuDRIntegrationTest
 
         clue("stop apps manually to prevent errors from the synchronizer being force stopped") {
           stopAllAsync(
-            ((allSvLocalBackends: Seq[AppBackendReference]) ++ allScanLocalBackends)*
+            (Seq[AppBackendReference](
+              aliceValidatorBackend
+            ) ++ allSvLocalBackends ++ allScanLocalBackends)*
           ).futureValue
           allSvLocalBackends.par.foreach(
             _.participantClient.synchronizers.disconnect_all()
