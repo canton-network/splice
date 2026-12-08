@@ -227,7 +227,7 @@ object BuildCommon {
         ) ++
         addCommandAlias(
           "formatFix",
-          s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; headerCreate",
+          s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; token-standard-cli/npmFix ; headerCreate",
         ) ++
         addCommandAlias(
           "lintStaticFormat",
@@ -243,7 +243,7 @@ object BuildCommon {
         ) ++
         addCommandAlias(
           "lintCompiled",
-          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint",
+          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint ; token-standard-cli/npmLint",
         ) ++
         addCommandAlias(
           "lint",
