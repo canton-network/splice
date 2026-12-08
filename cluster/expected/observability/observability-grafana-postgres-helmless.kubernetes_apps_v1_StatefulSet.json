@@ -9,10 +9,6 @@
       "namespace": "observability"
     },
     "spec": {
-      "persistentVolumeClaimRetentionPolicy": {
-        "whenDeleted": "Delete",
-        "whenScaled": "Retain"
-      },
       "replicas": 1,
       "selector": {
         "matchLabels": {

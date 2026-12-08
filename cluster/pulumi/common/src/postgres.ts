@@ -8,7 +8,14 @@ import * as _ from 'lodash';
 import { Resource } from '@pulumi/pulumi';
 
 import { CnChartVersion } from './artifacts';
-import { clusterSmallDisk, CloudSqlConfig, config, SplicePostgresConfig } from './config';
+import {
+  clusterIsResetPeriodically,
+  clusterProdLike,
+  clusterSmallDisk,
+  CloudSqlConfig,
+  config,
+  SplicePostgresConfig,
+} from './config';
 import { spliceConfig } from './config/config';
 import { GcpProject } from './config/gcpConfig';
 import {
@@ -525,10 +532,14 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
           // Delete the PVCs together with the StatefulSet. Otherwise Kubernetes keeps them, and a later
           // `pulumi up` reattaches a volume holding the previous password hash, which no longer matches
           // the newly generated password.
-          persistentVolumeClaimRetentionPolicy: {
-            whenDeleted: 'Delete',
-            whenScaled: 'Retain',
-          },
+          ...(!clusterProdLike || clusterIsResetPeriodically
+            ? {
+                persistentVolumeClaimRetentionPolicy: {
+                  whenDeleted: 'Delete',
+                  whenScaled: 'Retain',
+                },
+              }
+            : {}),
           volumeClaimTemplates: [
             {
               metadata: { name: pvcTemplateName },
