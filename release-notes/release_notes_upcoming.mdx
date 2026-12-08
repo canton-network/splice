@@ -32,6 +32,12 @@
       On SV nodes with a large DSO store, the rebuild can take several minutes and adds read and index-write load on the database
       during that time.
 
+    - The validator app no longer stores any update history (see #4880 and #5523).
+      A database migration now truncates the unused `update_history_*` tables
+      (and the incremental ACS snapshot tables that reference them) when the database holds only validator and wallet histories,
+      which frees their disk space.
+      Databases that also hold Scan, SV or Splitwell histories are not touched.
+
   - Docker Compose
 
     - **Breaking** The Docker Compose validator's `start.sh` now deploys the Canton Wallet Gateway and the Portfolio UI
