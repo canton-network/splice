@@ -128,23 +128,6 @@ class LocalNetFrontendIntegrationTest
       }
     }
 
-  private def testStaticSynchronizerParameters(): Unit =
-    clue("The static synchronizer parameters require ML-DSA, as Canton's defaults do") {
-      // The sequencer's admin API is not exposed, so read the parameters it logs when initialized
-      val logLine = Seq(
-        "bash",
-        "-c",
-        "docker logs canton 2>&1 | grep -o -m1 'required signing specs = RequiredSigningSpecs([^)]*), keys = Set([^)]*))'",
-      ).!!
-      inside(logLine.trim) { case requiredSigningSpecsLog(algorithms, keys) =>
-        algorithms should include("ML-DSA-65")
-        keys should include("ML-DSA-65")
-      }
-    }
-
-  private val requiredSigningSpecsLog =
-    raw"required signing specs = RequiredSigningSpecs\(algorithms = Set\(([^)]*)\), keys = Set\(([^)]*)\)\)".r
-
   private val token = AuthUtil.testToken(AuthUtil.testAudience, "ledger-api-user", "unsafe")
 
   private def testTokenStandardApi(implicit env: FixtureParam): Unit =
@@ -196,7 +179,6 @@ class LocalNetFrontendIntegrationTest
     withLocalNet(Seq.empty) { implicit env =>
       testValidators
       testSvUi()
-      testStaticSynchronizerParameters()
       testTokenStandardApi
       testMultiSynchronizerSupport(isMultiSync = false)
     }

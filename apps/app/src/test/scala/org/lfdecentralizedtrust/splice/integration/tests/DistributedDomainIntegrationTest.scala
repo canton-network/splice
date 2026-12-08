@@ -63,10 +63,13 @@ class DistributedDomainIntegrationTest
       val staticParams =
         sv1Backend.sequencerClientFor(_.current).synchronizer_parameters.static.get()
       staticParams.synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
-      // Canton's defaults include ML-DSA
-      val signingSpecs = staticParams.toInternal.value.requiredSigningSpecs
-      signingSpecs.algorithms.forgetNE should contain(SigningAlgorithmSpec.MlDsa65)
-      signingSpecs.keys.forgetNE should contain(SigningKeySpec.MlDsa65)
+
+      clue("Static synchronizer parameters enable ML_DSA") {
+        val signingSpecs = staticParams.toInternal.value.requiredSigningSpecs
+        signingSpecs.algorithms.forgetNE should contain(SigningAlgorithmSpec.MlDsa65)
+        signingSpecs.keys.forgetNE should contain(SigningKeySpec.MlDsa65)
+      }
+
       forAll(Seq(sv2Backend, sv3Backend, sv4Backend)) { sv =>
         sv.sequencerClientFor(_.current).synchronizer_parameters.static.get() shouldBe staticParams
       }
