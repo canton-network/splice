@@ -369,7 +369,9 @@ lazy val `splice-api-token-metadata-v1-daml`: Project =
         baseDirectory.value / "openapi-ts-client" / "package.json"
       ),
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value / "openapi-ts-client",
+      // The client is not an npm workspace: token-standard/generated-packages.json lists it and
+      // the install in token-standard compiles and links it.
+      npmRootDir := baseDirectory.value / "..",
     )
 
 lazy val `splice-api-token-holding-v1-daml` =
@@ -738,10 +740,15 @@ lazy val `token-standard-cli` =
         ),
       ),
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / ".." / "package.json",
+        baseDirectory.value / ".." / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ damlTsCodegen.value ++ (`splice-api-token-metadata-v1-daml` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value,
+      // Install from the workspace root: an install started in the cli workspace skips the
+      // root's own dependencies, which the generated OpenAPI clients need.
+      npmRootDir := baseDirectory.value / "..",
       npmTest := {
         val log = streams.value.log
         (Test / compile).value
@@ -750,7 +757,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "test:sbt"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmFix := {
@@ -760,7 +767,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "fix"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmLint := {
@@ -770,7 +777,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "check"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       Compile / compile := {
