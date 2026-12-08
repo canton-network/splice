@@ -27,19 +27,7 @@ abstract class ResetTopologyStatePlugin extends SpliceEnvironmentSetupPlugin wit
   ): Unit = {
 
     // Stop all nodes to stop them from submitting topology TXs.
-    try env.stopAll()
-    catch {
-      case NonFatal(e) =>
-        logger.warn(
-          "Stopping all nodes before resetting the topology state failed, stopping the remaining nodes",
-          e,
-        )
-        try env.stopAll()
-        catch {
-          case NonFatal(e) =>
-            logger.warn("Stopping the remaining nodes failed, continuing", e)
-        }
-    }
+    env.stopAll()
 
     try {
       attemptToResetTopologyState(env)
