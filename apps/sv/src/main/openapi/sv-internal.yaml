@@ -509,36 +509,6 @@ paths:
               schema:
                 "$ref": "#/components/schemas/GetMigrationIdResponse"
 
-  /v0/synchronizer/{domain_id_prefix}/reconcile-daml-state:
-    post:
-      tags: [sv]
-      x-jvm-package: sv_soft_domain_migration_poc
-      operationId: "reconcileSynchronizerDamlState"
-      parameters:
-        - name: "domain_id_prefix"
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: ok
-
-  /v0/synchronizer/{domain_id_prefix}/sign_dso_party_to_participant:
-    post:
-      tags: [sv]
-      x-jvm-package: sv_soft_domain_migration_poc
-      operationId: "signDsoPartyToParticipant"
-      parameters:
-        - name: "domain_id_prefix"
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: ok
-
   /v0/admin/sv/party-to-participant/{party_id}:
     get:
       tags: [sv]
