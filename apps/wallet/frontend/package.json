@@ -24,7 +24,7 @@
     "@tanstack/react-query": "5.108.4",
     "bignumber.js": "11.1.5",
     "dompurify": "^3.5.0",
-    "jose": "^6.2.18",
+    "jose": "^6.2.19",
     "jsondiffpatch": "^0.7.7",
     "react": "19.3.1",
     "react-dom": "19.3.1",
