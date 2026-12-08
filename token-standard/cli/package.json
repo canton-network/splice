@@ -20,11 +20,11 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@daml/types": "^3.4.11",
+    "@daml/types": "^3.7.4",
     "@mojotech/json-type-validation": "^3.1.0",
     "bignumber.js": "^9.2.1",
     "commander": "^15.1.0",
-    "dayjs": "^1.11.13"
+    "dayjs": "^1.11.23"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",
