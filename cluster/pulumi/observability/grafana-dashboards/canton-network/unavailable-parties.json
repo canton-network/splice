@@ -56,7 +56,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (namespace, trigger_name, reason) (increase(splice_sv_party_exclusions_total{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
+                        "expr": "sum by (namespace, trigger_name, reason) (increase(splice_sv_party_exclusions{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
                         "instant": false,
                         "legendFormat": "{{trigger_name}} / {{reason}} @ {{namespace}}",
                         "range": true
@@ -167,7 +167,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (namespace, trigger_name) (increase(splice_sv_batch_splits_total{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
+                        "expr": "sum by (namespace, trigger_name) (increase(splice_sv_batch_splits{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
                         "instant": false,
                         "legendFormat": "{{trigger_name}} @ {{namespace}}",
                         "range": true
@@ -278,7 +278,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (namespace, trigger_name) (increase(splice_sv_unproductive_trigger_attempt_total{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
+                        "expr": "sum by (namespace, trigger_name) (increase(splice_sv_unproductive_trigger_attempt{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
                         "instant": false,
                         "legendFormat": "{{trigger_name}} @ {{namespace}}",
                         "range": true
@@ -389,7 +389,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (namespace, trigger_name) (increase(splice_sv_unprocessed_contracts_total{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
+                        "expr": "sum by (namespace, trigger_name) (increase(splice_sv_unprocessed_contracts{namespace=~\"$namespace\", trigger_name=~\"$trigger_name\"}[$__rate_interval]))",
                         "instant": false,
                         "legendFormat": "{{trigger_name}} @ {{namespace}}",
                         "range": true
@@ -582,13 +582,13 @@
             },
             "spec": {
               "qryType": 1,
-              "query": "label_values(splice_sv_party_exclusions_total,namespace)",
+              "query": "label_values(splice_sv_party_exclusions,namespace)",
               "refId": "PrometheusVariableQueryEditor-VariableQuery"
             }
           },
           "regex": "",
           "sort": "disabled",
-          "definition": "label_values(splice_sv_party_exclusions_total,namespace)",
+          "definition": "label_values(splice_sv_party_exclusions,namespace)",
           "options": [],
           "multi": true,
           "includeAll": true,
@@ -616,13 +616,13 @@
             },
             "spec": {
               "qryType": 1,
-              "query": "label_values(splice_sv_unproductive_trigger_attempt_total,trigger_name)",
+              "query": "label_values(splice_sv_unproductive_trigger_attempt,trigger_name)",
               "refId": "PrometheusVariableQueryEditor-VariableQuery"
             }
           },
           "regex": "",
           "sort": "disabled",
-          "definition": "label_values(splice_sv_unproductive_trigger_attempt_total,trigger_name)",
+          "definition": "label_values(splice_sv_unproductive_trigger_attempt,trigger_name)",
           "options": [],
           "multi": true,
           "includeAll": true,
