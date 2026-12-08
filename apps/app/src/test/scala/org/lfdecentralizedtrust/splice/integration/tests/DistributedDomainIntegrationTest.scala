@@ -12,6 +12,7 @@ import com.digitalasset.canton.admin.api.client.data
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
+import com.digitalasset.canton.crypto.{SigningAlgorithmSpec, SigningKeySpec}
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.sequencing.SubmissionRequestAmplification
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
@@ -62,6 +63,10 @@ class DistributedDomainIntegrationTest
       val staticParams =
         sv1Backend.sequencerClientFor(_.current).synchronizer_parameters.static.get()
       staticParams.synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
+      // Canton's defaults include ML-DSA
+      val signingSpecs = staticParams.toInternal.value.requiredSigningSpecs
+      signingSpecs.algorithms.forgetNE should contain(SigningAlgorithmSpec.MlDsa65)
+      signingSpecs.keys.forgetNE should contain(SigningKeySpec.MlDsa65)
       forAll(Seq(sv2Backend, sv3Backend, sv4Backend)) { sv =>
         sv.sequencerClientFor(_.current).synchronizer_parameters.static.get() shouldBe staticParams
       }
