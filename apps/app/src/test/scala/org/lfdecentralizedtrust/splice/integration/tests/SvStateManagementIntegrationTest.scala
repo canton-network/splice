@@ -558,6 +558,7 @@ class SvStateManagementIntegrationTest
       initialConfig.minDevelopmentFundMintingDelay,
       initialConfig.amuletSwitchOverTimes,
       initialConfig.governanceLockConfig,
+      initialConfig.vaultConfig,
     )
 
     val (_, voteRequestCid) = actAndCheck(

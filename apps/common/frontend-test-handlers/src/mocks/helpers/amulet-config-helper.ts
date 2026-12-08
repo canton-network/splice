@@ -234,6 +234,7 @@ export function getAmuletRulesConfig(
     developmentFundManagerBlacklist: null,
     minDevelopmentFundMintingDelay: null,
     governanceLockConfig: null,
+    vaultConfig: null,
   };
 }
 
@@ -468,6 +469,9 @@ export function getExpectedAmuletRulesConfigDiffsHTML(
         class="jsondiffpatch-value"><pre>null</pre></div></li><li
       class="jsondiffpatch-unchanged" data-key="governanceLockConfig"><div
         class="jsondiffpatch-property-name">governanceLockConfig</div><div
+        class="jsondiffpatch-value"><pre>null</pre></div></li><li
+      class="jsondiffpatch-unchanged" data-key="vaultConfig"><div
+        class="jsondiffpatch-property-name">vaultConfig</div><div
         class="jsondiffpatch-value"><pre>null</pre></div></li></ul></div>
   `;
   return mock;

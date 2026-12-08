@@ -268,6 +268,7 @@ class AppUpgradeIntegrationTest
             amuletConfig.minDevelopmentFundMintingDelay,
             amuletConfig.amuletSwitchOverTimes,
             amuletConfig.governanceLockConfig,
+            amuletConfig.vaultConfig,
           )
           val upgradeAction = new ARC_AmuletRules(
             new CRARC_SetConfig(

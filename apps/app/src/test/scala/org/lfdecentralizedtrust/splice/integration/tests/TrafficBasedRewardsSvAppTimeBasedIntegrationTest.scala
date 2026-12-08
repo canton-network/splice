@@ -1011,6 +1011,7 @@ class TrafficBasedRewardsSvAppTimeBasedIntegrationTest
       existing.minDevelopmentFundMintingDelay,
       existing.amuletSwitchOverTimes,
       existing.governanceLockConfig,
+      existing.vaultConfig,
     )
     setAmuletConfig(Seq((None, newConfig, existing)))
     eventually() {

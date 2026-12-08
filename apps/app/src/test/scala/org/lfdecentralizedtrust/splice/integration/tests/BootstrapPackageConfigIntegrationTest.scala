@@ -248,6 +248,7 @@ class BootstrapPackageConfigIntegrationTest
         amuletConfig.minDevelopmentFundMintingDelay,
         amuletConfig.amuletSwitchOverTimes,
         amuletConfig.governanceLockConfig,
+        amuletConfig.vaultConfig,
       )
 
       val upgradeAction = new ARC_AmuletRules(
@@ -407,6 +408,7 @@ class BootstrapPackageConfigIntegrationTest
         amuletConfig.minDevelopmentFundMintingDelay,
         amuletConfig.amuletSwitchOverTimes,
         amuletConfig.governanceLockConfig,
+        amuletConfig.vaultConfig,
       )
 
       val upgradeAction = new ARC_AmuletRules(

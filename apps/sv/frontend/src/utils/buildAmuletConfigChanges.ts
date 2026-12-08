@@ -7,6 +7,7 @@ import {
   PackageConfig,
   RewardConfig,
   RewardVersion,
+  VaultConfig,
 } from '@daml.js/splice-amulet/lib/Splice/AmuletConfig';
 import { Tuple2 } from '@daml.js/daml-prim-DA-Types-1.0.0/lib/DA/Types';
 import { Set as DamlSet } from '@daml.js/daml-stdlib-DA-Set-Types-1.0.0/lib/DA/Set/Types';
@@ -142,6 +143,8 @@ export function buildAmuletConfigChanges(
     },
 
     ...buildGovernanceLockConfigChanges(before?.governanceLockConfig, after?.governanceLockConfig),
+
+    ...buildVaultConfigChanges(before?.vaultConfig, after?.vaultConfig),
   ] as ConfigChange[];
 
   return showAllFields ? changes : changes.filter(c => c.currentValue !== c.newValue);
@@ -524,6 +527,28 @@ function buildGovernanceLockConfigChanges(
       currentValue: before?.featuredAppLockVestingDuration?.microseconds || '',
       newValue: after?.featuredAppLockVestingDuration?.microseconds || '',
       description: 'Vesting duration for featured app governance locks (default: 60 days)',
+    },
+  ] as ConfigChange[];
+}
+
+function buildVaultConfigChanges(
+  before: Optional<VaultConfig> | undefined,
+  after: Optional<VaultConfig> | undefined
+) {
+  return [
+    {
+      fieldName: 'vaultConfigMaximumReleaseDelay',
+      label: 'Vault config: Maximum release delay (microseconds)',
+      currentValue: before?.maximumReleaseDelay?.microseconds || '',
+      newValue: after?.maximumReleaseDelay?.microseconds || '',
+      description: 'Maximum release delay of time-locked vaults (default: 30 days)',
+    },
+    {
+      fieldName: 'vaultConfigMinimumAmount',
+      label: 'Vault config: Minimum vault amount (Amulet)',
+      currentValue: before?.minimumAmount || '',
+      newValue: after?.minimumAmount || '',
+      description: 'Minimum amount in Amulet of a time-locked vault (default: 10000 Amulet)',
     },
   ] as ConfigChange[];
 }
