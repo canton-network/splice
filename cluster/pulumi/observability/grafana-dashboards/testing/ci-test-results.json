@@ -182,8 +182,8 @@
         "kind": "Panel",
         "spec": {
           "id": 2,
-          "title": "Time Since Last Success",
-          "description": "Time since the last successful run. Red only when the flow has not succeeded for longer than its longest normal gap, the weekend included: post_merge_ci 66 h, upgrade and sv_reonboard 70 h, LSU 78 h. Failing runs show up in Consecutive Failures; this panel catches flows that stopped running.",
+          "title": "Time Since Last Success (weekends not counted)",
+          "description": "Time since the last successful run, not counting Saturday and Sunday, as the periodic flows run on weekdays. Red when a flow has missed about one scheduled run: after 20 h for post_merge_ci, upgrade and sv_reonboard, after 28 h for LSU.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -200,7 +200,7 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}) != bool 6), 0)",
                         "instant": true,
                         "legendFormat": "post_merge_ci / {{cluster}} (cimain deploys, weekdays)"
                       }
@@ -220,7 +220,7 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"}) != bool 6), 0)",
                         "instant": true,
                         "legendFormat": "upgrade / {{cluster}} (weekdays 10:00, 18:00 UTC)"
                       }
@@ -240,7 +240,7 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}) != bool 6), 0)",
                         "instant": true,
                         "legendFormat": "sv_reonboard / {{cluster}} (weekdays 08:00, 16:00 UTC)"
                       }
@@ -260,7 +260,7 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"}) != bool 6), 0)",
                         "instant": true,
                         "legendFormat": "LSU / {{cluster}} (Tue-Sat 00:00 UTC)"
                       }
@@ -306,7 +306,7 @@
                         "color": "green"
                       },
                       {
-                        "value": 237600,
+                        "value": 72000,
                         "color": "red"
                       }
                     ]
@@ -333,7 +333,7 @@
                               "color": "green"
                             },
                             {
-                              "value": 237600,
+                              "value": 72000,
                               "color": "red"
                             }
                           ]
@@ -357,7 +357,7 @@
                               "color": "green"
                             },
                             {
-                              "value": 252000,
+                              "value": 72000,
                               "color": "red"
                             }
                           ]
@@ -381,7 +381,7 @@
                               "color": "green"
                             },
                             {
-                              "value": 252000,
+                              "value": 72000,
                               "color": "red"
                             }
                           ]
@@ -405,7 +405,7 @@
                               "color": "green"
                             },
                             {
-                              "value": 280800,
+                              "value": 100800,
                               "color": "red"
                             }
                           ]
