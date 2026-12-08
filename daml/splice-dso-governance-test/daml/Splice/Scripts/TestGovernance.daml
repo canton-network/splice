@@ -1512,6 +1512,10 @@ testActionTextLimits = do
 
 -- Voting delegation
 --------------------
+--
+-- The voter party is a stakeholder of neither DsoRules nor the vote requests, and cannot read as the DSO party.
+-- These tests submit as the voter party alone, with the contracts it needs as disclosed contracts, the way the
+-- governance dApp does with the contracts it reads from Scan.
 
 testVoteDelegationRequiresVoterPartyOtherThanSv : Script ()
 testVoteDelegationRequiresVoterPartyOtherThanSv = do
@@ -1535,6 +1539,7 @@ testVoteDelegationRequestVote : Script ()
 testVoteDelegationRequestVote = do
   (_app, dso, (sv1, _sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1558,11 +1563,11 @@ testVoteDelegationRequestVote = do
         voteRequestTimeout = Some (days 7)
 
   -- the voter party cannot exercise the choice directly, only via the delegation
-  submitMustFail (actAs voterParty <> readAs dso) $
+  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
     exerciseCmd dsoRulesCid requestVote
 
   now <- getTime
-  result <- submit (actAs voterParty <> readAs dso) $
+  result <- submitWithDisclosures' voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote
@@ -1586,6 +1591,7 @@ testVoteDelegationRejectsMismatch : Script ()
 testVoteDelegationRejectsMismatch = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1609,7 +1615,7 @@ testVoteDelegationRejectsMismatch = do
         voteRequestTimeout = Some (days 7)
 
   -- the delegation only carries sv1's authority, so requesting on behalf of another SV fails
-  submitMustFail (actAs voterParty <> readAs dso) $
+  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote = mkRequest sv2
@@ -1618,6 +1624,7 @@ testVoteDelegationCastVote : Script ()
 testVoteDelegationCastVote = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1652,12 +1659,14 @@ testVoteDelegationCastVote = do
           optCastAt = None
           optVoterParty = None
 
+  voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
+
   -- the voter party cannot exercise the choice directly, only via the delegation
-  submitMustFail (actAs voterParty <> readAs dso) $
+  submitWithDisclosuresMustFail' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd dsoRulesCid castVote
 
   -- voterParty casts sv2's vote through the delegation
-  result <- submit (actAs voterParty <> readAs dso) $
+  result <- submitWithDisclosures' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
       dsoRulesCid
       castVote
@@ -1674,6 +1683,7 @@ testVoteDelegationRecordsVoterParty : Script ()
 testVoteDelegationRecordsVoterParty = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1684,7 +1694,7 @@ testVoteDelegationRecordsVoterParty = do
     sv = sv1
     voterParty
 
-  requested <- submit (actAs voterParty <> readAs dso) $
+  requested <- submitWithDisclosures' voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote = DsoRules_RequestVote with
@@ -1710,9 +1720,11 @@ testVoteDelegationRecordsVoterParty = do
         optCastAt = None
         optVoterParty
 
+  voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
+
   -- a delegated vote that names another party is recorded with the delegation's voter party
   passTime (minutes 1)
-  delegated <- submit (actAs voterParty <> readAs dso) $
+  delegated <- submitWithDisclosures' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
       dsoRulesCid
       castVote = DsoRules_CastVote with
@@ -1761,6 +1773,7 @@ testVoteDelegationRejectsWrongVoterParty : Script ()
 testVoteDelegationRejectsWrongVoterParty = do
   (_app, dso, (sv1, _sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1784,7 +1797,7 @@ testVoteDelegationRejectsWrongVoterParty = do
         voteRequestTimeout = Some (days 7)
 
   -- a delegated request that does not carry this delegation's voter party is rejected
-  submitMustFail (actAs voterParty <> readAs dso) $
+  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote = mkRequest None
@@ -1793,6 +1806,7 @@ testVoteDelegationRejectsWrongDso : Script ()
 testVoteDelegationRejectsWrongDso = do
   (_app, dso, (sv1, _sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1817,7 +1831,7 @@ testVoteDelegationRejectsWrongDso = do
         targetEffectiveAt = None
         voteRequestTimeout = Some (days 7)
 
-  submitMustFail (actAs voterParty <> readAs dso) $
+  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote
@@ -1826,6 +1840,7 @@ testVoteDelegationCastVoteRejectsWrongSv : Script ()
 testVoteDelegationCastVoteRejectsWrongSv = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1850,7 +1865,9 @@ testVoteDelegationCastVoteRejectsWrongSv = do
     sv = sv1
     voterParty
 
-  submitMustFail (actAs voterParty <> readAs dso) $
+  voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
+
+  submitWithDisclosuresMustFail' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
       dsoRulesCid
       castVote = DsoRules_CastVote with
@@ -1867,6 +1884,7 @@ testVoteDelegationCastVoteRejectsWrongVoterParty : Script ()
 testVoteDelegationCastVoteRejectsWrongVoterParty = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
   [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
@@ -1900,8 +1918,10 @@ testVoteDelegationCastVoteRejectsWrongVoterParty = do
           optCastAt = None
           optVoterParty = None
 
+  voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
+
   -- a delegated cast that does not carry this delegation's voter party is rejected
-  submitMustFail (actAs voterParty <> readAs dso) $
+  submitWithDisclosuresMustFail' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
       dsoRulesCid
       castVote = mkCastVote None
