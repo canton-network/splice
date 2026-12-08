@@ -137,8 +137,8 @@ class SyncOperatorRollForwardLsuIntegrationTest extends IntegrationTest with Sta
         Seq(
           ValidatorExtraSynchronizerConfig(
             synchronizerAlias,
-            s"http://localhost:${sequencerPublicPort.unwrap}",
-            rollForwardLsu,
+            url = Some(s"http://localhost:${sequencerPublicPort.unwrap}"),
+            rollForwardLsu = rollForwardLsu,
           )
         )
       )

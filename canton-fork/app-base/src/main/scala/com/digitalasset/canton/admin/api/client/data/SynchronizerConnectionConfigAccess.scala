@@ -11,4 +11,7 @@ object SynchronizerConnectionConfigAccess {
   ) extends AnyVal {
     def toInternal: SynchronizerConnectionConfigInternal = self.toInternal
   }
+
+  def fromInternal(internal: SynchronizerConnectionConfigInternal): SynchronizerConnectionConfig =
+    SynchronizerConnectionConfig.fromInternal(internal)
 }

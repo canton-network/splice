@@ -305,6 +305,106 @@ tests:
           path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_SYNCHRONIZER_TRUSTED')].value
           pattern: 'canton\.validator-apps\.validator_backend\.domains\.global\.trusted-synchronizer-config\.threshold = 2'
 
+  - it: "configures an extra domain with a single sequencer url"
+    set:
+      extraDomains:
+        - alias: "dsync"
+          url: "https://sequencer.dsync.mock.com"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_EXTRA_DOMAIN_0')].value
+          value: |
+            canton.validator-apps.validator_backend.domains.extra.0 = {
+              alias = "dsync"
+              url = "https://sequencer.dsync.mock.com"
+            }
+
+  - it: "configures an extra domain with several sequencer urls"
+    set:
+      extraDomains:
+        - alias: "dsync"
+          sequencers:
+            urls: [ "https://sequencer-1.dsync.mock.com", "https://sequencer-2.dsync.mock.com" ]
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_EXTRA_DOMAIN_0')].value
+          value: |
+            canton.validator-apps.validator_backend.domains.extra.0 = {
+              alias = "dsync"
+              sequencers = {
+                urls = ["https://sequencer-1.dsync.mock.com","https://sequencer-2.dsync.mock.com"]
+              }
+            }
+
+  - it: "configures a sequencer threshold for an extra domain"
+    set:
+      extraDomains:
+        - alias: "dsync"
+          sequencers:
+            urls: [ "https://sequencer-1.dsync.mock.com", "https://sequencer-2.dsync.mock.com" ]
+            threshold: 2
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_EXTRA_DOMAIN_0')].value
+          value: |
+            canton.validator-apps.validator_backend.domains.extra.0 = {
+              alias = "dsync"
+              sequencers = {
+                urls = ["https://sequencer-1.dsync.mock.com","https://sequencer-2.dsync.mock.com"]
+                threshold = 2
+              }
+            }
+
+  - it: "configures a roll-forward LSU of an extra domain"
+    set:
+      extraDomains:
+        - alias: "dsync"
+          url: "https://new-sequencer.dsync.mock.com"
+          rollForwardLsu:
+            newPhysicalSynchronizerSerial: 2
+            newPhysicalSynchronizerProtocolVersion: 37
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='ADDITIONAL_CONFIG_EXTRA_DOMAIN_0')].value
+          value: |
+            canton.validator-apps.validator_backend.domains.extra.0 = {
+              alias = "dsync"
+              url = "https://new-sequencer.dsync.mock.com"
+              roll-forward-lsu = {
+                new-physical-synchronizer-serial = 2
+                new-physical-synchronizer-protocol-version = "37"
+              }
+            }
+
+  - it: "rejects an extra domain with both url and sequencers"
+    set:
+      extraDomains:
+        - alias: "dsync"
+          url: "https://sequencer-1.dsync.mock.com"
+          sequencers:
+            urls: [ "https://sequencer-2.dsync.mock.com" ]
+    asserts:
+      - failedTemplate: {}
+
+  - it: "rejects an extra domain without a sequencer url"
+    set:
+      extraDomains:
+        - alias: "dsync"
+    asserts:
+      - failedTemplate: {}
+
   - it: "configures migrate-validator-party-scan-admin-api URL based on scanClient"
     set:
       migrateValidatorParty: true

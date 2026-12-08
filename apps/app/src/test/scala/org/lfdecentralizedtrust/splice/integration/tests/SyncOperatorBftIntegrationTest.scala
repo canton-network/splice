@@ -3,17 +3,23 @@
 
 package org.lfdecentralizedtrust.splice.integration.tests
 
-import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias}
-import com.digitalasset.canton.admin.api.client.data.{
-  SubmissionRequestAmplification,
-  SynchronizerConnectionConfig,
-}
+import cats.data.NonEmptyList
+import com.digitalasset.canton.SynchronizerAlias
+import com.digitalasset.canton.admin.api.client.data.GrpcSequencerConnection
+import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
+import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.{
   FullClientConfig,
   NonNegativeDuration,
   SequencerApiClientConfig,
 }
-import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, NonNegativeLong, Port}
+import com.digitalasset.canton.config.RequireTypes.{
+  NonNegativeInt,
+  NonNegativeLong,
+  Port,
+  PositiveInt,
+}
+import com.digitalasset.canton.sequencing.SubmissionRequestAmplification
 import com.digitalasset.canton.synchronizer.mediator.RemoteMediatorConfig
 import com.digitalasset.canton.synchronizer.sequencer.config.RemoteSequencerConfig
 import com.digitalasset.canton.topology.Member
@@ -27,13 +33,17 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   SpliceTestConsoleEnvironment,
 }
 import org.lfdecentralizedtrust.splice.util.StandaloneCanton
-import org.lfdecentralizedtrust.splice.validator.config.ValidatorAppBackendConfig
+import org.lfdecentralizedtrust.splice.validator.config.{
+  ValidatorAppBackendConfig,
+  ValidatorExtraSynchronizerConfig,
+  ValidatorExtraSynchronizerSequencersConfig,
+}
 
 import scala.concurrent.duration.*
 
-/** Runs a dedicated synchronizer on four BFT nodes with one sync operator per node, and checks
-  * that every node grants a member unlimited traffic and that the nodes agree on what it
-  * consumes.
+/** Runs a dedicated synchronizer on four BFT nodes with one sync operator per node. A validator
+  * connects its participant to all four sequencers, and the test checks that every node grants it
+  * unlimited traffic and that the nodes agree on what it consumes.
   */
 class SyncOperatorBftIntegrationTest extends IntegrationTest with StandaloneCanton {
 
@@ -71,6 +81,30 @@ class SyncOperatorBftIntegrationTest extends IntegrationTest with StandaloneCant
         "splitwellValidator",
       )
       .withStandardSetup
+      .addConfigTransform((_, config) => {
+        val aliceValidator = config.validatorApps(InstanceName.tryCreate("aliceValidator"))
+        config.copy(validatorApps =
+          config.validatorApps +
+            // The instance that connects alice's participant to all four sequencers, started once
+            // the participant is admitted.
+            (InstanceName.tryCreate("aliceValidatorLocal") -> aliceValidator.copy(domains =
+              aliceValidator.domains.copy(extra =
+                Seq(
+                  ValidatorExtraSynchronizerConfig(
+                    synchronizerAlias,
+                    sequencers = Some(
+                      ValidatorExtraSynchronizerSequencersConfig(
+                        NonEmptyList
+                          .of(1, 2, 3, 4)
+                          .map(n => s"http://localhost:${sequencerPublicPort(n)}")
+                      )
+                    ),
+                  )
+                )
+              )
+            ))
+        )
+      })
       // The operators can only start once their synchronizer is bootstrapped.
       .withManualStart
 
@@ -195,35 +229,27 @@ class SyncOperatorBftIntegrationTest extends IntegrationTest with StandaloneCant
           }
         }
 
-        // The nodes only report traffic for members the synchronizer knows. Joining by handshake
-        // alone makes the participant one, and needs no traffic.
-        clue("the participant joins the synchronizer") {
-          participant.synchronizers.register_by_config(
-            SynchronizerConnectionConfig.tryGrpc(
-              synchronizerAlias,
-              nodes.map(n =>
-                n.sequencer.sequencerConnection.withAlias(
-                  SequencerAlias.tryCreate(n.sequencer.name)
-                )
-              ),
-              // As a validator connects to the global synchronizer.
-              sequencerTrustThreshold = Thresholds.sequencerConnectionsSizeThreshold(nodes.size),
-              sequencerLivenessMargin = Thresholds.sequencerConnectionsLivenessMargin(nodes.size),
-              submissionRequestAmplification = SubmissionRequestAmplification(
-                Thresholds.sequencerSubmissionRequestAmplification(nodes.size),
-                ValidatorAppBackendConfig.DefaultSequencerRequestAmplificationPatience,
-              ),
+        // The validator registers the synchronizer with the sequencers of its config and connects
+        // the participant, which vets Canton's admin workflows there and pushes its parties.
+        clue("the participant joins through its validator's config") {
+          aliceValidatorBackend.stop()
+          aliceValidatorLocalBackend.startSync()
+          val connections =
+            participant.synchronizers.config(synchronizerAlias).value.sequencerConnections
+          connections.connections.collect { case connection: GrpcSequencerConnection =>
+            connection.endpoints
+          } should contain theSameElementsAs nodes.map(_.sequencer.sequencerConnection.endpoints)
+          // As a validator connects to the global synchronizer.
+          connections.sequencerTrustThreshold shouldBe PositiveInt.tryCreate(2)
+          connections.sequencerLivenessMargin shouldBe NonNegativeInt.one
+          connections.submissionRequestAmplification.toInternal shouldBe
+            SubmissionRequestAmplification(
+              PositiveInt.tryCreate(2),
+              ValidatorAppBackendConfig.DefaultSequencerRequestAmplificationPatience.toInternal,
             )
+          participant.synchronizers.list_connected().map(_.synchronizerAlias) should contain(
+            synchronizerAlias
           )
-          eventually() {
-            forAll(nodes)(
-              _.sequencer.topology.synchronizer_trust_certificates
-                .list(
-                  store = Some(TopologyStoreId.Synchronizer(synchronizerId)),
-                  filterUid = member.filterString,
-                ) should not be empty
-            )
-          }
         }
 
         clue("every node grants the participant unlimited traffic") {
@@ -232,12 +258,6 @@ class SyncOperatorBftIntegrationTest extends IntegrationTest with StandaloneCant
               Some(NonNegativeLong.maxValue.value)
             )
           }
-        }
-
-        // Connecting vets Canton's admin workflows on the synchronizer and pushes the participant's
-        // parties.
-        clue("the participant connects to all four nodes") {
-          participant.synchronizers.reconnect(synchronizerAlias) shouldBe true
         }
 
         // The participant admin API in tests does not allow pings, so the participant submits a
@@ -271,15 +291,19 @@ class SyncOperatorBftIntegrationTest extends IntegrationTest with StandaloneCant
   // standalone-sync-operator-bft.conf.
   private case class Node(sequencer: SequencerClientReference, mediator: MediatorClientReference)
 
+  private def basePort(n: Int) = 29000 + n * 100
+
+  private def sequencerPublicPort(n: Int) = basePort(n) + 8
+
   private def node(n: Int)(implicit env: SpliceTestConsoleEnvironment): Node = {
-    val base = 29000 + n * 100
+    val base = basePort(n)
     Node(
       new SequencerClientReference(
         env,
         s"syncOperatorBftSequencer$n",
         RemoteSequencerConfig(
           adminApi = FullClientConfig(port = Port.tryCreate(base + 9)),
-          publicApi = SequencerApiClientConfig("localhost", Port.tryCreate(base + 8)),
+          publicApi = SequencerApiClientConfig("localhost", Port.tryCreate(sequencerPublicPort(n))),
         ),
       ),
       new MediatorClientReference(

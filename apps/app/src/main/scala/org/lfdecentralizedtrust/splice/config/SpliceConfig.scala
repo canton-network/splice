@@ -900,9 +900,36 @@ object SpliceConfig {
       })
     implicit val validatorRollForwardLsuConfigReader: ConfigReader[ValidatorRollForwardLsuConfig] =
       deriveReader[ValidatorRollForwardLsuConfig]
+    implicit val validatorExtraSynchronizerSequencersConfigReader
+        : ConfigReader[ValidatorExtraSynchronizerSequencersConfig] =
+      deriveReader[ValidatorExtraSynchronizerSequencersConfig]
     implicit val validatorExtraSynchronizerConfigReader
         : ConfigReader[ValidatorExtraSynchronizerConfig] =
-      deriveReader[ValidatorExtraSynchronizerConfig]
+      deriveReader[ValidatorExtraSynchronizerConfig].emap { conf =>
+        for {
+          _ <- Either.cond(
+            conf.url.isDefined != conf.sequencers.isDefined,
+            (),
+            ConfigValidationFailed(
+              s"Configuration error: exactly one of `url` and `sequencers` must be set for extra synchronizer ${conf.alias.unwrap}."
+            ),
+          )
+          _ <- Either.cond(
+            conf.sequencers.forall(c => c.urls.distinct.length == c.urls.length),
+            (),
+            ConfigValidationFailed(
+              s"Configuration error: `sequencers.urls` must not repeat a url for extra synchronizer ${conf.alias.unwrap}."
+            ),
+          )
+          _ <- Either.cond(
+            conf.sequencers.forall(c => c.threshold.forall(c.urls.length >= _.unwrap)),
+            (),
+            ConfigValidationFailed(
+              s"Configuration error: Length of `sequencers.urls` should be greater than or equal to `sequencers.threshold` for extra synchronizer ${conf.alias.unwrap}."
+            ),
+          )
+        } yield conf
+      }
     implicit val validatorSynchronizerConfigReader: ConfigReader[ValidatorSynchronizerConfig] =
       deriveReader[ValidatorSynchronizerConfig]
     implicit val validatorTrustedSynchronizerConfigReader
@@ -1449,6 +1476,9 @@ object SpliceConfig {
       deriveWriter[ValidatorDecentralizedSynchronizerConfig]
     implicit val validatorRollForwardLsuConfigWriter: ConfigWriter[ValidatorRollForwardLsuConfig] =
       deriveWriter[ValidatorRollForwardLsuConfig]
+    implicit val validatorExtraSynchronizerSequencersConfigWriter
+        : ConfigWriter[ValidatorExtraSynchronizerSequencersConfig] =
+      deriveWriter[ValidatorExtraSynchronizerSequencersConfig]
     implicit val validatorExtraSynchronizerConfigWriter
         : ConfigWriter[ValidatorExtraSynchronizerConfig] =
       deriveWriter[ValidatorExtraSynchronizerConfig]

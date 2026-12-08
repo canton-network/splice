@@ -165,7 +165,23 @@ spec:
           value: |
             canton.validator-apps.validator_backend.domains.extra.{{ $ii }} = {
               alias = {{ $domain.alias | quote }}
-              url = {{ $domain.url | quote }}
+              {{- with $domain.url }}
+              url = {{ . | quote }}
+              {{- end }}
+              {{- with $domain.sequencers }}
+              sequencers = {
+                urls = {{ .urls | toJson }}
+                {{- with .threshold }}
+                threshold = {{ . }}
+                {{- end }}
+              }
+              {{- end }}
+              {{- with $domain.rollForwardLsu }}
+              roll-forward-lsu = {
+                new-physical-synchronizer-serial = {{ .newPhysicalSynchronizerSerial }}
+                new-physical-synchronizer-protocol-version = {{ .newPhysicalSynchronizerProtocolVersion | quote }}
+              }
+              {{- end }}
             }
         {{- end }}
         {{- if (.Values.topup).enabled }}

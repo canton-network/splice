@@ -51,10 +51,87 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
     val loaded =
       SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(rollForward))).value
     val synchronizer = loaded.validatorsByString("aliceValidator").domains.extra.loneElement
-    synchronizer.url shouldBe "http://localhost:27608"
+    synchronizer.sequencerUrls shouldBe Seq("http://localhost:27608")
     val rollForwardLsu = synchronizer.rollForwardLsu.value
     rollForwardLsu.newPhysicalSynchronizerSerial.value shouldBe 2
     rollForwardLsu.newPhysicalSynchronizerProtocolVersion shouldBe ProtocolVersion.v37
+  }
+
+  "Validator config for the sequencers of an extra synchronizer" should {
+    def withExtraSynchronizer(sequencers: String) = CantonConfig.mergeConfigs(
+      config,
+      Seq(
+        ConfigFactory.parseString(
+          s"""
+          |canton.validator-apps.aliceValidator.domains.extra = [
+          |  {
+          |    alias = "splitwell"
+          |    $sequencers
+          |  }
+          |]
+         """.stripMargin
+        )
+      ),
+    )
+
+    "load several urls" in {
+      val loaded = SpliceConfig
+        .loadAndValidate(
+          withExtraSynchronizer(
+            """sequencers.urls = ["http://localhost:5108", "http://localhost:5208"]"""
+          )
+        )
+        .value
+      val synchronizer = loaded.validatorsByString("aliceValidator").domains.extra.loneElement
+      synchronizer.sequencerUrls shouldBe Seq("http://localhost:5108", "http://localhost:5208")
+      synchronizer.sequencers.value.threshold shouldBe None
+    }
+
+    "load a threshold" in {
+      val loaded = SpliceConfig
+        .loadAndValidate(
+          withExtraSynchronizer(
+            """sequencers {
+              |  urls = ["http://localhost:5108", "http://localhost:5208"]
+              |  threshold = 2
+              |}""".stripMargin
+          )
+        )
+        .value
+      val synchronizer = loaded.validatorsByString("aliceValidator").domains.extra.loneElement
+      synchronizer.sequencers.value.threshold.value.unwrap shouldBe 2
+    }
+
+    Seq(
+      (
+        "both url and sequencers",
+        """url = "http://localhost:5108", sequencers.urls = ["http://localhost:5208"]""",
+        "exactly one of `url` and `sequencers` must be set for extra synchronizer splitwell",
+      ),
+      (
+        "neither url nor sequencers",
+        "",
+        "exactly one of `url` and `sequencers` must be set for extra synchronizer splitwell",
+      ),
+      (
+        "a repeated url",
+        """sequencers.urls = ["http://localhost:5108", "http://localhost:5108"]""",
+        "`sequencers.urls` must not repeat a url for extra synchronizer splitwell",
+      ),
+      (
+        "a threshold above the number of urls",
+        """sequencers { urls = ["http://localhost:5108", "http://localhost:5208"], threshold = 3 }""",
+        "Length of `sequencers.urls` should be greater than or equal to `sequencers.threshold` for extra synchronizer splitwell",
+      ),
+    ).foreach { case (desc, sequencers, expectedError) =>
+      s"reject $desc" in {
+        SpliceConfig
+          .loadAndValidate(withExtraSynchronizer(sequencers))
+          .left
+          .value
+          .toString should include(expectedError)
+      }
+    }
   }
 
   "Scan update history pruning is rejected until it can be enabled" in {

@@ -563,9 +563,44 @@
                 "type": "string"
               },
               "url": {
-                "type": "string"
+                "type": "string",
+                "description": "The synchronizer's sequencer, if it has a single one"
+              },
+              "sequencers": {
+                "type": "object",
+                "description": "The synchronizer's sequencers, if it has several",
+                "properties": {
+                  "urls": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The BFT threshold for the sequencer connections. f + 1 if not set."
+                  }
+                },
+                "required": ["urls"]
+              },
+              "rollForwardLsu": {
+                "type": "object",
+                "properties": {
+                  "newPhysicalSynchronizerSerial": {
+                    "type": "integer"
+                  },
+                  "newPhysicalSynchronizerProtocolVersion": {
+                    "type": ["integer", "string"]
+                  }
+                }
               }
-            }
+            },
+            "oneOf": [
+              { "required": ["url"] },
+              { "required": ["sequencers"] }
+            ]
           }
         },
         "participantIdentitiesDumpPeriodicBackup": {

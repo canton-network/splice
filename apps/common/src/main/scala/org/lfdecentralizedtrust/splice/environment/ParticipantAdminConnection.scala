@@ -12,7 +12,11 @@ import com.digitalasset.canton.admin.api.client.commands.{
   ParticipantAdminCommands,
   PruningSchedulerCommands,
 }
-import com.digitalasset.canton.admin.api.client.data.{NodeStatus, ParticipantStatus}
+import com.digitalasset.canton.admin.api.client.data.{
+  NodeStatus,
+  ParticipantStatus,
+  SynchronizerConnectionConfigAccess,
+}
 import com.digitalasset.canton.admin.participant.v30.PruningServiceGrpc.PruningServiceStub
 import com.digitalasset.canton.admin.participant.v30.{
   ExportAcsResponse,
@@ -548,6 +552,27 @@ class ParticipantAdminConnection(
           successorPsid,
           upgradeTime,
           Left(sequencerSuccessors),
+          forceFlags,
+        )
+    )
+
+  /** Performs a manual LSU that replaces the connection config instead of moving each sequencer of
+    * the current one to its successor.
+    */
+  def performManualLsu(
+      currentPsid: PhysicalSynchronizerId,
+      successorPsid: PhysicalSynchronizerId,
+      upgradeTime: Option[CantonTimestamp],
+      successorConfig: SynchronizerConnectionConfig,
+      forceFlags: Set[LsuForceFlag],
+  )(implicit tc: TraceContext): Future[Unit] =
+    runCmd(
+      ParticipantAdminCommands.SynchronizerConnectivity
+        .PerformManualLsu(
+          currentPsid,
+          successorPsid,
+          upgradeTime,
+          Right(SynchronizerConnectionConfigAccess.fromInternal(successorConfig)),
           forceFlags,
         )
     )
