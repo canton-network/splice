@@ -290,6 +290,7 @@ object EncryptionKeySpec extends PrettyPrintingCompanion[EncryptionKeySpec] {
     // Name of the elliptic curve as expected by Java's ECGenParameterSpec (JCA standard name)
     override val jcaCurveName: String = "secp256r1"
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /** RSA key with 2048 bits */
@@ -300,6 +301,7 @@ object EncryptionKeySpec extends PrettyPrintingCompanion[EncryptionKeySpec] {
     override def toProtoEnum: v30.EncryptionKeySpec =
       v30.EncryptionKeySpec.ENCRYPTION_KEY_SPEC_RSA_2048
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   def fromProtoEnum(
@@ -385,6 +387,7 @@ object EncryptionAlgorithmSpec extends PrettyPrintingCompanion[EncryptionAlgorit
     override def toProtoEnum: v30.EncryptionAlgorithmSpec =
       v30.EncryptionAlgorithmSpec.ENCRYPTION_ALGORITHM_SPEC_ECIES_HKDF_HMAC_SHA256_AES128CBC
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /* This public encryption scheme (https://datatracker.ietf.org/doc/html/rfc8017#section-7.1) is
@@ -400,6 +403,7 @@ object EncryptionAlgorithmSpec extends PrettyPrintingCompanion[EncryptionAlgorit
     override def toProtoEnum: v30.EncryptionAlgorithmSpec =
       v30.EncryptionAlgorithmSpec.ENCRYPTION_ALGORITHM_SPEC_RSA_OAEP_SHA256
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   def fromProtoEnum(
@@ -512,6 +516,7 @@ object SymmetricKeyScheme extends PrettyPrintingCompanion[SymmetricKeyScheme] {
       v30.SymmetricKeyScheme.SYMMETRIC_KEY_SCHEME_AES128GCM
     override def keySizeInBytes: Int = 16
     override def experimental: Boolean = false
+    override def pqc: Boolean = false
   }
 
   def fromProtoEnum(

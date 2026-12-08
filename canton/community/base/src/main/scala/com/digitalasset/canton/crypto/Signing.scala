@@ -976,6 +976,7 @@ object SigningKeySpec extends PrettyPrintingCompanion[SigningKeySpec] {
     // Name of the elliptic curve as expected by Java's ECGenParameterSpec (JCA standard name)
     override val jcaCurveName: String = "Ed25519"
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /** Elliptic Curve Key from the P-256 curve (aka secp256r1) as defined in
@@ -987,6 +988,7 @@ object SigningKeySpec extends PrettyPrintingCompanion[SigningKeySpec] {
       v30.SigningKeySpec.SIGNING_KEY_SPEC_EC_P256
     override val jcaCurveName: String = "secp256r1"
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /** Elliptic Curve Key from the P-384 curve (aka secp384r1) as defined in
@@ -998,6 +1000,7 @@ object SigningKeySpec extends PrettyPrintingCompanion[SigningKeySpec] {
       v30.SigningKeySpec.SIGNING_KEY_SPEC_EC_P384
     override val jcaCurveName: String = "secp384r1"
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /** Elliptic Curve Key from SECG P256k1 curve (aka secp256k1) commonly used in bitcoin and
@@ -1009,19 +1012,18 @@ object SigningKeySpec extends PrettyPrintingCompanion[SigningKeySpec] {
       v30.SigningKeySpec.SIGNING_KEY_SPEC_EC_SECP256K1
     override val jcaCurveName: String = "secp256k1"
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /** PQC Signing key spec for ML-DSA-65 as defined in https://doi.org/10.6028/NIST.FIPS.204
-    *
-    * Considered experimental until we have more confidence in the security of the scheme and its
-    * implementation.
     */
   case object MlDsa65 extends SigningKeySpec with MlDsaKeySpec {
     override val name: String = "ML-DSA-65"
     override def toProtoEnum: v30.SigningKeySpec =
       v30.SigningKeySpec.SIGNING_KEY_SPEC_ML_DSA_65
     override def jcaParameterSpec: MLDSAParameterSpec = MLDSAParameterSpec.ml_dsa_65
-    override val experimental: Boolean = true
+    override val experimental: Boolean = false
+    override val pqc: Boolean = true
   }
 
   def fromProtoEnum(
@@ -1124,6 +1126,7 @@ object SigningAlgorithmSpec extends PrettyPrintingCompanion[SigningAlgorithmSpec
     override def approximateSignatureSize: Int = 64
     override def jcaAlgorithmName: String = "Ed25519"
     override def experimental: Boolean = false
+    override def pqc: Boolean = false
   }
 
   /** Elliptic Curve Digital Signature Algorithm with SHA256 as defined in
@@ -1140,6 +1143,7 @@ object SigningAlgorithmSpec extends PrettyPrintingCompanion[SigningAlgorithmSpec
     override def approximateSignatureSize: Int = 64
     override def jcaAlgorithmName: String = "SHA256withECDSA"
     override def experimental: Boolean = false
+    override def pqc: Boolean = false
   }
 
   /** Elliptic Curve Digital Signature Algorithm with SHA384 as defined in
@@ -1156,12 +1160,10 @@ object SigningAlgorithmSpec extends PrettyPrintingCompanion[SigningAlgorithmSpec
     override def approximateSignatureSize: Int = 96
     override def jcaAlgorithmName: String = "SHA384withECDSA"
     override def experimental: Boolean = false
+    override def pqc: Boolean = false
   }
 
   /** PQC Signing algorithm spec for ML-DSA-65 as defined in https://doi.org/10.6028/NIST.FIPS.204
-    *
-    * Considered experimental until we have more confidence in the security of the scheme and its
-    * implementation.
     */
   case object MlDsa65 extends SigningAlgorithmSpec {
     override val name: String = "ML-DSA-65"
@@ -1173,7 +1175,8 @@ object SigningAlgorithmSpec extends PrettyPrintingCompanion[SigningAlgorithmSpec
       v30.SigningAlgorithmSpec.SIGNING_ALGORITHM_SPEC_ML_DSA_65
     override def approximateSignatureSize: Int = 3309
     override def jcaAlgorithmName: String = "ML-DSA-65"
-    override def experimental: Boolean = true
+    override def experimental: Boolean = false
+    override def pqc: Boolean = true
   }
 
   def toProtoEnumOption(
