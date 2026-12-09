@@ -29,11 +29,17 @@ trait HistoryReadiness {
       tc: TraceContext
   ): Future[Option[CantonTimestamp]]
 
+  /** Whether [[UpdateHistoryLoadFromBulkStorage]] runs on this Scan and is
+    * not complete, so it may still insert into the partitions of the days it
+    * loads. Update history pruning waits while it is.
+    */
+  private[scan] def isUpdateHistoryBeingLoaded(implicit tc: TraceContext): Future[Boolean]
+
   /** Whether this Scan holds the update history it can hold in its database:
     * from genesis, or, when its history starts later, from the start of the
     * analyzable time window once the update history before its history start
-    * is loaded from bulk storage (if that load runs). Update history pruning
-    * waits for it. False while the history start is not known.
+    * is loaded from bulk storage (if that load runs). False while the history
+    * start is not known.
     */
   private[scan] final def isUpdateHistoryLoaded(implicit
       tc: TraceContext,
@@ -91,6 +97,11 @@ class ScanHistoryReadiness(
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(false)
+
+  override private[scan] def isUpdateHistoryBeingLoaded(implicit
+      tc: TraceContext
+  ): Future[Boolean] =
+    updateHistoryLoadProgress.isLoading()
 
   override protected[this] def isUpdateHistoryLoadComplete(implicit
       tc: TraceContext

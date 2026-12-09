@@ -61,6 +61,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
         loaded <- data.progress.readLastLoadedSegment()
         loadComplete <- data.progress.isLoadComplete()
+        loading <- data.progressReader.isLoading()
       } yield {
         steps shouldBe Seq(
           SegmentLoaded(genesisSegment, 2),
@@ -71,6 +72,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
         )
         loaded shouldBe Some(segment(3, 4))
         loadComplete shouldBe true
+        loading shouldBe false
       }
     }
 
@@ -333,7 +335,7 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
-    "count a load turned off before it completed as incomplete, and one never started as complete" in {
+    "count a load turned off before it completed as incomplete but not loading, and one never started as complete" in {
       for {
         data <- setupTestData(committedUpTo = Some(at(2, 0)))
         turnedOff = new ProgressReader(data.progressReader.kvProvider, loadRuns = false)
@@ -344,9 +346,13 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           .collectWhile { case loaded: SegmentLoaded => loaded }
           .runWith(Sink.seq)
         loadCompleteTurnedOff <- turnedOff.isLoadComplete()
+        loadingTurnedOff <- turnedOff.isLoading()
+        loadingWhileRunning <- data.progressReader.isLoading()
       } yield {
         loadCompleteNeverStarted shouldBe true
         loadCompleteTurnedOff shouldBe false
+        loadingTurnedOff shouldBe false
+        loadingWhileRunning shouldBe true
       }
     }
 

@@ -81,13 +81,13 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
 
   "PruneUpdateHistoryTrigger" should {
 
-    "drop no partitions until the update history is loaded from bulk storage" in {
+    "drop no partitions while the update history is loaded from bulk storage" in {
       // With a window of one day, it starts after day 0 once day 2 is ingested
       val store = mkStore(analyzableTimeWindowDuration = NonNegativeDuration.tryFromDuration(1.day))
-      val updateHistoryLoadComplete = new AtomicBoolean(false)
+      val beingLoaded = new AtomicBoolean(true)
       val readiness = new FakeHistoryReadiness(
         start = Some(HistoryStart.From(daysAfter(0))),
-        updateHistoryLoadComplete = updateHistoryLoadComplete.get(),
+        updateHistoryBeingLoaded = beingLoaded.get(),
       )
       val trigger = mkTrigger(store, readiness)
       withoutLegacyTables {
@@ -98,7 +98,7 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
           daysBefore <- store.listDatesWithAnyPartition()
           workDoneWhileLoading <- trigger.performWorkIfAvailable()
           daysWhileLoading <- store.listDatesWithAnyPartition()
-          _ = updateHistoryLoadComplete.set(true)
+          _ = beingLoaded.set(false)
           workDoneOnceLoaded <- trigger.performWorkIfAvailable()
           daysOnceLoaded <- store.listDatesWithAnyPartition()
         } yield {
@@ -107,6 +107,29 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
           workDoneOnceLoaded shouldBe true
           daysOnceLoaded.size shouldBe daysBefore.size - 1
           daysOnceLoaded should contain(day0.plusDays(2))
+        }
+      }
+    }
+
+    "drop partitions after a load turned off before it completed" in {
+      val store = mkStore(analyzableTimeWindowDuration = NonNegativeDuration.tryFromDuration(1.day))
+      val readiness = new FakeHistoryReadiness(
+        start = Some(HistoryStart.From(daysAfter(0))),
+        updateHistoryLoadComplete = false,
+        updateHistoryBeingLoaded = false,
+      )
+      val trigger = mkTrigger(store, readiness)
+      withoutLegacyTables {
+        for {
+          _ <- initStore(store, timeStart = CantonTimestamp.Epoch, partitionRunwayDays = 3)
+          _ <- create(domain1, cid1, offset1, party1, store, daysAfter(0).plusSeconds(10))
+          _ <- create(domain1, cid2, offset2, party1, store, daysAfter(2).plusSeconds(10))
+          daysBefore <- store.listDatesWithAnyPartition()
+          workDone <- trigger.performWorkIfAvailable()
+          daysAfterPruning <- store.listDatesWithAnyPartition()
+        } yield {
+          workDone shouldBe true
+          daysAfterPruning.size shouldBe daysBefore.size - 1
         }
       }
     }

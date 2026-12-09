@@ -277,18 +277,8 @@ class VotesStoreBackfillingTest
       backfillsFromPeers(fromReadiness(loadComplete = true, loadedFrom = Some(ts(20))))
     }
 
-    "copy from the update history while the history start is not determined yet" in {
-      val store = new FakeStore(Some(ts(100)))
-      val peers = new ScriptedPeers()
-      val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))), noOlderUpdates)
-      val steps =
-        service(store, peers, local, historyReadiness = new FakeHistoryReadiness(start = None))
-          .mksrc()
-          .runWith(Sink.seq)
-          .futureValue
-      steps shouldBe Seq(Started(cursor(100)), Completed)
-      local.calls.get() shouldBe Vector(ts(100) -> 2)
-      peers.calls.get() shouldBe empty
+    "backfill from peers while the history start is not determined yet" in {
+      backfillsFromPeers(new FakeHistoryReadiness(start = None))
     }
 
     "wait until the update history has ingested up to where the votes store started" in {
