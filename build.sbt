@@ -1971,7 +1971,7 @@ lazy val pulumi =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2012,7 +2012,7 @@ lazy val `load-tester` =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }

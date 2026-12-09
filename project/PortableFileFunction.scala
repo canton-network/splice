@@ -10,7 +10,7 @@ object PortableFileFunction {
       action: Set[File] => Set[File]
   ): Set[File] => Set[File] = { inputs =>
     val stateFile = cacheDirectory / "portable-cache"
-    val inputState = inputs.toSeq.map(describeInput(root, _)).sorted
+    val inputState = inputs.toSeq.map(describeInput(root, _)).distinct.sorted
     val cachedOutputs = readState(stateFile).collect {
       case State(previousInputs, outputs) if previousInputs == inputState =>
         outputs.map(resolve(root, _))
@@ -19,7 +19,10 @@ object PortableFileFunction {
       case Some(outputs) => outputs.toSet
       case None =>
         val outputs = action(inputs)
-        writeState(stateFile, State(inputState, outputs.toSeq.map(relativePath(root, _)).sorted))
+        writeState(
+          stateFile,
+          State(inputState, outputs.toSeq.map(relativePath(root, _)).distinct.sorted),
+        )
         outputs
     }
   }
