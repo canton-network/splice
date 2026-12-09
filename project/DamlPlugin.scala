@@ -307,10 +307,49 @@ object DamlPlugin extends AutoPlugin {
   private lazy val damlTestArgsParserSetting: Def.Initialize[complete.Parser[DamlTestArgs]] =
     Def.setting(damlTestArgsParser((ThisBuild / baseDirectory).value))
 
-  /** A single `--files` path. Rejects tokens starting with `-` so that a following option is not read as a path. */
+  /** A single `--files` path. Rejects tokens starting with `-` so that a following option is not read as a path.
+    * Tab-completes directories and `.daml` files, absolute or relative to the repo root.
+    */
   private def damlTestPathParser(repoRoot: File): complete.Parser[String] = {
     import complete.DefaultParsers._
-    StringBasic.filter(!_.startsWith("-"), arg => s"Expected a path, got option: $arg")
+    token(
+      StringBasic
+        .filter(!_.startsWith("-"), arg => s"Expected a path, got option: $arg")
+        .examples(
+          new DamlFileExamples(repoRoot),
+          maxNumberOfExamples = 50,
+          removeInvalidExamples = false,
+        )
+    )
+  }
+
+  /** Completion source for `--files` paths. Lists only the directory of the typed prefix. Each example is
+    * the text that completes the prefix: the rest of the entry name, plus `/` for directories.
+    */
+  private final class DamlFileExamples(repoRoot: File, prefix: String = "")
+      extends sbt.internal.util.complete.ExampleSource {
+    override def apply(): Iterable[String] = {
+      val separator = prefix.lastIndexOf('/')
+      val dirPart = prefix.substring(0, separator + 1)
+      val namePart = prefix.substring(separator + 1)
+      val dir = {
+        val expandedDirPart = expandHome(dirPart)
+        if (new File(expandedDirPart).isAbsolute) new File(expandedDirPart)
+        else new File(repoRoot, expandedDirPart)
+      }
+      Option(dir.listFiles()).toList.flatten
+        .filter { file =>
+          val name = file.getName
+          name.startsWith(namePart) &&
+          (!name.startsWith(".") || namePart.startsWith(".")) &&
+          (file.isDirectory || name.endsWith(".daml"))
+        }
+        .map(file => file.getName.drop(namePart.length) + (if (file.isDirectory) "/" else ""))
+        .sorted
+    }
+
+    override def withAddedPrefix(addedPrefix: String): sbt.internal.util.complete.ExampleSource =
+      new DamlFileExamples(repoRoot, prefix + addedPrefix)
   }
 
   /** Parses `[--files <path>...] [-p|--test-pattern <pattern>]` in any order, each at most once. */
@@ -330,9 +369,15 @@ object DamlPlugin extends AutoPlugin {
     }
   }
 
-  /** Resolves a `--files` argument against the repo root and checks it is an existing `.daml` file. */
+  /** Expands a leading `~` or `~/` to the user's home directory. */
+  private def expandHome(path: String): String =
+    if (path == "~" || path.startsWith("~/")) sys.props("user.home") + path.drop(1) else path
+
+  /** Resolves a `--files` argument against the repo root (after `~` expansion) and checks it is an existing
+    * `.daml` file.
+    */
   private def resolveDamlTestFile(repoRoot: File, arg: String): File = {
-    val path = new File(arg)
+    val path = new File(expandHome(arg))
     val file = (if (path.isAbsolute) path else repoRoot / arg).getCanonicalFile
     if (!file.isFile) throw new MessageOnlyException(s"damlTest --files: not a file: $arg")
     if (!file.getName.endsWith(".daml"))
