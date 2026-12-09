@@ -208,6 +208,8 @@ export function createStackCR(
           // retry if the stack is locked by another operation
           retryOnUpdateConflict: true,
           retryMaxBackoffDurationSeconds: stackConfig.retryMaxBackoffDurationSeconds,
+          // Number of consecutive update failures retried before the stack is marked Stalled (operator default: 3)
+          maxUpdateFailures: 20,
           updateTemplate: {
             spec: {
               parallel: stackConfig.parallelism || 64,

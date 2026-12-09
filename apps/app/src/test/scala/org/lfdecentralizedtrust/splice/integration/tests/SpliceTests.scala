@@ -330,7 +330,7 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
         includeLocal: Boolean = true
     )(implicit env: SpliceTestConsoleEnvironment): Unit = {
       val apps = env.fullDsoApps.local.filter(a => !a.name.endsWith("Local") || includeLocal)
-      apps.foreach(_.start())
+      EnvironmentDefinition.startNodes(apps)
       EnvironmentDefinition.waitForInitialization(apps)
     }
 
@@ -465,7 +465,7 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
       LfContractId.assertFromString(cid.contractId)
 
     protected def startAllSync(nodes: AppBackendReference*): Unit = {
-      nodes.foreach(_.start())
+      EnvironmentDefinition.startNodes(nodes)
       EnvironmentDefinition.waitForInitialization(nodes)
     }
 

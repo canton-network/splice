@@ -140,6 +140,7 @@ trait SpliceDbTest extends DbTest with BeforeAndAfterAll { this: Suite =>
                 party_to_participant_party_counts,
                 party_to_participant_participant_counts,
                 votes_store_results,
+                dso_rules_store,
                 interned_strings
             RESTART IDENTITY CASCADE""".asUpdate
           _ <- debugPrintPgActivity()

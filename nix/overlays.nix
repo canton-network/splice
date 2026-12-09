@@ -10,6 +10,9 @@
   python3 = super.python3.override {
     packageOverrides = pySelf : pySuper : rec {
       sphinx-reredirects = pySelf.callPackage ./sphinx-reredirects.nix { };
+      sphinx-mdinclude = pySuper.sphinx-mdinclude.overridePythonAttrs (_: {
+        doCheck = false;
+      });
     };
   };
   pre-commit = super.pre-commit.overrideAttrs (old: {
