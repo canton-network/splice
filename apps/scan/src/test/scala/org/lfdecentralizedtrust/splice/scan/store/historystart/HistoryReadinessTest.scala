@@ -49,64 +49,89 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
   }
 
   "isUpdateHistoryLoaded" should {
-    "be false while the history start is not determined" in {
-      new FakeHistoryReadiness(
-        start = None,
-        updateHistoryLoadComplete = true,
-      ).isUpdateHistoryLoaded.futureValue shouldBe false
-    }
-
-    "be true when the history starts at genesis, without a load" in {
-      new FakeHistoryReadiness(
-        start = Some(HistoryStart.Genesis),
-        updateHistoryLoadComplete = false,
-      ).isUpdateHistoryLoaded.futureValue shouldBe true
-    }
-
-    "wait for the load when the history starts after genesis" in {
-      new FakeHistoryReadiness(
-        start = Some(from),
-        updateHistoryLoadComplete = false,
-      ).isUpdateHistoryLoaded.futureValue shouldBe false
-    }
-
-    "be true once the load is complete when the history starts after genesis" in {
-      new FakeHistoryReadiness(
-        start = Some(from),
-        updateHistoryLoadComplete = true,
-      ).isUpdateHistoryLoaded.futureValue shouldBe true
+    "be true from genesis, or once the load is complete" in {
+      forEvery(
+        Table(
+          ("case", "start", "updateHistoryLoadComplete", "expected"),
+          (
+            "be false while the history start is not determined",
+            Option.empty[HistoryStart],
+            true,
+            false,
+          ),
+          (
+            "be true when the history starts at genesis, without a load",
+            Some(HistoryStart.Genesis),
+            false,
+            true,
+          ),
+          (
+            "wait for the load when the history starts after genesis",
+            Some(from),
+            false,
+            false,
+          ),
+          (
+            "be true once the load is complete when the history starts after genesis",
+            Some(from),
+            true,
+            true,
+          ),
+        )
+      ) { (_, start, updateHistoryLoadComplete, expected) =>
+        new FakeHistoryReadiness(
+          start = start,
+          updateHistoryLoadComplete = updateHistoryLoadComplete,
+        ).isUpdateHistoryLoaded.futureValue shouldBe expected
+      }
     }
   }
 
   "isUpdateHistoryLoadedFrom" should {
-    "be true when the history starts at genesis" in {
-      new FakeHistoryReadiness(start = Some(HistoryStart.Genesis))
-        .isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch)
-        .futureValue shouldBe true
-    }
-
-    "be false while the update history is loaded" in {
-      new FakeHistoryReadiness(
-        start = Some(from),
-        updateHistoryLoadComplete = false,
-        loadedFrom = Some(CantonTimestamp.Epoch),
-      ).isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch).futureValue shouldBe false
-    }
-
     "be true once loaded without gaps from that time on" in {
-      new FakeHistoryReadiness(
-        start = Some(from),
-        updateHistoryLoadComplete = true,
-        loadedFrom = Some(CantonTimestamp.Epoch),
-      ).isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch.plusSeconds(1)).futureValue shouldBe true
-    }
-
-    "be false once loaded with a gap after that time" in {
-      new FakeHistoryReadiness(
-        start = Some(from),
-        updateHistoryLoadComplete = true,
-        loadedFrom = Some(CantonTimestamp.Epoch.plusSeconds(2)),
-      ).isUpdateHistoryLoadedFrom(CantonTimestamp.Epoch.plusSeconds(1)).futureValue shouldBe false
+      forEvery(
+        Table(
+          ("case", "start", "updateHistoryLoadComplete", "loadedFrom", "from", "expected"),
+          (
+            "be true when the history starts at genesis",
+            Option[HistoryStart](HistoryStart.Genesis),
+            false,
+            Option.empty[CantonTimestamp],
+            CantonTimestamp.Epoch,
+            true,
+          ),
+          (
+            "be false while the update history is loaded",
+            Some(from),
+            false,
+            Some(CantonTimestamp.Epoch),
+            CantonTimestamp.Epoch,
+            false,
+          ),
+          (
+            "be true once loaded without gaps from that time on",
+            Some(from),
+            true,
+            Some(CantonTimestamp.Epoch),
+            CantonTimestamp.Epoch.plusSeconds(1),
+            true,
+          ),
+          (
+            "be false once loaded with a gap after that time",
+            Some(from),
+            true,
+            Some(CantonTimestamp.Epoch.plusSeconds(2)),
+            CantonTimestamp.Epoch.plusSeconds(1),
+            false,
+          ),
+        )
+      ) { (_, start, updateHistoryLoadComplete, loadedFrom, loadedSince, expected) =>
+        new FakeHistoryReadiness(
+          start = start,
+          updateHistoryLoadComplete = updateHistoryLoadComplete,
+          loadedFrom = loadedFrom,
+        ).isUpdateHistoryLoadedFrom(loadedSince).futureValue shouldBe expected
+      }
     }
   }
 }

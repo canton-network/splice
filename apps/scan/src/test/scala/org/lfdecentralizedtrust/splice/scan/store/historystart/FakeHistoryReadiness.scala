@@ -11,7 +11,7 @@ import scala.concurrent.Future
 class FakeHistoryReadiness(
     backfilled: => Boolean = false,
     start: => Option[HistoryStart] = None,
-    snapshotSeeded: => Boolean = false,
+    snapshotSeeded: Boolean = false,
     updateHistoryLoadComplete: => Boolean = false,
     loadedFrom: Option[CantonTimestamp] = None,
 ) extends HistoryReadiness {
