@@ -830,6 +830,14 @@ class LsuIntegrationTest
             }
           }
           sv4ValidatorBackend.validatorAutomation.trigger[ReceiveFaucetCouponTrigger].resume()
+          clue("Scan lists the sv-4 sequencer of the new synchronizer") {
+            eventually(3.minutes) {
+              forExactly(1, sv1ScanBackend.listDsoSequencers().loneElement.sequencers) { s =>
+                s.svName shouldBe sv4Backend.config.onboarding.value.name
+                s.serial shouldBe newSynchronizerSerial.value.toLong
+              }
+            }
+          }
           clue("Validator also connects to the sv-4 sequencer") {
             eventually(60.seconds) {
               val clientWithAdminToken = aliceValidatorBackend.participantClientWithAdminToken
