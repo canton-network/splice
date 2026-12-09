@@ -89,18 +89,19 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
     "wait for the next segment to be committed" in {
       for {
         data <- setupTestData(committedUpTo = Some(at(2, 0)))
-        done = data.service().mksrc().runWith(Sink.seq)
+        stepsSoFar = new java.util.concurrent.ConcurrentLinkedQueue[Step]()
+        done = data.service().mksrc().runWith(Sink.foreach { step => stepsSoFar.add(step); () })
         _ = eventually() {
-          data.progress.readLastLoadedSegment().futureValue shouldBe Some(segment(1, 2))
+          stepsSoFar.asScala should contain(WaitingForSegment(at(2, 0)))
         }
+        _ = data.progress.readLastLoadedSegment().futureValue shouldBe Some(segment(1, 2))
         _ = done.isCompleted shouldBe false
         _ = data.progress.isLoadComplete().futureValue shouldBe false
         _ = data.segments.commitUpTo(at(5, 0))
-        steps <- done
+        _ <- done
         _ <- data.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
       } yield {
-        steps should contain(WaitingForSegment(at(2, 0)))
-        steps.lastOption shouldBe Some(Loaded(firstIngested))
+        stepsSoFar.asScala.lastOption shouldBe Some(Loaded(firstIngested))
       }
     }
 

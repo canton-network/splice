@@ -398,8 +398,7 @@ function svsOnlyAuth0(
   provider: auth0.Provider,
   svs: svAuth0Params[],
   auth0Domain: string,
-  auth0MgtClientId: string,
-  fixedTokenCacheName: string
+  auth0MgtClientId: string
 ): pulumi.Output<Auth0Config> {
   const svAuth0CfgPromises = svs.map(sv => {
     const auth0NamespaceConfig = auth0ForSvNamespace(
@@ -428,7 +427,6 @@ function svsOnlyAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: fixedTokenCacheName,
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       // TODO(tech-debt) We don't seem to set this anywhere?
@@ -467,8 +465,7 @@ function mainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Outpu
     provider,
     [sv1, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'DO_NOT_USE'
+    auth0MgtClientId
   );
 }
 
@@ -502,8 +499,7 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     provider,
     [...standardSvs, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'auth0-fixed-token-cache'
+    auth0MgtClientId
   );
 
   const validator1UiApp = newUiApp(
@@ -633,8 +629,7 @@ function svRunbookAuth0(
   ledgerApiAudience: string,
   participantAdminApiAudience: string,
   svApiAudience: string,
-  validatorApiAudience: string,
-  fixedTokenCacheName: string
+  validatorApiAudience: string
 ): pulumi.Output<Auth0Config> {
   const provider = new auth0.Provider(auth0ProviderName, {
     domain: auth0Domain,
@@ -697,7 +692,6 @@ function svRunbookAuth0(
 
       return {
         namespacedConfigs: namespacedConfig,
-        fixedTokenCacheName: fixedTokenCacheName,
         auth0Domain: auth0Domain,
         auth0MgtClientId: auth0MgtClientId,
         auth0MgtClientSecret: '',
@@ -808,7 +802,6 @@ function validatorRunbookAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: 'auth0-fixed-token-cache-validator-test',
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       auth0MgtClientSecret: '',
@@ -842,11 +835,10 @@ export function configureAuth0(
       'sv',
       'bUfFRpl2tEfZBB7wzIo9iRNGTj8wMeIn',
       'uxeQGIBKueNDmugVs1RlMWEUZhZqyLyr',
-      'https://ledger_api.example.com',
-      'https://participant_admin_api.example.com',
-      'https://sv.example.com/api',
-      'https://validator.example.com/api',
-      'auth0-fixed-token-cache-sv-test'
+      getApiAudience('ledgerApi', 'sv'),
+      getApiAudience('participantAdminApi', 'sv'),
+      getApiAudience('svAppApi', 'sv'),
+      getApiAudience('validatorApi', 'sv')
     );
     const validatorRunbookAuth0Cfg = validatorRunbookAuth0(clusterBasename, dnsNames);
 

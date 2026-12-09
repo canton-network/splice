@@ -1170,7 +1170,6 @@ trait AmuletTransferUtil { self: StoreTestBase =>
       mkTransferSummary(
         inputAppRewardAmount,
         inputValidatorRewardAmount,
-        // TODO (DACH-NY/canton-network-node#9173): also test for sv rewards once the scan store supports them
         0.0,
         inputAmuletAmount,
         balanceChanges,

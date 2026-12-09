@@ -2232,7 +2232,7 @@ class HttpScanHandler(
             )
             .asRuntimeException()
       },
-      // TODO(#8080): add the DsoRules at the time of the vote, as a new optional field
+      // TODO(#8077): add the DsoRules at the time of the vote, as a new optional field
     )
 
   private def parseStoredVoteResult(row: DbVotesStore.ServedVoteResult): io.circe.Json =

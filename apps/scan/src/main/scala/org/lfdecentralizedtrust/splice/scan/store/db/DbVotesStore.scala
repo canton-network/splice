@@ -5,10 +5,8 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 
 import cats.data.NonEmptyList
 import cats.syntax.either.*
-import com.daml.ledger.api.v2.ValueOuterClass
 import com.daml.ledger.javaapi.data.{ExercisedEvent, Transaction, Value as JavaValue}
 import com.daml.metrics.api.MetricsContext
-import com.google.protobuf.util.JsonFormat
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
@@ -41,7 +39,7 @@ import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesBackfill
 import org.lfdecentralizedtrust.splice.store.events.DsoRulesCloseVoteRequest
 import org.lfdecentralizedtrust.splice.store.*
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
-import org.lfdecentralizedtrust.splice.util.{Trees, ValueJsonCodecTranscode}
+import org.lfdecentralizedtrust.splice.util.{Trees, ValueJsonCodecProtobuf, ValueJsonCodecTranscode}
 import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile}
@@ -462,16 +460,12 @@ object DbVotesStore {
         .getOrElse(throw new IllegalStateException(s"Unknown choice_result_format $dbValue"))
   }
 
-  /** Encodes a value in [[ChoiceResultFormat.LedgerApiValue]], which always succeeds. */
-  def encodeLedgerApiValue(value: JavaValue): String =
-    JsonFormat.printer().omittingInsignificantWhitespace().print(value.toProto)
-
+  /** Decodes a value in [[ChoiceResultFormat.LedgerApiValue]]. Encoding it, with
+    * [[ValueJsonCodecProtobuf.serializeValue]], always succeeds.
+    */
   def decodeLedgerApiValue(json: String): Either[String, JavaValue] =
-    Try {
-      val builder = ValueOuterClass.Value.newBuilder()
-      JsonFormat.parser().merge(json, builder)
-      JavaValue.fromProto(builder.build())
-    }.toEither.leftMap(e => s"Failed to decode the Ledger API value: ${e.getMessage}")
+    Try(ValueJsonCodecProtobuf.deserializeValue(json)).toEither
+      .leftMap(e => s"Failed to decode the Ledger API value: ${e.getMessage}")
 
   /** Encodes a vote result in [[ChoiceResultFormat.Transcode]].
     *
@@ -533,7 +527,7 @@ object DbVotesStore {
         val firstRecordTime = CantonTimestamp.assertFromInstant(transactions.head.getRecordTime)
         (SetFirstIngestedRecordTime(
           kvStore,
-          storeId,
+          firstIngestedRecordTimeKey(storeId),
           firstRecordTime,
         ): PreparedIngestionAction) +: actions
       }
@@ -821,26 +815,6 @@ object DbVotesStore {
         cause,
       )
 
-  /** Records the record time of the first transaction that the ingestion has seen, unless it is already set.
-    * Runs in the same SQL transaction as the ingestion of the votes, so the value is recorded if and only if
-    * the votes of the batch are.
-    */
-  final case class SetFirstIngestedRecordTime(
-      kvStore: DbKeyValueStore,
-      storeId: Int,
-      recordTime: CantonTimestamp,
-  ) extends PreparedIngestionAction {
-    import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
-
-    override def action =
-      kvStore.setValueIfNotExistsAction(firstIngestedRecordTimeKey(storeId), recordTime)
-    override def pretty: Pretty[this.type] = {
-      prettyOfClass(
-        param("recordTime", _.recordTime)
-      )
-    }
-  }
-
   final case class InsertVoteResult(
       storeId: Int,
       recordTime: Long,
@@ -947,7 +921,7 @@ object DbVotesStore {
                 Some(
                   toInsert(
                     placeholderResult(recordTime),
-                    encodeLedgerApiValue(exercised.getExerciseResult),
+                    ValueJsonCodecProtobuf.serializeValue(exercised.getExerciseResult),
                     ChoiceResultFormat.LedgerApiValue,
                     exercised.getContractId,
                     storeId,

@@ -72,14 +72,6 @@
 
   - SV App
 
-    - Fix sequencer pruning, which stopped on SVs whose Scan has update history from before Splice 0.10.4:
-      since 0.10.4 the SV app skipped it without a warning. Sequencers that were not pruned in the meantime are
-      pruned again after the upgrade.
-    - Added the metrics `splice_sequencer_pruning_unpruned_span_hours` and `splice_sequencer_pruning_retention_hours`:
-      the hours of history the sequencer holds, and the configured retention period. The first staying well above
-      the second means that sequencer pruning is not running or is failing. Both are shown on the Sequencer Pruning
-      dashboard.
-
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
