@@ -1,6 +1,6 @@
 {
-  "version": "3.8.1-snapshot.20261209.21498.0.v8123ce4f",
-  "oss_sha256": "sha256:1jmzknjpmkjmp2qxx5mklv0623505qa15zpkjapxl2f7p6ca7sch",
+  "version": "3.8.1-snapshot.20261209.21502.0.v8c79527e",
+  "oss_sha256": "sha256:1xhi4q9njhm1jk5y9qcsnysljwbrykjv5ajrzl2gis0pjd26rjn7",
   "canton_base_image_sha256": "sha256:dabd61cb624c746dbb4df97c27ccaed3172dd1618ea971decebbe60463a6de22",
   "canton_participant_image_sha256": "sha256:2abbd5628d0c6f12eb85676d663ef4194c3b10f29bc192df2e93c237ccf45cec",
   "canton_mediator_image_sha256": "sha256:db0c9d4e870c5fc9a9e9793d7b48ad9289ee88b5d5460a0d5a37ade807d433a0",
