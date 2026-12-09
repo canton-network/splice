@@ -24,7 +24,11 @@ runs:
         restored="$(realpath -m "${GITHUB_WORKSPACE}/$(realpath -m --relative-to="${SAVED_FROM_WORKSPACE}" "${CACHE_PATH}")")"
         if [[ "${restored}" != "${target}" && -e "${restored}" ]]; then
           echo "Moving the cache restored at ${restored} to ${target}"
-          rm -rf "${target}"
-          mkdir -p "$(dirname "${target}")"
-          mv "${restored}" "${target}"
+          if [[ -e "${target}" ]]; then
+            cp -a "${restored}/." "${target}/"
+            rm -rf "${restored}"
+          else
+            mkdir -p "$(dirname "${target}")"
+            mv "${restored}" "${target}"
+          fi
         fi
