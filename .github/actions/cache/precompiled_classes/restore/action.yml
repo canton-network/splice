@@ -30,6 +30,19 @@ runs:
         restore-keys: |
           classes-${{ inputs.cache_version }} dependencies:${{ hashFiles(format('{0}/project/build.properties', inputs.splice_root), format('{0}/project/BuildCommon.scala', inputs.splice_root), format('{0}/project/DamlPlugin.scala', inputs.splice_root), format('{0}/project/Dependencies.scala', inputs.splice_root), format('{0}/project/CantonDependencies.scala', inputs.splice_root), format('{0}/project/Houserules.scala', inputs.splice_root), format('{0}/project/plugins.sbt', inputs.splice_root), format('{0}/build.sbt', inputs.splice_root), format('{0}/daml/dars.lock', inputs.splice_root), format('{0}/openapi-cache-key.txt', inputs.splice_root)) }}
           ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && format('classes-{0} dependencies:', inputs.cache_version) || '' }}
+    - name: Move the restored cache to /tmp/classes
+      shell: bash
+      env:
+        CACHE_PATH: /tmp/classes
+        SAVED_FROM_WORKSPACE: /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
+      run: |
+        set -euo pipefail
+        restored="$(realpath -m "${GITHUB_WORKSPACE}/$(realpath -m --relative-to="${SAVED_FROM_WORKSPACE}" "${CACHE_PATH}")")"
+        if [[ "${restored}" != "${CACHE_PATH}" && -e "${restored}" ]]; then
+          echo "Moving the cache restored at ${restored} to ${CACHE_PATH}"
+          rm -rf "${CACHE_PATH}"
+          mv "${restored}" "${CACHE_PATH}"
+        fi
     - name: Extract precompiled classes
       uses: ./.github/actions/nix/run
       with:
