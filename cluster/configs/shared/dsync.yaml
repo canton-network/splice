@@ -6,6 +6,7 @@ dsyncs:
       active:
         id: 1
         version: "local"
+        bootstrap: true
     nodes:
       node1: !include(dsyncNode.yaml)
       node2: !include(dsyncNode.yaml)
@@ -18,6 +19,7 @@ dsyncs:
       active:
         id: 1
         version: "local"
+        bootstrap: true
     nodes:
       node1: !include(dsyncNode.yaml)
       node2: !include(dsyncNode.yaml)
