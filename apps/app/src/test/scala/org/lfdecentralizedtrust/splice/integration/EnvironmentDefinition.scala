@@ -22,8 +22,10 @@ import com.typesafe.config.ConfigFactory
 import monocle.macros.syntax.lens.*
 import org.lfdecentralizedtrust.splice.config.{ConfigTransforms, SpliceConfig}
 import org.lfdecentralizedtrust.splice.console.{
+  AppBackendReference,
   AppReference,
   ParticipantClientReference,
+  SvAppBackendReference,
   ValidatorAppBackendReference,
 }
 import org.lfdecentralizedtrust.splice.environment.{
@@ -105,7 +107,25 @@ case class EnvironmentDefinition(
     copy(preSetup = env => {
       import env.*
       this.preSetup(env)
-      svs.local.foreach(sv => {
+      def allocateValidatorUsers(): Unit =
+        validators.local.foreach(validator => {
+          if (
+            !validator.name.startsWith("sv") && !validator.name
+              .endsWith("Local") && !extraIgnoredValidatorPrefixes.exists(validator.name.startsWith)
+          ) {
+            EnvironmentDefinition.withAllocatedValidatorUser(validator)
+          }
+        })
+      // The apps are already running unless they are started manually, and the SV apps wait for their user.
+      // Under simtime, we let the SV nodes initialize one at a time, see `EnvironmentDefinition.startNodes`.
+      // TODO(#9051): Initialize the SV nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
+      val startSvsSequentially =
+        EnvironmentDefinition.isSimTime(env) && !environment.config.parameters.manualStart
+      // Validators other than the SVs' are onboarded through sv1 and don't need sv2-sv4, so we allocate their
+      // users first: otherwise they wait for all SV nodes, close to their wait-for-user retry limit.
+      allocateValidatorUsers()
+      val sortedSvs = svs.local.sortBy(_.name)
+      sortedSvs.foreach(sv => {
         if (
           !sv.name.endsWith("Onboarded") && !sv.name.endsWith("Local") && !extraIgnoredSvPrefixes
             .exists(sv.name.startsWith)
@@ -114,14 +134,10 @@ case class EnvironmentDefinition(
             sv.config.ledgerApiUser,
             sv.participantClientWithAdminToken,
           )
-        }
-      })
-      validators.local.foreach(validator => {
-        if (
-          !validator.name.startsWith("sv") && !validator.name
-            .endsWith("Local") && !extraIgnoredValidatorPrefixes.exists(validator.name.startsWith)
-        ) {
-          EnvironmentDefinition.withAllocatedValidatorUser(validator)
+          if (startSvsSequentially)
+            EnvironmentDefinition.waitForInitialization(
+              EnvironmentDefinition.svNodeApps(sv, amuletNodes.local)
+            )
         }
       })
     })
@@ -652,7 +668,7 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
   def empty(testName: String): EnvironmentDefinition =
     EnvironmentDefinition(SpliceConfig.empty, context = testName)
 
-  // TODO(DACH-NY/cn-test-failures#11373): This is a workaround. An SV takes about 4 minutes to initialize in these
+  // TODO(DACH-NY/cn-test-failures#11913): This is a workaround. An SV takes about 4 minutes to initialize in these
   // tests on a normal runner, and longer on a slow runner or when sequencing is slow. Shorten this once SV
   // initialization is fast again.
   private val nodeInitializationTimeout = 10.minutes
@@ -668,6 +684,42 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
 
   def waitForNodeInitialization(env: SpliceConsoleEnvironment): Unit =
     waitForInitialization(env.amuletNodes.local)
+
+  private def isSimTime(env: SpliceConsoleEnvironment): Boolean =
+    env.environment.config.parameters.clock match {
+      case _: ClockConfig.RemoteClock => true
+      case _: ClockConfig.WallClock => false
+      case ClockConfig.SimClock =>
+        sys.error(
+          "Unexpected clock mode: use remote-clock for simulated time and wall-clock for normal execution"
+        )
+    }
+
+  /** The SV app together with its scan and validator apps, as far as they are among `nodes`. */
+  private def svNodeApps[N <: AppReference](sv: SvAppBackendReference, nodes: Seq[N]): Seq[N] = {
+    val names = Set("", "Scan", "Validator")
+      .map(suffix => "^(.*?)(Local)?$".r.replaceFirstIn(sv.name, s"$$1$suffix$$2"))
+    nodes.filter(n => names(n.name))
+  }
+
+  /** Starts the given nodes without waiting for their initialization. Under simulated time, the SV nodes are an
+    * exception: the apps of one SV (SV, scan and validator app) are started together, and the next SV only after
+    * they have initialized. The remaining nodes are started last. When several BFT sequencers are onboarded at once,
+    * the existing sequencers reject or lose submissions, and under simulated time these are never retried
+    * (DACH-NY/cn-test-failures#11255).
+    */
+  // TODO(#9051): Start all nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
+  def startNodes(nodes: Seq[AppBackendReference]): Unit = {
+    val svNodes = nodes
+      .collect { case sv: SvAppBackendReference if isSimTime(sv.spliceConsoleEnvironment) => sv }
+      .sortBy(_.name)
+      .map(svNodeApps(_, nodes))
+    svNodes.foreach { apps =>
+      apps.foreach(_.start())
+      waitForInitialization(apps)
+    }
+    nodes.filterNot(svNodes.flatten.contains).foreach(_.start())
+  }
 
   def allocateParty(participant: ParticipantClientReference, hint: String) =
     participant.ledger_api.parties.allocate(hint).party

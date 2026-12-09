@@ -252,6 +252,10 @@
             }
           }
         },
+        "publicUrl": {
+          "type": "string",
+          "description": "Public URL of this Scan, used in the download links of the bulk storage listings"
+        },
         "cluster": {
           "type": "object",
           "properties": {

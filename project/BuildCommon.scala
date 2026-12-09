@@ -227,7 +227,7 @@ object BuildCommon {
         ) ++
         addCommandAlias(
           "formatFix",
-          s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; headerCreate",
+          s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; token-standard-cli/npmFix ; headerCreate",
         ) ++
         addCommandAlias(
           "lintStaticFormat",
@@ -243,7 +243,7 @@ object BuildCommon {
         ) ++
         addCommandAlias(
           "lintCompiled",
-          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint",
+          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint ; token-standard-cli/npmLint",
         ) ++
         addCommandAlias(
           "lint",
@@ -758,8 +758,6 @@ object BuildCommon {
           "daml/canton-builtin-admin-workflow-ping/daml.yaml",
           "daml/canton-builtin-admin-workflow-acs-replication-alpha/daml.yaml",
         ),
-        // TODO(DACH-NY/canton-network-node#16168) Before creating the first stable release with backwards compatibility guarantees,
-        //  make "AdminWorkflows.dar" stable again
         damlFixedDars := Seq(),
         // commented out from Canton OS repo as settings don't apply to us (yet)
         //      addProtobufFilesToHeaderCheck(Compile),

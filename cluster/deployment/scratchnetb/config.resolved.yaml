@@ -1,4 +1,15 @@
 # This file is generated automatically. Do not edit directly.
+auth0:
+  audiences:
+    ledgerApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
+    svAppApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
+    validatorApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
 cloudArmor:
   allRulesPreviewOnly: true
   enabled: false

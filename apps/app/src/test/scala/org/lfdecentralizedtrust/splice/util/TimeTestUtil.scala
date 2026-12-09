@@ -203,10 +203,10 @@ trait TimeTestUtil extends TestCommon {
       env: SpliceTestConsoleEnvironment
   ) = {
     val now = sv1Backend.participantClient.ledger_api.time.get().toInstant
-    val configStates = sv1Backend.participantClientWithAdminToken.ledger_api_extensions.acs
-      .filterJava(ExternalPartyConfigState.COMPANION)(dsoParty, _ => true)
     clue("Wait for UpdateExternalPartyConfigStateTrigger automation to quiet down") {
       eventually() {
+        val configStates = sv1Backend.participantClientWithAdminToken.ledger_api_extensions.acs
+          .filterJava(ExternalPartyConfigState.COMPANION)(dsoParty, _ => true)
         forAll(configStates) {
           _.data.targetArchiveAfter shouldBe >(now)
         }
