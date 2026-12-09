@@ -21,6 +21,7 @@ import {
 } from '@canton-network/splice-pulumi-common-sv';
 
 import { installBootstrapConfigMap } from './bootstrapConfig';
+import { installBootstrapJob } from './bootstrapJob';
 import { installSyncOperator, installSyncOperatorIngress } from './syncOperator';
 
 function installIngress(xns: ExactNamespace) {
@@ -86,11 +87,18 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   const ledgerApiUserSecret = await installLedgerApiUserSecret(auth0Client, xns, 'dsync', 'dsync');
   await installParticipantAdminApiSecret(auth0Client, xns, 'dsync');
   if (namespace === dSyncBootstrapNodeName(namespace)) {
-    await installBootstrapAdminApiSecrets(auth0Client, xns, namespace);
-    installBootstrapConfigMap(
+    const nodeNames = dSyncNodeNamesInSameDSync(namespace);
+    const migrationId = dsyncMigrationConfig.activeMigrationId;
+    const adminApiSecrets = await installBootstrapAdminApiSecrets(auth0Client, xns, namespace);
+    const configMap = installBootstrapConfigMap(xns, nodeNames, migrationId);
+    installBootstrapJob(
       xns,
-      dSyncNodeNamesInSameDSync(namespace),
-      dsyncMigrationConfig.activeMigrationId
+      nodeNames,
+      migrationId,
+      dsyncMigrationConfig.active.version,
+      bootstrapAdminApiSecretName,
+      configMap,
+      [...imagePullDeps, ...adminApiSecrets]
     );
   }
   const participant = await installParticipant(
