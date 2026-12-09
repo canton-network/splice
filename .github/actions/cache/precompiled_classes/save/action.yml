@@ -35,5 +35,7 @@ runs:
       if: ${{ ! fromJson(inputs.load_cache_hit) }}
       uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
       with:
+        # Relative to the workspace on purpose, not runner.temp: the cache version is derived from this string,
+        # and runner.temp differs between the k8s and the docker runners, so their caches would never match.
         path: ../../_temp/classes
         key: ${{ inputs.cache_key }}

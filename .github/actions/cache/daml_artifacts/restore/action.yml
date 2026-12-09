@@ -22,6 +22,8 @@ runs:
       id: restore
       uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
       with:
+        # Relative to the workspace on purpose, not runner.temp: the cache version is derived from this string,
+        # and runner.temp differs between the k8s and the docker runners, so their caches would never match.
         path: |
           ../../_temp/daml
           ${{ format('{0}/apps/common/frontend/daml.js', inputs.splice_root) }}
