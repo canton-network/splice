@@ -92,6 +92,7 @@ logLevel: DEBUG
 #   # storage; needs backfilling
 #   updateHistoryLoad:
 #     enabled: true
+# # public URL of this Scan, used in the download links of the bulk storage listings
 # publicUrl:
 
 # ACS snapshot pruning (needs a finite analyzable time window)
