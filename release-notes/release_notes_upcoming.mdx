@@ -69,28 +69,12 @@
 
   - SV App
 
-    - Fix sequencer pruning, which stopped on SVs whose Scan has update history from before Splice 0.10.4:
-      since 0.10.4 the SV app skipped it without a warning. Sequencers that were not pruned in the meantime are
-      pruned again after the upgrade.
-    - Added the metrics `splice_sequencer_pruning_unpruned_span_hours` and `splice_sequencer_pruning_retention_hours`:
-      the hours of history the sequencer holds, and the configured retention period. The first staying well above
-      the second means that sequencer pruning is not running or is failing. Both are shown on the Sequencer Pruning
-      dashboard.
-
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
     - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
-
-    - The SV app config option `static-parameters-overrides` on a synchronizer node overrides static synchronizer
-      parameters such as `required-signing-algorithm-specs` and `required-signing-key-specs` when the SV app initializes
-      a new sequencer: on `local-synchronizer-nodes.successor` for a logical synchronizer upgrade, and on
-      `local-synchronizer-nodes.current` for a roll-forward upgrade. Set it, e.g. through an `ADDITIONAL_CONFIG_*`
-      entry in the `splice-sv-node` Helm chart's `additionalEnvVars`, only as agreed among the SVs: all SVs must set
-      identical values, as clients reject sequencers whose static parameters differ from the others'. The SV app checks
-      the overrides against the supported crypto schemes when it starts.
 
   - Validator
 
