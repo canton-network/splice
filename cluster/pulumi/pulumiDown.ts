@@ -4,6 +4,7 @@ import {
   mustInstallSplitwell,
   mustInstallValidator1,
 } from '@canton-network/splice-pulumi-common-validator/src/validators';
+import { startDownOperationsForDSyncStacks } from '@canton-network/splice-pulumi-dsync/pulumiDown';
 import { startDownOperationsForCantonStacks } from '@canton-network/splice-pulumi-sv-canton/pulumiDown';
 import { startDownOperationsForSvStacks } from '@canton-network/splice-pulumi-sv/pulumiDown';
 
@@ -21,6 +22,8 @@ async function runStacksDown() {
   operations = operations.concat(cantonDown);
   const svsDown = startDownOperationsForSvStacks(abortController);
   operations = operations.concat(svsDown);
+  const dsyncsDown = startDownOperationsForDSyncStacks(abortController);
+  operations = operations.concat(dsyncsDown);
   if (mustInstallValidator1) {
     const validator1 = await stack('validator1', 'validator1', true, {});
     operations.push(downOperation(validator1, abortController));
