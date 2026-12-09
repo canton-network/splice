@@ -625,13 +625,7 @@ abstract class ScanStoreTest
             voteRequest(
               requester = userParty(n),
               votes = Seq(
-                new Vote(
-                  userParty(n).toProtoPrimitive,
-                  true,
-                  new Reason("", ""),
-                  Optional.empty(),
-                  Optional.empty(),
-                )
+                acceptVote(n)
               ),
             )
           }
@@ -690,13 +684,7 @@ abstract class ScanStoreTest
             voteRequest(
               requester = userParty(n),
               votes = Seq(
-                new Vote(
-                  userParty(n).toProtoPrimitive,
-                  true,
-                  new Reason("", ""),
-                  Optional.empty(),
-                  Optional.empty(),
-                )
+                acceptVote(n)
               ),
             )
           }
@@ -754,13 +742,7 @@ abstract class ScanStoreTest
             voteRequest(
               requester = userParty(n),
               votes = Seq(
-                new Vote(
-                  userParty(n).toProtoPrimitive,
-                  true,
-                  new Reason("", ""),
-                  Optional.empty(),
-                  Optional.empty(),
-                )
+                acceptVote(n)
               ),
             )
           }
@@ -869,27 +851,11 @@ abstract class ScanStoreTest
         "return all votes by their VoteRequest contract ids" in {
           val goodVotes = (1 to 3).map(n =>
             Seq(n, n + 3)
-              .map(i =>
-                new Vote(
-                  userParty(i).toProtoPrimitive,
-                  true,
-                  new Reason("", ""),
-                  Optional.empty(),
-                  Optional.empty(),
-                )
-              )
+              .map(i => acceptVote(i))
           )
           val badVotes = (1 to 3).map(n =>
             Seq(n)
-              .map(i =>
-                new Vote(
-                  userParty(i).toProtoPrimitive,
-                  true,
-                  new Reason("", ""),
-                  Optional.empty(),
-                  Optional.empty(),
-                )
-              )
+              .map(i => acceptVote(i))
           )
           val goodVoteRequests =
             (1 to 3).map(n =>
@@ -914,32 +880,27 @@ abstract class ScanStoreTest
       }
     }
   }
+
+  /** A vote of the SV `userParty(n)` to accept, cast by the SV itself. */
+  protected def acceptVote(n: Int): Vote =
+    new Vote(
+      userParty(n).toProtoPrimitive,
+      true,
+      new Reason("", ""),
+      Optional.empty(),
+      Optional.empty(),
+    )
+
   def mkVoteRequests(): Vector[Contract[VoteRequest.ContractId, VoteRequest]] = {
     val voteRequestContract1 = voteRequest(
       requester = userParty(1),
       votes = (1 to 4)
-        .map(n =>
-          new Vote(
-            userParty(n).toProtoPrimitive,
-            true,
-            new Reason("", ""),
-            Optional.empty(),
-            Optional.empty(),
-          )
-        ),
+        .map(n => acceptVote(n)),
     )
     val voteRequestContract2 = voteRequest(
       requester = userParty(2),
       votes = (1 to 4)
-        .map(n =>
-          new Vote(
-            userParty(n).toProtoPrimitive,
-            true,
-            new Reason("", ""),
-            Optional.empty(),
-            Optional.empty(),
-          )
-        ),
+        .map(n => acceptVote(n)),
     )
     Vector(voteRequestContract1, voteRequestContract2)
   }
@@ -1740,15 +1701,7 @@ class DbScanStoreTest
       val activeVoteRequest = voteRequest(
         requester = userParty(4),
         votes = (1 to 4)
-          .map(n =>
-            new Vote(
-              userParty(n).toProtoPrimitive,
-              true,
-              new Reason("", ""),
-              Optional.empty(),
-              Optional.empty(),
-            )
-          ),
+          .map(n => acceptVote(n)),
       )
       for {
         store <- mkStore()

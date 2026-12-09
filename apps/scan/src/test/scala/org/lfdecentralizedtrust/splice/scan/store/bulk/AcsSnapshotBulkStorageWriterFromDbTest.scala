@@ -604,10 +604,16 @@ class AcsSnapshotBulkStorageWriterFromDbTest
       )
     }
 
-    /** The created event of a contract, with the arguments of a contract that was created with the
-      * package version that its package id is fixed to. The codegen classes have the fields of the
-      * latest package version, and encodings that write trailing null fields would change the digests
-      * for every field that is added to one of these contracts.
+    /** The created event of a contract, without the fields that were added after the package version
+      * that its package id is fixed to. The codegen classes have the fields of the latest package
+      * version, and encodings that write trailing null fields would change the digests for every
+      * field that is added to one of these contracts.
+      *
+      * The fields are removed by hand, not derived from the package. Implemented downgrades:
+      *  - `VoteRequest` to splice-dso-governance 0.1.29: without `optRequesterVoterParty` and without
+      *    `optVoterParty` in each of its `votes`.
+      *
+      * All other contracts are returned unchanged.
       */
     private def toCreatedEventOfFixedVersion(contract: Contract[?, ?]): CreatedEvent = {
       val event = toCreatedEvent(contract)
@@ -617,13 +623,15 @@ class AcsSnapshotBulkStorageWriterFromDbTest
         // splice-dso-governance 0.1.29 does not have the voter party of the requester and of the votes
         case _: VoteRequest =>
           def withoutVoterParties(votes: DamlGenMap) = DamlGenMap.of(
-            ListMap
-              .from[Value, Value](
-                votes.stream().iterator().asScala.map { vote =>
-                  val voteRecord = vote.getValue.asRecord.orElseThrow()
-                  vote.getKey -> withoutField(voteRecord, "optVoterParty")
-                }
-              )
+            votes
+              .stream()
+              .iterator()
+              .asScala
+              .map { vote =>
+                val voteRecord = vote.getValue.asRecord.orElseThrow()
+                vote.getKey -> withoutField(voteRecord, "optVoterParty")
+              }
+              .toMap[Value, Value]
               .asJava
           )
           val fields = withoutField(event.getArguments, "optRequesterVoterParty").getFields.asScala
