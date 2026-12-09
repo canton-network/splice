@@ -189,11 +189,31 @@ class ValueJsonCodecTranscodeTest extends StoreTestBase with EitherValues {
     "encode variants and maps like ValueJsonCodecCodegen" in {
       // VoteRequest has (nested) variants in `action` and a GenMap in `votes`
       val voter = mkPartyId("voter")
+      // the voter party of a delegated vote and vote request must show in the payload
+      val voterParty = mkPartyId("voterParty")
+      // a vote cast by the operator has no voter party, so its trailing null fields are omitted
+      val operatorVoter = mkPartyId("operatorVoter")
       val voteRequestEvent = toCreatedEvent(
         voteRequest(
           voter,
-          Seq(new Vote(voter.toProtoPrimitive, true, new Reason("url", "why"), Optional.empty())),
+          Seq(
+            new Vote(
+              operatorVoter.toProtoPrimitive,
+              false,
+              new Reason("url", "why not"),
+              Optional.empty(),
+              Optional.empty(),
+            ),
+            new Vote(
+              voter.toProtoPrimitive,
+              true,
+              new Reason("url", "why"),
+              Optional.empty(),
+              Optional.of(voterParty.toProtoPrimitive),
+            ),
+          ),
           expiry = Instant.parse("2026-01-02T03:04:05.123456Z"),
+          requesterVoterParty = Some(voterParty),
         )
       )
       val json = parse(ValueJsonCodecTranscode.serializableContractPayload(voteRequestEvent).value)
@@ -206,9 +226,14 @@ class ValueJsonCodecTranscodeTest extends StoreTestBase with EitherValues {
           """"joinedAsOfRound":{"number":"1"}}}}}"""
       )
       json.hcursor.downField("votes").focus.map(_.noSpaces) shouldBe Some(
-        s"""[["${voter.toProtoPrimitive}",{"sv":"${voter.toProtoPrimitive}","accept":true,""" +
-          """"reason":{"url":"url","body":"why"}}]]"""
+        s"""[["${operatorVoter.toProtoPrimitive}",{"sv":"${operatorVoter.toProtoPrimitive}",""" +
+          s""""accept":false,"reason":{"url":"url","body":"why not"}}],""" +
+          s"""["${voter.toProtoPrimitive}",{"sv":"${voter.toProtoPrimitive}","accept":true,""" +
+          s""""reason":{"url":"url","body":"why"},"optCastAt":null,""" +
+          s""""optVoterParty":"${voterParty.toProtoPrimitive}"}]]"""
       )
+      json.hcursor.downField("optRequesterVoterParty").as[String] shouldBe
+        Right(voterParty.toProtoPrimitive)
 
       // Metadata has a TextMap in `values`
       val withdrawEvent = exercisedEvent(

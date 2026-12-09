@@ -881,6 +881,7 @@ abstract class StoreTestBase
       expiry: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS).plusSeconds(3600L),
       effectiveAt: Optional[Instant] = Optional.empty(),
       action: ActionRequiringConfirmation = addUser666Action,
+      requesterVoterParty: Option[PartyId] = None,
   ): Contract[VoteRequest.ContractId, VoteRequest] = {
     val cid = new VoteRequest.ContractId(nextCid())
     val template = new VoteRequest(
@@ -892,6 +893,7 @@ abstract class StoreTestBase
       votes.map(e => (e.sv, e)).toMap.asJava,
       Optional.of(cid),
       effectiveAt,
+      requesterVoterParty.map(_.toProtoPrimitive).toJava,
     )
 
     contract(

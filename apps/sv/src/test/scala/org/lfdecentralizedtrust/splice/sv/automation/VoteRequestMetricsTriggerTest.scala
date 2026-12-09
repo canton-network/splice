@@ -16,7 +16,13 @@ class VoteRequestMetricsTriggerTest extends StoreTestBase {
       val sv = userParty(1)
       val otherSv = userParty(2)
       def vote(svParty: com.digitalasset.canton.topology.PartyId): Vote =
-        new Vote(svParty.toProtoPrimitive, true, new Reason("", ""), Optional.empty())
+        new Vote(
+          svParty.toProtoPrimitive,
+          true,
+          new Reason("", ""),
+          Optional.empty(),
+          Optional.empty(),
+        )
 
       val notVoted = voteRequest(requester = otherSv, votes = Seq(vote(otherSv)))
       val voted = voteRequest(requester = otherSv, votes = Seq(vote(otherSv), vote(sv)))

@@ -62,6 +62,7 @@ class VotesStoreBackfillingTest
         java.util.Map.of(),
         java.util.Optional.empty(),
         java.util.Optional.empty(),
+        java.util.Optional.empty(),
       ),
       at,
       java.util.List.of(),

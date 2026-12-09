@@ -394,6 +394,7 @@ initiateAndCastVote app (initiator::others) targetEffectiveAt action = do
             accept = True
             reason = Reason with url = ""; body = "✓"
             optCastAt = None
+            optVoterParty = None
       return result.voteRequest
 
 initiateAndAcceptVote : AmuletApp -> [Party] -> ActionRequiringConfirmation -> Script ()
@@ -419,6 +420,7 @@ initiateAndAcceptVote app (initiator::others) action = do
             accept = True
             reason = Reason with url = ""; body = "✓"
             optCastAt = None
+            optVoterParty = None
       return result.voteRequest
 
 -- cast a vote on a request
@@ -435,6 +437,7 @@ castVote app sv requestCid vote = do
                 url = ""
                 body = ""
             optCastAt = None
+            optVoterParty = None
     return result.voteRequest
 
 -- | Update all currently desired prices to the target price
