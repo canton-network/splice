@@ -237,6 +237,9 @@ class DsoDelegateBasedAutomationService(
     )
 
     registerTrigger(new UnhideRewardCouponV2Trigger(config, triggerContext, svTaskContext))
+    registerTrigger(
+      new SyncFeaturedAppRightsProviderIsObserverTrigger(config, triggerContext, svTaskContext)
+    )
 
     registerTrigger(
       new BootstrapExternalPartyConfigStateInstructionTrigger(
@@ -350,6 +353,7 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[ExpiredDevelopmentFundCouponTrigger],
     aTrigger[ExpireRewardCouponV2Trigger],
     aTrigger[UnhideRewardCouponV2Trigger],
+    aTrigger[SyncFeaturedAppRightsProviderIsObserverTrigger],
     aTrigger[BootstrapExternalPartyConfigStateInstructionTrigger],
     aTrigger[ProcessRewardsTrigger],
     aTrigger[ProcessRewardsDryRunTrigger],

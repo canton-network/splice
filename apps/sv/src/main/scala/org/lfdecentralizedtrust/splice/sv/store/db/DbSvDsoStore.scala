@@ -2237,6 +2237,46 @@ class DbSvDsoStore private (
     } yield applyLimit("listFeaturedAppRightProvidersWithDuplicatesSample", limit, providers)
   }
 
+  override def listOutOfSyncProviderObservedFeaturedAppRightsSample(
+      providerShouldObserve: Boolean,
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[AssignedContract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
+    // `providerIsObserver` is null in `create_arguments` when it is `None`
+    // `is distinct from 'false'` includes these rows, while `<> 'false'` would exclude them
+    val providerIsObserverCondition =
+      sql"acs.create_arguments->>'providerIsObserver' " ++
+        (if (providerShouldObserve) sql"=" else sql"is distinct from") ++ sql" 'false'"
+
+    waitUntilAcsIngested {
+      for {
+        rows <- storage.query(
+          (sql"""
+            select #${AcsQueries.SelectFromAcsTableResult.sqlColumnsCommaSeparated("sample.")}
+            from (
+              select #${AcsQueries.SelectFromAcsTableResult.sqlColumnsCommaSeparated()}
+              from #${DsoTables.acsTableName} acs
+              where acs.store_id = $acsStoreId
+                and acs.migration_id = $domainMigrationId
+                and acs.package_name = ${FeaturedAppRight.PACKAGE_NAME}
+                and acs.template_id_qualified_name = ${QualifiedName(
+              FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+            )}
+                and """ ++ providerIsObserverCondition ++ sql"""
+              limit greatest(1000, ${10 * sqlLimit(limit)})
+            ) sample
+            order by random()
+            limit ${sqlLimit(limit)}
+          """).toActionBuilder.as[AcsQueries.SelectFromAcsTableResult],
+          "listOutOfSyncProviderObservedFeaturedAppRightsSample",
+        )
+      } yield applyLimit("listOutOfSyncProviderObservedFeaturedAppRightsSample", limit, rows).map(
+        assignedContractFromRow(FeaturedAppRight.COMPANION)(_)
+      )
+    }
+  }
+
   override def listFeaturedAppRightsForProvider(provider: PartyId, limit: Limit)(implicit
       tc: TraceContext
   ): Future[Seq[AssignedContract[FeaturedAppRight.ContractId, FeaturedAppRight]]] =

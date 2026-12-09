@@ -538,6 +538,8 @@ case class SvAppBackendConfig(
     delegatelessAutomationFeaturedAppPermanentUnderlockBatchSize: Int = 100,
     // How many expired underlock instructions to archive per batch
     delegatelessAutomationExpiredFeaturedAppUnderlockInstructionBatchSize: Int = 100,
+    // How many featured app rights to sync `providerIsObserver` on per batch
+    delegatelessAutomationSyncFeaturedAppRightsProviderIsObserverBatchSize: Int = 100,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
     // Skip synchronizer initialization and synchronizer config reconciliation.

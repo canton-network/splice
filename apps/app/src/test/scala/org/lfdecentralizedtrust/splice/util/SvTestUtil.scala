@@ -30,6 +30,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
 }
 import org.lfdecentralizedtrust.splice.util.SvTestUtil.ConfirmingSv
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.PartyId
 import org.scalatest.Assertion
 
@@ -285,6 +286,43 @@ trait SvTestUtil extends TestCommon {
           schedule
         )
       },
+    )
+  }
+
+  /** Requests a vote that sets the switch-over time for `key` and keeps the other switch-over times. */
+  def setSvOperationsSwitchOverTime(
+      key: String,
+      switchOverTime: CantonTimestamp,
+  )(implicit env: SpliceTestConsoleEnvironment): Unit = {
+    val config = sv1Backend.getDsoInfo().dsoRules.payload.config
+    val switchOverTimes =
+      config.svOperationsSwitchOverTimes.toScala.fold(Map.empty[String, java.time.Instant])(
+        _.asScala.toMap
+      ) + (key -> switchOverTime.toInstant)
+    val newConfig = new DsoRulesConfig(
+      config.numUnclaimedRewardsThreshold,
+      config.numMemberTrafficContractsThreshold,
+      config.actionConfirmationTimeout,
+      config.svOnboardingRequestTimeout,
+      config.svOnboardingConfirmedTimeout,
+      config.voteRequestTimeout,
+      config.dsoDelegateInactiveTimeout,
+      config.synchronizerNodeConfigLimits,
+      config.maxTextLength,
+      config.decentralizedSynchronizer,
+      config.nextScheduledSynchronizerUpgrade,
+      config.voteCooldownTime,
+      config.nextScheduledLogicalSynchronizerUpgrade,
+      Optional.of(switchOverTimes.asJava),
+      config.governanceLockManagementConfig,
+    )
+    sv1Backend.createVoteRequest(
+      sv1Backend.getDsoInfo().svParty.toProtoPrimitive,
+      new ARC_DsoRules(new SRARC_SetConfig(new DsoRules_SetConfig(newConfig, Optional.empty()))),
+      "url",
+      s"set the $key switch-over time",
+      config.voteRequestTimeout,
+      None,
     )
   }
 

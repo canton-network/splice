@@ -7,12 +7,6 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
   metadatav1,
   transferinstructionv1,
 }
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
-  DsoRulesConfig,
-  DsoRules_SetConfig,
-}
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_SetConfig
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
@@ -21,19 +15,20 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
 }
 import org.lfdecentralizedtrust.splice.util.{
   ChoiceContextWithDisclosures,
+  SvTestUtil,
   SwitchOverTimes,
   TimeTestUtil,
   WalletTestUtil,
 }
 
 import java.time.Duration
-import java.util.Optional
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_29
 class FeaturedAppRightSwitchOverTimeBasedIntegrationTest
     extends IntegrationTest
+    with SvTestUtil
     with TimeTestUtil
     with WalletTestUtil {
 
@@ -80,7 +75,7 @@ class FeaturedAppRightSwitchOverTimeBasedIntegrationTest
       )
       actAndCheck(
         "Vote in a switch-over time in the future",
-        setNoFeaturedAppChoiceContextSwitchOverTime(switchOverTime),
+        setSvOperationsSwitchOverTime(SwitchOverTimes.NoFeaturedAppChoiceContext, switchOverTime),
       )(
         "Scan observes the new DsoRules config",
         _ =>
@@ -135,38 +130,5 @@ class FeaturedAppRightSwitchOverTimeBasedIntegrationTest
     )
     val (factory, _) = sv1ScanBackend.getTransferFactory(choiceArgs)
     factory.args.extraArgs.context
-  }
-
-  private def setNoFeaturedAppChoiceContextSwitchOverTime(
-      switchOverTime: CantonTimestamp
-  )(implicit env: SpliceTestConsoleEnvironment): Unit = {
-    val config = sv1Backend.getDsoInfo().dsoRules.payload.config
-    val newConfig = new DsoRulesConfig(
-      config.numUnclaimedRewardsThreshold,
-      config.numMemberTrafficContractsThreshold,
-      config.actionConfirmationTimeout,
-      config.svOnboardingRequestTimeout,
-      config.svOnboardingConfirmedTimeout,
-      config.voteRequestTimeout,
-      config.dsoDelegateInactiveTimeout,
-      config.synchronizerNodeConfigLimits,
-      config.maxTextLength,
-      config.decentralizedSynchronizer,
-      config.nextScheduledSynchronizerUpgrade,
-      config.voteCooldownTime,
-      config.nextScheduledLogicalSynchronizerUpgrade,
-      Optional.of(
-        Map(SwitchOverTimes.NoFeaturedAppChoiceContext -> switchOverTime.toInstant).asJava
-      ),
-      config.governanceLockManagementConfig,
-    )
-    sv1Backend.createVoteRequest(
-      sv1Backend.getDsoInfo().svParty.toProtoPrimitive,
-      new ARC_DsoRules(new SRARC_SetConfig(new DsoRules_SetConfig(newConfig, Optional.empty()))),
-      "url",
-      "set the no-featured-app-choice-context switch-over time",
-      config.voteRequestTimeout,
-      None,
-    )
   }
 }

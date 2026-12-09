@@ -776,6 +776,33 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
       }
     }
 
+    "listOutOfSyncProviderObservedFeaturedAppRightsSample" should {
+      "return only rights that don't match the providerShouldObserve param" in {
+        val noneRight = featuredAppRight(userParty(1), providerIsObserver = None)
+        val trueRight = featuredAppRight(userParty(2), providerIsObserver = Some(true))
+        val falseRight = featuredAppRight(userParty(3), providerIsObserver = Some(false))
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(noneRight, trueRight, falseRight))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          resultShouldObserve <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
+            true,
+            PageLimit.tryCreate(10),
+          )
+          resultShouldNotObserve <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
+            false,
+            PageLimit.tryCreate(10),
+          )
+        } yield {
+          resultShouldObserve.map(_.contractId) should contain theSameElementsAs
+            Seq(falseRight.contractId)
+          resultShouldNotObserve.map(_.contractId) should contain theSameElementsAs
+            Seq(noneRight, trueRight).map(_.contractId)
+        }
+      }
+    }
+
     "findFeaturedAppRightsForParties" should {
       "return empty when the query set is empty" in {
         for {

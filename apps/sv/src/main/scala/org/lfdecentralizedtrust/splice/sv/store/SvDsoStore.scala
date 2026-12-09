@@ -1168,6 +1168,16 @@ trait SvDsoStore
       tc: TraceContext
   ): Future[Seq[PartyId]]
 
+  /** Sample featured app rights where `providerIsObserver` is out of sync with the target state,
+    * computed based on `SwitchOverTimes.HideFeaturedAppRightFromProvider`.
+    */
+  def listOutOfSyncProviderObservedFeaturedAppRightsSample(
+      providerShouldObserve: Boolean,
+      limit: Limit,
+  )(implicit tc: TraceContext): Future[Seq[
+    AssignedContract[splice.amulet.FeaturedAppRight.ContractId, splice.amulet.FeaturedAppRight]
+  ]]
+
   def listFeaturedAppRightsForProvider(provider: PartyId, limit: Limit)(implicit
       tc: TraceContext
   ): Future[Seq[
