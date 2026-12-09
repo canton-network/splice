@@ -17,11 +17,7 @@ import de.heikoseeberger.sbtheader.{
   CommentStyle => HeaderCommentStyle,
   FileType => HeaderFileType,
 }
-import de.heikoseeberger.sbtheader.HeaderPlugin.autoImport.{
-  headerCreate,
-  headerResources,
-  headerSources,
-}
+import de.heikoseeberger.sbtheader.HeaderPlugin.autoImport.{headerResources, headerSources}
 
 object Headers {
 
@@ -110,14 +106,16 @@ object Headers {
   // Header changes alter a dar, so `.daml` files only get the new header when they are modified
   // anyway. Hence only `.daml` files new or changed since the merge base with `origin/main` are
   // included.
-  private def changedDamlFiles(base: File, log: Logger): Seq[File] =
+  private def changedDamlFiles(base: File): Seq[File] =
     // projects without any `.daml` files need no comparison (and must not warn about its base)
     if (filesMatching(base, "*.daml")(!inDir(_, ".daml")).isEmpty) Seq.empty
     else {
-      val comparedTo = gitMergeBase(base, "HEAD", "origin/main").getOrElse {
-        log.warn("No merge base with origin/main found; only checking uncommitted .daml changes")
-        "HEAD"
-      }
+      val comparedTo = gitMergeBase(base, "HEAD", "origin/main").getOrElse(
+        sys.error(
+          "No merge base with origin/main found, cannot tell which .daml files changed; " +
+            "run `git fetch origin main` (CI: fetch_git_refs: history)"
+        )
+      )
       val modified = gitDiff(base, comparedTo, "*.daml")
       val untracked = gitLsFiles(base, onlyUntracked = true, "*.daml")
       existingFiles(
@@ -126,50 +124,23 @@ object Headers {
       )
     }
 
-  // `headerCreateFiles <paths...>`: like `headerCreate`, but only for the given files (relative to
-  // the build root or absolute). The restriction is applied to a copy of the state, so it does not
-  // stick to the sbt session.
-  val headerCreateFilesCommand: Command =
-    Command.args("headerCreateFiles", "<files>") { (state, args) =>
-      val extract = Project.extract(state)
-      val root = extract.get(ThisBuild / baseDirectory).toPath
-      val wanted = args.map(root.resolve(_).toAbsolutePath.normalize).toSet
-      def onlyWanted(files: Seq[File]): Seq[File] =
-        files.filter(f => wanted(f.toPath.toAbsolutePath.normalize))
-      def isDefined(key: Scoped): Boolean =
-        extract.structure.data.get(key.scope, key.key).isDefined
+  // Changed `.daml` files and all `.rst` files below `base`.
+  private def apacheDASources(base: File): Seq[File] =
+    changedDamlFiles(base) ++ filesMatching(base, "*.rst")(!_.startsWith("src/app_dev/api/"))
 
-      val projectConfigs = for {
-        ref <- extract.structure.allProjectRefs
-        config <- Seq(Compile, Test)
-        if isDefined(ref / config / headerCreate) &&
-          extract.get(ref / config / headerLicense).isDefined // else headerCreate fails
-      } yield (ref, config)
-      val restrictions = for {
-        (ref, config) <- projectConfigs
-        restriction <- Seq(
-          ref / config / headerSources ~= onlyWanted,
-          ref / config / headerResources ~= onlyWanted,
-        )
-      } yield restriction
-
-      val restrictedState = extract.appendWithoutSession(restrictions, state)
-      val restrictedExtract = Project.extract(restrictedState)
-      projectConfigs.foreach { case (ref, config) =>
-        restrictedExtract.runTask(ref / config / headerCreate, restrictedState)
-      }
-      state
-    }
+  // Projects with a prebuilt dar. The root project does not aggregate them, so it covers their
+  // files itself (see `OtherHeaderSettings`).
+  private val prebuiltDarProjects = Seq(
+    "daml/splice-api-featured-app-v1",
+    "daml/splice-api-featured-app-v2",
+    "token-standard/splice-api-token-burn-mint-v1",
+  )
 
   lazy val ApacheDAHeaderSettings = Seq(
     headerLicense := ApacheDAHeaderLicense,
     headerSources / excludeFilter := HiddenFileFilter,
     headerResources / excludeFilter := HiddenFileFilter,
-    Compile / headerSources ++= {
-      val base = (Compile / baseDirectory).value
-      val rstSources = filesMatching(base, "*.rst")(!_.startsWith("src/app_dev/api/"))
-      changedDamlFiles(base, sLog.value) ++ rstSources
-    },
+    Compile / headerSources ++= apacheDASources((Compile / baseDirectory).value),
     headerMappings := allHeaderMappings,
   )
 
@@ -221,7 +192,9 @@ object Headers {
 
       val helmSources = filesMatching(base / "cluster" / "helm", "*.yaml")(_ => true)
 
-      pySources ++ shSources ++ sbtScalaSources ++ mkSources ++ helmSources
+      val prebuiltDarSources = prebuiltDarProjects.flatMap(dir => apacheDASources(base / dir))
+
+      pySources ++ shSources ++ sbtScalaSources ++ mkSources ++ helmSources ++ prebuiltDarSources
     },
     headerMappings := allHeaderMappings,
   )
