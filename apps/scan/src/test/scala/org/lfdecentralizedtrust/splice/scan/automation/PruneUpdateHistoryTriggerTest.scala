@@ -27,8 +27,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             "days",
             "startAtw",
             "committed",
-            "updateHistoryLoaded",
-            "legacyTablesExist",
             "expected",
           ),
           (
@@ -36,8 +34,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(muchLater),
             CantonTimestamp.MinValue,
-            true,
-            false,
             None,
           ),
           (
@@ -45,8 +41,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             None,
             muchLater,
-            true,
-            false,
             None,
           ),
           (
@@ -54,8 +48,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(muchLater),
             endOfDay1.minusSeconds(1),
-            true,
-            false,
             None,
           ),
           (
@@ -63,8 +55,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(endOfDay1.minusSeconds(1)),
             muchLater,
-            true,
-            false,
             None,
           ),
           (
@@ -72,8 +62,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(endOfDay1),
             endOfDay1,
-            true,
-            false,
             Some(day1),
           ),
           (
@@ -81,44 +69,6 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(muchLater),
             muchLater,
-            true,
-            false,
-            Some(day1),
-          ),
-          (
-            "be nothing while the update history is not loaded from bulk storage",
-            days,
-            Some(muchLater),
-            muchLater,
-            false,
-            false,
-            None,
-          ),
-          (
-            "be the oldest day once the update history is loaded from bulk storage",
-            days,
-            Some(muchLater),
-            muchLater,
-            true,
-            false,
-            Some(day1),
-          ),
-          (
-            "be nothing while legacy update history tables exist",
-            days,
-            Some(muchLater),
-            muchLater,
-            true,
-            true,
-            None,
-          ),
-          (
-            "be the oldest day once no legacy update history tables exist",
-            days,
-            Some(muchLater),
-            muchLater,
-            true,
-            false,
             Some(day1),
           ),
           (
@@ -126,19 +76,11 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Set.empty[LocalDate],
             Some(muchLater),
             muchLater,
-            true,
-            false,
             None,
           ),
         )
-      ) { (_, days, startAtw, committed, updateHistoryLoaded, legacyTablesExist, expected) =>
-        prunable(
-          days,
-          startAtw,
-          committed,
-          updateHistoryLoaded = updateHistoryLoaded,
-          legacyTablesExist = legacyTablesExist,
-        ) shouldBe expected
+      ) { (_, days, startAtw, committed, expected) =>
+        prunable(days, startAtw, committed) shouldBe expected
       }
     }
   }

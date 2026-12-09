@@ -444,6 +444,17 @@ object UpdateHistoryLoadFromBulkStorage {
         case false => readLoadBeforeKv(kvProvider).map(_.isEmpty)
       }
 
+    /** Whether the load runs on this Scan and is not recorded as complete, so
+      * it may still insert updates into the partitions of the days it loads.
+      * A load turned off before it completed inserts nothing.
+      */
+    private[scan] def isLoading()(implicit
+        tc: TraceContext,
+        ec: ExecutionContext,
+    ): Future[Boolean] =
+      if (loadRuns) readLoadComplete(kvProvider).map(!_)
+      else Future.successful(false)
+
     /** From when the loaded update history has no gaps, if the load loaded
       * anything ([[Progress.readLoadedFrom]]).
       */
