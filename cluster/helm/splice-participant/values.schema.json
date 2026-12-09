@@ -6,9 +6,16 @@
     "imageRepo",
     "participantAdminUserNameFrom",
     "persistence",
-    "imageName"
+    "imageName",
+    "nodeIdentifier",
+    "enableAutoInit",
+    "enableTopologyKeyMonitorAccess"
   ],
   "properties": {
+    "nodeIdentifier": {
+      "type": "string",
+      "minLength": 1
+    },
     "securityContexts": {
       "type": ["object"],
       "properties": {
@@ -170,6 +177,9 @@
     "enableKeyDownload": {
       "type": "boolean"
     },
+    "enableAutoInit": {
+      "type": "boolean"
+    },
     "enableRepairCommands": {
       "type": "boolean"
     },
@@ -267,23 +277,47 @@
             }
           }
         }
-      },
-      "allOf": [
-        {
-          "if": {
+      }
+    },
+    "enableTopologyKeyMonitorAccess": {
+      "type": "boolean"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["disableAuth"],
             "properties": {
               "disableAuth": {
-                "const": false
+                "const": true
               }
             }
           },
-          "then": {
-            "required": [
-              "auth"
-            ]
+          {
+            "required": ["adminApi"],
+            "properties": {
+              "adminApi": {
+                "required": ["disableAuth"],
+                "properties": {
+                  "disableAuth": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "else": {
+        "required": ["adminApi"],
+        "properties": {
+          "adminApi": {
+            "required": ["auth"]
           }
         }
-      ]
+      }
     }
-  }
+  ]
 }

@@ -13,8 +13,17 @@ adminApi:
   auth:
     # replace OIDC_AUTHORITY_URL with your provider's OIDC URL
     jwksUrl: "https://OIDC_AUTHORITY_URL/.well-known/jwks.json"
-    # replace OIDC_AUTHORITY_LEDGER_API_AUDIENCE with the audience of your choice.
-    targetAudience: "OIDC_AUTHORITY_ADMIN_API_AUDIENCE"
+    # replace OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE with the audience of your choice.
+    targetAudience: "OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE"
+    # replace VALIDATOR_CLIENT_SUB with the sub claim used in JWTs issued for the validator app;
+    # if you are using Auth0, for example, this is typically `VALIDATOR_CLIENT_ID@clients`
+    user: "VALIDATOR_CLIENT_SUB"
+    # uncomment for an SV participant and replace SV_CLIENT_SUB with the sub claim used in JWTs issued for the SV app;
+    # if you are using Auth0, for example, this is typically of the form `SV_CLIENT_ID@clients`
+    # additionalUsers: ["SV_CLIENT_SUB"]
 enableHealthProbes: true
 # Required for SVs: Scan serves ACS snapshots for validator recovery through the participant's repair service.
 enableRepairCommands: true
+# The node identifier Canton initializes this participant with.
+# Must match the nodeIdentifier of the SV or validator that controls it.
+nodeIdentifier: YOUR_NODE_IDENTIFIER

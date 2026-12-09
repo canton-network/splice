@@ -131,6 +131,8 @@ class LocalSequencerConnectionsTrigger(
             submissionRequestAmplification = sequencerRequestAmplification,
             sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
             subscriptionLivenessLimits = subscriptionLivenessLimits,
+            sequencerConnectionPenaltyConfig =
+              conf.sequencerConnections.sequencerConnectionPenaltyConfig,
           )
           if (
             ParticipantAdminConnection.dropSequencerId(

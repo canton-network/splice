@@ -23,7 +23,11 @@ import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
-import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.CloseVoteRequestTrigger
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.UnclaimedRewardsBurnInstruction
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
+  CloseVoteRequestTrigger,
+  ExecuteUnclaimedRewardsBurnInstructionTrigger,
+}
 import org.lfdecentralizedtrust.splice.util.SpliceUtil.defaultDsoRulesConfig
 import org.lfdecentralizedtrust.splice.util.*
 import org.openqa.selenium.By
@@ -41,7 +45,8 @@ class SvFrontendIntegrationTest
     with FrontendLoginUtil
     with WalletTestUtil
     with VotesFrontendTestUtil
-    with ValidatorLicensesFrontendTestUtil {
+    with ValidatorLicensesFrontendTestUtil
+    with TriggerTestUtil {
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -152,7 +157,7 @@ class SvFrontendIntegrationTest
           },
         )
 
-        val licenseRows = getLicensesTableRows
+        val licenseRows = eventually()(getLicensesTableRows)
         val newValidatorParty = allocateRandomSvParty("splice-client", Some(2))
 
         actAndCheck(
@@ -644,37 +649,6 @@ class SvFrontendIntegrationTest
           }
         }
 
-        val newActivityWeight = BigDecimal("3.0")
-
-        val updateProposalContractId = assertCreateProposal(
-          "SRARC_UpdateFeaturedAppRight",
-          "update-featured-app",
-        ) { implicit webDriver =>
-          fillOutTextField("update-featured-app-partyId", providerPartyId)
-          selectFirstMuiOption("update-featured-app-rightCid-dropdown")
-          fillOutTextField("update-featured-app-activityWeight", newActivityWeight.toString)
-        }
-
-        clue("vote the update request to execution") {
-          val updateTrackingCid = eventually() {
-            val voteRequest = getVoteRequestForProposal(updateProposalContractId)
-            if (voteRequest.payload.trackingCid.isPresent) voteRequest.payload.trackingCid.get
-            else voteRequest.contractId
-          }
-
-          eventuallySucceeds() {
-            sv3Backend.castVote(updateTrackingCid, isAccepted = true, "", "")
-          }
-
-          eventually() {
-            val featuredAppRight = sv1ScanBackend.lookupFeaturedAppRight(providerParty)
-            featuredAppRight shouldBe a[Some[?]]
-            featuredAppRight.value.payload.activityWeight.toScala.map(
-              BigDecimal(_)
-            ) shouldBe Some(newActivityWeight)
-          }
-        }
-
         val amendedActivityWeight = BigDecimal("3.5")
         val amendProposalContractId = assertCreateProposal(
           "SRARC_CreateFeaturedAppConfigUpdateInstruction",
@@ -707,7 +681,7 @@ class SvFrontendIntegrationTest
                 ) { case single :: Nil =>
                   single._1 shouldBe providerPartyId
                   single._2.baseConfig.activityWeight.toScala
-                    .map(BigDecimal(_)) shouldBe Some(newActivityWeight)
+                    .map(BigDecimal(_)) shouldBe Some(activityWeight)
                   single._2.newConfig.activityWeight.toScala
                     .map(BigDecimal(_)) shouldBe Some(amendedActivityWeight)
                 }
@@ -744,6 +718,52 @@ class SvFrontendIntegrationTest
       ) { implicit webDriver =>
         fillOutTextField("create-unallocated-unclaimed-activity-record-beneficiary", beneficiary)
         fillOutTextField("create-unallocated-unclaimed-activity-record-amount", amount)
+      }
+    }
+
+    "Burn Unclaimed Rewards" taggedAs Tags.SpliceDsoGovernance_0_1_32 in { implicit env =>
+      val amount = BigDecimal("100.5")
+      val executeBurnTriggers = Seq(sv1Backend, sv2Backend, sv3Backend, sv4Backend).map(
+        _.dsoDelegateBasedAutomation.trigger[ExecuteUnclaimedRewardsBurnInstructionTrigger]
+      )
+      def burnInstructions() =
+        sv1Backend.participantClient.ledger_api_extensions.acs
+          .filterJava(UnclaimedRewardsBurnInstruction.COMPANION)(dsoParty)
+
+      setTriggersWithin(triggersToPauseAtStart = executeBurnTriggers) {
+        val proposalContractId = assertCreateProposal(
+          "SRARC_CreateUnclaimedRewardsBurnInstruction",
+          "create-unclaimed-rewards-burn",
+        ) { implicit webDriver =>
+          fillOutTextField("create-unclaimed-rewards-burn-amount", amount.toString)
+        }
+
+        withFrontEnd("sv1") { implicit webDriver =>
+          clue("sv1 sees the amount on the proposal details page") {
+            eventually() {
+              find(id("proposal-details-amount-value")).value.text shouldBe amount.toString
+            }
+          }
+        }
+
+        val trackingCid = eventually() {
+          val voteRequest = getVoteRequestForProposal(proposalContractId)
+          voteRequest.payload.trackingCid.orElse(voteRequest.contractId)
+        }
+
+        actAndCheck(
+          "sv3 casts the vote that reaches the threshold",
+          eventuallySucceeds() {
+            sv3Backend.castVote(trackingCid, isAccepted = true, "", "")
+          },
+        )(
+          "the passed vote creates a burn instruction with the amount and summary from the form",
+          _ => {
+            val instruction = burnInstructions().loneElement.data
+            BigDecimal(instruction.amount) shouldBe amount
+            instruction.reason shouldBe "This is a summary of the proposal"
+          },
+        )
       }
     }
 

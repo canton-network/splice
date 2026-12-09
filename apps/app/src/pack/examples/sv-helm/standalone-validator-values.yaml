@@ -26,7 +26,7 @@ persistence:
 # PARTICIPANT_BOOTSTRAP_MIGRATE_TO_NEW_PARTICIPANT_END
 
 # Replace YOUR_VALIDATOR_NODE_NAME with the name you provided for your validator identity.
-# This value will be used for the node identifier of your participant.
+# Must match the nodeIdentifier in your participant-values.yaml.
 nodeIdentifier: "YOUR_VALIDATOR_NODE_NAME"
 
 # CONFIGURING_TOPUP_START
@@ -84,7 +84,7 @@ synchronizer:
   connectionType: "bft"
 
 # synchronizer configuration enables to configure how the validator's participant connects to the synchronizer.
-# synchronizer configuration has three modes of operation.
+# synchronizer configuration has two modes of operation.
 
 # Mode 1: bft (Byzantine Fault Tolerance)
 # Uses all available synchronizer connections provided by the scan service.
@@ -102,12 +102,12 @@ synchronizer:
 #   svNames: ["TRUSTED_SV"] # replace with trusted SV name(s)
 #   threshold: <TRUST_THRESHOLD> # optional integer indicating the number of matching responses required for validation
 
-# Mode 3: trust-Single
-# Connects to a single specified sequencer URL.
-# trust-single makes you dependent on a single SV; if it is malicious or down, you will be unable to use the network.
+# To trust a single SV, use bft-custom with that SV's name and a threshold of 1.
+# This makes you dependent on that SV; if it is malicious or down, you will be unable to use the network.
 
-#synchronizer:
-#   connectionType: "trust-single"
-#   url: "TRUSTED_SYNCHRONIZER_SEQUENCER_URL" # replace with the trusted synchronizer sequencer url
+# synchronizer:
+#   connectionType: "bft-custom"
+#   svNames: ["TRUSTED_SV"] # replace with the trusted SV name
+#   threshold: 1
 
 # SYNCHRONIZER_CONFIGURATION_END

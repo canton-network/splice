@@ -664,6 +664,12 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           namespace: namespaceName,
           additionalLabels: { release: 'prometheus-grafana-monitoring' },
         },
+        persistentVolume: {
+          enabled: true,
+          size: '4Gi',
+          storageClass: infraStandardStorageClassName,
+        },
+        extraArgs: ['--persistence.file=/data/pushgateway.data'],
         ...infraKubernetesScheduling,
       },
       maxHistory: HELM_MAX_HISTORY_SIZE,
@@ -1067,6 +1073,8 @@ function createGrafanaAlerting(namespace: Input<string>) {
                 '$ACS_SNAPSHOT_UPDATE_LATENCY_THRESHOLD_SECONDS',
                 monitoringConfig.alerting.alerts.acsSnapshots.updateLatencyThresholdSeconds.toString()
               ),
+            'update_history_alerts.yaml': readGrafanaAlertingFile('update_history_alerts.yaml'),
+            'votes_store_alerts.yaml': readGrafanaAlertingFile('votes_store_alerts.yaml'),
             'sv-status-report_alerts.yaml': readAndSetAlertRulesGrafanaAlertingFile(
               'sv-status-report_alerts.yaml',
               [

@@ -13,14 +13,21 @@ import com.digitalasset.canton.lifecycle.LifeCycle
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.metrics.SequencerConnectionPoolMetrics
 import com.digitalasset.canton.sequencing.ProcessingSerializedEvent
+import com.digitalasset.canton.sequencing.SequencerAggregator.SequencerAggregatorError
 import com.digitalasset.canton.sequencing.SequencerAggregatorXImpl.EventAndOrdinal
 import com.digitalasset.canton.sequencing.client.SequencerClient.CloseReason.UnrecoverableError
 import com.digitalasset.canton.sequencing.client.SequencerClientSubscriptionError.{
-  ApplicationHandlerPassive,
+  ApplicationHandlerException,
   ApplicationHandlerShutdown,
+  EventAggregationError,
+  EventValidationError,
+}
+import com.digitalasset.canton.sequencing.client.SequencerSubscriptionError.{
+  TrustAssumptionViolated,
+  UnreachableTrustThreshold,
 }
 import com.digitalasset.canton.sequencing.client.pool.InternalSequencerConnection.SequencerConnectionState
-import com.digitalasset.canton.sequencing.client.pool.SequencerConnectionPool.SequencerConnectionPoolError
+import com.digitalasset.canton.sequencing.client.pool.SequencerPenalties.PenaltyKind
 import com.digitalasset.canton.sequencing.client.pool.SequencerSubscriptionPool.{
   SequencerSubscriptionPoolConfig,
   SequencerSubscriptionPoolHealth,
@@ -29,15 +36,16 @@ import com.digitalasset.canton.sequencing.client.pool.SequencerSubscriptionPoolI
   ConfigWithThreshold,
   SubscriptionStartProvider,
 }
+import com.digitalasset.canton.sequencing.client.pool.SequencerSubscriptionWrapper.ClosingReasonHandler
 import com.digitalasset.canton.sequencing.client.{
   SequencerClient,
   SequencerClientSubscriptionError,
   SubscriptionCloseReason,
 }
 import com.digitalasset.canton.time.{NonNegativeFiniteDuration, WallClock}
-import com.digitalasset.canton.topology.Member
+import com.digitalasset.canton.topology.{Member, SequencerId}
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.{FutureUnlessShutdownUtil, LoggerUtil, Mutex}
+import com.digitalasset.canton.util.{ErrorUtil, FutureUnlessShutdownUtil, LoggerUtil, Mutex}
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 import scala.collection.mutable
@@ -52,6 +60,7 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
     member: Member,
     private val initialSubscriptionEventO: Option[ProcessingSerializedEvent],
     subscriptionStartProvider: SubscriptionStartProvider,
+    useNewAggregator: Boolean,
     metrics: SequencerConnectionPoolMetrics,
     metricsContext: MetricsContext,
     protected override val timeouts: ProcessingTimeout,
@@ -78,6 +87,9 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
 
   /** Holds the token for the current [[adjustConnectionsIfNeeded]] request */
   private val currentRequest = new AtomicLong(0)
+
+  /** Sequencers whose subscriptions failed since the last event was successfully aggregated. */
+  private val faultySequencersRef = new AtomicReference[Set[SequencerId]](Set.empty)
 
   override def config: SequencerSubscriptionPoolConfig = configRef.get
 
@@ -168,9 +180,10 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
                     .toOption
                 } yield {
                   logger.debug(s"Successfully started subscription for $sequencerId")
-                  metrics
-                    .subscriptionHealth(mc.withExtraLabels("connection" -> connection.config.name))
-                    .updateValue(1)
+                  metrics.updateSubscriptionHealth(
+                    mc.withExtraLabels("connection" -> connection.config.name),
+                    1,
+                  )
                   new SubscriptionManager(subscriptionWrapper)
                 }
               }
@@ -242,7 +255,6 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
       member,
       preSubscriptionEventO,
       subscriptionHandlerFactory,
-      parent = this,
     )
   }
 
@@ -268,81 +280,24 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
   private val completed = new AtomicBoolean(false)
   private def completeWithReason(
       reason: Try[SequencerClient.CloseReason],
-      updateHealth: (SequencerSubscriptionPoolHealth, String) => Unit,
+      updateHealth: (SequencerSubscriptionPoolHealth, String) => Unit = (_, _) => (),
   )(implicit traceContext: TraceContext): Unit =
     if (!completed.getAndSet(true)) {
-      updateHealth(health, reason.toString)
+      updateHealth(
+        health,
+        reason match {
+          case Success(error) => error.toString
+          case Failure(exc) => exc.getMessage
+        },
+      )
       logger.debug(s"Completing sequencer subscription pool with reason: $reason")
       closeReasonPromise.tryComplete(reason).discard
     }
 
-  private def closeWithSubscriptionReason(manager: SubscriptionManager)(
-      subscriptionCloseReason: Try[SubscriptionCloseReason[SequencerClientSubscriptionError]]
-  )(implicit traceContext: TraceContext): Unit = {
-    def isThresholdStillReachable(
-        ignoreCurrent: Boolean
-    ): Either[SequencerConnectionPoolError.ThresholdUnreachableError, Unit] = lock.exclusive {
-      val ignored: Set[Connection.ConnectionConfig] =
-        if (ignoreCurrent) Set(manager.connection.config) else Set.empty
-      val trustThreshold = currentConfigWithThreshold.trustThreshold
-      val result = pool.isThresholdStillReachable(trustThreshold, ignored)
-      logger.debug(s"isThresholdStillReachable(ignored = $ignored) = $result")
-      result
-    }
-
-    def complete(
-        reason: Try[SequencerClient.CloseReason]
-    )(implicit traceContext: TraceContext): Unit = {
-      completeWithReason(reason, _.fatalOccurred(_))
-      LifeCycle.close(this)(logger)
-    }
-
-    subscriptionCloseReason match {
-      case Success(SubscriptionCloseReason.TokenExpiration) =>
-        removeSubscriptionsFromPool(manager)
-
-      case Success(SubscriptionCloseReason.HandlerException(ex)) =>
-        complete(Success(SequencerClient.CloseReason.UnrecoverableException(ex)))
-
-      case Success(SubscriptionCloseReason.HandlerError(ApplicationHandlerPassive(_reason))) =>
-        complete(Success(SequencerClient.CloseReason.BecamePassive))
-
-      case Success(SubscriptionCloseReason.HandlerError(ApplicationHandlerShutdown)) =>
-        complete(Success(SequencerClient.CloseReason.ClientShutdown))
-
-      case Success(SubscriptionCloseReason.HandlerError(err)) =>
-        complete(
-          Success(SequencerClient.CloseReason.UnrecoverableError(s"handler returned error: $err"))
-        )
-
-      case Success(permissionDenied: SubscriptionCloseReason.PermissionDeniedError) =>
-        if (isThresholdStillReachable(ignoreCurrent = true).isLeft)
-          complete(Success(SequencerClient.CloseReason.PermissionDenied(s"$permissionDenied")))
-
-      case Success(subscriptionError: SubscriptionCloseReason.SubscriptionError) =>
-        if (isThresholdStillReachable(ignoreCurrent = true).isLeft)
-          complete(
-            Success(
-              SequencerClient.CloseReason.UnrecoverableError(
-                s"subscription implementation failed: $subscriptionError"
-              )
-            )
-          )
-
-      case Success(SubscriptionCloseReason.Closed) =>
-        if (isThresholdStillReachable(ignoreCurrent = false).isLeft)
-          complete(Success(SequencerClient.CloseReason.ClientShutdown))
-
-      case Success(SubscriptionCloseReason.Shutdown) =>
-        complete(Success(SequencerClient.CloseReason.ClientShutdown))
-
-      case Failure(throwable) => complete(Failure(throwable))
-    }
-  }
-
   private class SubscriptionManager(val subscriptionWrapper: SequencerSubscriptionWrapper)
       extends NamedLogging
-      with AutoCloseable {
+      with AutoCloseable
+      with ClosingReasonHandler {
     val connection: SequencerConnection = subscriptionWrapper.connection
 
     protected override val loggerFactory: NamedLoggerFactory =
@@ -368,10 +323,10 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
 
     def register()(implicit traceContext: TraceContext): Unit = {
       connection.health.registerOnHealthChange(connectionListener).discard[Boolean]
-      subscriptionWrapper.closeReason.onComplete(closeWithSubscriptionReason(this))
+      subscriptionWrapper.setClosingReasonHandler(this)
     }
 
-    def close(): Unit = {
+    override def close(): Unit = {
       // If the connection comes back, the listener will be a different instance,
       // so we need to unregister to prevent the listeners to accumulate
       connection.health.unregisterOnHealthChange(connectionListener).discard[Boolean]
@@ -379,31 +334,300 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
     }
 
     override def toString: String = s"SubscriptionManager for $subscriptionWrapper"
+
+    private def sequencerId: SequencerId = connection.attributes.sequencerId
+
+    /** Record that this sequencer caused a failure (see [[faultySequencersRef]]), and penalize it.
+      * Report if notable conditions are identified, and update the health of the pool accordingly.
+      */
+    private def handleFaultySequencer(
+        failure: String,
+        penalty: PenaltyKind,
+        penaltyReason: String,
+        throwableO: Option[Throwable] = None,
+    )(implicit traceContext: TraceContext): Unit = {
+      val message = s"Closing sequencer subscription due to $failure"
+      throwableO.fold(logger.warn(message))(logger.warn(message, _))
+
+      connection.increasePenalty(penalty, reason = penaltyReason)
+
+      val trustThreshold = currentConfigWithThreshold.trustThreshold
+
+      val previous = faultySequencersRef.getAndUpdate(_ + sequencerId)
+      val current =
+        previous + sequencerId // Could be == previous if `sequencerId` was already in the set
+
+      val trustAssumptionIsViolated =
+        // We want to report only if we reached the threshold now
+        previous.sizeIs < trustThreshold.value && current.sizeIs >= trustThreshold.value
+
+      val thresholdIsUnreachableO =
+        // We want to report only if the number of faulty sequencers has increased
+        if (!previous.contains(sequencerId))
+          pool
+            .isThresholdStillReachable(trustThreshold, ignored = current)
+            .left
+            .toOption
+        else None
+
+      if (trustAssumptionIsViolated)
+        TrustAssumptionViolated.Failure(faultySequencerIds = current).report()
+
+      thresholdIsUnreachableO.foreach { error =>
+        // Instantiating the error will log it
+        UnreachableTrustThreshold
+          .Failure(
+            faultySequencerIds = current,
+            trustThreshold,
+            error.nbRemaining,
+          )
+          .discard
+        lock.exclusive(updateHealth())
+      }
+    }
+
+    override def handleClosingReason(
+        closingReason: Try[SubscriptionCloseReason[SequencerClientSubscriptionError]]
+    )(implicit traceContext: TraceContext): Unit = {
+      def complete(reason: Try[SequencerClient.CloseReason]): Unit = {
+        completeWithReason(reason, updateHealth = _.fatalOccurred(_))
+        LifeCycle.close(SequencerSubscriptionPoolImpl.this)(logger)
+      }
+
+      // Notes:
+      // * Removing the subscription from the pool closes it while keeping the connection available in the connection pool.
+      //   The subscription pool will request new connections if needed, and may receive that connection again.
+      // * Failing the connection ensures that the connection is removed from the connection pool until it is revalidated,
+      //   which prevents the subscription pool from attempting a new subscription on a connection that is likely to fail again.
+      // * Completing the subscription pool currently leads to the closing of the sequencer client, the subscription
+      //   pool, and therefore of all the subscription and connections.
+      //   Fatally closing the connection in this situation is done solely for the purpose of having an appropriate
+      //   error message associated to the closing of the connection.
+
+      closingReason match {
+        // The pool already removed this subscription and closed it on purpose (e.g. because its connection is no
+        // longer validated, or because it is an extra subscription). How it closed is irrelevant, and must not
+        // affect its connection: for example, the close may have timed out.
+        case _ if !lock.exclusive(trackedSubscriptions.contains(this)) =>
+          logger.debug(s"Sequencer subscription removed from the pool was closed: $closingReason")
+
+        case Success(SubscriptionCloseReason.Closed) =>
+          logger.debug("Sequencer subscription was closed")
+          removeSubscriptionsFromPool(this)
+
+        case Success(SubscriptionCloseReason.Shutdown) =>
+          logger.info("Sequencer subscription was shutdown")
+          removeSubscriptionsFromPool(this)
+
+        case _ if SequencerSubscriptionPoolImpl.this.isClosing =>
+          logger.info("Closing sequencer subscription due to an ongoing shutdown")
+          removeSubscriptionsFromPool(this)
+
+        case Success(subscriptionError: SubscriptionCloseReason.SubscriptionError) =>
+          val canRetry =
+            connection.subscriptionRetryPolicy.retryOnError(subscriptionError)
+          if (canRetry) {
+            logger.debug(s"Closing sequencer subscription due to error: $subscriptionError.")
+          } else {
+            logger.warn(s"Closing sequencer subscription due to error: $subscriptionError")
+            connection.increasePenalty(
+              PenaltyKind.SubscriptionError,
+              reason = s"subscription error: $subscriptionError",
+            )
+          }
+          connection.fail(closingReason.toString)
+
+        case Success(_: SubscriptionCloseReason.PermissionDeniedError) =>
+          logger.warn("Closing sequencer subscription due to permission denied")
+          connection.increasePenalty(
+            PenaltyKind.SubscriptionPermissionDenied,
+            reason = "permission denied",
+          )
+          connection.fail(closingReason.toString)
+
+        case Success(SubscriptionCloseReason.TokenExpiration) =>
+          logger.debug(
+            "Sequencer subscription was closed by the server due to a token expiration"
+          )
+          removeSubscriptionsFromPool(this)
+
+        case Success(SubscriptionCloseReason.SubscriptionIsSilent) =>
+          logger.info("Closing sequencer subscription due to inactivity")
+          connection.increasePenalty(
+            PenaltyKind.SubscriptionInactive,
+            reason = "inactive subscription",
+          )
+          removeSubscriptionsFromPool(this)
+
+        case Success(SubscriptionCloseReason.HandlerError(ApplicationHandlerShutdown)) =>
+          logger.info(
+            "Closing sequencer subscription due to the application handler shutting down"
+          )
+          complete(Success(SequencerClient.CloseReason.ClientShutdown))
+
+        case Success(
+              SubscriptionCloseReason.HandlerError(exception: ApplicationHandlerException)
+            ) =>
+          logger.error(
+            s"Permanently closing sequencer subscription due to application handler exception (this indicates a bug): $exception"
+          )
+          connection.fatal(closingReason.toString)
+          complete(
+            Success(
+              SequencerClient.CloseReason.UnrecoverableError(
+                s"application handler returned error: $exception"
+              )
+            )
+          )
+
+        case Success(SubscriptionCloseReason.HandlerError(EventAggregationError(error))) =>
+          error match {
+            case _: SequencerAggregatorError.BogusEvent if useNewAggregator =>
+              logger.warn(s"Closing sequencer subscription due to aggregation error: $error")
+              connection.increasePenalty(
+                PenaltyKind.SubscriptionAggregationError,
+                reason = "bogus event on subscription",
+              )
+              connection.fail(closingReason.toString)
+
+            case _: SequencerAggregatorError.BogusEvent =>
+              ErrorUtil.invalidState(
+                s"BogusEvent error received from the aggregator, but the new aggregator is not enabled: $error"
+              )
+
+            case _: SequencerAggregatorError.ThresholdUnreachable if useNewAggregator =>
+              // All involved sequencer subscriptions will receive this error.
+              // We close them all and give them a penalty, hoping that the new subscriptions we obtain
+              // will resolve the conflict.
+              //
+              // A more sophisticated approach would be to react differently depending on whether the
+              // liveness margin was set according to the recommendations of `trust threshold - 1` or not.
+              // If e.g. `trust threshold = 3` and `liveness margin = 1`, it is possible that we receive 2 messages from
+              // malicious sequencers, followed by 2 by honest sequencers. We cannot reach a threshold, but the trust
+              // assumption of at most `trust threshold - 1` Byzantine nodes was not violated.
+              // If the trust assumption however was violated, we can report an error and recommend a restart,
+              // similarly to how we handle faulty sequencers.
+              // TODO(i37780): Implement this new approach
+              logger.warn(
+                s"Closing sequencer subscription due to aggregation error: $error"
+              )
+              connection.increasePenalty(
+                PenaltyKind.SubscriptionAggregationError,
+                reason = "threshold unreachable on subscription",
+              )
+              connection.fail(closingReason.toString)
+
+            case _: SequencerAggregatorError.ThresholdUnreachable =>
+              ErrorUtil.invalidState(
+                s"ThresholdUnreachable error received from the aggregator, but the new aggregator is not enabled: $error"
+              )
+
+            case _: SequencerAggregatorError.NotTheSameContentHash if !useNewAggregator =>
+              logger.error(
+                s"Permanently closing sequencer subscription due to aggregation error: $error"
+              )
+              connection.fatal(closingReason.toString)
+              complete(
+                Success(
+                  SequencerClient.CloseReason.UnrecoverableError(s"event aggregation error: $error")
+                )
+              )
+
+            case _: SequencerAggregatorError.NotTheSameContentHash =>
+              ErrorUtil.invalidState(
+                s"NotTheSameContentHash error received from the aggregator, but the new aggregator is enabled: $error"
+              )
+          }
+
+        case Success(SubscriptionCloseReason.HandlerError(error: EventValidationError)) =>
+          handleFaultySequencer(
+            s"event validation error: $error",
+            PenaltyKind.SubscriptionAggregationError,
+            penaltyReason = "event validation error on subscription",
+          )
+          connection.fail(closingReason.toString)
+
+        case Success(SubscriptionCloseReason.HandlerException(throwable)) =>
+          handleFaultySequencer(
+            s"handler exception: $throwable",
+            PenaltyKind.SubscriptionHandlerException,
+            penaltyReason = "handler exception on subscription",
+          )
+          connection.fail(closingReason.toString)
+
+        case Failure(throwable) =>
+          val canRetry =
+            connection.subscriptionRetryPolicy.retryOnException(throwable, logger)
+          if (canRetry) {
+            // This currently cannot happen because the used retry policy always returns `false`.
+            // Kept here in case the retry policy changes in the future.
+            logger.warn(s"Closing sequencer subscription due to exception", throwable)
+            connection.increasePenalty(
+              PenaltyKind.SubscriptionRetriableFailure,
+              reason = "retryable failure on subscription",
+            )
+          } else
+            handleFaultySequencer(
+              "exception",
+              PenaltyKind.SubscriptionNonRetriableFailure,
+              penaltyReason = "non-retryable failure on subscription",
+              throwableO = Some(throwable),
+            )
+          connection.fail(closingReason.toString)
+      }
+    }
   }
 
+  /** NOTE: This method MUST be called with the lock held! */
   private def updateHealth()(implicit traceContext: TraceContext): Unit = {
     val currentConfig = currentConfigWithThreshold
 
+    // If the trust threshold cannot be reached without the faulty sequencers, this takes precedence
+    // in how we update the health
+    val faultySequencers = faultySequencersRef.get
+
+    val faultySequencersFailureMessageO =
+      if (faultySequencers.isEmpty) None
+      else
+        pool
+          .isThresholdStillReachable(currentConfig.trustThreshold, ignored = faultySequencers)
+          .left
+          .toOption
+          .map(error =>
+            s"The trust threshold of ${currentConfig.trustThreshold} cannot currently be reached:" +
+              s" ${error.nbRemaining} remaining sequencer(s), ${faultySequencers.size} faulty."
+          )
+
     trackedSubscriptions.size match {
-      case nb if nb >= currentConfig.activeThreshold.unwrap => health.resolveUnhealthy()
+      case nb if nb >= currentConfig.activeThreshold.unwrap =>
+        faultySequencersFailureMessageO.fold(health.resolveUnhealthy())(health.failureOccurred(_))
+
       case nb if nb >= currentConfig.trustThreshold.unwrap =>
-        health.degradationOccurred(
-          s"below liveness margin: $nb subscription(s) available, trust threshold = ${currentConfig.trustThreshold}," +
-            s" liveness margin = ${currentConfig.livenessMargin}"
-        )
+        faultySequencersFailureMessageO.fold(
+          health.degradationOccurred(
+            s"below liveness margin: $nb subscription(s) available, trust threshold = ${currentConfig.trustThreshold}," +
+              s" liveness margin = ${currentConfig.livenessMargin}"
+          )
+        )(health.failureOccurred(_))
+
+      case _ if isClosing => health.failureOccurred("closing")
+
       case nb =>
-        if (!isClosing) {
-          pool
-            .isThresholdStillReachable(currentConfig.trustThreshold, Set.empty)
-            .fold(
-              error =>
-                completeWithReason(Success(UnrecoverableError(error.toString)), _.fatalOccurred(_)),
-              _ =>
+        pool
+          .isThresholdStillReachable(currentConfig.trustThreshold, ignored = Set.empty)
+          .fold(
+            error =>
+              completeWithReason(
+                Success(UnrecoverableError(error.toString)),
+                updateHealth = _.fatalOccurred(_),
+              ),
+            _ =>
+              faultySequencersFailureMessageO.fold(
                 health.failureOccurred(
                   s"only $nb subscription(s) available, trust threshold = ${currentConfig.trustThreshold}"
-                ),
-            )
-        } else health.failureOccurred("closing")
+                )
+              )(health.failureOccurred(_)),
+          )
     }
   }
 
@@ -417,6 +641,7 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
   override def onClosed(): Unit = {
     val instances = lock.exclusive(trackedSubscriptions.toSeq)
     LifeCycle.close(instances)(logger)
+    completeWithReason(Success(SequencerClient.CloseReason.ClientShutdown))(TraceContext.empty)
     super.onClosed()
   }
 
@@ -426,6 +651,35 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
   override def checkLiveness(
       eventAndCounter: EventAndOrdinal
   )(implicit traceContext: TraceContext): Unit = {
+    // This is called by the aggregator after a successful aggregation.
+    // We have made progress and can therefore clear the set of faulty sequencers ("all is forgiven").
+    //
+    // NOTE: `checkLiveness` and `handleClosingReason` can be called concurrently. We can therefore have a race
+    // between `checkLiveness` and `handleFaultySequencer`:
+    //
+    // - `handleFaultySequencer` runs first and the sequencer failure is lost because the set is subsequently cleared.
+    //   The sequencer has nonetheless been penalized, so we will prioritize other sequencers for subscriptions,
+    //   but if they also fail we will come back to this one at some point. If it fails again, it will be added
+    //   again to the set, and emit warnings or change the health if need be.
+    //
+    // - `checkLiveness` runs first and the sequencer is marked as faulty for the next round. We will "unfairly" steer
+    //   away from this sequencer due to the penalty, and if enough other subscriptions fail we may emit warnings
+    //   or change the health without having tried this sequencer for this round. Since we keep retrying,
+    //   we will eventually retry this sequencer though, and it will have a chance to provide a valid event,
+    //   possibly recovering the health.
+    //
+    // Both cases will eventually behave as intended, albeit with a possible delay, a spurious warning or
+    // a short change in health status. Given that those don't affect the processing, they are harmless.
+    val faultySequencers = faultySequencersRef.getAndSet(Set.empty)
+    if (faultySequencers.nonEmpty) {
+      logger.info(
+        s"Successfully processed an event after failures caused by ${faultySequencers.size} sequencer(s)" +
+          " -- clearing the set of faulty sequencers"
+      )
+      // The health may have changed
+      lock.exclusive(updateHealth())
+    }
+
     val conf = config
     if (!conf.silentSubscriptionDetectionIsDisabled)
       lock
@@ -441,12 +695,13 @@ final class SequencerSubscriptionPoolImpl private[sequencing] (
   ): Unit =
     lock.exclusive {
       managers.foreach { manager =>
-        logger.debug(s"Removing ${manager.connection.name} from the subscription pool")
         if (trackedSubscriptions.remove(manager)) {
+          logger.debug(s"Removed ${manager.connection.name} from the subscription pool")
           manager.close()
-          metrics
-            .subscriptionHealth(mc.withExtraLabels("connection" -> manager.connection.config.name))
-            .updateValue(0)
+          metrics.updateSubscriptionHealth(
+            mc.withExtraLabels("connection" -> manager.connection.config.name),
+            0,
+          )
         }
       }
 
@@ -496,6 +751,7 @@ class SequencerSubscriptionPoolFactoryImpl(
       member: Member,
       initialSubscriptionEventO: Option[ProcessingSerializedEvent],
       subscriptionStartProvider: SubscriptionStartProvider,
+      useNewAggregator: Boolean,
   )(implicit ec: ExecutionContext): SequencerSubscriptionPool =
     new SequencerSubscriptionPoolImpl(
       initialConfig,
@@ -505,6 +761,7 @@ class SequencerSubscriptionPoolFactoryImpl(
       member,
       initialSubscriptionEventO,
       subscriptionStartProvider,
+      useNewAggregator,
       metrics,
       metricsContext,
       timeouts,

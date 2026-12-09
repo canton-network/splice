@@ -21,10 +21,16 @@ import io.circe.parser
 
 import scala.concurrent.{ExecutionContext, Future}
 
+/** @param enableScopeOnlyJwt
+  *   whether scope-only tokens (a scope but no audience) are accepted from an identity provider
+  *   configured without an audience, see
+  *   [[com.digitalasset.canton.config.DeprecatedFeaturesConfig.enableScopeOnlyJwt]]
+  */
 class IdentityProviderAwareAuthService(
     identityProviderConfigLoader: IdentityProviderConfigLoader,
     jwtVerifierLoader: JwtVerifierLoader,
     val loggerFactory: NamedLoggerFactory,
+    enableScopeOnlyJwt: Boolean,
 )(implicit
     executionContext: ExecutionContext
 ) extends AuthService
@@ -72,14 +78,19 @@ class IdentityProviderAwareAuthService(
           identityProviderConfig <- identityProviderConfigLoader
             .getIdentityProviderConfig(issuer)(LoggingContextWithTrace(loggerFactory))
           verifier <- jwtVerifierLoader.loadJwtVerifier(
-            jwksUrl = identityProviderConfig.jwksUrl,
+            jwksUrl = identityProviderConfig.jwksUrl.toJwksUrl,
             keyId,
           )
           decodedJwt <- verifyToken(token, verifier)
           payload <- Future(
-            parse(decodedJwt.payload, targetAudience = identityProviderConfig.audience)
+            parse(
+              decodedJwt.payload,
+              targetAudience = identityProviderConfig.audience.map(_.unwrap),
+            )
           )
-          _ <- checkAudience(payload, identityProviderConfig.audience)
+          // TODO (i#33090): remove together with the scope-only token format
+          _ <- toFuture(AuthServiceJWT.rejectScopeOnlyJwtUnlessEnabled(payload, enableScopeOnlyJwt))
+          _ <- checkAudience(payload, identityProviderConfig.audience.map(_.unwrap))
           jwtPayload <- parsePayload(payload)
         } yield toAuthenticatedUser(jwtPayload, identityProviderConfig.identityProviderId)
     }
@@ -145,5 +156,6 @@ class IdentityProviderAwareAuthService(
       participantId = payload.participantId,
       userId = payload.userId,
       expiration = payload.exp,
+      restriction = payload.scope.fold(Seq.empty[Claim])(Claim.parseJwtScope(_)),
     )
 }

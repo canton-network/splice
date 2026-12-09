@@ -17,6 +17,7 @@ import org.lfdecentralizedtrust.splice.scan.metrics.{
   RewardAccountingPruningMetrics,
   RewardComputationMetrics,
   ScanMediatorVerdictIngestionMetrics,
+  VotesStoreConversionMetrics,
 }
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SequencerPruningMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.{
@@ -25,6 +26,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.{
   RewardMetricsTrigger,
   VoteRequestMetricsTrigger,
 }
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.store.db.DbSvDsoStoreMetrics
 import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreMetrics}
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.{
@@ -71,16 +73,29 @@ final case class GeneratedMetrics(
       metrics.filter(m => !m.name.startsWith("daml.cache")).map(renderMetric(_))).mkString("\n")
   }
 
-  def renderMetric(metric: MetricDoc.Item): String =
+  def renderMetric(metric: MetricDoc.Item): String = {
+    val name = GeneratedMetrics.rstText(metric.name)
     Seq(
-      metric.name,
-      "^" * metric.name.length,
-      s"* **Summary**: ${metric.summary}",
-      s"* **Description**: ${metric.description}",
-      s"* **Type**: ${metric.metricType}",
-      s"* **Qualification**: ${metric.qualification}",
+      name,
+      "^" * name.length,
+      s"* **Summary**: ${GeneratedMetrics.rstText(metric.summary)}",
+      s"* **Description**: ${GeneratedMetrics.rstText(metric.description)}",
+      s"* **Type**: ${GeneratedMetrics.rstText(metric.metricType)}",
+      s"* **Qualification**: ${GeneratedMetrics.rstText(metric.qualification.toString)}",
       "\n",
     ).mkString("\n")
+  }
+}
+
+object GeneratedMetrics {
+  private val rstMarkup: Set[Char] = raw"\*`_|:".toSet
+
+  def rstText(text: String): String =
+    text.trim
+      .split("\\s+")
+      .filter(_.nonEmpty)
+      .mkString(" ")
+      .flatMap(c => if (rstMarkup.contains(c)) s"\\$c" else c.toString)
 }
 
 object MetricsDocs {
@@ -118,6 +133,7 @@ object MetricsDocs {
     new ProcessRewardsTriggerBase.ProcessRewardsMetrics(generator, true)
     new CalculateRewardsTriggerBase.CalculateRewardsMetrics(generator, true)
     new SummarizingMiningRoundTrigger.SummarizingMiningRoundMetrics(generator)
+    new UnavailablePartiesMetrics(generator)
     val svMetrics = generator.getAll()
     generator.reset()
     // scan
@@ -129,6 +145,7 @@ object MetricsDocs {
     new ScanMediatorVerdictIngestionMetrics(generator)
     new RewardComputationMetrics(generator)(MetricsContext.Empty)
     new RewardAccountingPruningMetrics(generator)(MetricsContext.Empty)
+    new VotesStoreConversionMetrics(generator)(MetricsContext.Empty)
     val scanMetrics = generator.getAll()
     generator.reset()
     GeneratedMetrics(

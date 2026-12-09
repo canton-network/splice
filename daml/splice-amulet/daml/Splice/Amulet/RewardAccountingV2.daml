@@ -12,7 +12,7 @@
 -- specialized to traffic-based app rewards.
 module Splice.Amulet.RewardAccountingV2 where
 
-import DA.Action (unless)
+import DA.Action (unless, void, when)
 import DA.Foldable (forA_)
 import DA.Set as Set
 import DA.Time
@@ -100,7 +100,8 @@ template ProcessRewardsV2 with
               now <- getTime
               let expiresAt = now `addRelTime` rewardCouponTimeToLive
               forA_ mintingAllowances $ \MintingAllowance{..} ->
-                create RewardCouponV2 with
+                -- defense in depth: should not happen for threshold > 0.0
+                when (amount > 0.0) $ void $ create RewardCouponV2 with
                   dso
                   round
                   provider

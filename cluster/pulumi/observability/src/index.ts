@@ -1,20 +1,22 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 import * as k8s from '@pulumi/kubernetes';
-import { ExactNamespace } from '@canton-network/splice-pulumi-common';
+import { enableGcpAlerts, ExactNamespace } from '@canton-network/splice-pulumi-common';
 
-import { clusterIsResetPeriodically, enableAlerts } from './alertings';
 import { installCloudArmorRejectionsMetrics } from './cloudArmorMetrics';
 import { cloudArmorConfig, monitoringConfig } from './config';
 import {
   getNotificationChannel,
+  installBulkStorageCommittedDeletesAlert,
   installCloudSQLMaintenanceUpdateAlerts,
   installCloudSqlTxIdUtilizationAlert,
   installClusterMaintenanceUpdateAlerts,
   installNatAlerts,
   installGcpLoggingAlerts,
   installGcpQuotaAlerts,
+  installLegacyBqMaxStalenessAlert,
   installLoggedSecretsAlerts,
+  installSequencerForkDetectedAlert,
   installSequencerParticipantRegistrationAlert,
   installTopologyKeyMonitorAlerts,
 } from './gcpAlerts';
@@ -48,8 +50,13 @@ istioMonitoring(namespace, [observability]);
 if (cloudArmorConfig.enabled && cloudArmorConfig.logging.enabled) {
   installCloudArmorRejectionsMetrics();
 }
-if (enableAlerts && !clusterIsResetPeriodically) {
-  const notificationChannel = getNotificationChannel();
+const notificationChannel = getNotificationChannel();
+if (notificationChannel) {
+  // Fire regardless of enableAlerts/clusterIsResetPeriodically: a sequencer fork must never go
+  // unnoticed
+  installSequencerForkDetectedAlert(notificationChannel);
+}
+if (enableGcpAlerts) {
   if (notificationChannel) {
     installGcpLoggingAlerts(notificationChannel);
     installTopologyKeyMonitorAlerts(notificationChannel);
@@ -66,5 +73,7 @@ if (enableAlerts && !clusterIsResetPeriodically) {
       installSequencerParticipantRegistrationAlert(notificationChannel);
     }
     installNatAlerts(notificationChannel, monitoringConfig.alerting.alerts.natPortUsage);
+    installLegacyBqMaxStalenessAlert(notificationChannel);
+    installBulkStorageCommittedDeletesAlert(notificationChannel);
   }
 }

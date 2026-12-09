@@ -26,8 +26,7 @@
           "jwksUrl": "https://canton-network-dev.us.auth0.com/.well-known/jwks.json",
           "targetAudience": "https://canton.network.global",
           "user": "validator1-client-id@clients"
-        },
-        "disableAuth": false
+        }
       },
       "affinity": {
         "nodeAffinity": {
@@ -63,6 +62,7 @@
         "name": "cn-mocknet"
       },
       "disableAuth": true,
+      "enableAutoInit": true,
       "enableHealthProbes": true,
       "enableKeyDownload": false,
       "enablePostgresMetrics": true,
@@ -93,6 +93,7 @@
       "metrics": {
         "enable": true
       },
+      "nodeIdentifier": "validator1",
       "participantAdminUserNameFrom": {
         "secretKeyRef": {
           "key": "ledger-api-user",

@@ -5,6 +5,7 @@
 
 module Splice.Amulet.TokenApiUtils where
 
+import DA.Fail
 import DA.Optional
 import DA.Monoid ()
 import DA.Time
@@ -18,6 +19,7 @@ import Splice.Api.Token.HoldingV1 qualified as Api.Token.HoldingV1
 import Splice.Api.Token.HoldingV2 qualified as Api.Token.HoldingV2
 
 import Splice.TokenStandard.Utils qualified as TSU
+import Splice.TokenStandard.Utils.Internal.Conversions (accountIdMetaKey, providerMetaKey)
 
 
 splicePrefix : Text
@@ -166,6 +168,43 @@ reasonIsSpliceMemo meta =
   spliceMemoPrefix `T.isPrefixOf` TSU.reasonFromMeta meta
 
 
+-- CIP-112 burns
+----------------
+
+cip112BurnMemo : Text
+cip112BurnMemo = "cip-112/memo:receiver.id=cip-112/burn"
+
+-- | Checks that the metadata of a V1 transfer to the CIP-112 stub party addresses the burn account,
+-- either via its account id or, without an account id, via `cip112BurnMemo`, and describes the problem otherwise.
+-- A provider key is rejected rather than ignored, as decoding drops a provider that is not a valid party.
+checkCip112BurnReceiver : Metadata -> Either Text ()
+checkCip112BurnReceiver meta =
+  case TextMap.lookup providerKey meta.values of
+    Some provider ->
+      Left $ "A burn must not specify a receiver provider, but " <> providerKey <> " is " <> show provider
+    None -> case TextMap.lookup accountIdKey meta.values of
+      Some accountId ->
+        if accountId == burnAccountId then Right ()
+        else Left $ "Expected " <> accountIdKey <> " to be " <> show burnAccountId <> ", but got: " <> show accountId
+      None ->
+        let memo = TSU.reasonFromMeta meta
+            found = if T.isEmpty memo then "the memo is empty" else "the memo is " <> show memo
+        in if memo == cip112BurnMemo then Right ()
+           else Left $ "Transfers to the CIP-112 stub party must set " <> accountIdKey <> " to "
+             <> show burnAccountId <> " or the memo to " <> show cip112BurnMemo <> ", but " <> found
+  where
+    providerKey = providerMetaKey "receiver"
+    accountIdKey = accountIdMetaKey "receiver"
+    burnAccountId = TSU.burnAccount.id
+
+-- | Reason recorded for a burn. A transfer that names the burn account via `cip-112/receiver.id` may have
+-- an empty reason; it falls back to `cip112BurnMemo` so that the logged burn event still identifies it as a CIP-112 burn.
+cip112BurnReason : Metadata -> Text
+cip112BurnReason meta =
+  let reason = TSU.reasonFromMeta meta
+  in if T.isEmpty reason then cip112BurnMemo else reason
+
+
 -- Choice context keys for splice
 ---------------------------------
 
@@ -180,6 +219,11 @@ featuredAppRightContextKey = "featured-app-right"
 
 transferPreapprovalContextKey : Text
 transferPreapprovalContextKey = "transfer-preapproval"
+
+-- | The key of the `DedicatedSynchronizer` in the context of a paymaster's traffic purchase for
+-- its dedicated synchronizer.
+dedicatedSynchronizerContextKey : Text
+dedicatedSynchronizerContextKey = "dedicated-synchronizer"
 
 -- | The key used to embed all the lock specification in the choice context.
 lockContextKey : Text
@@ -354,3 +398,12 @@ instance FromAnyValue a => FromAnyValue [a] where
 instance FromAnyValue ChoiceContext where
   fromAnyValue (AV_Map values) = Right $ ChoiceContext with values
   fromAnyValue av = Left $ "expected map, got: " <> show av
+
+-- Failures
+-----------
+
+spliceErrorId : Text -> Text
+spliceErrorId t = "splice.lfdecentralizedtrust.org/" <> t
+
+mkFailureStatus : Text -> FailureCategory -> Text -> TextMap Text -> FailureStatus
+mkFailureStatus errorId category message' meta = FailureStatus with message = message'; ..

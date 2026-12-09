@@ -50,6 +50,7 @@ class ExpireTransferPreapprovalsTrigger(
     completeWithVettedAmuletVersion(
       getStakeholders(task.work.payload).toSet,
       Seq(task.work.contractId.contractId),
+      ignoreVettingFailures = true,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
 
   private def completeExpiryTaskAsDsoDelegate(

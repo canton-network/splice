@@ -1,20 +1,27 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
+import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
-import org.lfdecentralizedtrust.splice.sv.config.SvSynchronizerNodeConfig
 import org.lfdecentralizedtrust.splice.util.{SvTestUtil, WalletTestUtil}
 import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
 import com.digitalasset.canton.{time, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data
-import com.digitalasset.canton.admin.api.client.data.NodeStatus
+import com.digitalasset.canton.admin.api.client.data.{NodeStatus, SynchronizerLimits}
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
+import com.digitalasset.canton.crypto.{
+  KeyPurpose,
+  SigningAlgorithmSpec,
+  SigningKeySpec,
+  SigningPublicKey,
+}
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.sequencing.SubmissionRequestAmplification
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
+
 import scala.concurrent.duration.*
 import scala.jdk.OptionConverters.*
 
@@ -61,7 +68,14 @@ class DistributedDomainIntegrationTest
     clue("Sequencers have the correct static synchronizer parameters") {
       val staticParams =
         sv1Backend.sequencerClientFor(_.current).synchronizer_parameters.static.get()
-      staticParams.synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
+      staticParams.synchronizerLimits shouldBe SynchronizerLimits.default
+
+      clue("Static synchronizer parameters enable ML_DSA") {
+        val signingSpecs = staticParams.toInternal.value.requiredSigningSpecs
+        signingSpecs.algorithms.forgetNE should contain(SigningAlgorithmSpec.MlDsa65)
+        signingSpecs.keys.forgetNE should contain(SigningKeySpec.MlDsa65)
+      }
+
       forAll(Seq(sv2Backend, sv3Backend, sv4Backend)) { sv =>
         sv.sequencerClientFor(_.current).synchronizer_parameters.static.get() shouldBe staticParams
       }
@@ -129,6 +143,25 @@ class DistributedDomainIntegrationTest
     clue("Alice can tap") {
       eventuallySucceeds()(onboardWalletUser(aliceWalletClient, aliceValidatorBackend))
       aliceWalletClient.tap(1000)
+    }
+
+    bobValidatorBackend.startSync()
+
+    clue("Bob, whose participant signs with ML-DSA, can tap") {
+      eventuallySucceeds()(onboardWalletUser(bobWalletClient, bobValidatorBackend))
+      bobWalletClient.tap(1000)
+    }
+
+    clue("sv4's and bob's participants sign with ML-DSA, the others keep the EC default") {
+      def signingKeySpecs(participant: ParticipantClientReference) =
+        participant.keys.secret
+          .list(filterPurpose = Set(KeyPurpose.Signing))
+          .map(_.publicKey)
+          .collect { case signingKey: SigningPublicKey => signingKey.keySpec }
+          .toSet
+      signingKeySpecs(sv4Backend.participantClient) shouldBe Set(SigningKeySpec.MlDsa65)
+      signingKeySpecs(bobValidatorBackend.participantClient) shouldBe Set(SigningKeySpec.MlDsa65)
+      signingKeySpecs(sv1Backend.participantClient) shouldBe Set(SigningKeySpec.EcP384)
     }
 
     // Check that SVs can all submit transactions through their own sequencers

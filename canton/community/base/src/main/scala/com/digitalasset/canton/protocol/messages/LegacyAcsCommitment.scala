@@ -26,6 +26,7 @@ import com.digitalasset.canton.version.{
   ProtocolVersion,
   ProtocolVersionValidation,
   RepresentativeProtocolVersion,
+  UnsupportedProtoCodec,
   VersionedProtoCodec,
   VersioningCompanionMemoization,
 }
@@ -108,10 +109,11 @@ object LegacyAcsCommitment
   override val name: String = "LegacyAcsCommitment"
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v36)(v30.AcsCommitment)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(v30.AcsCommitment)(
       supportedProtoVersionMemoizedPVV(_)(fromProtoV30),
       _.toProtoV30,
-    )
+    ),
+    ProtoVersion(31) -> UnsupportedProtoCodec(fromInclusive = ProtocolVersion.v38),
   )
 
   @VisibleForTesting

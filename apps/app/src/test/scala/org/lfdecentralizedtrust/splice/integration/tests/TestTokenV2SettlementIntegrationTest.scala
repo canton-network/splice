@@ -192,12 +192,14 @@ class TestTokenV2SettlementIntegrationTest
     initDso()
     withCanton(
       Seq(
-        testResourcesPath / "standalone-participant-extra.conf"
+        testResourcesPath / "standalone-participant-extra.conf",
+        testResourcesPath / "standalone-participant-extra-auto-init.conf",
       ),
       Seq(),
       "test_token_v2_settlement",
       "EXTRA_PARTICIPANT_ADMIN_USER" -> ttAdminValidator.config.ledgerApiUser,
       "EXTRA_PARTICIPANT_DB" -> dbName,
+      "EXTRA_PARTICIPANT_IDENTIFIER" -> participantIdentifier(ttAdminValidator),
     ) {
       withValidatorsInitializedForTest { () =>
         val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
@@ -813,7 +815,8 @@ class TestTokenV2SettlementIntegrationTest
               8676,
             ),
             aliceAllocateTx.getUpdateId -> ExpectedTrafficCost("Alice Allocations", 14795),
-            bobAllocateTx.getUpdateId -> ExpectedTrafficCost("Bob Allocations", 17333),
+            // Bob's participant signs with ML-DSA, whose signatures are much larger
+            bobAllocateTx.getUpdateId -> ExpectedTrafficCost("Bob Allocations", 23852),
             settleTradeTx.getUpdateId -> ExpectedTrafficCost("Settle Trade", 22460),
           )
         )

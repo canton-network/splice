@@ -5,8 +5,9 @@ import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.{ProcessingTimeout, StorageConfig}
 import com.digitalasset.canton.data.CantonTimestamp
-import com.digitalasset.canton.logging.NamedLoggerFactory
+import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory}
 import com.digitalasset.canton.resource.DbStorage
+import com.digitalasset.canton.time.WallClock
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.typesafe.config.Config
@@ -27,10 +28,12 @@ import org.lfdecentralizedtrust.splice.scan.store.db.{DbAppActivityRecordStore, 
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.InternedStringStore
 import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.StoreTestBase.mockLedgerConnection
 import pureconfig.ConfigReader
 import pureconfig.generic.semiauto.deriveReader
-
 import io.circe.Json
+import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
+
 import java.nio.file.{Files, Path}
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.{ExecutionContext, Future}
@@ -76,55 +79,63 @@ class VerdictStoreIngestionPerformanceTest(
   override protected val tablesToSanityCheck: Seq[String] =
     Seq("scan_verdict_store", "scan_verdict_transaction_view_store")
 
-  private var updateHistoryRef: Option[UpdateHistory] = None
-
   override protected def mkStore(storage: DbStorage): Future[DbScanVerdictStore] = {
     implicit val initTc: TraceContext = TraceContext.empty
-    UpdateHistory
-      .create(
-        storage = storage,
-        domainMigrationId = migrationId,
-        storeName = this.getClass.getName,
-        participantId = StoreMemberId(mkParticipantId(this.getClass.getSimpleName)),
-        updateStreamParty = dsoParty,
-        backfillingRequired = UpdateHistory.BackfillingRequirement.BackfillingNotRequired,
-        internedStringStore = InternedStringStore.createWithoutWarmup(
-          storage,
-          10_000L,
-          FiniteDuration(1, "hour"),
-          loggerFactory,
-          NoOpMetricsFactory,
-        ),
-        analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
-        loggerFactory = loggerFactory,
-        enableImportUpdateBackfill = false,
-        metrics = HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
+    implicit val elc: ErrorLoggingContext = ErrorLoggingContext.fromTracedLogger(logger)
+    val clock = new WallClock(timeouts, loggerFactory)
+    for {
+      kvStore <- ScanKeyValueStore(
+        dsoParty,
+        mkParticipantId(this.getClass.getSimpleName),
+        storage,
+        loggerFactory,
       )
-      .map { updateHistory =>
-        updateHistoryRef = Some(updateHistory)
-        val appActivityStore = new DbAppActivityRecordStore(
-          storage,
-          updateHistory,
-          DbAppActivityRecordStore.IngestionVersions(
-            AppActivityComputation.ActivityIngestionCodeVersion,
-            0,
+      updateHistory <- UpdateHistory
+        .create(
+          storage = storage,
+          domainMigrationId = migrationId,
+          storeName = this.getClass.getName,
+          participantId = StoreMemberId(mkParticipantId(this.getClass.getSimpleName)),
+          updateStreamParty = dsoParty,
+          backfillingRequired = UpdateHistory.BackfillingRequirement.BackfillingNotRequired,
+          internedStringStore = InternedStringStore.createWithoutWarmup(
+            storage,
+            10_000L,
+            FiniteDuration(1, "hour"),
+            loggerFactory,
+            NoOpMetricsFactory,
           ),
-          isFirstSv = false,
-          initialRound = 0L,
-          loggerFactory,
+          analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
+          loggerFactory = loggerFactory,
+          enableImportUpdateBackfill = false,
+          metrics = HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
+          keyValueStore = kvStore,
+          clock = clock,
         )
-        DbScanVerdictStore(storage, updateHistory, appActivityStore, loggerFactory)
-      }
+      _ <- updateHistory.ingestionSink
+        // we don't actually insert into updateHistory in this test, so the mock doesn't matter
+        .initialize(mockLedgerConnection(clock.now))
+        .map(_ => updateHistory)
+    } yield {
+      val appActivityStore = new DbAppActivityRecordStore(
+        storage,
+        updateHistory,
+        DbAppActivityRecordStore.IngestionVersions(
+          AppActivityComputation.ActivityIngestionCodeVersion,
+          0,
+        ),
+        isFirstSv = false,
+        initialRound = 0L,
+        loggerFactory,
+      )
+      DbScanVerdictStore(storage, updateHistory, appActivityStore, loggerFactory)
+    }
   }
 
   def run(): Future[Unit] = withStorage { storage =>
     TraceContext.withNewTraceContext(this.getClass.getName) { implicit tc =>
       for {
         store <- mkStore(storage)
-        updateHistory = updateHistoryRef.getOrElse(
-          throw new IllegalStateException("UpdateHistory was not initialized by mkStore")
-        )
-        _ <- updateHistory.ingestionSink.initialize()
         _ <- sanityCheckTables(storage)(count =>
           Option.when(count != 0)(
             s"Expected table to be empty before ingestion, but found $count rows."
@@ -241,7 +252,7 @@ class VerdictStoreIngestionPerformanceTest(
       .zipWithIndex
       .runWith(Sink.foreachAsync(parallelism = 1) { case (batch, index) =>
         logger.info(s"Ingesting batch $index of ${batch.length} verdicts")
-        val items = batch.map(lv => toVerdictRow(lv.verdict, lv.trafficSummary, lv.resolvedRound))
+        val items = batch.map(lv => toVerdictRow(lv.verdict, lv.trafficSummary))
         // App activity records, keyed by the verdict's record time
         val appActivityRecords = batch.flatMap { lv =>
           lv.appActivityRecords.map { aar =>
@@ -326,7 +337,6 @@ class VerdictStoreIngestionPerformanceTest(
   private def toVerdictRow(
       v: httpDefs.EventHistoryVerdict,
       trafficSummaryO: Option[httpDefs.EventHistoryTrafficSummary],
-      roundNumberO: Option[Long],
   ): (VerdictT, Long => Seq[TransactionViewT]) = {
     val recordTime = parseTimestamp(v.recordTime)
     val trafficSummary = trafficSummaryO.map { ts =>
@@ -350,7 +360,6 @@ class VerdictStoreIngestionPerformanceTest(
       submittingParties = v.submittingParties.toSeq,
       transactionRootViews = v.transactionViews.rootViews.toSeq,
       trafficSummaryO = trafficSummary,
-      roundNumber = roundNumberO,
     )
     val mkViews: Long => Seq[TransactionViewT] = rowId =>
       v.transactionViews.views.toSeq.map { view =>

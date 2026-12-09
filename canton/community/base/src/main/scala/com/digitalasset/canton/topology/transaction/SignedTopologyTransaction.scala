@@ -23,7 +23,7 @@ import com.digitalasset.canton.logging.pretty.{
   PrettyPrintingCompanion,
   PrettyPrintingFromCompanion,
 }
-import com.digitalasset.canton.protocol.{SynchronizerLimits, v30}
+import com.digitalasset.canton.protocol.{TopologyLimitsView, v30}
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.store.db.DbSerializationException
 import com.digitalasset.canton.topology.TopologyManager.assignExpectedUsageToKeys
@@ -32,7 +32,7 @@ import com.digitalasset.canton.topology.transaction.SignedTopologyTransaction.Ge
 import com.digitalasset.canton.topology.transaction.TopologyTransaction.TxHash
 import com.digitalasset.canton.topology.{SynchronizerId, TopologyManagerError}
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.validation.ProtoValidation
+import com.digitalasset.canton.validation.{ProtoValidation, ValidationParam}
 import com.digitalasset.canton.version.*
 import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.nonempty.NonEmptyReturningOps.*
@@ -40,6 +40,7 @@ import com.google.common.annotations.VisibleForTesting
 import com.google.protobuf.ByteString
 import slick.jdbc.{GetResult, PositionedParameters, SetParameter}
 
+import java.util.IdentityHashMap
 import scala.concurrent.ExecutionContext
 import scala.reflect.ClassTag
 
@@ -94,15 +95,34 @@ case class SignedTopologyTransaction[+Op <: TopologyChangeOp, +M <: TopologyMapp
       signature
     }
 
-  /** Computes a set of hash -> signature pairs for all signatures
+  /** Computes a set of hash -> signature pairs for all signatures.
+    *
+    * Multi-transaction signatures originating from the same protobuf entry share the same set of
+    * covered hashes. Since computing the combined hash requires sorting all covered hashes, it is
+    * computed only once per shared hash set instance. The cache is keyed by reference (identity),
+    * so that the hash set itself never needs to be hashed or compared.
     */
   def signaturesWithHash(
       hashOps: HashOps
-  ): Set[(Hash, TopologyTransactionSignature)] =
-    signatures
-      .map { signature =>
-        signature.computeHashForSignatureVerification(hashOps) -> signature
-      }
+  ): Set[(Hash, TopologyTransactionSignature)] = {
+    val combinedHashCache = new IdentityHashMap[NonEmpty[Set[TxHash]], Hash]()
+
+    signatures.map {
+      case multiTransactionSignature: MultiTransactionSignature =>
+        val combinedHash = combinedHashCache.computeIfAbsent(
+          multiTransactionSignature.transactionHashes,
+          transactionHashes =>
+            MultiTransactionSignature.computeCombinedHash(transactionHashes, hashOps),
+        )
+        combinedHash -> multiTransactionSignature
+      case singleTransactionSignature: SingleTransactionSignature =>
+        // Do not cache: computeHashForSignatureVerification is a direct O(1) field read.
+        // Looking it up in IdentityHashMap would add unnecessary overhead.
+        singleTransactionSignature.computeHashForSignatureVerification(
+          hashOps
+        ) -> singleTransactionSignature
+    }
+  }
 
   override protected def transactionLikeDelegate: TopologyTransactionLike[Op, M] = transaction
 
@@ -256,7 +276,7 @@ object SignedTopologyTransaction
     SignedTopologyTransaction[TopologyChangeOp.Replace, TopologyMapping]
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v36)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(
       v30.SignedTopologyTransaction
     )(
       supportedProtoVersionPVV(_)(fromProtoV30),
@@ -271,7 +291,7 @@ object SignedTopologyTransaction
       protocolVersion: ProtocolVersion,
   ): SignedTopologyTransaction[Op, M] = SignedTopologyTransaction(
     transaction = transaction,
-    signatures = TopologyTransactionSignature.distinctSignatures(signatures),
+    signatures = TopologyTransactionSignature.distinctTopologySignatures(signatures),
     isProposal = isProposal,
   )(protocolVersionRepresentativeFor(protocolVersion))
 
@@ -296,7 +316,7 @@ object SignedTopologyTransaction
   ): SignedTopologyTransaction[Op, M] =
     SignedTopologyTransaction(
       transaction = transaction,
-      signatures = TopologyTransactionSignature.distinctSignatures(
+      signatures = TopologyTransactionSignature.distinctTopologySignatures(
         signatures.map(SingleTransactionSignature(transaction.hash, _))
       ),
       isProposal = isProposal,
@@ -433,7 +453,27 @@ object SignedTopologyTransaction
       isProposal,
       multiTransactionSignaturesPO,
     ) = transactionP
+    val topologyLimits = context.topologyLimits
+    val maxSignatures = ValidationParam(
+      ProtocolVersion.v38 -> topologyLimits.maxSignaturesPerTransaction
+    )
     for {
+      // An entry needs at least one signature, so the signature bound also bounds the entries.
+      multiTransactionSignaturesP <- ProtoValidation.validateLength(
+        multiTransactionSignaturesPO,
+        "multi_transaction_signatures",
+        pvv,
+        maxSignatures,
+      )
+      signatureCount = signaturesP.size + multiTransactionSignaturesP.map(_.signatures.size).sum
+      _ <- ProtoValidation.validateCondition(pvv, maxSignatures)(
+        max => signatureCount <= max.unwrap,
+        max =>
+          ProtoDeserializationError.InvariantViolation(
+            "signatures",
+            s"$signatureCount single and multi transaction signatures exceed the maximum of ${max.unwrap}",
+          ),
+      )
       transaction <- TopologyTransaction.fromByteString(pvv, context, txBytes)
 
       singleSignatures <- ProtoValidation
@@ -441,24 +481,23 @@ object SignedTopologyTransaction
           signaturesP,
           "signatures",
           pvv,
-          ProtoValidation.MaxCollectionSize,
-        )((element, _) => Signature.fromProtoV30(element))
+          maxSignatures,
+        )((element, _) => Signature.fromProtoV30(pvv, element))
         .map(
           _.map(SingleTransactionSignature(transaction.hash, _))
         )
 
-      multiTransactionHashes <- ProtoValidation
-        .validateLength(
-          multiTransactionSignaturesPO,
-          "multi_transaction_signatures",
-          pvv,
-          ProtoValidation.MaxCollectionSize,
-        )
-        .flatMap(
-          _.flatTraverse(
-            MultiTransactionSignature.fromProtoV30(pvv, _, transaction.hash).map(_.forgetNE)
+      multiTransactionHashes <- multiTransactionSignaturesP.flatTraverse(
+        MultiTransactionSignature
+          .fromProtoV30(
+            pvv,
+            maxSignatures,
+            topologyLimits.maxTransactionHashesPerMultiSignature,
+            _,
+            transaction.hash,
           )
-        )
+          .map(_.forgetNE)
+      )
 
       allSignaturesWithDuplicates <- NonEmpty
         .from(singleSignatures ++ multiTransactionHashes)
@@ -474,7 +513,7 @@ object SignedTopologyTransaction
       many signatures for the same key, leading to high validation time and memory usage.
       As a workaround, we discard duplicate signatures.
        */
-      allSignaturesWithoutDuplicates = TopologyTransactionSignature.distinctSignatures(
+      allSignaturesWithoutDuplicates = TopologyTransactionSignature.distinctTopologySignatures(
         allSignaturesWithDuplicates
       )
 
@@ -488,7 +527,7 @@ object SignedTopologyTransaction
     GetResult { r =>
       // Trusted bytes from the node's own store, so the validators pass the content through and
       // the limits in the context are never read.
-      fromTrustedByteString(TopologyTransactionDeserializationContext(SynchronizerLimits.default))(
+      fromTrustedByteString(TopologyTransactionDeserializationContext(TopologyLimitsView.default))(
         r.<<[ByteString]
       ).valueOr { err =>
         throw new DbSerializationException(
@@ -549,7 +588,7 @@ object SignedTopologyTransactions
     _.transactions
   )
   override val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v36)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(
       v30.SignedTopologyTransactions
     )(
       supportedProtoVersionPVV(_)(fromProtoV30),
@@ -580,7 +619,9 @@ object SignedTopologyTransactions
         proto.signedTransactions,
         "signed_transactions",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        ValidationParam(
+          ProtocolVersion.v38 -> context.topologyLimits.maxTransactionsPerBroadcast
+        ),
       )
       transactions <- signedTransactionsP
         .traverse(

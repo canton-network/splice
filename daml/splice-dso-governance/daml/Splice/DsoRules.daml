@@ -28,9 +28,11 @@ import Splice.TokenStandard.Utils qualified as TSU
 
 import Splice.ExternalPartyConfigState
 import Splice.Round
+import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.ValidatorLicense
 import Splice.Wallet.Subscriptions
+import Splice.Amulet.DedicatedSynchronizer (DedicatedSynchronizer(..), DedicatedSynchronizerConfig, DedicatedSynchronizer_UpdateConfig(..), DedicatedSynchronizer_UpdateConfigResult)
 import Splice.DecentralizedSynchronizer (MemberTraffic)
 
 import qualified Splice.CometBft as CometBft
@@ -128,6 +130,14 @@ data DsoRules_ActionRequiringConfirmation
     -- ^ Update a specific featured app right.
   | SRARC_CreateFeaturedAppConfigUpdateInstruction DsoRules_CreateFeaturedAppConfigUpdateInstruction
     -- ^ Voted action to change to a featured app right's config.
+  | SRARC_RegisterSynchronizer DsoRules_RegisterSynchronizer
+    -- ^ Voted action to register a dedicated synchronizer with its paymaster.
+  | SRARC_UpdateSynchronizerRegistration DsoRules_UpdateSynchronizerRegistration
+    -- ^ Voted action to change the config of a dedicated synchronizer.
+  | SRARC_ArchiveSynchronizerRegistration DsoRules_ArchiveSynchronizerRegistration
+    -- ^ Voted action to offboard a dedicated synchronizer by archiving it.
+  | SRARC_CreateUnclaimedRewardsBurnInstruction DsoRules_CreateUnclaimedRewardsBurnInstruction
+    -- ^ Voted action to burn from the UnclaimedReward pool.
   deriving (Eq, Show, Serializable)
 
 data AnsEntryContext_ActionRequiringConfirmation
@@ -251,6 +261,18 @@ data DsoRules_ExecuteFeaturedAppConfigUpdateInstructionResult = DsoRules_Execute
   deriving (Serializable)
 
 data DsoRules_ExpireFeaturedAppConfigUpdateInstructionResult = DsoRules_ExpireFeaturedAppConfigUpdateInstructionResult
+  deriving (Serializable)
+
+data DsoRules_CreateUnclaimedRewardsBurnInstructionResult = DsoRules_CreateUnclaimedRewardsBurnInstructionResult with
+    instructionCid : ContractId UnclaimedRewardsBurnInstruction
+  deriving (Serializable)
+
+data DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult = DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult with
+    optUnclaimedRewardCid : Optional (ContractId UnclaimedReward)
+      -- ^ Optional `UnclaimedReward` contract id holding the excess of the consumed rewards over the burned amount
+  deriving (Serializable)
+
+data DsoRules_ExpireUnclaimedRewardsBurnInstructionResult = DsoRules_ExpireUnclaimedRewardsBurnInstructionResult {}
   deriving (Serializable)
 
 data DsoRules_OnboardValidatorResult = DsoRules_OnboardValidatorResult with
@@ -411,6 +433,11 @@ data DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkersResult = DsoRules_Amu
     result : AmuletRules_ConvertFeaturedAppActivityMarkersResult
   deriving (Serializable)
 
+data DsoRules_AmuletRules_MigrateContractStateSchemaResult = DsoRules_AmuletRules_MigrateContractStateSchemaResult
+  with
+    result : AmuletRules_MigrateContractStateSchemaResult
+  deriving (Serializable)
+
 data DsoRules_CreateUnallocatedUnclaimedActivityRecordResult = DsoRules_CreateUnallocatedUnclaimedActivityRecordResult with
     unallocatedUnclaimedActivityRecordCid : ContractId UnallocatedUnclaimedActivityRecord
   deriving (Serializable)
@@ -421,6 +448,17 @@ data DsoRules_AllocateUnallocatedUnclaimedActivityRecordResult = DsoRules_Alloca
   deriving (Serializable)
 
 data DsoRules_ExpireUnallocatedUnclaimedActivityRecordResult = DsoRules_ExpireUnallocatedUnclaimedActivityRecordResult
+  deriving (Serializable)
+
+data DsoRules_RegisterSynchronizerResult = DsoRules_RegisterSynchronizerResult with
+    dedicatedSynchronizerCid : ContractId DedicatedSynchronizer
+  deriving (Serializable)
+
+data DsoRules_UpdateSynchronizerRegistrationResult = DsoRules_UpdateSynchronizerRegistrationResult with
+    result : DedicatedSynchronizer_UpdateConfigResult
+  deriving (Serializable)
+
+data DsoRules_ArchiveSynchronizerRegistrationResult = DsoRules_ArchiveSynchronizerRegistrationResult {}
   deriving (Serializable)
 
 data DsoRules_ExpireUnclaimedActivityRecordResult = DsoRules_ExpireUnclaimedActivityRecordResult with
@@ -637,7 +675,8 @@ template DsoRules with
         newSvParticipantId : Text
         joinedAsOfRound : Round
       controller dso
-      do newDsoRules <- dsoRules_addSv this arg
+      do TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength newSvName
+         newDsoRules <- dsoRules_addSv this arg
          return DsoRules_AddSvResult with ..
 
     choice DsoRules_OffboardSv : DsoRules_OffboardSvResult
@@ -740,6 +779,9 @@ template DsoRules with
         synchronizerId : Text
         newNodeConfig : SynchronizerNodeConfig
         nodeStateCid : ContractId SvNodeState
+        otherSvNodeStateCids : Optional (Map.Map Party (ContractId SvNodeState))
+          -- ^ The node states of all other SVs, used to check that the sequencer and mediator ids in
+          -- `newNodeConfig` are not already claimed by another SV. Required, optional only for upgrading.
       controller sv
       do
         -- check that the synchronizer is known
@@ -753,6 +795,25 @@ template DsoRules with
         let svName = info.name
         nodeState <- fetchAndArchive (ForSvNode with dso; sv; svName) nodeStateCid
         let state = nodeState.state
+        -- check that no other SV claims the same sequencer or mediator ids.
+        -- Every current SV has exactly one active SvNodeState, so requiring the states of exactly all other SVs
+        -- ensures none of them can be left out.
+        otherNodeStateCids <- case otherSvNodeStateCids of
+          None -> fail "The node states of all other SVs must be provided"
+          Some cids -> pure cids
+        let otherSvs = Map.delete sv svs
+        require "The node states of exactly all other SVs are provided" (Map.keys otherNodeStateCids == Map.keys otherSvs)
+        otherSvsSynchronizerNodes <- forA (Map.toList otherSvs) $ \(otherSv, otherSvInfo) ->
+          case Map.lookup otherSv otherNodeStateCids of
+            None -> fail ("No node state provided for SV " <> show otherSv)
+            Some otherNodeStateCid -> do
+              otherNodeState <- fetchChecked (ForSvNode with dso; sv = otherSv; svName = otherSvInfo.name) otherNodeStateCid
+              pure otherNodeState.state.synchronizerNodes
+        requireNoNodeIdsClaimedByOtherSvs
+          synchronizerId
+          (Map.lookup synchronizerId state.synchronizerNodes)
+          newNodeConfig
+          otherSvsSynchronizerNodes
         svNodeState <- create nodeState with
           state = state with
             synchronizerNodes = Map.insert synchronizerId newNodeConfig state.synchronizerNodes
@@ -803,6 +864,7 @@ template DsoRules with
       controller confirmer
       do
         require "Confirmer is an SV" (confirmer `Map.member` svs)
+        requireWellformedAction config action
         now <- getTime
         let expiresAt = now `addRelTime` config.actionConfirmationTimeout
         confirmation <- create Confirmation with
@@ -852,6 +914,7 @@ template DsoRules with
           None -> fail "Requester is not an SV"
           Some info -> pure (info.name)
         requireWellformedReason config reason
+        requireWellformedAction config action
         now <- getTime
         let voteBefore = case voteRequestTimeout of
               Some value ->
@@ -1233,6 +1296,9 @@ template DsoRules with
       controller sponsor
       do
         require "Sponsor is an SV" (sponsor `Map.member` svs)
+        TextLimits.requireMaxLength "candidateName" TextLimits.maxIdentifierLength arg.candidateName
+        TextLimits.requireMaxLength "token" TextLimits.maxSvOnboardingTokenLength arg.token
+        TextLimits.requireSvOnboardingTokenCharacters arg.token
         now <- getTime
         let expiresAt = now `addRelTime` config.svOnboardingRequestTimeout
         onboardingRequest <- create SvOnboardingRequest with ..
@@ -1256,7 +1322,6 @@ template DsoRules with
       controller sv
       do
         _ <- getAndValidateSvParty this sv
-        -- TODO(#3756) Enable archiving also before the sv is added, after a matching `SvOnboardingConfirmed` contract is created.
         svOnboardingRequest <- fetchAndArchive (ForDso with dso) svOnboardingRequestCid
         let maybeSv = Map.lookup svOnboardingRequest.candidateParty svs
         require "SV party is an SV" (isSome maybeSv)
@@ -1272,6 +1337,7 @@ template DsoRules with
         reason : Text
       controller dso
       do
+        TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength newSvName
         ensureNeverOperatedNode newSvParty this
         if (not isDevNet)
           then
@@ -1864,6 +1930,17 @@ template DsoRules with
         result <- exercise amuletRulesCid argument
         pure DsoRules_AmuletRules_ConvertFeaturedAppActivityMarkersResult with result
 
+    nonconsuming choice DsoRules_AmuletRules_MigrateContractStateSchema : DsoRules_AmuletRules_MigrateContractStateSchemaResult
+      with
+        amuletRulesCid : ContractId AmuletRules
+        sv : Party
+      controller sv
+      do
+        _ <- getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) amuletRulesCid
+        result <- exercise amuletRulesCid AmuletRules_MigrateContractStateSchema
+        pure DsoRules_AmuletRules_MigrateContractStateSchemaResult with result
+
     -- Unallocated unclaimed activity record
     ----------------------------------------
 
@@ -1901,14 +1978,7 @@ template DsoRules with
         UnallocatedUnclaimedActivityRecord{..} <- fetchAndArchive (ForDso with dso) unallocatedUnclaimedActivityRecordCid
         assertWithinDeadline "UnallocatedUnclaimedActivityRecord.expiresAt" expiresAt
 
-        totalUnclaimedRewards <- sum <$> forA unclaimedRewardsToBurnCids \cid -> do
-          unclaimedReward <- fetchAndArchive (ForDso with dso) cid
-          pure unclaimedReward.amount
-        let leftover = totalUnclaimedRewards - amount
-        optUnclaimedRewardCid <-
-          if | leftover < 0.0 -> abort $ "insufficient unclaimed rewards: " <> show (negate leftover)
-             | leftover == 0.0 -> pure None
-             | otherwise -> Some <$> create UnclaimedReward with dso; amount = leftover
+        optUnclaimedRewardCid <- consumeUnclaimedRewards dso amount unclaimedRewardsToBurnCids
 
         unclaimedActivityRecordCid <- create UnclaimedActivityRecord with
           dso
@@ -1942,6 +2012,49 @@ template DsoRules with
           exercise unclaimedActivityRecordCid UnclaimedActivityRecord_DsoExpire
         pure DsoRules_ExpireUnclaimedActivityRecordResult with unclaimedRewardCid
 
+    -- Unclaimed rewards burn instructions
+    -------------------------------------
+
+    -- Create a burn instruction for an accepted `SRARC_CreateUnclaimedRewardsBurnInstruction` vote,
+    -- valid for `voteRequestTimeout` so that SVs can execute it once the pool covers `amount`.
+    nonconsuming choice DsoRules_CreateUnclaimedRewardsBurnInstruction : DsoRules_CreateUnclaimedRewardsBurnInstructionResult
+      with
+        amount : Decimal
+        reason : Text
+      controller dso
+      do
+        now <- getTime
+        let expiresAt = now `addRelTime` config.voteRequestTimeout
+        instructionCid <- create UnclaimedRewardsBurnInstruction with dso; amount; reason; expiresAt
+        pure DsoRules_CreateUnclaimedRewardsBurnInstructionResult with instructionCid
+
+    -- Burn the full amount of a burn instruction before it expires, called by any SV.
+    nonconsuming choice DsoRules_ExecuteUnclaimedRewardsBurnInstruction : DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult
+      with
+        instructionCid : ContractId UnclaimedRewardsBurnInstruction
+        unclaimedRewardCids : [ContractId UnclaimedReward]
+          -- ^ Rewards to consume; their total must be at least the instruction's amount.
+        sv : Party
+      controller sv
+      do
+        void $ getAndValidateSvParty this (Some sv)
+        instruction <- fetchAndArchive (ForDso with dso) instructionCid
+        assertWithinDeadline "UnclaimedRewardsBurnInstruction.expiresAt" instruction.expiresAt
+        optUnclaimedRewardCid <- consumeUnclaimedRewards dso instruction.amount unclaimedRewardCids
+        pure DsoRules_ExecuteUnclaimedRewardsBurnInstructionResult with optUnclaimedRewardCid
+
+    -- Archive an expired burn instruction without burning, called by any SV.
+    nonconsuming choice DsoRules_ExpireUnclaimedRewardsBurnInstruction : DsoRules_ExpireUnclaimedRewardsBurnInstructionResult
+      with
+        instructionCid : ContractId UnclaimedRewardsBurnInstruction
+        sv : Party
+      controller sv
+      do
+        void $ getAndValidateSvParty this (Some sv)
+        void $ fetchChecked (ForDso with dso) instructionCid
+        void $ exercise instructionCid UnclaimedRewardsBurnInstruction_Expire
+        pure DsoRules_ExpireUnclaimedRewardsBurnInstructionResult
+
     nonconsuming choice DsoRules_CreateBootstrapExternalPartyConfigStateInstruction : DsoRules_CreateBootstrapExternalPartyConfigStateInstructionResult
       controller dso
       do
@@ -1962,6 +2075,50 @@ template DsoRules with
           openMiningRoundTriple
           expectedDso = dso
         pure DsoRules_BootstrapExternalPartyConfigStateResult
+
+    -- Dedicated synchronizer registry
+    ----------------------------------
+
+    nonconsuming choice DsoRules_RegisterSynchronizer : DsoRules_RegisterSynchronizerResult
+      -- ^ Registers a dedicated synchronizer by creating its `DedicatedSynchronizer`. The config's
+      -- paymaster pays for the synchronizer's traffic on the decentralized synchronizer.
+      -- Registration is the only way a `DedicatedSynchronizer` is created.
+      with
+        synchronizerId : Text -- ^ Id of the dedicated synchronizer to register.
+        config : DedicatedSynchronizerConfig -- ^ The synchronizer's config.
+      controller dso
+      do
+        dedicatedSynchronizerCid <- create DedicatedSynchronizer with
+          dso
+          synchronizerId
+          config
+        pure DsoRules_RegisterSynchronizerResult with dedicatedSynchronizerCid
+
+    nonconsuming choice DsoRules_UpdateSynchronizerRegistration : DsoRules_UpdateSynchronizerRegistrationResult
+      -- ^ Changes the config of a dedicated synchronizer. The synchronizer id identifies the
+      -- `DedicatedSynchronizer` and does not change. The vote names its contract id, so it fails
+      -- if the contract was changed or archived after the vote was requested. We expect a dedicated
+      -- synchronizer's config to change very rarely, so this is acceptable.
+      with
+        dedicatedSynchronizerCid : ContractId DedicatedSynchronizer
+        update : DedicatedSynchronizer_UpdateConfig
+      controller dso
+      do
+        void $ fetchChecked (ForDso with dso) dedicatedSynchronizerCid
+        result <- exercise dedicatedSynchronizerCid update
+        pure DsoRules_UpdateSynchronizerRegistrationResult with result
+
+    nonconsuming choice DsoRules_ArchiveSynchronizerRegistration : DsoRules_ArchiveSynchronizerRegistrationResult
+      -- ^ Offboards a dedicated synchronizer by archiving its `DedicatedSynchronizer`, after which
+      -- its paymaster can no longer buy traffic for it. As for an update, the vote names the
+      -- contract id, so it fails if another vote changed the contract first. We accept that race,
+      -- as a dedicated synchronizer's config changes very rarely.
+      with
+        dedicatedSynchronizerCid : ContractId DedicatedSynchronizer
+      controller dso
+      do
+        void $ fetchAndArchive (ForDso with dso) dedicatedSynchronizerCid
+        pure DsoRules_ArchiveSynchronizerRegistrationResult {}
 
 
 pruneAtLeastOne : Ord t => t -> Schedule t a -> Optional (Schedule t a)
@@ -2026,6 +2183,10 @@ executeActionRequiringConfirmation dso dsoRulesCid amuletRulesCid act = case act
       SRARC_CreateUnallocatedUnclaimedActivityRecord choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateBootstrapExternalPartyConfigStateInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateFeaturedAppConfigUpdateInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_RegisterSynchronizer choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_UpdateSynchronizerRegistration choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_ArchiveSynchronizerRegistration choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_CreateUnclaimedRewardsBurnInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
   ARC_AnsEntryContext with .. -> do
     void $ fetchChecked (ForDso with dso) ansEntryContextCid
     case ansEntryContextAction of
@@ -2053,6 +2214,40 @@ requireWellformedReason : DsoRulesConfig -> Reason -> Update ()
 requireWellformedReason config reason = do
   require "Reason URL is not too long" (T.length reason.url <= config.maxTextLength)
   require "Reason body is not too long" (T.length reason.body <= config.maxTextLength)
+
+-- | Check the length of the `Text` values of an action when it is proposed or confirmed,
+-- as the stores index the whole action.
+requireWellformedAction : DsoRulesConfig -> ActionRequiringConfirmation -> Update ()
+requireWellformedAction config act = case act of
+  ARC_DsoRules with .. -> case dsoAction of
+    SRARC_AddSv arg -> do
+      TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength arg.newSvName
+      TextLimits.requireMaxLength "newSvParticipantId" TextLimits.maxIdentifierLength arg.newSvParticipantId
+    SRARC_ConfirmSvOnboarding arg -> do
+      TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength arg.newSvName
+      TextLimits.requireMaxLength "newParticipantId" TextLimits.maxIdentifierLength arg.newParticipantId
+      -- The SV app sets the reason to the candidate's onboarding token.
+      TextLimits.requireMaxLength "reason" TextLimits.maxSvOnboardingTokenLength arg.reason
+    SRARC_CreateUnallocatedUnclaimedActivityRecord arg ->
+      TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
+    SRARC_CreateUnclaimedRewardsBurnInstruction arg ->
+      TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
+    SRARC_OffboardSv _ -> pure ()
+    SRARC_GrantFeaturedAppRight _ -> pure ()
+    SRARC_RevokeFeaturedAppRight _ -> pure ()
+    SRARC_UpdateFeaturedAppRight _ -> pure ()
+    SRARC_SetConfig _ -> pure ()
+    SRARC_UpdateSvRewardWeight _ -> pure ()
+    SRARC_CreateExternalPartyAmuletRules _ -> pure ()
+    SRARC_CreateTransferCommandCounter _ -> pure ()
+    SRARC_CreateBootstrapExternalPartyConfigStateInstruction _ -> pure ()
+    SRARC_CreateFeaturedAppConfigUpdateInstruction _ -> pure ()
+    SRARC_RegisterSynchronizer _ -> pure ()
+    SRARC_UpdateSynchronizerRegistration _ -> pure ()
+    SRARC_ArchiveSynchronizerRegistration _ -> pure ()
+  ARC_AmuletRules _ -> pure ()
+  ARC_AnsEntryContext _ _ -> pure ()
+  ExtActionRequiringConformation _ -> pure ()
 
 requireWellformedVote : DsoRulesConfig -> Vote -> Update ()
 requireWellformedVote config vote = do
@@ -2199,6 +2394,21 @@ enforceCooldown cooldownName cooldown lastActionTime = do
       let nextAllowedTime = lastTime `addRelTime` cooldown
       assertDeadlineExceeded cooldownName nextAllowedTime
     None -> pure () -- no last action time, so no enforcement needed
+
+
+-- Unclaimed rewards
+--------------------
+
+-- | Archive the given `UnclaimedReward` contracts and return any amount above `amount` as a new one.
+consumeUnclaimedRewards : Party -> Decimal -> [ContractId UnclaimedReward] -> Update (Optional (ContractId UnclaimedReward))
+consumeUnclaimedRewards dso amount unclaimedRewardCids = do
+  totalUnclaimedRewards <- sum <$> forA unclaimedRewardCids \cid -> do
+    unclaimedReward <- fetchAndArchive (ForDso with dso) cid
+    pure unclaimedReward.amount
+  let leftover = totalUnclaimedRewards - amount
+  if | leftover < 0.0 -> abort $ "insufficient unclaimed rewards: " <> show (negate leftover)
+     | leftover == 0.0 -> pure None
+     | otherwise -> Some <$> create UnclaimedReward with dso; amount = leftover
 
 
 -- Unallocated unclaimed activity record

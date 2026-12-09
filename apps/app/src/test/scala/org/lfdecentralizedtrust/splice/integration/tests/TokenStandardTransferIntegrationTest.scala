@@ -526,6 +526,48 @@ class TokenStandardTransferIntegrationTest
       )
     }
 
+    "burn through a transfer with the CIP-112 burn memo" taggedAs Tag(
+      "org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_26"
+    ) in { implicit env =>
+      onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      aliceWalletClient.tap(100)
+      val burnedAmount = BigDecimal(10)
+      val memo = "cip-112/memo:receiver.id=cip-112/burn"
+      val balanceBefore = aliceWalletClient.balance().unlockedQty
+
+      val (result, _) = actAndCheck(
+        "Alice burns via a V1 transfer with the CIP-112 burn memo",
+        aliceWalletClient.createTokenStandardTransfer(
+          PartyId.tryFromProtoPrimitive(TokenStandardMetadata.specialAccountOwnerStubV1),
+          burnedAmount,
+          memo,
+          CantonTimestamp.now().plusSeconds(3600L),
+          UUID.randomUUID().toString,
+        ),
+      )(
+        "Alice's balance drops by the burned amount",
+        _ => aliceWalletClient.balance().unlockedQty shouldBe balanceBefore - burnedAmount,
+      )
+      inside(result.output) { case members.TransferInstructionCompleted(value) =>
+        value.receiverHoldingCids shouldBe empty
+      }
+
+      checkTxHistory(
+        aliceWalletClient,
+        Seq(
+          { case logEntry: TransferTxLogEntry =>
+            logEntry.subtype.value shouldBe TxLogEntry.TransferTransactionSubtype.Transfer.toProto
+            logEntry.description shouldBe memo
+            logEntry.receivers shouldBe empty
+            logEntry.sender.value.amount shouldBe -burnedAmount
+          },
+          { case logEntry: BalanceChangeTxLogEntry =>
+            logEntry.subtype.value shouldBe TxLogEntry.BalanceChangeTransactionSubtype.Tap.toProto
+          },
+        ),
+      )
+    }
+
     "prevent duplicate transfer creation" in { implicit env =>
       onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       val bobUserParty = onboardWalletUser(bobWalletClient, bobValidatorBackend)

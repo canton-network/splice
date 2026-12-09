@@ -22,9 +22,14 @@ Unregistered recipients.*::sv4SvReonboarding
 GrpcRequestRefusedByServer: UNAUTHENTICATED.*Authentication token for member .*sv4SvReonboarding.* has expired
 
 Member MED::sv4SvReonboarding.* access is disabled
+Token refresh encountered error.*Connection refused.*mediator=sv4StandaloneMediator
+MED::sv4SvReonboarding.* is not active or login is disabled
 
 Request failed for server-DefaultSequencer-0.*sv4
 
 SEQUENCER_SUBMISSION_REQUEST_MALFORMED.*MED::sv4SvReonboarding.*(is not part of the mediator group|Validation of aggregation rule failed)
 
 Request failed for server.*Sequencer.* Is the server running?
+
+# The offboarded sv4 mediator loses access to the sequencer
+Closing sequencer subscription due to permission denied.*mediator=sv4StandaloneMediator
