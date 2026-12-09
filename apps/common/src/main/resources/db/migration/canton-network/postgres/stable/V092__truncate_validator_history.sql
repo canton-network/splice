@@ -1,3 +1,6 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- The validator app stopped ingesting and using update history in #4880 and #5523. Before that, the validator process
 -- created one history for DbValidatorStore, one per onboarded user for DbUserWalletStore, and one per external party
 -- for DbExternalPartyWalletStore. The rows of these histories are never read anymore, so we truncate them to let
