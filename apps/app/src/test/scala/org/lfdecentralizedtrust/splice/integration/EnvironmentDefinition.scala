@@ -108,7 +108,7 @@ case class EnvironmentDefinition(
       import env.*
       this.preSetup(env)
       // The apps are already running unless they are started manually, and the SV apps wait for their user.
-      // Under simulated time, we let the SV nodes initialize one at a time, see `EnvironmentDefinition.startNodes`.
+      // Under simtime, we let the SV nodes initialize one at a time, see `EnvironmentDefinition.startNodes`.
       val startSvsSequentially =
         EnvironmentDefinition.isSimTime(env) && !environment.config.parameters.manualStart
       val sortedSvs = svs.local.sortBy(_.name)
@@ -683,12 +683,19 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
   private def isSimTime(env: SpliceConsoleEnvironment): Boolean =
     env.environment.config.parameters.clock match {
       case _: ClockConfig.RemoteClock => true
-      case _ => false
+      case _: ClockConfig.WallClock => false
+      case ClockConfig.SimClock =>
+        sys.error(
+          "Unexpected clock mode: use remote-clock for simulated time and wall-clock for normal execution"
+        )
     }
 
   /** The SV app together with its scan and validator apps, as far as they are among `nodes`. */
-  private def svNodeApps[N <: AppReference](sv: SvAppBackendReference, nodes: Seq[N]): Seq[N] =
-    nodes.filter(n => Seq(sv.name, s"${sv.name}Scan", s"${sv.name}Validator").contains(n.name))
+  private def svNodeApps[N <: AppReference](sv: SvAppBackendReference, nodes: Seq[N]): Seq[N] = {
+    val names = Set("", "Scan", "Validator")
+      .map(suffix => "^(.*?)(Local)?$".r.replaceFirstIn(sv.name, s"$$1$suffix$$2"))
+    nodes.filter(n => names(n.name))
+  }
 
   /** Starts the given nodes without waiting for their initialization. Under simulated time, the SV nodes are an
     * exception: the apps of one SV (SV, scan and validator app) are started together, and the next SV only after
