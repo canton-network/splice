@@ -76,7 +76,7 @@ class UpdateHistoryTruncateMigrationTest extends UpdateHistoryTestBase {
         withClue("all 16 tables are populated before the migration") {
           before.collect { case (table, 0) => table } shouldBe empty
         }
-        withClue("all tables are truncated by the migration: ") {
+        withClue("all tables are truncated by the migration") {
           after.filter { case (_, count) => count != 0 } shouldBe empty
         }
       }
@@ -93,10 +93,10 @@ class UpdateHistoryTruncateMigrationTest extends UpdateHistoryTestBase {
           _ <- runMigration()
           after <- rowCounts()
         } yield {
-          withClue("all 16 tables are populated before the migration: ") {
+          withClue("all 16 tables are populated before the migration ") {
             before.collect { case (table, 0) => table } shouldBe empty
           }
-          withClue("no table is changed by the migration: ") {
+          withClue("no table is changed by the migration ") {
             after shouldBe before
           }
         }
@@ -113,10 +113,10 @@ class UpdateHistoryTruncateMigrationTest extends UpdateHistoryTestBase {
         _ <- runMigration()
         after <- rowCounts()
       } yield {
-        withClue("all 16 tables are populated before the migration: ") {
+        withClue("all 16 tables are populated before the migration ") {
           before.collect { case (table, 0) => table } shouldBe empty
         }
-        withClue("no table is changed by the migration: ") {
+        withClue("no table is changed by the migration ") {
           after shouldBe before
         }
       }
@@ -127,7 +127,7 @@ class UpdateHistoryTruncateMigrationTest extends UpdateHistoryTestBase {
         _ <- runMigration()
         after <- rowCounts()
       } yield {
-        withClue("all tables are empty after the migration: ") {
+        withClue("all tables are empty after the migration ") {
           after.filter { case (_, count) => count != 0 } shouldBe empty
         }
       }
