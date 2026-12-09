@@ -17,7 +17,11 @@ import de.heikoseeberger.sbtheader.{
   CommentStyle => HeaderCommentStyle,
   FileType => HeaderFileType,
 }
-import de.heikoseeberger.sbtheader.HeaderPlugin.autoImport.{headerResources, headerSources}
+import de.heikoseeberger.sbtheader.HeaderPlugin.autoImport.{
+  headerCreate,
+  headerResources,
+  headerSources,
+}
 
 object Headers {
 
@@ -120,6 +124,41 @@ object Headers {
         base,
         (modified ++ untracked).distinct.filterNot(inDir(_, ".daml")), // Daml compiler output
       )
+    }
+
+  // `headerCreateFiles <paths...>`: like `headerCreate`, but only for the given files (relative to
+  // the build root or absolute). The restriction is applied to a copy of the state, so it does not
+  // stick to the sbt session.
+  val headerCreateFilesCommand: Command =
+    Command.args("headerCreateFiles", "<files>") { (state, args) =>
+      val extract = Project.extract(state)
+      val root = extract.get(ThisBuild / baseDirectory).toPath
+      val wanted = args.map(root.resolve(_).toAbsolutePath.normalize).toSet
+      def onlyWanted(files: Seq[File]): Seq[File] =
+        files.filter(f => wanted(f.toPath.toAbsolutePath.normalize))
+      def isDefined(key: Scoped): Boolean =
+        extract.structure.data.get(key.scope, key.key).isDefined
+
+      val projectConfigs = for {
+        ref <- extract.structure.allProjectRefs
+        config <- Seq(Compile, Test)
+        if isDefined(ref / config / headerCreate) &&
+          extract.get(ref / config / headerLicense).isDefined // else headerCreate fails
+      } yield (ref, config)
+      val restrictions = for {
+        (ref, config) <- projectConfigs
+        restriction <- Seq(
+          ref / config / headerSources ~= onlyWanted,
+          ref / config / headerResources ~= onlyWanted,
+        )
+      } yield restriction
+
+      val restrictedState = extract.appendWithoutSession(restrictions, state)
+      val restrictedExtract = Project.extract(restrictedState)
+      projectConfigs.foreach { case (ref, config) =>
+        restrictedExtract.runTask(ref / config / headerCreate, restrictedState)
+      }
+      state
     }
 
   lazy val ApacheDAHeaderSettings = Seq(

@@ -315,7 +315,10 @@ object BuildCommon {
           "updateDarResources",
           "apps-dar-resources-generator/runMain org.lfdecentralizedtrust.splice.darutils.DarResourcesGenerator apps/common/src/main/scala/org/lfdecentralizedtrust/splice/environment/DarResources.scala daml/dars; apps-common/scalafmt; apps-common/headerCreate",
         ) ++
-        Seq(commands += damlBumpPackageVersionsCommand)
+        Seq(
+          commands += damlBumpPackageVersionsCommand,
+          commands += Headers.headerCreateFilesCommand,
+        )
     val buildSettings = inThisBuild(
       Seq(
         organization := "org.lfdecentralizedtrust.splice",
