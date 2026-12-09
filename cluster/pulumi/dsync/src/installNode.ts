@@ -13,7 +13,9 @@ import {
 } from '@canton-network/splice-pulumi-common';
 import {
   configForDSyncNode,
+  dSyncBootstrapNodeName,
   dSyncMigrationConfigForNode,
+  dSyncNodeNamesInSameDSync,
   installLoopback,
   installParticipant,
 } from '@canton-network/splice-pulumi-common-sv';
@@ -51,6 +53,27 @@ function installIngress(xns: ExactNamespace) {
   );
 }
 
+// The bootstrap job runs in the namespace of this node but talks to the participants of all nodes of the dsync, and
+// secrets cannot be mounted across namespaces, so it gets copies of their admin API credentials.
+export function bootstrapAdminApiSecretName(nodeName: string): string {
+  return `dsync-participant-admin-api-${nodeName}`;
+}
+
+async function installBootstrapAdminApiSecrets(
+  auth0Client: Auth0Client,
+  xns: ExactNamespace,
+  namespace: string
+) {
+  return Promise.all(
+    dSyncNodeNamesInSameDSync(namespace).map(nodeName =>
+      installParticipantAdminApiSecret(auth0Client, xns, 'dsync', {
+        namespace: nodeName,
+        secretName: bootstrapAdminApiSecretName(nodeName),
+      })
+    )
+  );
+}
+
 export async function installNode(auth0Client: Auth0Client, namespace: string): Promise<void> {
   const xns = exactNamespace(namespace, false);
   const imagePullDeps = imagePullSecret(xns);
@@ -61,6 +84,9 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   const dsyncMigrationConfig = dSyncMigrationConfigForNode(namespace);
   const ledgerApiUserSecret = await installLedgerApiUserSecret(auth0Client, xns, 'dsync', 'dsync');
   await installParticipantAdminApiSecret(auth0Client, xns, 'dsync');
+  if (namespace === dSyncBootstrapNodeName(namespace)) {
+    await installBootstrapAdminApiSecrets(auth0Client, xns, namespace);
+  }
   const participant = await installParticipant(
     {
       xns,

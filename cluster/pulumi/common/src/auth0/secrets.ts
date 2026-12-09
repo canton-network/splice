@@ -295,21 +295,28 @@ export async function installSplitwellAppSecrets(
 export async function installParticipantAdminApiSecret(
   auth0Client: Auth0Client,
   xns: ExactNamespace,
-  clientName: 'sv' | 'validator' | 'splitwell' | 'dsync'
+  clientName: 'sv' | 'validator' | 'splitwell' | 'dsync',
+  // By default the secret is for the participant in xns itself. Set this to install the credentials of the
+  // participant in another namespace (e.g. to use them from a job outside that namespace) under the given name.
+  forOtherNamespace?: { namespace: string; secretName: string }
 ): Promise<k8s.core.v1.Secret> {
   const secrets = await auth0Client.getSecrets();
+  // The audience and client id depend on the namespace of the participant the credentials are for.
+  const participantNamespace = forOtherNamespace?.namespace ?? xns.logicalName;
   const secret = await participantAdminApiSecretContent(
     auth0Client,
     secrets,
     clientName,
-    xns.logicalName
+    participantNamespace
   );
 
   return new k8s.core.v1.Secret(
-    `splice-participant-admin-api-auth0-secret-${xns.logicalName}-${clientName}`,
+    `splice-participant-admin-api-auth0-secret-${xns.logicalName}-${clientName}` +
+      (forOtherNamespace ? `-for-${participantNamespace}` : ''),
     {
       metadata: {
-        name: `splice-app-${clientName}-participant-admin-api-auth`,
+        name:
+          forOtherNamespace?.secretName ?? `splice-app-${clientName}-participant-admin-api-auth`,
         namespace: xns.ns.metadata.name,
       },
       stringData: secret,
