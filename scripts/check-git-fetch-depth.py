@@ -14,7 +14,7 @@ import argparse
 import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 import git
 
@@ -34,30 +34,37 @@ PATHSPECS = [
     ":!*.rst",
     ":!*.scala",
     ":!scripts/check-git-fetch-depth.py",
+    ":!scripts/test_check_git_fetch_depth.py",
 ]
 
 ALLOW_MARKER = "# full-history-ok:"
-COMMENT_RE = re.compile(r"^\s*#")
+# A `#` at the start of the line or after whitespace starts a shell, YAML or Python comment.
+COMMENT_RE = re.compile(r"(^|\s)#.*")
 FETCH_DEPTH_0_RE = re.compile(r"fetch-depth:\s*0\b")
 FETCH_OR_CLONE_RE = re.compile(r"\bgit\s+(fetch|clone)\b(?![-_])")
 BOUNDED_RE = re.compile(r"--(depth|deepen|shallow-|filter)")
 
 
-def check_file(path: str) -> list[str]:
+def check_lines(path: str, lines: Iterable[str]) -> list[str]:
     findings: list[str] = []
-    with open(path, encoding="utf-8", errors="replace") as f:
-        prev = ""
-        for lineno, line in enumerate(f, start=1):
-            line = line.rstrip("\n")
-            allowed = ALLOW_MARKER in line or ALLOW_MARKER in prev
-            prev = line
-            if allowed or COMMENT_RE.match(line):
-                continue
-            if path.startswith(".github/") and FETCH_DEPTH_0_RE.search(line):
-                findings.append(f"{path}:{lineno}: fetch-depth: 0: {line}")
-            elif FETCH_OR_CLONE_RE.search(line) and not BOUNDED_RE.search(line):
-                findings.append(f"{path}:{lineno}: unbounded git fetch/clone: {line}")
+    prev = ""
+    for lineno, line in enumerate(lines, start=1):
+        line = line.rstrip("\n")
+        allowed = ALLOW_MARKER in line or ALLOW_MARKER in prev
+        prev = line
+        if allowed:
+            continue
+        code = COMMENT_RE.sub("", line)
+        if path.startswith(".github/") and FETCH_DEPTH_0_RE.search(code):
+            findings.append(f"{path}:{lineno}: fetch-depth: 0: {line}")
+        elif FETCH_OR_CLONE_RE.search(code) and not BOUNDED_RE.search(code):
+            findings.append(f"{path}:{lineno}: unbounded git fetch/clone: {line}")
     return findings
+
+
+def check_file(path: str) -> list[str]:
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return check_lines(path, f)
 
 
 def run(pathspecs: Sequence[str]) -> None:
