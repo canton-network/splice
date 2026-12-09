@@ -105,8 +105,8 @@ export default function (data: ValidatorConf[]): void {
     }
   }
 
-  doIfOnboarded(recipientClient, () => {
-    doIfOnboarded(senderClient, () => {
+  doIfOnboarded(recipientClient, settings.isDevNet, () => {
+    doIfOnboarded(senderClient, settings.isDevNet, () => {
       waitForBalance(senderClient, 10, '1000.0', adminClient, settings.isDevNet);
       sendAndWaitForTransferOffer(senderClient, recipientClient, '1.00');
     });

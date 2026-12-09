@@ -86,6 +86,8 @@ export function scheduleLoadGenerator(auth0Client: Auth0Client, dependencies: Re
           isDevNet,
           usersPerValidator: loadTesterConfig.usersPerValidator,
           featuredAppRights: loadTesterConfig.featuredAppRights,
+          featuredAppRightsWithoutLockPercentage:
+            loadTesterConfig.featuredAppRightsWithoutLockPercentage,
           // Ignored by the load tester, which uses featuredAppRights instead.
           // Only passed for load tester images that predate featuredAppRights.
           featuredUsersPerValidator: loadTesterConfig.featuredAppRights.length,

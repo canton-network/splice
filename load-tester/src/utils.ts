@@ -143,6 +143,13 @@ function supportsFeaturedAppConfig(validator: ValidatorConf): boolean | undefine
   return supported;
 }
 
+// Whether user i keeps the lock its featured app right needs. featuredAppRightsWithoutLockPercentage
+// percent of the featuredAppRights entries don't, spread evenly over the entries.
+function featuredAppRightHasLock(userIndex: number): boolean {
+  const p = settings.featuredAppRightsWithoutLockPercentage;
+  return Math.floor(((userIndex + 1) * p) / 100) === Math.floor((userIndex * p) / 100);
+}
+
 // The wanted featured app status of the given user, see ValidatorClient.featured.
 // Configured rights fall back to a default (basic) right on networks that don't support
 // configuring them. Returns undefined (don't touch the featured app status) if that can't be
@@ -155,18 +162,19 @@ function featuredAppRightSpec(
   if (config === undefined) {
     return false;
   }
+  const lock = featuredAppRightHasLock(userIndex);
   const { kind, weight, parties } = config;
   if (kind === undefined && weight === undefined && parties === undefined) {
-    return {};
+    return { lock };
   }
   const supported = supportsFeaturedAppConfig(validator);
   if (supported === undefined) {
     return undefined;
   } else if (!supported) {
-    return {};
+    return { lock };
   }
   if (parties === undefined) {
-    return { kind, weight };
+    return { kind, weight, lock };
   }
   const opsParties = parties.map(i =>
     new ValidatorClient(validator.walletBaseUrl, validator.userTokens[i], undefined).partyId(),
@@ -175,7 +183,7 @@ function featuredAppRightSpec(
     console.log(`Not all ops parties of user ${userIndex} are onboarded yet`);
     return undefined;
   }
-  return { kind, weight, opsParties: opsParties as string[] };
+  return { kind, weight, opsParties: opsParties as string[], lock };
 }
 
 export function syncRetryUntil<A>(

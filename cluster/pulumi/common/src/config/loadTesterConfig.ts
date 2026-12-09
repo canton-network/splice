@@ -40,6 +40,8 @@ export const LoadTesterConfigSchema = z.object({
           })
         )
         .optional(),
+      // Percentage of the featured users that don't lock, see load-tester/src/settings.ts
+      featuredAppRightsWithoutLockPercentage: z.number().min(0).max(100).default(50),
       resources: K8sResourceSchema.optional(),
     })
     .refine(c => c.featuredUsersPerValidator === undefined || c.featuredAppRights === undefined, {

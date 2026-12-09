@@ -30,7 +30,15 @@ export const getBalanceResponse = z.object({
 
 export type GetBalanceResponse = z.infer<typeof getBalanceResponse>;
 
-const transferOfferContract = contract;
+// An AmuletTransferInstruction contract, with only the payload fields we need
+const transferOfferContract = contract.extend({
+  payload: z.object({
+    transfer: z.object({
+      sender: z.string(),
+      amount: z.string(),
+    }),
+  }),
+});
 
 export const listTransferOffersResponse = z.object({
   transfers: z.array(transferOfferContract),
@@ -86,6 +94,45 @@ export const getAmuletRulesProxyResponse = z.object({
 
 export type GetAmuletRulesProxyResponse = z.infer<typeof getAmuletRulesProxyResponse>;
 
+// Only the fields we need of GET /v1/scan-proxy/dso, in the Daml JSON encoding
+export const getDsoInfoProxyResponse = z.object({
+  latest_mining_round: z.object({
+    contract: z.object({ payload: z.object({ amuletPrice: z.string() }) }),
+  }),
+  amulet_rules: z.object({
+    contract: z.object({
+      payload: z.object({
+        configSchedule: z.object({
+          initialValue: z.object({
+            governanceLockConfig: z
+              .object({
+                minimumLockAmount: z.string().nullish(),
+              })
+              .nullish(),
+          }),
+        }),
+      }),
+    }),
+  }),
+  dso_rules: z.object({
+    contract: z.object({
+      payload: z.object({
+        config: z.object({
+          governanceLockManagementConfig: z
+            .object({
+              featuredAppBasicLockThreshold: z.string().nullish(),
+              featuredAppAssetMovingLockThreshold: z.string().nullish(),
+              featuredAppAssetLockThreshold: z.string().nullish(),
+            })
+            .nullish(),
+        }),
+      }),
+    }),
+  }),
+});
+
+export type GetDsoInfoProxyResponse = z.infer<typeof getDsoInfoProxyResponse>;
+
 export const damlFeaturedAppKinds: Record<FeaturedAppKind, string> = {
   basic: 'FAK_Basic',
   asset_moving: 'FAK_AssetMoving',
@@ -97,4 +144,6 @@ export type FeaturedAppRightSpec = {
   kind?: FeaturedAppKind;
   weight?: number;
   opsParties?: string[];
+  /** Whether the provider keeps a governance lock at the lock threshold of its app kind */
+  lock: boolean;
 };
