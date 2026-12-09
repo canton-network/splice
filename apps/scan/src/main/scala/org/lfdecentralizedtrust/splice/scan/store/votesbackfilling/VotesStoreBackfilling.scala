@@ -37,7 +37,7 @@ import scala.util.{Failure, Success}
   *   long-running network, reading it all would take very long. A Scan whose history starts after
   *   genesis loads the update history before then from bulk storage: it reads its own update history
   *   only once that is loaded without gaps since the founding transaction, and reads from peers
-  *   while it is loading.
+  *   while it is loading, or while its history start is not known.
   * - All other Scans read from peer Scans, until the peers say that there is nothing older.
   *
   * One Pekko stream, walking backwards in time one page at a time; modeled on
@@ -115,7 +115,8 @@ class VotesStoreBackfilling(
     * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
     * When this Scan's history starts after genesis, the update history before then is loaded from bulk
     * storage: it must be loaded, without segments skipped after the founding transaction
-    * ([[HistoryReadiness.isUpdateHistoryLoadedFrom]]); until then, peers are used.
+    * ([[HistoryReadiness.isUpdateHistoryLoadedFrom]]); until then, peers are used. Peers are also used
+    * while this Scan's history start is not known.
     */
   private def chooseSource(
       firstIngested: CantonTimestamp
@@ -150,8 +151,15 @@ class VotesStoreBackfilling(
                   )
                   Some(FromPeers)
               }
-            case Some(HistoryStart.Genesis) | None =>
+            case Some(HistoryStart.Genesis) =>
               Future.successful(localIfIngested(start, firstIngested))
+            case None =>
+              logger.info(
+                s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+                  "but the history start of this Scan is not known yet, so it may have gaps: " +
+                  "backfilling from peers instead"
+              )
+              Future.successful(Some(FromPeers))
           }
     }
 
