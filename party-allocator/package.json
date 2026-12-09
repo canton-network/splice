@@ -23,7 +23,7 @@
   "devDependencies": {
     "@opentelemetry/exporter-prometheus": "^0.205.0",
     "@opentelemetry/sdk-metrics": "^2.1.0",
-    "@types/node": "^24.3.1",
+    "@types/node": "^26.6.6",
     "@typescript-eslint/eslint-plugin": "^7.7.1",
     "esbuild": "^0.25.9",
     "eslint": "^8.57.1",
