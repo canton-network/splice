@@ -9,7 +9,7 @@ import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.admin.api.client.data.SequencerConnectionPoolDelaysAccess.*
 import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
 import com.digitalasset.canton.admin.api.client.data.SubscriptionLivenessLimitsAccess.*
-import com.digitalasset.canton.config.ClientConfig
+import com.digitalasset.canton.config.{ClientConfig, SynchronizerTimeTrackerConfig}
 import com.digitalasset.canton.lifecycle.{
   AsyncCloseable,
   AsyncOrSyncCloseable,
@@ -674,6 +674,10 @@ class SvDsoAutomationService(
       config.participantClient.sequencerRequestAmplification.toInternal,
       config.participantClient.sequencerConnectionPoolDelays.toInternal,
       config.participantClient.subscriptionLivenessLimits.toInternal,
+      SynchronizerTimeTrackerConfig(
+        minObservationDuration = config.timeTrackerMinObservationDuration,
+        observationLatency = config.timeTrackerObservationLatency,
+      ),
       reconnectOnSynchronizerConfigurationChange =
         enabledFeatures.reconnectOnSynchronizerConfigurationChange,
       useInternalSequencerApi = config.useInternalSequencerApi,
