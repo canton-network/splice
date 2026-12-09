@@ -3,7 +3,8 @@
 import { AmuletRules } from '@daml.js/splice-amulet/lib/Splice/AmuletRules/module';
 
 import damlTypes from '@daml/types';
-import { GetAmuletRulesResponse } from '@canton-network/scan-openapi';
+import { dsoInfo } from '@canton-network/splice-common-test-handlers';
+import { Contract, GetAmuletRulesResponse } from '@canton-network/scan-openapi';
 
 export function getAmuletRulesResponse(zeroTransferFees: boolean): GetAmuletRulesResponse {
   return {
@@ -191,3 +192,43 @@ export function amuletRules(zeroTransferFees: boolean): any {
     contractStateSchemaVersion: null,
   });
 }
+
+export const voteRequestContractId =
+  '00f1a2cbcd5a2dc9ad2fb9d17fec183d75de19ca91f623cbd2eaaf634e8d7cb4b5ca101220b5c5c20442f608e151ca702e0c4f51341a338c5979c0547dfcc80f911061ca93';
+
+export const voteRequest: Contract = {
+  template_id:
+    '2790a114f83d5f290261fae1e7e46fba75a861a3dd603c6b4ef6b67b49053948:Splice.DsoRules:VoteRequest',
+  contract_id: voteRequestContractId,
+  payload: {
+    dso: 'DSO::1220ebe7643fe0617f6f8e1d147137a3b174b350adf0ac2280f967c9abb712c81afb',
+    requester: 'Digital-Asset-2',
+    action: {
+      tag: 'ARC_DsoRules',
+      value: {
+        dsoAction: {
+          tag: 'SRARC_OffboardSv',
+          value: {
+            sv: 'digital-asset-eng-4::122063072c8e53ca2690deeff0be9002ac252f9927caebec8e2f64233b95db66da31',
+          },
+        },
+      },
+    },
+    reason: { url: '', body: 'Offboard an SV' },
+    voteBefore: '2038-09-11T10:27:52.300591Z',
+    votes: [
+      [
+        'Digital-Asset-2',
+        {
+          sv: dsoInfo.sv_party_id,
+          accept: true,
+          reason: { url: '', body: 'I accept, as I requested the vote.' },
+        },
+      ],
+    ],
+    trackingCid: null,
+    targetEffectiveAt: null,
+  },
+  created_event_blob: '',
+  created_at: '2024-09-11T10:28:09.304591Z',
+};

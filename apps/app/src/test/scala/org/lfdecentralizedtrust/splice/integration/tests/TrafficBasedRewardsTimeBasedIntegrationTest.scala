@@ -835,8 +835,13 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
       s"Cancel $party's featured app right",
       retryCommandSubmission(client.cancelFeaturedAppRight()),
     )(
-      "Wait for right cancellation to be ingested",
-      _ => sv1ScanBackend.lookupFeaturedAppRight(party) shouldBe None,
+      "Wait for right cancellation to be ingested by sv1's Scan and SV app",
+      _ => {
+        sv1ScanBackend.lookupFeaturedAppRight(party) shouldBe None
+        sv1Backend.appState.dsoStore
+          .listFeaturedAppRightsForParties(Seq(party))
+          .futureValue shouldBe empty
+      },
     )
     grantFeaturedAppRightWithKind(party, newKind)
   }
