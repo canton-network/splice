@@ -11,7 +11,6 @@
     "@types/node": "26.6.11",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "10.1.9",
-    "nodemon": "^3.1.14",
     "prettier": "3.10.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0"
