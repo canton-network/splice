@@ -2646,17 +2646,23 @@ class HttpScanHandler(
     * complete (for the votes before its first ingested one), and its ingestion must have reached
     * `before` (for the votes after it). The votes are ingested together with the ACS store, so
     * it is the progress of that store that counts, not the progress of the update history.
+    * Its vote results must also all be converted to [[DbVotesStore.ChoiceResultFormat.Transcode]],
+    * so that all Scans serve them in the same format and agree on them.
     */
   private def votesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[definitions.VotesAvailability] =
-    votesStore.isBackfillingComplete().map {
-      case false => definitions.VotesAvailability.Backfilling
-      case true =>
-        val acsStore = store.multiDomainAcsStore
-        if (acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before))
-          definitions.VotesAvailability.Available
-        else definitions.VotesAvailability.Ingesting
+    for {
+      backfilled <- votesStore.isBackfillingComplete()
+      transcoded <- votesStore.isTranscodingComplete()
+    } yield {
+      val acsStore = store.multiDomainAcsStore
+      if (!backfilled) definitions.VotesAvailability.Backfilling
+      else if (
+        transcoded &&
+        acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before)
+      ) definitions.VotesAvailability.Available
+      else definitions.VotesAvailability.Ingesting
     }
 
   override def getVotesBackfillingStatus(
@@ -2710,7 +2716,14 @@ class HttpScanHandler(
 
   private def encodeVoteResultForBackfilling(
       row: DbVotesStore.ServedVoteResult
-  ): definitions.VoteResultForBackfilling =
+  ): definitions.VoteResultForBackfilling = {
+    // All Scans must serve the same format to agree, see votesAvailability. Rows that could not be
+    // converted remain even after the conversion is complete.
+    if (row.choiceResultFormat != DbVotesStore.ChoiceResultFormat.Transcode)
+      throw new IllegalStateException(
+        s"The stored vote result at ${row.recordTime} is in format ${row.choiceResultFormat}, not converted" +
+          row.error.fold("")(error => s": $error")
+      )
     definitions.VoteResultForBackfilling(
       recordTime = row.recordTime.toInstant.atOffset(ZoneOffset.UTC),
       synchronizerId = row.synchronizerId,
@@ -2732,6 +2745,7 @@ class HttpScanHandler(
           identity,
         ),
     )
+  }
 
   override def featureSupport(respond: ScanResource.FeatureSupportResponse.type)()(
       extracted: TraceContext
