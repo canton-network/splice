@@ -93,6 +93,10 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.allocationi
 import org.lfdecentralizedtrust.splice.http.v0.definitions.HoldingsSummaryRequest.RecordTimeMatch
 import org.lfdecentralizedtrust.splice.metrics.ScanConnectionMetrics
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.BftSequencer
+import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore.{
+  DsoRulesBackfillCursor,
+  HistoricalDsoRules,
+}
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
   EncodedPeerVoteResult,
   VotesBackfillCursor,
@@ -567,6 +571,20 @@ class SingleScanConnection private[client] (
     runHttpCmd(
       config.adminApi.url,
       HttpScanAppClient.GetVotesBefore(before, count),
+    )
+
+  def getDsoRulesAvailability(before: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[definitions.DsoRulesAvailability] =
+    runHttpCmd(config.adminApi.url, HttpScanAppClient.GetDsoRulesBackfillingStatus(before))
+
+  override def getDsoRulesBefore(
+      before: DsoRulesBackfillCursor,
+      count: Int,
+  )(implicit tc: TraceContext): Future[Seq[HistoricalDsoRules]] =
+    runHttpCmd(
+      config.adminApi.url,
+      HttpScanAppClient.GetDsoRulesBefore(before, count),
     )
 
   override def listVoteRequestResults(

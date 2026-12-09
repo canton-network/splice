@@ -7,7 +7,7 @@ import org.lfdecentralizedtrust.splice.environment.ledger.api.{
 import org.lfdecentralizedtrust.splice.scan.store.ScanHistoryBackfilling
 import org.lfdecentralizedtrust.splice.util.DomainRecordTimeRange
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BackfillingScanConnection
-import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore
+import org.lfdecentralizedtrust.splice.scan.store.db.{DbDsoRulesStore, DbVotesStore}
 import org.lfdecentralizedtrust.splice.store.HistoryBackfilling.SourceMigrationInfo
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.UpdateHistoryResponse
 import com.digitalasset.canton.data.CantonTimestamp
@@ -377,6 +377,14 @@ class ScanHistoryBackfillingTest extends UpdateHistoryTestBase {
     )(implicit tc: TraceContext): Future[Seq[DbVotesStore.EncodedPeerVoteResult]] =
       throw new UnsupportedOperationException(
         "TestBackfillingScanConnection does not simulate vote store backfilling"
+      )
+
+    override def getDsoRulesBefore(
+        before: DbDsoRulesStore.DsoRulesBackfillCursor,
+        count: Int,
+    )(implicit tc: TraceContext): Future[Seq[DbDsoRulesStore.HistoricalDsoRules]] =
+      throw new UnsupportedOperationException(
+        "TestBackfillingScanConnection does not simulate DsoRules store backfilling"
       )
   }
 }

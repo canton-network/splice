@@ -68,7 +68,7 @@ import org.lfdecentralizedtrust.splice.util.{
 }
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
-import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore
+import org.lfdecentralizedtrust.splice.scan.store.db.{DbDsoRulesStore, DbVotesStore}
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.bindings.p2p.grpc.P2PGrpcNetworking.P2PEndpoint
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.BftBlockOrdererConfig.P2PEndpointConfig
 import com.digitalasset.canton.topology.{
@@ -1605,6 +1605,75 @@ object HttpScanAppClient {
       eventNumber = row.eventNumber,
       contractId = row.contractId,
       choiceResult = row.choiceResult.noSpaces,
+    )
+
+  case class GetDsoRulesBackfillingStatus(before: CantonTimestamp)
+      extends InternalBaseCommand[
+        http.GetDsoRulesBackfillingStatusResponse,
+        definitions.DsoRulesAvailability,
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetDsoRulesBackfillingStatusResponse] =
+      client.getDsoRulesBackfillingStatus(
+        before.toInstant.atOffset(java.time.ZoneOffset.UTC),
+        headers,
+      )
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetDsoRulesBackfillingStatusResponse.OK(response) =>
+        Right(response.availability)
+    }
+  }
+
+  case class GetDsoRulesBefore(
+      before: DbDsoRulesStore.DsoRulesBackfillCursor,
+      count: Int,
+  ) extends InternalBaseCommand[
+        http.GetDsoRulesBeforeResponse,
+        Seq[DbDsoRulesStore.HistoricalDsoRules],
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetDsoRulesBeforeResponse] =
+      client.getDsoRulesBefore(
+        definitions.GetDsoRulesBeforeRequest(
+          before.recordTime.toInstant.atOffset(java.time.ZoneOffset.UTC),
+          before.eventNumber,
+          before.contractId,
+          count,
+        ),
+        headers,
+      )
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetDsoRulesBeforeResponse.OK(response) =>
+        Right(response.dsoRules.map(decodeDsoRulesForBackfilling))
+    }
+  }
+
+  /** The payload is always in [[DbDsoRulesStore.PayloadFormat.Transcode]]: peers do not serve DsoRules in another format. */
+  private def decodeDsoRulesForBackfilling(
+      row: definitions.DsoRulesForBackfilling
+  ): DbDsoRulesStore.HistoricalDsoRules =
+    DbDsoRulesStore.HistoricalDsoRules(
+      recordTime = CantonTimestamp.assertFromInstant(row.recordTime.toInstant),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      contractId = row.contractId,
+      packageId = row.packageId,
+      payloadFormat = DbDsoRulesStore.PayloadFormat.Transcode,
+      payload = row.payload.noSpaces,
+      error = None,
     )
 
   case class GetTransferFactory(choiceArgs: transferinstructionv1.TransferFactory_Transfer)

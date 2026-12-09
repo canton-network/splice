@@ -91,6 +91,7 @@ class ScanHistoryBackfillingIntegrationTest
             updateHistoryBackfillBatchSize = 2,
             txLogBackfillBatchSize = 2,
             votesStoreBackfillingPollingInterval = NonNegativeFiniteDuration.ofSeconds(1),
+            dsoRulesStoreBackfillingPollingInterval = NonNegativeFiniteDuration.ofSeconds(1),
           )
         )(config)
       )
@@ -458,6 +459,27 @@ class ScanHistoryBackfillingIntegrationTest
       sv2ScanTxLogBackfillTrigger.retrieveTasks().futureValue should be(empty)
     }
 
+    clue(
+      "SV1 backfills the DsoRules from before it started ingesting from its complete update history, " +
+        "and SV2 from SV1, as its own update history is still backfilling"
+    ) {
+      eventually(timeUntilSuccess = 1.minute) {
+        sv1ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
+        sv2ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
+      }
+      sv2ScanBackend.appState.automation.updateHistory
+        .getBackfillingState()
+        .futureValue should be(BackfillingState.InProgress(false, false))
+      forEvery(Seq(sv1ScanBackend, sv2ScanBackend)) { scan =>
+        val stored = scan.appState.dsoRulesStore
+          .lookupByContractId(dsoRulesBeforeSv2.contractId.contractId)
+          .futureValue
+          .value
+        stored.error shouldBe None
+        DsoRules.fromJson(stored.payload) shouldBe dsoRulesBeforeSv2.payload
+      }
+    }
+
     actAndCheck(
       "Resume backfilling on all scans", {
         sv1BackfillTrigger.resume()
@@ -482,23 +504,6 @@ class ScanHistoryBackfillingIntegrationTest
     clue("SV2 records genesis as its history start once its backfill is complete") {
       eventually() {
         sv2ScanBackend.appState.historyStart.get.futureValue shouldBe Some(HistoryStart.Genesis)
-      }
-    }
-
-    clue(
-      "SV1 and SV2 backfill the DsoRules from before they started ingesting from their update history"
-    ) {
-      eventually(timeUntilSuccess = 1.minute) {
-        sv1ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
-        sv2ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
-      }
-      forEvery(Seq(sv1ScanBackend, sv2ScanBackend)) { scan =>
-        val stored = scan.appState.dsoRulesStore
-          .lookupByContractId(dsoRulesBeforeSv2.contractId.contractId)
-          .futureValue
-          .value
-        stored.error shouldBe None
-        DsoRules.fromJson(stored.payload) shouldBe dsoRulesBeforeSv2.payload
       }
     }
 

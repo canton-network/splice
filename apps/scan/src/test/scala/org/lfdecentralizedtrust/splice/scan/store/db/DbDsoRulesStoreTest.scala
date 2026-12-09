@@ -235,7 +235,8 @@ class DbDsoRulesStoreTest
       val sameTx = Seq(dsoRules(3), dsoRules(4))
       val txs = sameTime.map(rules => createTx(t1, Seq(rules))(nextOffset())) :+
         createTx(t2, sameTx)(nextOffset())
-      val start = DbDsoRulesStore.DsoRulesBackfillCursor(CantonTimestamp.assertFromInstant(t3), 0, "")
+      val start =
+        DbDsoRulesStore.DsoRulesBackfillCursor(CantonTimestamp.assertFromInstant(t3), 0, "")
       def pages(
           store: DbDsoRulesStore,
           before: DbDsoRulesStore.DsoRulesBackfillCursor,
@@ -246,7 +247,8 @@ class DbDsoRulesStoreTest
             case Some(last) =>
               pages(
                 store,
-                DbDsoRulesStore.DsoRulesBackfillCursor(last.recordTime, last.eventNumber, last.contractId),
+                DbDsoRulesStore
+                  .DsoRulesBackfillCursor(last.recordTime, last.eventNumber, last.contractId),
               ).map(page +: _)
           }
         }
@@ -257,12 +259,56 @@ class DbDsoRulesStoreTest
         served <- pages(store, start)
       } yield {
         val expected = (sameTime.map(rules => (t1, 0, rules.contractId.contractId)) ++
-          sameTx.zipWithIndex.map { case (rules, i) => (t2, i, rules.contractId.contractId) })
-          .sortBy { case (t, eventNumber, contractId) => (t, eventNumber, contractId) }
-          .reverse
+          sameTx.zipWithIndex.map { case (rules, i) =>
+            (t2, i, rules.contractId.contractId)
+          }).sortBy { case (t, eventNumber, contractId) => (t, eventNumber, contractId) }.reverse
         served.map(_.size) shouldBe Seq(3, 1)
-        served.flatten.map(row => (row.recordTime.toInstant, row.eventNumber, row.contractId)) shouldBe
+        served.flatten.map(row =>
+          (row.recordTime.toInstant, row.eventNumber, row.contractId)
+        ) shouldBe
           expected
+      }
+    }
+
+    "insert the DsoRules from peers, and keep track of the progress" in {
+      val first = dsoRules(1)
+      val second = dsoRules(2)
+      def fromPeer(rules: Contract[DsoRules.ContractId, DsoRules], at: Instant) =
+        DbDsoRulesStore.HistoricalDsoRules(
+          CantonTimestamp.assertFromInstant(at),
+          dummyDomain.toProtoPrimitive,
+          s"peer-update-${rules.payload.epoch}",
+          0,
+          rules.contractId.contractId,
+          DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID.getPackageId,
+          DbDsoRulesStore.PayloadFormat.Transcode,
+          ValueJsonCodecTranscode
+            .serializableContractPayload(created(rules))
+            .valueOrFail("encode the payload"),
+          None,
+        )
+      val cursor =
+        DbDsoRulesStore.DsoRulesBackfillCursor(
+          CantonTimestamp.assertFromInstant(t1),
+          0,
+          first.contractId.contractId,
+        )
+      for {
+        stores <- mkStores()
+        store = stores.dsoRulesStore
+        ingested <- ingest(stores, createTx(t2, Seq(second)))
+        // The DsoRules that the ingestion has stored already are left as they are
+        _ <- store.insertPeerDsoRules(Seq(fromPeer(second, t2), fromPeer(first, t1)), cursor)
+        cursorAfter <- store.getBackfillingCursor()
+        rows <- listAllRows()
+      } yield {
+        cursorAfter shouldBe Some(cursor)
+        rows.map(row => (row.contractId, row.updateId)) shouldBe Seq(
+          first.contractId.contractId -> s"peer-update-${first.payload.epoch}",
+          second.contractId.contractId -> ingested.getUpdateId,
+        )
+        forEvery(rows)(row => row.payloadFormat shouldBe DbDsoRulesStore.PayloadFormat.Transcode)
+        DsoRules.fromJson(rows.headOption.value.payload) shouldBe first.payload
       }
     }
 
