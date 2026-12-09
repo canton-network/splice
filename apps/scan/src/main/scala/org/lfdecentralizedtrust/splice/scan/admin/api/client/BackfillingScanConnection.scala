@@ -2,6 +2,10 @@
 
 package org.lfdecentralizedtrust.splice.scan.admin.api.client
 
+import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore.{
+  DsoRulesBackfillCursor,
+  HistoricalDsoRules,
+}
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
   EncodedPeerVoteResult,
   VotesBackfillCursor,
@@ -39,4 +43,9 @@ trait BackfillingScanConnection extends FlagCloseableAsync {
       before: VotesBackfillCursor,
       count: Int,
   )(implicit tc: TraceContext): Future[Seq[EncodedPeerVoteResult]]
+
+  def getDsoRulesBefore(
+      before: DsoRulesBackfillCursor,
+      count: Int,
+  )(implicit tc: TraceContext): Future[Seq[HistoricalDsoRules]]
 }
