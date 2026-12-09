@@ -20,6 +20,7 @@ import {
   installParticipant,
 } from '@canton-network/splice-pulumi-common-sv';
 
+import { installBootstrapConfigMap } from './bootstrapConfig';
 import { installSyncOperator, installSyncOperatorIngress } from './syncOperator';
 
 function installIngress(xns: ExactNamespace) {
@@ -86,6 +87,11 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   await installParticipantAdminApiSecret(auth0Client, xns, 'dsync');
   if (namespace === dSyncBootstrapNodeName(namespace)) {
     await installBootstrapAdminApiSecrets(auth0Client, xns, namespace);
+    installBootstrapConfigMap(
+      xns,
+      dSyncNodeNamesInSameDSync(namespace),
+      dsyncMigrationConfig.activeMigrationId
+    );
   }
   const participant = await installParticipant(
     {
