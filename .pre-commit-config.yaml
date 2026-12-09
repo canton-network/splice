@@ -8,8 +8,8 @@ repos:
         name: Check that all source files have the correct copyright header
         language: system
         require_serial: true
-        entry: "bash -c 'sbt --client \"headerCreate\"' bash"
-        files: '(.*\.daml|.*\.scala|.*\.sh|.*\.py|.*\.tsx|.*\.rst)'
+        entry: "bash -c 'sbt --client \"headerCreateFiles $@\"' bash"
+        files: '\.(daml|scala|sh|py|tsx?|js|rst|mk)$|^cluster/helm/.*\.yaml$'
       - id: scalafmt
         name: scalafmt
         language: system
