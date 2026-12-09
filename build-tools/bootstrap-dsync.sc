@@ -199,6 +199,30 @@ def fingerprint(node: InstanceReference) = node.id.uid.namespace.fingerprint
 // ---------------------------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------------------------
+// Waiting for the nodes
+// Wait until all the nodes of all operators are up, so that this can be started before they are (e.g. by a job that
+// is deployed together with them). Unreachable nodes count as not running.
+// ---------------------------------------------------------------------------------------------------------------
+
+def waitUntilRunning(node: InstanceReference): Unit = {
+  println(s"Waiting for ${node.name} to be running...")
+  try {
+    utils.retry_until_true(10.minutes)(node.health.is_running())
+  } catch {
+    case e: Throwable =>
+      // A node that rejects our credentials also looks like it is not running, so show what it reports.
+      println(s"${node.name} is not running, its status is: ${node.health.status}")
+      throw e
+  }
+}
+
+nodes.foreach { node =>
+  waitUntilRunning(node.sequencer)
+  waitUntilRunning(node.mediator)
+  waitUntilRunning(node.participant)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Phase 0: agree on the static synchronizer parameters
 // Everybody must use the same ones. One operator defines them.
 // Shares: params.proto.
