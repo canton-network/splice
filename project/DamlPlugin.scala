@@ -58,7 +58,9 @@ object DamlPlugin extends AutoPlugin {
     val damlGenerateCode = taskKey[Seq[File]]("Generate scala code from Daml")
     val damlDependencies = taskKey[Seq[File]]("Paths to DARs that this project depends on")
     val damlBuild = taskKey[Seq[File]]("Build a Daml Archive from Daml source")
-    val damlTest = taskKey[Unit]("Run daml test")
+    val damlTest = inputKey[Unit](
+      "Run daml test. Options: --files <path>... (absolute or relative to the repo root), -p|--test-pattern <pattern>"
+    )
     val damlStudio = taskKey[Unit]("Open Daml studio for all projects in scope")
     val damlCheckProjectVersions =
       taskKey[Unit]("Ensure that the versions specified in our SBT project match Daml projects")
@@ -244,46 +246,99 @@ object DamlPlugin extends AutoPlugin {
     )
 
     lazy val damlTestSetting =
-      damlTest := Def
-        .task {
-          damlBuild.value
-          val sourceDirectory = damlSourceDirectory.value
-          val damlProjectFiles =
-            sourceDirectory ** "daml.yaml"
-          val log = streams.value.log
-          val damlVersion = damlCompilerVersion.value
-          val damlDebug = sys.env.get("DAML_DEBUG")
-          val stdoutLogger = new ProcessLogger {
-            // We overwrite this because by default this ends up being an error log
-            // in sbt while damlc really just logs debug information there.
-            override def err(message: => String) = log.out(s"stderr: $message")
-            override def out(message: => String) = log.out(message)
-            override def buffer[T](f: => T) = f
-          }
-          damlProjectFiles.get.toList.foreach { projectFile =>
-            val projectDirectory = projectFile.toPath.toAbsolutePath.getParent
-            val result = Process(
-              command = Seq(
-                "dpm",
-                "test",
-                "--package-root",
-                projectDirectory.toString,
-              ) ++ Seq("--debug").filter(_ => damlDebug.isDefined),
-              cwd = projectDirectory.toFile,
-            ) ! stdoutLogger
-            if (result != 0) {
-              throw new MessageOnlyException(s"""
-                                              |damlc test failed ${projectDirectory}:
-              """.stripMargin.trim)
+      damlTest := Def.inputTaskDyn {
+        val args = damlTestArgsParserSetting.parsed
+        // Resolve and check the paths before the inner task, so that a bad path fails before damlBuild runs
+        val files = args.files.map(resolveDamlTestFile((ThisBuild / baseDirectory).value, _))
+        Def
+          .task {
+            damlBuild.value
+            val sourceDirectory = damlSourceDirectory.value
+            val damlProjectFiles =
+              sourceDirectory ** "daml.yaml"
+            val log = streams.value.log
+            val damlVersion = damlCompilerVersion.value
+            val damlDebug = sys.env.get("DAML_DEBUG")
+            val stdoutLogger = new ProcessLogger {
+              // We overwrite this because by default this ends up being an error log
+              // in sbt while damlc really just logs debug information there.
+              override def err(message: => String) = log.out(s"stderr: $message")
+              override def out(message: => String) = log.out(message)
+              override def buffer[T](f: => T) = f
+            }
+            damlProjectFiles.get.toList.foreach { projectFile =>
+              val projectDirectory = projectFile.getParentFile.getCanonicalFile
+              val selectedFiles =
+                files.filter(_.toPath.startsWith(projectDirectory.toPath))
+              if (files.nonEmpty && selectedFiles.isEmpty) {
+                log.warn(
+                  s"damlTest: skipping $projectDirectory, none of the --files are in this package"
+                )
+              } else {
+                val result = Process(
+                  command = Seq(
+                    "dpm",
+                    "test",
+                    "--package-root",
+                    projectDirectory.toString,
+                  ) ++ Seq("--files").filter(_ => selectedFiles.nonEmpty) ++
+                    selectedFiles.map(_.toString) ++
+                    args.testPattern.toList.flatMap(Seq("--test-pattern", _)) ++
+                    Seq("--debug").filter(_ => damlDebug.isDefined),
+                  cwd = projectDirectory,
+                ) ! stdoutLogger
+                if (result != 0) {
+                  throw new MessageOnlyException(s"""
+                                                    |damlc test failed ${projectDirectory}:
+                    """.stripMargin.trim)
+                }
+              }
             }
           }
-        }
-        .tag(damlTestTag)
-        .value
+          .tag(damlTestTag)
+      }.evaluated
 
   }
 
   import autoImport._
+
+  final case class DamlTestArgs(files: Seq[String], testPattern: Option[String])
+
+  private lazy val damlTestArgsParserSetting: Def.Initialize[complete.Parser[DamlTestArgs]] =
+    Def.setting(damlTestArgsParser((ThisBuild / baseDirectory).value))
+
+  /** A single `--files` path. Rejects tokens starting with `-` so that a following option is not read as a path. */
+  private def damlTestPathParser(repoRoot: File): complete.Parser[String] = {
+    import complete.DefaultParsers._
+    StringBasic.filter(!_.startsWith("-"), arg => s"Expected a path, got option: $arg")
+  }
+
+  /** Parses `[--files <path>...] [-p|--test-pattern <pattern>]` in any order, each at most once. */
+  private def damlTestArgsParser(repoRoot: File): complete.Parser[DamlTestArgs] = {
+    import complete.DefaultParsers._
+    val files: complete.Parser[Either[Seq[String], String]] =
+      (token("--files") ~> (Space ~> damlTestPathParser(repoRoot)).+).map(Left(_))
+    val testPattern: complete.Parser[Either[Seq[String], String]] =
+      ((token("-p") | token("--test-pattern")) ~> Space ~> token(StringBasic, "<pattern>"))
+        .map(Right(_))
+    (Space ~> (files | testPattern)).*.flatMap { options =>
+      val fileOptions = options.collect { case Left(paths) => paths }
+      val patterns = options.collect { case Right(pattern) => pattern }
+      if (fileOptions.size > 1) failure("--files may only be given once")
+      else if (patterns.size > 1) failure("-p/--test-pattern may only be given once")
+      else success(DamlTestArgs(fileOptions.flatten, patterns.headOption))
+    }
+  }
+
+  /** Resolves a `--files` argument against the repo root and checks it is an existing `.daml` file. */
+  private def resolveDamlTestFile(repoRoot: File, arg: String): File = {
+    val path = new File(arg)
+    val file = (if (path.isAbsolute) path else repoRoot / arg).getCanonicalFile
+    if (!file.isFile) throw new MessageOnlyException(s"damlTest --files: not a file: $arg")
+    if (!file.getName.endsWith(".daml"))
+      throw new MessageOnlyException(s"damlTest --files: not a .daml file: $arg")
+    file
+  }
 
   override lazy val globalSettings: Seq[Def.Setting[_]] = Seq(
     damlCompilerVersion := CantonDependencies.daml_compiler_version,
