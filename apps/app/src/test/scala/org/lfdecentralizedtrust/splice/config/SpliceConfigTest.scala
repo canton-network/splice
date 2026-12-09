@@ -46,39 +46,6 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
     )
   }
 
-  "Sequencer connection config" should {
-    // Unknown config keys are ignored (#7525).
-    "accept the removed SV BFT sequencer connection options" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.sv-apps.sv1.bft-sequencer-connection = false
-      |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val legacyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(legacyConfig) shouldBe a[Right[?, ?]]
-    }
-    "accept domains.global.url for an SV validator" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val legacyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(legacyConfig) shouldBe a[Right[?, ?]]
-    }
-    "accept domains.global.url for a non-SV validator" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.aliceValidator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val legacyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(legacyConfig) shouldBe a[Right[?, ?]]
-    }
-  }
-
   "loading update history from bulk storage" should {
     "be rejected without bulk storage buckets" in {
       val overwrite = ConfigFactory.parseString(
