@@ -23,7 +23,7 @@ import io.grpc.StatusRuntimeException
 import org.apache.pekko.actor.Cancellable
 import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
-import com.daml.ledger.javaapi.data.Identifier
+import com.daml.ledger.javaapi.data.{CreatedEvent, DamlGenMap, DamlRecord, Identifier, Value}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.LockedAmulet
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulettransferinstruction.AmuletTransferInstruction
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.holdingv1.InstrumentId
@@ -512,6 +512,8 @@ class AcsSnapshotBulkStorageWriterFromDbTest
       * cases where the encodings differ or could differ: numeric values that are zero, optional
       * fields that are null (trailing or followed by other fields), variants, and maps.
       * All package ids are fixed, such that the digests do not change with new package versions.
+      * For the same reason, fields that a fixed package version does not have yet are removed in
+      * `toCreatedEventOfFixedVersion`.
       */
     private val specialContracts: Seq[String => Contract[?, ?]] = {
       val alice = mkPartyId("alice")
@@ -545,7 +547,8 @@ class AcsSnapshotBulkStorageWriterFromDbTest
             ),
           ),
         // A variant (action), a map with parties as keys (votes), a null field followed by other fields
-        // (trackingCid), and a trailing null field in a nested record (optCastAt)
+        // (trackingCid), and a trailing null field in a nested record (optCastAt).
+        // The voter party fields are removed in `toCreatedEventOfFixedVersion`.
         cid =>
           contract(
             fixedPackageId(DarResources.dsoGovernance_0_1_29, VoteRequest.TEMPLATE_ID),
@@ -562,16 +565,19 @@ class AcsSnapshotBulkStorageWriterFromDbTest
                   true,
                   new Reason("", "yes"),
                   Optional.empty(),
+                  Optional.empty(),
                 ),
                 bob.toProtoPrimitive -> new Vote(
                   bob.toProtoPrimitive,
                   false,
                   new Reason("", "no"),
                   Optional.of(time),
+                  Optional.empty(),
                 ),
               ).asJava,
               Optional.empty(),
               Optional.of(time),
+              Optional.empty(),
             ),
           ),
         // A map with text as keys (meta)
@@ -596,6 +602,53 @@ class AcsSnapshotBulkStorageWriterFromDbTest
             ),
           ),
       )
+    }
+
+    /** The created event of a contract, without the fields that were added after the package version
+      * that its package id is fixed to. The codegen classes have the fields of the latest package
+      * version, and encodings that write trailing null fields would change the digests for every
+      * field that is added to one of these contracts.
+      *
+      * The fields are removed by hand, not derived from the package. Implemented downgrades:
+      *  - `VoteRequest` to splice-dso-governance 0.1.29: without `optRequesterVoterParty` and without
+      *    `optVoterParty` in each of its `votes`.
+      *
+      * All other contracts are returned unchanged.
+      */
+    private def toCreatedEventOfFixedVersion(contract: Contract[?, ?]): CreatedEvent = {
+      val event = toCreatedEvent(contract)
+      def withoutField(record: DamlRecord, label: String) =
+        new DamlRecord(record.getFields.asScala.filterNot(_.getLabel == Optional.of(label)).asJava)
+      contract.payload match {
+        // splice-dso-governance 0.1.29 does not have the voter party of the requester and of the votes
+        case _: VoteRequest =>
+          def withoutVoterParties(votes: DamlGenMap) = DamlGenMap.of(
+            votes
+              .stream()
+              .iterator()
+              .asScala
+              .map { vote =>
+                val voteRecord = vote.getValue.asRecord.orElseThrow()
+                vote.getKey -> withoutField(voteRecord, "optVoterParty")
+              }
+              .toMap[Value, Value]
+              .asJava
+          )
+          val fields = withoutField(event.getArguments, "optRequesterVoterParty").getFields.asScala
+            .map(field =>
+              field.getValue match {
+                case votes: DamlGenMap if field.getLabel == Optional.of("votes") =>
+                  new DamlRecord.Field("votes", withoutVoterParties(votes))
+                case _ => field
+              }
+            )
+          CreatedEvent.fromProto(
+            event.toProto.toBuilder
+              .setCreateArguments(new DamlRecord(fields.asJava).toProtoRecord)
+              .build()
+          )
+        case _ => event
+      }
     }
 
     def mockAcsSnapshotStore(snapshotSize: Int): AcsSnapshotStore = {
@@ -660,7 +713,7 @@ class AcsSnapshotBulkStorageWriterFromDbTest
                     SpliceCreatedEvent(
                       s"#event_id_$idx:1",
                       CantonTimestamp.assertFromInstant(contract.createdAt),
-                      toCreatedEvent(contract),
+                      toCreatedEventOfFixedVersion(contract),
                     )
                   }),
                 if (numElems < remaining)
