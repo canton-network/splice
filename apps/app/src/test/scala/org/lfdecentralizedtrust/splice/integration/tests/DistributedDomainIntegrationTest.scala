@@ -1,6 +1,7 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
+import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
 import org.lfdecentralizedtrust.splice.util.{SvTestUtil, WalletTestUtil}
@@ -11,7 +12,12 @@ import com.digitalasset.canton.admin.api.client.data
 import com.digitalasset.canton.admin.api.client.data.{NodeStatus, SynchronizerLimits}
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
-import com.digitalasset.canton.crypto.{SigningAlgorithmSpec, SigningKeySpec}
+import com.digitalasset.canton.crypto.{
+  KeyPurpose,
+  SigningAlgorithmSpec,
+  SigningKeySpec,
+  SigningPublicKey,
+}
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.sequencing.SubmissionRequestAmplification
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
@@ -137,6 +143,25 @@ class DistributedDomainIntegrationTest
     clue("Alice can tap") {
       eventuallySucceeds()(onboardWalletUser(aliceWalletClient, aliceValidatorBackend))
       aliceWalletClient.tap(1000)
+    }
+
+    bobValidatorBackend.startSync()
+
+    clue("Bob, whose participant signs with ML-DSA, can tap") {
+      eventuallySucceeds()(onboardWalletUser(bobWalletClient, bobValidatorBackend))
+      bobWalletClient.tap(1000)
+    }
+
+    clue("sv4's and bob's participants sign with ML-DSA, the others keep the EC default") {
+      def signingKeySpecs(participant: ParticipantClientReference) =
+        participant.keys.secret
+          .list(filterPurpose = Set(KeyPurpose.Signing))
+          .map(_.publicKey)
+          .collect { case signingKey: SigningPublicKey => signingKey.keySpec }
+          .toSet
+      signingKeySpecs(sv4Backend.participantClient) shouldBe Set(SigningKeySpec.MlDsa65)
+      signingKeySpecs(bobValidatorBackend.participantClient) shouldBe Set(SigningKeySpec.MlDsa65)
+      signingKeySpecs(sv1Backend.participantClient) shouldBe Set(SigningKeySpec.EcCurve25519)
     }
 
     // Check that SVs can all submit transactions through their own sequencers
