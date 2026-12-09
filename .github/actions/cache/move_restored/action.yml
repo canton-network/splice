@@ -1,0 +1,30 @@
+name: "Move a restored cache"
+description: "actions/cache saves a path outside the workspace relative to the workspace of the saving job (the container workspace /__w/<repo>/<repo>) and restores it relative to the workspace of the restoring job. On runners with another workspace path, such as the docker runners, the cache lands elsewhere; this moves it to the path the job reads."
+inputs:
+  path:
+    description: "The path given to actions/cache"
+    required: true
+  target:
+    description: "The path the job reads the cache from, a leading ~ is the home directory. Defaults to path."
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Move the restored cache to ${{ inputs.target || inputs.path }}
+      shell: bash
+      env:
+        CACHE_PATH: ${{ inputs.path }}
+        TARGET: ${{ inputs.target || inputs.path }}
+        SAVED_FROM_WORKSPACE: /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
+      run: |
+        set -euo pipefail
+        target="$(realpath -m "${TARGET/#\~/${HOME}}")"
+        restored="$(realpath -m "${GITHUB_WORKSPACE}/$(realpath -m --relative-to="${SAVED_FROM_WORKSPACE}" "${CACHE_PATH}")")"
+        if [[ "${restored}" != "${target}" && -e "${restored}" ]]; then
+          echo "Moving the cache restored at ${restored} to ${target}"
+          rm -rf "${target}"
+          mkdir -p "$(dirname "${target}")"
+          mv "${restored}" "${target}"
+        fi
