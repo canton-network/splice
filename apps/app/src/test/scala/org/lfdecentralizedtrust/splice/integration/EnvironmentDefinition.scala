@@ -608,6 +608,8 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
 
   def simpleTopology4SvsWithSimTime(testName: String): EnvironmentDefinition =
     simpleTopology4Svs(testName).withSimTime
+      // Switch to the local sequencer without advancing simulated time.
+      .unsafeWithSequencerAvailabilityDelay(NonNegativeFiniteDuration.Zero)
 
   def preflightTopology(testName: String): EnvironmentDefinition = {
     fromResource("preflight-topology.conf", testName).clearConfigTransforms()
