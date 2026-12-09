@@ -114,6 +114,13 @@ export const dSyncBootstrapActiveMigrationForNode = (dSyncNodeName: string): boo
   return dsyncForNode(dSyncNodeName).bootstrapActiveMigration;
 };
 
+// The node whose pulumi stack installs the bootstrap job of the dsync, if it is to be installed: the first node by name,
+// as every stack only knows about its own namespace.
+export const dSyncBootstrapNodeName = (dSyncNodeName: string): string | undefined => {
+  const dsync = dsyncForNode(dSyncNodeName);
+  return dsync.bootstrapActiveMigration ? Object.keys(dsync.nodes).sort()[0] : undefined;
+};
+
 export const staticSvConfigFromDSyncNodeConfig = (nodeName: string): StaticSvConfig => {
   return {
     auth0ValidatorAppName: '',
