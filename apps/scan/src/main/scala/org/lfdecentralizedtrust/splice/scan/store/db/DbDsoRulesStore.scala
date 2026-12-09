@@ -131,9 +131,12 @@ object DbDsoRulesStore {
       */
     case object Transcode extends PayloadFormat(1)
 
-    /** The protobuf JSON encoding of the Ledger API value of the payload ([[ValueJsonCodecProtobuf]]), for a
-      * payload that could not be encoded in [[Transcode]]. It always succeeds, and the payload is kept as the
-      * ledger served it until a version of the app can convert it.
+    /** The protobuf JSON encoding of the Ledger API value of the payload ([[ValueJsonCodecProtobuf]]).
+      *
+      * This is the fallback for a payload that could not be encoded in [[Transcode]], e.g. because
+      * it does not match the bundled Daml types. Unlike [[Transcode]], the [[LedgerApiValue]] encoding
+      * does not need the Daml types and thus cannot fail.
+      * A later version of the app may convert such payloads to the desired [[Transcode]].
       */
     case object LedgerApiValue extends PayloadFormat(2)
 

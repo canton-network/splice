@@ -27,7 +27,7 @@ create table dso_rules_store
     -- The format of payload, see DbDsoRulesStore.PayloadFormat.
     payload_format  smallint not null,
 
-    -- Why the payload is not in format 1, if it could not be encoded.
+    -- Why the payload is not in format 1 (DbDsoRulesStore.PayloadFormat.Transcode), if it could not be encoded.
     error           text,
 
     -- The contract id identifies the create, also across the sources of the rows: ingestion, and backfilling
