@@ -18,9 +18,18 @@ fi
 # Check if we are on a commit that is on a release branch but not on the main branch.
 # (when checking out Splice as a submodule, we might be losing the branch information).
 sha=$(git rev-parse HEAD)
-if ! (git branch -r --contains "$sha" | grep -q "\borigin/main\b"); then
-    if [[ $(git branch -r --contains "$sha") =~ origin/release-line-[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-        branch=$(git branch -r --contains "$sha" | grep -o 'origin/release-line-[0-9]\+\.[0-9]\+\.[0-9]\+' | head -n 1)
+history_git=(git)
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    # A separate repository, because fetching this history into the shallow clone makes git fetch trees one at a time
+    history_dir="$(git rev-parse --path-format=absolute --git-common-dir)/release-line-history.git"
+    [ -d "$history_dir" ] || git init --quiet --bare "$history_dir"
+    history_git=(git --git-dir="$history_dir")
+    "${history_git[@]}" fetch --quiet --no-tags --filter=tree:0 "$(git remote get-url origin)" "$sha" \
+        '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release-line-*:refs/remotes/origin/release-line-*'
+fi
+if ! ("${history_git[@]}" branch -r --contains "$sha" | grep -q "\borigin/main\b"); then
+    if [[ $("${history_git[@]}" branch -r --contains "$sha") =~ origin/release-line-[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        branch=$("${history_git[@]}" branch -r --contains "$sha" | grep -o 'origin/release-line-[0-9]\+\.[0-9]\+\.[0-9]\+' | head -n 1)
         echo "${branch#origin/release-line-}"
         exit 0
     fi
