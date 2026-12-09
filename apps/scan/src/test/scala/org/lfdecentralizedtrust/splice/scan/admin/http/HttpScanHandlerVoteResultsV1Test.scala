@@ -7,7 +7,7 @@ import com.digitalasset.canton.BaseTest
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.time.Clock
-import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import io.grpc.{Status, StatusRuntimeException}
 import org.apache.pekko.actor.ActorSystem
@@ -40,6 +40,8 @@ import org.lfdecentralizedtrust.splice.store.{
   AppStoreWithIngestion,
   HistoricalVotesStore,
   Limit,
+  MultiDomainAcsStore,
+  PageLimit,
   UpdateHistory,
 }
 import org.scalatest.wordspec.AnyWordSpec
@@ -54,6 +56,8 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
   implicit val tc: TraceContext = TraceContext.empty
 
   private val recordTime = CantonTimestamp.assertFromInstant(Instant.parse("2026-01-02T03:04:05Z"))
+
+  private val synchronizerId = SynchronizerId.tryFromString("sync::1220")
 
   private val pageToken = DbVotesStore.VoteResultsPageToken(recordTime, recordTime, 3)
 
@@ -102,8 +106,14 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
       backfillingComplete: Boolean,
       rows: Seq[DbVotesStore.ServedVoteResult] = Seq.empty,
       transcodingComplete: Boolean = true,
+      ingestedUntil: Option[CantonTimestamp] = None,
   ): (HttpScanHandler, DbVotesStore) = {
     val scanStore = mock[ScanStore]
+    val acsStore = mock[MultiDomainAcsStore]
+    when(scanStore.multiDomainAcsStore).thenReturn(acsStore)
+    when(acsStore.synchronizerId).thenReturn(synchronizerId)
+    when(acsStore.lastIngestedRecordTimes)
+      .thenReturn(ingestedUntil.map(synchronizerId -> _).toList.toMap)
     val storeWithIngestion = mock[AppStoreWithIngestion[ScanStore]]
     when(storeWithIngestion.store).thenReturn(scanStore)
 
@@ -121,6 +131,11 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
     ).thenReturn(Future.successful(DbVotesStore.VoteResultsPage(rows, Some(pageToken))))
     when(votesStore.countVoteResults(any[DbVotesStore.Filters])(any[TraceContext]))
       .thenReturn(Future.successful(rows.size.toLong))
+    when(
+      votesStore.listBackfillPage(any[DbVotesStore.VotesBackfillCursor], any[PageLimit])(
+        any[TraceContext]
+      )
+    ).thenReturn(Future.successful(rows))
 
     val handler = new HttpScanHandler(
       svParty = PartyId.tryFromProtoPrimitive("sv::dummy"),
@@ -352,6 +367,95 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
         .futureValue shouldBe ScanResource.CountVoteResultsV1Response.OK(
         definitions.CountVoteResultsResponseV1(2L)
       )
+    }
+  }
+
+  private val votesStatusBefore = recordTime.plusSeconds(1)
+
+  private def votesStatus(h: HttpScanHandler) =
+    h.getVotesBackfillingStatus(ScanResource.GetVotesBackfillingStatusResponse)(
+      votesStatusBefore.toInstant.atOffset(ZoneOffset.UTC)
+    )(tc)
+      .futureValue
+
+  private def getVotesBefore(h: HttpScanHandler) =
+    h.getVotesBefore(ScanResource.GetVotesBeforeResponse)(
+      definitions.GetVotesBeforeRequest(
+        beforeRecordTime = votesStatusBefore.toInstant.atOffset(ZoneOffset.UTC),
+        beforeEventNumber = 0,
+        count = 10,
+      )
+    )(tc)
+
+  "getVotesBackfillingStatus" should {
+
+    "report the availability of the vote results" in {
+      forAll(
+        Table(
+          ("backfilled", "transcoded", "ingested", "expected"),
+          (false, true, true, definitions.VotesAvailability.Backfilling),
+          (false, false, false, definitions.VotesAvailability.Backfilling),
+          (true, true, false, definitions.VotesAvailability.Ingesting),
+          (true, false, true, definitions.VotesAvailability.Ingesting),
+          (true, true, true, definitions.VotesAvailability.Available),
+        )
+      ) { (backfilled, transcoded, ingested, expected) =>
+        val (h, _) = handler(
+          backfillingComplete = backfilled,
+          transcodingComplete = transcoded,
+          ingestedUntil = Some(if (ingested) votesStatusBefore else recordTime),
+        )
+        votesStatus(h) shouldBe ScanResource.GetVotesBackfillingStatusResponse.OK(
+          definitions.GetVotesBackfillingStatusResponse(expected)
+        )
+      }
+    }
+  }
+
+  "getVotesBefore" should {
+
+    "serve the vote results, with the vote result as stored" in {
+      val (h, _) = handler(
+        backfillingComplete = true,
+        Seq(storedVoteResult(Some("00dso"))),
+        ingestedUntil = Some(votesStatusBefore),
+      )
+      inside(getVotesBefore(h).futureValue) { case ScanResource.GetVotesBeforeResponseOK(page) =>
+        val result = page.votes.loneElement
+        result.updateId shouldBe "update-1"
+        result.contractId shouldBe "00dso"
+        result.choiceResult shouldBe storedJson
+      }
+    }
+
+    "fail until the votes store has converted all vote results" in {
+      val (h, votesStore) = handler(
+        backfillingComplete = true,
+        Seq(storedVoteResult(Some("00dso"))),
+        transcodingComplete = false,
+        ingestedUntil = Some(votesStatusBefore),
+      )
+      assertGrpcError(getVotesBefore(h), Status.Code.FAILED_PRECONDITION)
+      verify(votesStore, never).listBackfillPage(
+        any[DbVotesStore.VotesBackfillCursor],
+        any[PageLimit],
+      )(any[TraceContext])
+    }
+
+    "fail for a vote result that could not be converted" in {
+      forAll(
+        Seq(DbVotesStore.ChoiceResultFormat.Codegen, DbVotesStore.ChoiceResultFormat.LedgerApiValue)
+      ) { format =>
+        val (h, _) = handler(
+          backfillingComplete = true,
+          Seq(storedVoteResult(Some("00dso"), format, Some("broken"))),
+          ingestedUntil = Some(votesStatusBefore),
+        )
+        inside(getVotesBefore(h).failed.futureValue) { case e: IllegalStateException =>
+          e.getMessage should include(format.toString)
+          e.getMessage should include("broken")
+        }
+      }
     }
   }
 }
