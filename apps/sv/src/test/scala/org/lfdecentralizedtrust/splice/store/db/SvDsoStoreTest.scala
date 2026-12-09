@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
+import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
@@ -12,6 +13,7 @@ import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
+import org.lfdecentralizedtrust.splice.automation.MultiDomainExpiredContractTrigger.ListExpiredContracts
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{allocationv2, holdingv2}
@@ -93,6 +95,7 @@ import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
+import scala.jdk.OptionConverters.*
 import scala.util.Random
 
 abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
@@ -240,50 +243,133 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
-      "respects ignored parties" in {
-        val party1 = userParty(1)
-        val party2 = userParty(2)
-        val party1Lock =
-          governanceLock(party1, amount = BigDecimal(10), vestingEndTime = Some(time(2).toInstant))
-        val party2Lock =
-          governanceLock(party2, amount = BigDecimal(20), vestingEndTime = Some(time(2).toInstant))
-        for {
-          store <- mkStore()
-          _ <- MonadUtil.sequentialTraverse(Seq(party1Lock, party2Lock))(
-            dummyDomain.create(_)(store.multiDomainAcsStore)
-          )
-        } yield {
-          def cidsIgnoring(ignored: Option[UnavailablePartiesStore]) = store
-            .listExpiredVestingLocks(ignored)(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
-            .futureValue
-            .map(_.contract.contractId)
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored parties ($storeKind)" in {
+          val party1 = userParty(1)
+          val party2 = userParty(2)
+          val party1Lock =
+            governanceLock(
+              party1,
+              amount = BigDecimal(10),
+              vestingEndTime = Some(time(2).toInstant),
+            )
+          val party2Lock =
+            governanceLock(
+              party2,
+              amount = BigDecimal(20),
+              vestingEndTime = Some(time(2).toInstant),
+            )
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(party1Lock, party2Lock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cids(ignored: Option[UnavailablePartiesStore]) = store
+              .listExpiredVestingLocks(ignored)(time(3), PageLimit.tryCreate(10))(
+                TraceContext.empty
+              )
+              .futureValue
+              .map(_.contract.contractId)
+            def cidsIgnoring(ignored: Set[PartyId]) =
+              cids(Some(mkUnavailablePartiesStore(ignored).futureValue))
 
-          cidsIgnoring(None) should contain theSameElementsAs Seq(
-            party1Lock.contractId,
-            party2Lock.contractId,
+            cids(None) should contain theSameElementsAs Seq(
+              party1Lock.contractId,
+              party2Lock.contractId,
+            )
+            // An empty ignore list must not filter anything out.
+            cidsIgnoring(Set.empty) should contain theSameElementsAs
+              Seq(party1Lock.contractId, party2Lock.contractId)
+            cidsIgnoring(Set(party1)) should contain theSameElementsAs
+              Seq(party2Lock.contractId)
+            cidsIgnoring(Set(party2)) should contain theSameElementsAs
+              Seq(party1Lock.contractId)
+            cidsIgnoring(Set(party1, party2)) should be(empty)
+            // The DSO party is a signatory on every lock but is not the `owner`, so ignoring it
+            // must not filter anything out.
+            cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
+              Seq(party1Lock.contractId, party2Lock.contractId)
+          }
+        }
+
+        s"respects ignored custom vesting controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val customController = userParty(2)
+          // The controller is in the second controller set
+          val controlledLock = governanceLock(
+            owner,
+            amount = BigDecimal(10),
+            vestingEndTime = Some(time(2).toInstant),
+            vestingControllers = Some(Seq(Seq(owner), Seq(customController))),
           )
-          // An empty ignore list must not filter anything out.
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set.empty))
-          ) should contain theSameElementsAs
-            Seq(party1Lock.contractId, party2Lock.contractId)
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(party1)))
-          ) should contain theSameElementsAs
-            Seq(party2Lock.contractId)
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(party2)))
-          ) should contain theSameElementsAs
-            Seq(party1Lock.contractId)
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(party1, party2)))
-          ) should be(empty)
-          // The DSO party is a signatory on every lock but is not the `owner`, so ignoring it
-          // must not filter anything out.
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(dsoParty)))
-          ) should contain theSameElementsAs
-            Seq(party1Lock.contractId, party2Lock.contractId)
+          val otherLock =
+            governanceLock(
+              userParty(3),
+              amount = BigDecimal(20),
+              vestingEndTime = Some(time(2).toInstant),
+            )
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(controlledLock, otherLock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredVestingLocks(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(customController)) should contain theSameElementsAs Seq(
+              otherLock.contractId
+            )
+            // A party that controls no lock must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(controlledLock.contractId, otherLock.contractId)
+          }
+        }
+
+        s"respects an ignored provider only if they observe the lock ($storeKind)" in {
+          val provider = userParty(1)
+          def faLock(owner: PartyId, featuredAppProviderIsObserver: Option[Boolean]) =
+            governanceLock(
+              owner,
+              amount = BigDecimal(10),
+              kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              ),
+              vestingEndTime = Some(time(2).toInstant),
+              featuredAppProviderIsObserver = featuredAppProviderIsObserver,
+            )
+          // Locks created before `featuredAppProviderIsObserver` was added have the provider
+          // as an observer.
+          val legacyLock = faLock(userParty(2), None)
+          val observedLock = faLock(userParty(3), Some(true))
+          val unobservedLock = faLock(userParty(4), Some(false))
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(legacyLock, observedLock, unobservedLock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredVestingLocks(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(provider)) should contain theSameElementsAs Seq(
+              unobservedLock.contractId
+            )
+            // A party that is not involved must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(legacyLock, observedLock, unobservedLock).map(_.contractId)
+          }
         }
       }
 
@@ -348,6 +434,89 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
+    }
+
+    def testListExpiredGovernanceLockSubstitutionsOrTransfers[TCid <: ContractId[T], T](
+        makeProposal: (
+            PartyId,
+            PartyId,
+            Instant,
+            splice.governancelock.GovernanceLockSpecification,
+        ) => Contract[TCid, T],
+        listProposals: (
+            SvDsoStore,
+            Option[UnavailablePartiesStore],
+        ) => ListExpiredContracts[TCid, T],
+    ) = {
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored custom controllers ($storeKind)" in {
+          val svKind =
+            new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+          val substitutionController = userParty(7)
+          // Controllers of the full lock that do not control the substitution/transfer
+          val vestingController = userParty(8)
+          val unlockController = userParty(9)
+          val fullLockVestingController = userParty(10)
+          // A full lock is controlled by its substitution controllers
+          val fullLockProposal = makeProposal(
+            userParty(1),
+            userParty(2),
+            time(2).toInstant,
+            fullLockSpecification(
+              svKind,
+              unlockControllers = Some(Seq(Seq(unlockController))),
+              substitutionControllers = Some(Seq(Seq(substitutionController))),
+              vestingControllers = Some(Seq(Seq(fullLockVestingController))),
+            ),
+          )
+          // A vesting lock is controlled by its vesting controllers
+          val vestingLockProposal = makeProposal(
+            userParty(3),
+            userParty(4),
+            time(2).toInstant,
+            vestingLockSpecification(
+              svKind,
+              endTime = time(5).toInstant,
+              vestingControllers = Some(Seq(Seq(vestingController))),
+            ),
+          )
+          val otherProposal = makeProposal(
+            userParty(5),
+            userParty(6),
+            time(2).toInstant,
+            fullLockSpecification(svKind),
+          )
+          for {
+            store <- mkStore()
+            _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+            _ <- MonadUtil.sequentialTraverse(
+              Seq(fullLockProposal, vestingLockProposal, otherProposal)
+            )(dummyDomain.create(_)(store.multiDomainAcsStore))
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) =
+              listProposals(
+                store,
+                Some(new InMemoryUnavailablePartiesStore(ignored)),
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty).futureValue
+                .map(_.contract.contractId)
+
+            cidsIgnoring(Set(substitutionController)) should contain theSameElementsAs
+              Seq(vestingLockProposal.contractId, otherProposal.contractId)
+            cidsIgnoring(Set(vestingController)) should contain theSameElementsAs
+              Seq(fullLockProposal.contractId, otherProposal.contractId)
+            cidsIgnoring(Set(substitutionController, vestingController)) should
+              contain theSameElementsAs Seq(otherProposal.contractId)
+            // The unlock and vesting controllers of a full lock do not observe the
+            // substitution/transfer, so ignoring them must not filter anything out.
+            cidsIgnoring(Set(unlockController, fullLockVestingController)) should
+              contain theSameElementsAs Seq(
+                fullLockProposal.contractId,
+                vestingLockProposal.contractId,
+                otherProposal.contractId,
+              )
+          }
+        }
+      }
     }
 
     "listExpiredGovernanceLockTransfers" should {
@@ -418,6 +587,12 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
+      testListExpiredGovernanceLockSubstitutionsOrTransfers(
+        (sender, receiver, expiresAt, spec) =>
+          governanceLockTransfer(sender, receiver, expiresAt, sourceSpecification = spec),
+        _.listExpiredGovernanceLockTransfers(_),
+      )
+
     }
 
     "listExpiredGovernanceLockSubstitutions" should {
@@ -461,76 +636,194 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
-      "respects ignored parties, for both the proposer and the lock owner" in {
-        val proposer = userParty(1)
-        val lockOwner = userParty(2)
-        val substitution = governanceLockSubstitution(proposer, lockOwner, time(2).toInstant)
-        // A second proposal sharing neither party, so that ignoring `proposer` or
-        // `lockOwner` is shown to filter only the first one.
-        val otherSubstitution =
-          governanceLockSubstitution(userParty(3), userParty(4), time(2).toInstant)
-        for {
-          store <- mkStore()
-          _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
-          _ <- MonadUtil.sequentialTraverse(Seq(substitution, otherSubstitution))(
-            dummyDomain.create(_)(store.multiDomainAcsStore)
-          )
-        } yield {
-          def cidsIgnoring(ignored: Set[PartyId]) = store
-            .listExpiredGovernanceLockSubstitutions(
-              Some(new InMemoryUnavailablePartiesStore(ignored))
-            )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
-            .futureValue
-            .map(_.contract.contractId)
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored parties, for both the proposer and the lock owner ($storeKind)" in {
+          val proposer = userParty(1)
+          val lockOwner = userParty(2)
+          val substitution = governanceLockSubstitution(proposer, lockOwner, time(2).toInstant)
+          // A second proposal sharing neither party, so that ignoring `proposer` or
+          // `lockOwner` is shown to filter only the first one.
+          val otherSubstitution =
+            governanceLockSubstitution(userParty(3), userParty(4), time(2).toInstant)
+          for {
+            store <- mkStore()
+            _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+            _ <- MonadUtil.sequentialTraverse(Seq(substitution, otherSubstitution))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredGovernanceLockSubstitutions(
+                Some(mkUnavailablePartiesStore(ignored).futureValue)
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
 
-          // An empty ignore list must not filter anything out.
-          cidsIgnoring(Set.empty) should contain theSameElementsAs
-            Seq(substitution.contractId, otherSubstitution.contractId)
-          cidsIgnoring(Set(proposer)) should contain theSameElementsAs
-            Seq(otherSubstitution.contractId)
-          cidsIgnoring(Set(lockOwner)) should contain theSameElementsAs
-            Seq(otherSubstitution.contractId)
-          // The DSO party is a signatory on both but is neither the proposer nor
-          // the lock owner, so ignoring it must not filter anything out.
-          cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
-            Seq(substitution.contractId, otherSubstitution.contractId)
+            // An empty ignore list must not filter anything out.
+            cidsIgnoring(Set.empty) should contain theSameElementsAs
+              Seq(substitution.contractId, otherSubstitution.contractId)
+            cidsIgnoring(Set(proposer)) should contain theSameElementsAs
+              Seq(otherSubstitution.contractId)
+            cidsIgnoring(Set(lockOwner)) should contain theSameElementsAs
+              Seq(otherSubstitution.contractId)
+            // The DSO party is a signatory on both but is neither the proposer nor
+            // the lock owner, so ignoring it must not filter anything out.
+            cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
+              Seq(substitution.contractId, otherSubstitution.contractId)
+          }
+        }
+
+        s"respects an ignored featured app provider who observes the target lock ($storeKind)" in {
+          val provider = userParty(1)
+          val faSpecification = fullLockSpecification(
+            new splice.governancelock.governancelockkind.GLK_FeaturedApp(provider.toProtoPrimitive)
+          )
+          // Without `proposers`, the provider observes the target lock.
+          val observedSubstitution = governanceLockSubstitution(
+            userParty(2),
+            userParty(3),
+            time(2).toInstant,
+            targetSpecification = faSpecification,
+          )
+          // With `proposers`, the provider does not observe the target lock.
+          val unobservedSubstitution = governanceLockSubstitution(
+            userParty(4),
+            userParty(5),
+            time(2).toInstant,
+            targetSpecification = faSpecification,
+            proposers = Some(Seq(userParty(4))),
+          )
+          // An SV lock has no provider, so its subject never matches an ignored party.
+          val svSubstitution =
+            governanceLockSubstitution(userParty(4), userParty(5), time(2).toInstant)
+          for {
+            store <- mkStore()
+            _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+            _ <- MonadUtil.sequentialTraverse(
+              Seq(observedSubstitution, unobservedSubstitution, svSubstitution)
+            )(dummyDomain.create(_)(store.multiDomainAcsStore))
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredGovernanceLockSubstitutions(
+                Some(mkUnavailablePartiesStore(ignored).futureValue)
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(provider)) should contain theSameElementsAs
+              Seq(unobservedSubstitution, svSubstitution).map(_.contractId)
+            // A party that is not involved must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(observedSubstitution, unobservedSubstitution, svSubstitution).map(_.contractId)
+          }
         }
       }
 
-      "respects an ignored featured app provider, who observes the target lock" in {
-        val provider = userParty(1)
-        val faSubstitution = governanceLockSubstitution(
-          userParty(2),
-          userParty(3),
+      testListExpiredGovernanceLockSubstitutionsOrTransfers(
+        (proposer, lockOwner, expiresAt, spec) =>
+          governanceLockSubstitution(proposer, lockOwner, expiresAt, targetSpecification = spec),
+        _.listExpiredGovernanceLockSubstitutions(_),
+      )
+
+    }
+
+    "listExpiredUnlockProposals" should {
+
+      "return proposals past their expiresAt, and never those of another DSO" in {
+        val owner = userParty(1)
+        val dsoProposal =
+          unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(2).toInstant)
+        val laterDsoProposal =
+          unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(4).toInstant)
+        // The 'dso' party differs from the one 'mkStore()' uses below, so this
+        // proposal is never ingested and must not show up even past its expiry.
+        val otherDsoProposal = unlockProposal(
+          owner,
+          10,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
           time(2).toInstant,
-          kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
-            provider.toProtoPrimitive
-          ),
+          dso = userParty(4),
         )
-        // An SV lock has no provider, so its subject never matches an ignored party.
-        val svSubstitution =
-          governanceLockSubstitution(userParty(4), userParty(5), time(2).toInstant)
         for {
           store <- mkStore()
-          _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
-          _ <- MonadUtil.sequentialTraverse(Seq(faSubstitution, svSubstitution))(
-            dummyDomain.create(_)(store.multiDomainAcsStore)
-          )
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(dsoProposal, laterDsoProposal, otherDsoProposal)
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
         } yield {
-          def cidsIgnoring(ignored: Set[PartyId]) = store
-            .listExpiredGovernanceLockSubstitutions(
-              Some(new InMemoryUnavailablePartiesStore(ignored))
-            )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+          def cidsAt(t: CantonTimestamp) = store
+            .listExpiredUnlockProposals(None)(t, PageLimit.tryCreate(10))(TraceContext.empty)
             .futureValue
             .map(_.contract.contractId)
 
-          // The provider is neither proposer nor lock owner, so only the subject column
-          // can filter them out.
-          cidsIgnoring(Set(provider)) should contain theSameElementsAs
-            Seq(svSubstitution.contractId)
-          // An SV name never matches an ignored party, so that row survives.
-          cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
-            Seq(faSubstitution.contractId, svSubstitution.contractId)
+          cidsAt(time(1)) should be(empty)
+          // 'contract_expires_at < now' is strict: a proposal is not expired at its own expiresAt.
+          cidsAt(time(2)) should be(empty)
+          cidsAt(time(3)) should contain theSameElementsAs Seq(dsoProposal.contractId)
+          cidsAt(time(5)) should contain theSameElementsAs Seq(
+            dsoProposal.contractId,
+            laterDsoProposal.contractId,
+          )
+        }
+      }
+
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored owners and unlock controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val provider = userParty(2)
+          val unlockController = userParty(3)
+          val substitutionController = userParty(4)
+          val ownerProposal =
+            unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(2).toInstant)
+          val faProposal = unlockProposal(
+            userParty(5),
+            10,
+            Instant.EPOCH,
+            NonEmptyList.one(userParty(5)),
+            time(2).toInstant,
+            fullSpec = fullLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              )
+            ).fullLockSpecificationValue,
+          )
+          val controlledProposal = unlockProposal(
+            userParty(6),
+            10,
+            Instant.EPOCH,
+            NonEmptyList.one(unlockController),
+            time(2).toInstant,
+            fullSpec = fullLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+              unlockControllers = Some(Seq(Seq(userParty(6)), Seq(unlockController))),
+              substitutionControllers = Some(Seq(Seq(substitutionController))),
+            ).fullLockSpecificationValue,
+          )
+          val allProposals = Seq(ownerProposal, faProposal, controlledProposal)
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(allProposals)(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredUnlockProposals(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set.empty) should contain theSameElementsAs allProposals.map(_.contractId)
+            cidsIgnoring(Set(owner)) should contain theSameElementsAs
+              Seq(faProposal.contractId, controlledProposal.contractId)
+            cidsIgnoring(Set(unlockController)) should contain theSameElementsAs
+              Seq(ownerProposal.contractId, faProposal.contractId)
+            cidsIgnoring(
+              Set(provider, substitutionController, dsoParty)
+            ) should contain theSameElementsAs
+              allProposals.map(_.contractId)
+          }
         }
       }
 
@@ -3344,10 +3637,13 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
       proposer: PartyId,
       lockOwner: PartyId,
       expiresAt: Instant,
-      kind: splice.governancelock.GovernanceLockKind =
-        new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+      targetSpecification: splice.governancelock.GovernanceLockSpecification =
+        fullLockSpecification(
+          new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+        ),
       dso: PartyId = dsoParty,
       contractId: String = nextCid(),
+      proposers: Option[Seq[PartyId]] = None,
   ): Contract[
     splice.governancelock.substitution.GovernanceLockSubstitution.ContractId,
     splice.governancelock.substitution.GovernanceLockSubstitution,
@@ -3361,8 +3657,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         new splice.governancelock.GovernanceLockKey(
           dso.toProtoPrimitive,
           lockOwner.toProtoPrimitive,
-          // TODO(canton-network/splice-sv-fa-locking#211): test custom controllers
-          fullLockSpecification(kind),
+          targetSpecification,
         ),
         proposer.toProtoPrimitive,
         BigDecimal(10).bigDecimal,
@@ -3370,8 +3665,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         Instant.EPOCH,
         expiresAt,
         Optional.empty(),
-        // TODO(canton-network/splice-sv-fa-locking#211): test custom controllers
-        Optional.empty(),
+        proposers.map(_.map(_.toProtoPrimitive).asJava).toJava,
         Optional.empty(),
         Optional.empty(),
       ),
@@ -3452,6 +3746,15 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
 
   protected def mkStore(migrationId: Long): Future[SvDsoStore]
 
+  /** The kinds of unavailable parties store to test the queries with. Each factory returns a
+    * store in which the given parties are unavailable.
+    */
+  protected def unavailablePartiesStores
+      : Seq[(String, Set[PartyId] => Future[UnavailablePartiesStore])] =
+    Seq("in-memory" -> { (parties: Set[PartyId]) =>
+      Future.successful(new InMemoryUnavailablePartiesStore(parties))
+    })
+
   lazy val acsOffset = nextOffset()
   lazy val domain = dummyDomain.toProtoPrimitive
   lazy val storeSvParty = providerParty(42)
@@ -3513,6 +3816,15 @@ class DbSvDsoStoreTest
       Set.empty,
       loggerFactory,
     )
+
+  override protected def unavailablePartiesStores
+      : Seq[(String, Set[PartyId] => Future[UnavailablePartiesStore])] =
+    super.unavailablePartiesStores :+ ("DB-backed" -> { (parties: Set[PartyId]) =>
+      for {
+        store <- mkUnavailablePartiesStore()
+        _ <- store.addParties(parties.toSeq)
+      } yield store
+    })
 
   "queries with a DB-backed unavailable parties store" should {
 
@@ -3812,61 +4124,125 @@ class DbSvDsoStoreTest
     }
 
     "respects ignored parties" in {
+      def makeLock(
+          owner: PartyId,
+          provider: PartyId,
+          unlockControllers: Option[Seq[Seq[PartyId]]] = None,
+          substitutionControllers: Option[Seq[Seq[PartyId]]] = None,
+          vestingControllers: Option[Seq[Seq[PartyId]]] = None,
+          featuredAppProviderIsObserver: Option[Boolean] = None,
+      ) = governanceLock(
+        owner,
+        amount = BigDecimal(10),
+        kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
+          provider.toProtoPrimitive
+        ),
+        unlockControllers = unlockControllers,
+        substitutionControllers = substitutionControllers,
+        vestingControllers = vestingControllers,
+        featuredAppProviderIsObserver = featuredAppProviderIsObserver,
+      )
+
       val ownerA = userParty(1)
       val ownerB = userParty(2)
-      val providerA = userParty(3)
-      val providerB = userParty(4)
-      val lockA = governanceLock(
+      val ownerC = userParty(3)
+      val providerA = userParty(4)
+      val providerB = userParty(5)
+      val providerC = userParty(6)
+      // Each lock has a custom controller in a different controller field
+      val unlockController = userParty(7)
+      val substitutionController = userParty(8)
+      val vestingController = userParty(9)
+      val lockA = makeLock(
         ownerA,
-        amount = BigDecimal(10),
-        kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
-          providerA.toProtoPrimitive
-        ),
+        providerA,
+        unlockControllers = Some(Seq(Seq(unlockController))),
       )
-      val lockB = governanceLock(
+      val lockANotObserver = makeLock(
+        ownerA,
+        providerA,
+        unlockControllers = Some(Seq(Seq(unlockController))),
+        featuredAppProviderIsObserver = Some(false),
+      )
+      val lockB = makeLock(
         ownerB,
-        amount = BigDecimal(10),
-        kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
-          providerB.toProtoPrimitive
-        ),
+        providerB,
+        // The controller is in the second controller set
+        substitutionControllers = Some(Seq(Seq(ownerB), Seq(substitutionController))),
       )
+      val lockBNotObserver = makeLock(
+        ownerB,
+        providerB,
+        substitutionControllers = Some(Seq(Seq(ownerB), Seq(substitutionController))),
+        featuredAppProviderIsObserver = Some(false),
+      )
+      val lockC = makeLock(
+        ownerC,
+        providerC,
+        vestingControllers = Some(Seq(Seq(vestingController))),
+      )
+      val lockCNotObserver = makeLock(
+        ownerC,
+        providerC,
+        vestingControllers = Some(Seq(Seq(vestingController))),
+        featuredAppProviderIsObserver = Some(false),
+      )
+
+      def listIgnoring(store: SvDsoStore, ignoredParties: PartyId*) =
+        store
+          .listProvisionalGovernanceLocksWithFeaturedAppRightSample(
+            Option.when(ignoredParties.nonEmpty)(
+              new InMemoryUnavailablePartiesStore(ignoredParties.toSet)
+            )
+          )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
+          .map(_.map(_.contract.contractId))
 
       for {
         store <- mkStore()
         _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(lockA)(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(lockB)(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(featuredAppRight(providerA))(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(featuredAppRight(providerB))(store.multiDomainAcsStore)
-        result <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample()(
-          CantonTimestamp.now(),
-          PageLimit.tryCreate(100),
-        )(traceContext)
-        resultNoOwnerA <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(ownerA)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
-        resultNoOwners <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(ownerA, ownerB)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
-        resultNoProviderA <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(providerA)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
-        resultNoProviders <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(providerA, providerB)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(lockA, lockANotObserver, lockB, lockBNotObserver, lockC, lockCNotObserver)
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(providerA, providerB, providerC)
+        )(provider => dummyDomain.create(featuredAppRight(provider))(store.multiDomainAcsStore))
+        result <- listIgnoring(store)
+        resultNoOwnerA <- listIgnoring(store, ownerA)
+        resultNoOwners <- listIgnoring(store, ownerA, ownerB, ownerC)
+        resultNoProviderA <- listIgnoring(store, providerA)
+        resultNoProviders <- listIgnoring(store, providerA, providerB, providerC)
+        resultNoUnlockController <- listIgnoring(store, unlockController)
+        resultNoSubstitutionController <- listIgnoring(store, substitutionController)
+        resultNoVestingController <- listIgnoring(store, vestingController)
+        resultNoControllers <- listIgnoring(
+          store,
+          unlockController,
+          substitutionController,
+          vestingController,
+        )
       } yield {
-        result.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          lockA.contractId,
-          lockB.contractId,
-        )
-        resultNoOwnerA.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          lockB.contractId
-        )
+        result should contain theSameElementsAs Seq(
+          lockA,
+          lockANotObserver,
+          lockB,
+          lockBNotObserver,
+          lockC,
+          lockCNotObserver,
+        ).map(_.contractId)
+        resultNoOwnerA should contain theSameElementsAs
+          Seq(lockB, lockBNotObserver, lockC, lockCNotObserver).map(_.contractId)
         resultNoOwners shouldBe empty
-        resultNoProviderA.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          lockB.contractId
-        )
-        resultNoProviders shouldBe empty
+        resultNoProviderA should contain theSameElementsAs
+          Seq(lockANotObserver, lockB, lockBNotObserver, lockC, lockCNotObserver).map(_.contractId)
+        resultNoProviders should contain theSameElementsAs
+          Seq(lockANotObserver, lockBNotObserver, lockCNotObserver).map(_.contractId)
+        resultNoUnlockController should contain theSameElementsAs
+          Seq(lockB, lockBNotObserver, lockC, lockCNotObserver).map(_.contractId)
+        resultNoSubstitutionController should contain theSameElementsAs
+          Seq(lockA, lockANotObserver, lockC, lockCNotObserver).map(_.contractId)
+        resultNoVestingController should contain theSameElementsAs
+          Seq(lockA, lockANotObserver, lockB, lockBNotObserver).map(_.contractId)
+        resultNoControllers shouldBe empty
       }
     }
 

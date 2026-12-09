@@ -407,27 +407,17 @@ final class DbMultiDomainAcsStore[TXE] private[db] (
       companion: C,
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None,
       ignoredPartyFields: Seq[String] = Seq.empty,
+      ignoredPartyArrayFields: Seq[String] = Seq.empty,
+      ignoredPartyArrayJsonPaths: Seq[String] = Seq.empty,
   )(implicit
       companionClass: ContractCompanion[C, TCid, T]
   ): ListExpiredContracts[TCid, T] = { (now, limit) => implicit traceContext =>
     for {
-      ignoredPartiesFilter: SQLActionBuilder <- unavailablePartiesStore match {
-        case Some(db: DbUnavailablePartiesStore) =>
-          Future.successful(
-            db.excludeUnavailableClause(ignoredPartyFields.map(f => s"acs.create_arguments->>'$f'"))
-          )
-        case _ =>
-          UnavailablePartiesStore.listParties(unavailablePartiesStore).map { ignoredParties =>
-            if (ignoredParties.isEmpty) sql""
-            else
-              ignoredPartyFields.foldLeft(sql"") { (acc, field) =>
-                (acc ++ sql" and " ++ notInClause(
-                  s"acs.create_arguments->>'$field'",
-                  ignoredParties,
-                )).toActionBuilder
-              }
-          }
-      }
+      ignoredPartiesFilter <- unavailablePartiesClause(
+        unavailablePartiesStore,
+        ignoredPartyFields.map(f => s"acs.create_arguments->>'$f'"),
+        ignoredPartyArrayFields ++ ignoredPartyArrayJsonPaths.map(createArgumentsJsonPathArray),
+      )
       _ <- waitUntilAcsIngested()
       result <- storage
         .query( // index: acs_store_template_sid_mid_tid_ce

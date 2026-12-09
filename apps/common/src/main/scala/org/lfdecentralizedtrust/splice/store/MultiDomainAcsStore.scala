@@ -203,10 +203,22 @@ trait MultiDomainAcsStore extends HasIngestionSink with AutoCloseable with Named
       traceContext: TraceContext,
   ): Future[Seq[Contract[TCid, T]]]
 
+  /** Lists the contracts whose expiry, as stored from their payload, is before `now`.
+    * If `unavailablePartiesStore` is given, contracts that involve a currently unavailable
+    * party are skipped. The parties are taken from:
+    *
+    * @param ignoredPartyFields names of top-level party fields of the create arguments
+    * @param ignoredPartyArrayFields SQL expressions over the `acs` row that evaluate to a JSON
+    *   array of parties. They are interpolated into the SQL as-is, so only pass string literals,
+    *   never user input. They must never evaluate to `null`, as that drops the row.
+    * @param ignoredPartyArrayJsonPaths JSON paths into the create arguments that select parties
+    */
   private[splice] def listExpiredFromPayloadExpiry[C, TCid <: ContractId[T], T <: Template](
       companion: C,
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None,
       ignoredPartyFields: Seq[String] = Seq.empty,
+      ignoredPartyArrayFields: Seq[String] = Seq.empty,
+      ignoredPartyArrayJsonPaths: Seq[String] = Seq.empty,
   )(implicit
       companionClass: ContractCompanion[C, TCid, T]
   ): ListExpiredContracts[TCid, T]

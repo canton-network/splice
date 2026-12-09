@@ -86,10 +86,12 @@ class HttpTokenStandardTransferInstructionHandler(
           transferInstr.transfer.meta,
         )
         result <- buildTransferFactory(
+          PartyId.tryFromProtoPrimitive(dsoRules.payload.dso),
           PartyId.tryFromProtoPrimitive(transferInstr.transfer.sender),
           PartyId.tryFromProtoPrimitive(transferInstr.transfer.receiver),
+          transferInstr.transfer.meta,
           body.excludeDebugFields.getOrElse(false),
-        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules) => {
+        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules, lockedAmulets) => {
           val isSelfTransfer = transferInstr.transfer.receiver == transferInstr.transfer.sender
           val kind =
             if (isSelfTransfer) v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
@@ -107,6 +109,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 )
                 .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
                 .disclose(externalPartyAmuletRules.contract)
+                .discloseAll(lockedAmulets)
                 .build(),
             )
           )
@@ -200,14 +203,16 @@ class HttpTokenStandardTransferInstructionHandler(
           transferInstr.transfer.meta,
         )
         result <- buildTransferFactory(
+          PartyId.tryFromProtoPrimitive(dsoRules.payload.dso),
           PartyId.tryFromProtoPrimitive(
             TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.sender)
           ),
           PartyId.tryFromProtoPrimitive(
             TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver)
           ),
+          transferInstr.transfer.meta,
           body.excludeDebugFields.getOrElse(false),
-        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules) => {
+        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules, lockedAmulets) => {
           val isSelfTransfer = transferInstr.transfer.receiver == transferInstr.transfer.sender
           val kind =
             if (isSelfTransfer) v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
@@ -225,6 +230,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 )
                 .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
                 .disclose(externalPartyAmuletRules.contract)
+                .discloseAll(lockedAmulets)
                 .build(),
             )
           )
@@ -313,8 +319,10 @@ class HttpTokenStandardTransferInstructionHandler(
     }
 
   private def buildTransferFactory[FactoryResponse](
+      dso: PartyId,
       sender: PartyId,
       receiver: PartyId,
+      meta: metadatav1.Metadata,
       excludeDebugFields: Boolean,
   )(
       build: (
@@ -327,6 +335,7 @@ class HttpTokenStandardTransferInstructionHandler(
             splice.externalpartyamuletrules.ExternalPartyAmuletRules.ContractId,
             splice.externalpartyamuletrules.ExternalPartyAmuletRules,
           ],
+          Seq[Contract[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet]],
       ) => FactoryResponse
   )(implicit
       tc: TraceContext
@@ -347,10 +356,39 @@ class HttpTokenStandardTransferInstructionHandler(
             PartyId.tryFromProtoPrimitive(preapproval.payload.provider)
           )
       }
+      lockedAmulets <- Option
+        .when(receiver == GovernanceLockUtil.lockManagerParty)(())
+        .flatMap(_ =>
+          GovernanceLockUtil.Memo
+            .parseTarget(
+              dso,
+              sender,
+              meta.values.getOrDefault(TokenStandardMetadata.reasonMetaKey, ""),
+            )
+            .toOption
+            .flatten
+        )
+        .map(target =>
+          util.ChoiceContextBuilder
+            .getGovernanceLockProposalData(
+              s"TransferFactory_Transfer for governance lock $target",
+              target,
+              requireLock = false,
+              // Best-effort disclosure; the owner does not need the LockedAmulet, and a missing
+              // one shouldn't fail the factory lookup
+              requireLockedAmulet = false,
+              proposalLockedAmulet = None,
+              store,
+              contractFetcher,
+            )
+            .map(_._2)
+        )
+        .getOrElse(Future.successful(Seq.empty))
     } yield build(
       optTransferPreapproval,
       optFeaturedAppRight,
       externalPartyAmuletRules,
+      lockedAmulets,
     )
 
   }
@@ -424,6 +462,13 @@ class HttpTokenStandardTransferInstructionHandler(
     } yield build(amuletRules, newestOpenRound, externalPartyConfigStateO)
   }
 
+  private def vestingLockIsNotExpired(
+      spec: splice.governancelock.GovernanceLockSpecification
+  ): Boolean =
+    GovernanceLockUtil
+      .getVestingLockSpecification(spec)
+      .fold(true)(v => clock.now.toInstant.isBefore(v.endTime))
+
   /** Generic method to fetch choice contexts for all choices on a transfer instruction */
   private def getTransferInstructionChoiceContext[
       DisclosedContract,
@@ -459,6 +504,38 @@ class HttpTokenStandardTransferInstructionHandler(
         newBuilder,
       )
 
+    def getGovernanceLockProposalContext(
+        tpe: String,
+        key: splice.governancelock.GovernanceLockKey,
+        discloseLocks: Boolean,
+        proposalLockedAmulet: Option[splice.amulet.LockedAmulet.ContractId] = None,
+    ) =
+      // Proposal acceptance moves the locks and calls this with `requireLockedAmulet=true`;
+      // reject and withdraw requires the locked amulet when the proposal itself holds it and the
+      // target governance lock is not an expired vesting lock
+      if (requireLockedAmulet)
+        util.ChoiceContextBuilder.getGovernanceLockProposalContext[
+          DisclosedContract,
+          ChoiceContext,
+          Builder,
+        ](
+          description(tpe),
+          key,
+          discloseLocks,
+          vestingLockIsNotExpired(key.specification),
+          proposalLockedAmulet,
+          store,
+          contractFetcher,
+          clock,
+          newBuilder,
+        )
+      else
+        getGovernanceLockContext(
+          tpe,
+          proposalLockedAmulet,
+          proposalLockedAmulet.isDefined && vestingLockIsNotExpired(key.specification),
+        )
+
     contractFetcher
       .lookupGenericContractById(new ContractId(transferInstructionId))
       .flatMap {
@@ -481,45 +558,46 @@ class HttpTokenStandardTransferInstructionHandler(
                 newBuilder,
               )
             case governanceLock: splice.governancelock.GovernanceLock =>
-              val requireLockedAmulet = GovernanceLockUtil
-                .getVestingLockSpecification(governanceLock)
-                .fold(true)(v => clock.now.toInstant.isBefore(v.endTime))
               getGovernanceLockContext(
                 "GovernanceLock",
                 Some(governanceLock.lockedAmulet),
-                requireLockedAmulet,
+                vestingLockIsNotExpired(governanceLock.specification),
               )
-            // A substitution proposed by the target lock owner locks no funds,
-            // so it has no LockedAmulet
             case substitution: splice.governancelock.substitution.GovernanceLockSubstitution =>
-              getGovernanceLockContext(
+              getGovernanceLockProposalContext(
                 "GovernanceLockSubstitution",
+                substitution.target,
+                false,
+                // A substitution proposed by the target lock owner locks no funds,
+                // so it has no LockedAmulet
                 substitution.lockedAmulet.toScala,
-                substitution.lockedAmulet.isPresent,
               )
-            // Only the lock transfer accept moves the source locks and call
-            // this with `requireLockedAmulet=true`; reject and withdraw just
-            // archive the proposal
             case lockTransfer: splice.governancelock.transfer.GovernanceLockTransfer =>
-              if (requireLockedAmulet)
-                util.ChoiceContextBuilder.getGovernanceLockTransferAcceptContext[
-                  DisclosedContract,
-                  ChoiceContext,
-                  Builder,
-                ](
-                  description("GovernanceLockTransfer"),
-                  lockTransfer.source,
-                  store,
-                  contractFetcher,
-                  clock,
-                  newBuilder,
-                )
-              else
-                getGovernanceLockContext(
-                  "GovernanceLockTransfer",
-                  None,
-                  requireLockedAmulet = false,
-                )
+              getGovernanceLockProposalContext("GovernanceLockTransfer", lockTransfer.source, true)
+            case unlock: splice.governancelock.unlock.UnlockProposal =>
+              getGovernanceLockProposalContext(
+                "UnlockProposal",
+                new splice.governancelock.GovernanceLockKey(
+                  unlock.specification.dso,
+                  unlock.specification.owner,
+                  new splice.governancelock.governancelockspecification.GLS_FullLock(
+                    unlock.specification.fullSpec
+                  ),
+                ),
+                false,
+              )
+            case withdraw: splice.governancelock.withdraw.WithdrawVestedFundsProposal =>
+              getGovernanceLockProposalContext(
+                "WithdrawVestedFundsProposal",
+                new splice.governancelock.GovernanceLockKey(
+                  withdraw.specification.dso,
+                  withdraw.specification.owner,
+                  new splice.governancelock.governancelockspecification.GLS_VestingLock(
+                    withdraw.specification.vestingSpec
+                  ),
+                ),
+                false,
+              )
             case _ => transferInstructionNotFound(transferInstructionId, Some(contract.identifier))
           }
         case None => transferInstructionNotFound(transferInstructionId, None)

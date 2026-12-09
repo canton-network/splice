@@ -110,6 +110,7 @@ setupVestingLock = do
           vestingControllers = None
         originalLockCid = Some (coerceContractId governanceLockCid)
         requestedAt = unlockAt
+        featuredAppProviderIsObserver = Some False
 
   Some vestingLock <- queryContractId alice.primaryParty vestingLockCid
   vestingLock === expectedVestingLock

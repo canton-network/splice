@@ -215,9 +215,11 @@ template GovernanceLock
     specification : GovernanceLockSpecification
     originalLockCid : Optional AnyContractId
     requestedAt : Time  -- ^ Time of the request to create this lock.
+    featuredAppProviderIsObserver : Optional Bool
   where
     signatory dso, owner
-    observer governanceLockObservers specification, governanceLockControllers specification
+    observer (if fromOptional True featuredAppProviderIsObserver then governanceLockObservers specification else []),
+             governanceLockControllers specification
     ensure amount > 0.0 && validationSucceeds (validateGovernanceLockSpecification specification)
     key ( GovernanceLockKey with dso; owner; specification ) : GovernanceLockKey
     maintainer key.dso
@@ -244,10 +246,16 @@ template GovernanceLock
         case governanceLockKind specification of
           GLK_ProvisionalFeaturedApp provider -> do
             fetchChecked (ForOwner with dso; owner = provider) featuredAppRightCid
-            create this with
+            create GovernanceLock with
+              dso
+              owner
+              amount
+              lockedAmulet
               specification = GLS_FullLock fullSpec with
                 kind = GLK_FeaturedApp with provider
               originalLockCid = Some $ fromOptional (toAnyContractId self) originalLockCid
+              requestedAt
+              featuredAppProviderIsObserver = Some False
             pure GovernanceLock_DsoConvertProvisionalFeaturedAppLockResult
           kind -> abort $ "GovernanceLock_DsoConvertProvisionalFeaturedAppLock: cannot convert lock of kind " <> show kind
 
@@ -497,6 +505,7 @@ createMergedGovernanceLock forOwner@ForOwner{..} specification amount inputs ori
         specification
         originalLockCid
         requestedAt
+        featuredAppProviderIsObserver = Some False
   lockCid <- create lock
   pure GovernanceLock_DsoMergeResult with
     lockCid
@@ -635,10 +644,15 @@ governanceLock_dsoUnlockImpl lockCid lock@GovernanceLock{..} originalProposalCid
       pure (Some vestingLockedAmulet, optStillLocked, None)
 
   governanceLock <- forA optStillLocked (\(lockedAmulet, stillLockedAmount) -> create
-    lock with
-      lockedAmulet
+    GovernanceLock with
+      dso = lock.dso
+      owner = lock.owner
       amount = stillLockedAmount
-      originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid)
+      lockedAmulet
+      specification = lock.specification
+      originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid
+      requestedAt = lock.requestedAt
+      featuredAppProviderIsObserver = Some False)
 
   vestingLock <- forA optVestingLockedAmulet (\(lockedAmulet, amount) -> create GovernanceLock with
     dso
@@ -649,7 +663,8 @@ governanceLock_dsoUnlockImpl lockCid lock@GovernanceLock{..} originalProposalCid
     originalLockCid = if unlockAmount == lock.amount
       then Some (fromOptional (toAnyContractId lockCid) originalLockCid)
       else originalProposalCid
-    requestedAt = endTime `addRelTime` (- vestingPeriod))
+    requestedAt = endTime `addRelTime` (- vestingPeriod)
+    featuredAppProviderIsObserver = Some False)
 
   -- With a vesting period, the unlocked funds stay locked until they vest
   let txKind = if vestingPeriod == days 0 then TxKind_Unlock else TxKind_MergeSplit
@@ -676,12 +691,16 @@ governanceLock_dsoWithdrawImpl lockCid lock@GovernanceLock{..} vestedUntilTime r
       let withdrawAmount = amount - stillLockedAmount
       require' ("withdraw amount", withdrawAmount) isGreaterR ("zero", 0.0)
       (lockedOpt, unlocked) <- partialUnlock (ForOwner with dso; owner) lockedAmulet withdrawAmount context reason
-      vestingLock <- forA lockedOpt (\(lockedAmulet, vestingAmount) -> create lock with
+      vestingLock <- forA lockedOpt (\(lockedAmulet, vestingAmount) -> create GovernanceLock with
+        dso = lock.dso
+        owner = lock.owner
+        amount = vestingAmount
         lockedAmulet
         specification = GLS_VestingLock vestingSpec with
           vestingPeriod = vestingSpec.endTime `subTime` vestedUntilTime
-        amount = vestingAmount
-        originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid)
+        originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid
+        requestedAt = lock.requestedAt
+        featuredAppProviderIsObserver = Some False)
       pure GovernanceLock_DsoWithdrawResult with
         vestingLock
         vested = toInterfaceContractId unlocked
@@ -697,10 +716,15 @@ governanceLock_dsoSubstituteImpl lockCid lock@GovernanceLock{..} substitutedAmou
       (Some (newLockedAmulet, remainingAmount), unlockedAmulet) <- partialUnlock forOwner lockedAmulet substitutedAmount context reason
       requireMinimumLock state remainingAmount
       requireMinimumLock state substitutedAmount
-      remainingLockCid <- create lock with
+      remainingLockCid <- create GovernanceLock with
+        dso = lock.dso
+        owner = lock.owner
         amount = remainingAmount
         lockedAmulet = newLockedAmulet
+        specification = lock.specification
         originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid
+        requestedAt = lock.requestedAt
+        featuredAppProviderIsObserver = Some False
       pure GovernanceLock_DsoSubstituteResult with
         remainingLockCid = Some remainingLockCid
         unlockedAmulet
@@ -727,10 +751,15 @@ governanceLock_dsoSplitForSubstitutionImpl lockCid lock@GovernanceLock{..} split
       (Some (newLockedAmulet, remainingAmount), (splitAmulet, _)) <- splitLockedAmulet forOwner lockedAmulet (splitAmount, splitLockExpiresAt) context reason
       requireMinimumLock state remainingAmount
       requireMinimumLock state splitAmount
-      remainingLockCid <- create lock with
+      remainingLockCid <- create GovernanceLock with
+        dso = lock.dso
+        owner = lock.owner
         amount = remainingAmount
         lockedAmulet = newLockedAmulet
+        specification = lock.specification
         originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid
+        requestedAt = lock.requestedAt
+        featuredAppProviderIsObserver = Some False
       pure GovernanceLock_DsoSplitForSubstitutionResult with
         remainingLockCid = Some remainingLockCid
         splitAmulet
@@ -793,10 +822,15 @@ governanceLock_dsoTransferImpl lockCid lock@GovernanceLock{..} transferredAmount
       (Some (newLockedAmulet, remainingAmount), unlockedAmulet) <- partialUnlock forOwner lockedAmulet transferredAmount context reason
       requireMinimumLock state remainingAmount
       requireMinimumLock state transferredAmount
-      remainingLockCid <- create lock with
+      remainingLockCid <- create GovernanceLock with
+        dso = lock.dso
+        owner = lock.owner
         amount = remainingAmount
         lockedAmulet = newLockedAmulet
+        specification = lock.specification
         originalLockCid = Some $ fromOptional (toAnyContractId lockCid) originalLockCid
+        requestedAt = lock.requestedAt
+        featuredAppProviderIsObserver = Some False
       pure GovernanceLock_DsoTransferResult with
         remainingLockCid = Some remainingLockCid
         unlockedAmulet

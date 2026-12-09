@@ -53,8 +53,7 @@ template UnlockProposal
       -- ^ Contract id of the first proposal of this workflow. `None` for the first proposal itself.
   where
     signatory specification.dso, proposers
-    observer specification.owner, governanceLockObservers (GLS_FullLock specification.fullSpec),
-             allControllers (unlockProposalControllers specification)
+    observer specification.owner, allControllers (unlockProposalControllers specification)
     ensure specification.amount > 0.0 && (not $ null proposers)
 
     choice UnlockProposal_DsoExpire : UnlockProposal_DsoExpireResult

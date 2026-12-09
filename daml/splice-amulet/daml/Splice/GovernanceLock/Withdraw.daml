@@ -53,8 +53,7 @@ template WithdrawVestedFundsProposal
       -- ^ Contract id of the first proposal of this workflow. `None` for the first proposal itself.
   where
     signatory specification.dso, proposers
-    observer specification.owner, governanceLockObservers (GLS_VestingLock specification.vestingSpec),
-             allControllers (withdrawVestedFundsProposalControllers specification)
+    observer specification.owner, allControllers (withdrawVestedFundsProposalControllers specification)
     ensure (not $ null proposers)
 
     choice WithdrawVestedFunds_DsoExpire : WithdrawVestedFunds_DsoExpireResult

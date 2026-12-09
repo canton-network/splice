@@ -5,7 +5,7 @@ package org.lfdecentralizedtrust.splice.sv.store.db
 
 import com.digitalasset.canton.tracing.TraceContext
 
-import org.lfdecentralizedtrust.splice.store.db.{DbMultiDomainAcsStore, DbUnavailablePartiesStore}
+import org.lfdecentralizedtrust.splice.store.db.DbMultiDomainAcsStore
 
 import cats.data.OptionT
 import cats.implicits.*
@@ -1351,28 +1351,6 @@ class DbSvDsoStore private (
     listExpiredRoundBased(splice.amulet.Amulet.COMPANION, filterClause)
   }
 
-  private def unavailablePartiesClause(
-      store: Option[UnavailablePartiesStore],
-      partyFields: Seq[String],
-      partyArrayFields: Seq[String] = Seq.empty,
-  )(implicit tc: TraceContext): Future[SQLActionBuilder] =
-    store match {
-      case Some(db: DbUnavailablePartiesStore) =>
-        Future.successful(db.excludeUnavailableClause(partyFields, partyArrayFields))
-      case _ =>
-        UnavailablePartiesStore.listParties(store).map { ignoredParties =>
-          if (ignoredParties.isEmpty) sql""
-          else {
-            val holders =
-              ignoredParties.map(p => lengthLimited(p.toProtoPrimitive)).toArray: Array[String2066]
-            val scalar =
-              partyFields.map(f => (sql" and " ++ notInClause(f, ignoredParties)).toActionBuilder)
-            val arrays = partyArrayFields.map(f => sql" and not (#$f ??| $holders)")
-            (scalar ++ arrays).foldLeft(sql"")((acc, p) => (acc ++ p).toActionBuilder)
-          }
-        }
-    }
-
   override def listLockedExpiredAmulets(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet] = {
@@ -1423,6 +1401,22 @@ class DbSvDsoStore private (
       }
     }
 
+  /** Party array fields of the custom controllers of a lock transfer or substitution proposal.
+    *
+    * `lockKeyField` is the field that holds the key of the lock that the proposal acts on.
+    * The custom controllers of such a proposal are the substitution controllers of a full lock,
+    * or the vesting controllers of a vesting lock.
+    */
+  private def lockProposalControllersFields(lockKeyField: String): Seq[String] = Seq(
+    // The `?` inside the jsonpath literals is a filter, not a bind parameter
+    createArgumentsJsonPathArray(
+      s"""$$.$lockKeyField.specification ? (@.tag == "GLS_FullLock").value.controllers.substitutionControllers.controllers[*][*]"""
+    ),
+    createArgumentsJsonPathArray(
+      s"""$$.$lockKeyField.specification ? (@.tag == "GLS_VestingLock").value.vestingControllers.controllers[*][*]"""
+    ),
+  )
+
   override def listExpiredGovernanceLockTransfers(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
@@ -1432,19 +1426,11 @@ class DbSvDsoStore private (
     implicit tc => {
       waitUntilAcsIngested {
         for {
-          ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
-          filterClause =
-            if (ignoredParties.nonEmpty) {
-              (sql" and " ++ notInClause(
-                "create_arguments->'source'->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                "create_arguments->>'receiver'",
-                ignoredParties,
-              )).toActionBuilder
-            } else {
-              sql""
-            }
+          filterClause <- unavailablePartiesClause(
+            unavailablePartiesStore,
+            Seq("create_arguments->'source'->>'owner'", "create_arguments->>'receiver'"),
+            lockProposalControllersFields("source"),
+          )
           synchronizerId <- getDsoRules().map(_.domain)
           rows <- storage.query(
             selectFromAcsTableWithState(
@@ -1476,24 +1462,19 @@ class DbSvDsoStore private (
     implicit tc => {
       waitUntilAcsIngested {
         for {
-          ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
-          filterClause =
-            if (ignoredParties.nonEmpty) {
-              (sql" and " ++ notInClause(
-                "create_arguments->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                "create_arguments->'target'->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                // Holds the target lock's subject, so this also skips proposals whose
-                // featured app provider is unavailable. Never null, so it cannot drop rows.
-                "governance_lock_subject",
-                ignoredParties,
-              )).toActionBuilder
-            } else {
-              sql""
-            }
+          filterClause <- unavailablePartiesClause(
+            unavailablePartiesStore,
+            Seq(
+              "create_arguments->>'owner'",
+              "create_arguments->'target'->>'owner'",
+            ),
+            lockProposalControllersFields("target") :+
+              // Holds the target lock's subject, so this also skips proposals whose featured app
+              // provider is unavailable. The presence of `proposers` is an indicator that the
+              // featured app right provider is not an observer of the contract, so the subject is
+              // not checked then.
+              makeGovernanceLockSubjectObserverArray("acs.create_arguments->>'proposers' is null"),
+          )
           synchronizerId <- getDsoRules().map(_.domain)
           rows <- storage.query(
             selectFromAcsTableWithState(
@@ -2308,17 +2289,12 @@ class DbSvDsoStore private (
     implicit tc =>
       waitUntilAcsIngested {
         for {
-          ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
-          filterClause =
-            if (ignoredParties.nonEmpty)
-              (sql" and " ++ notInClause(
-                "acs.create_arguments->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                "acs.governance_lock_subject",
-                ignoredParties,
-              )).toActionBuilder
-            else sql""
+          filterClause <- unavailablePartiesClause(
+            unavailablePartiesStore,
+            Seq("acs.create_arguments->>'owner'"),
+            allGovernanceLockControllersJsonPaths.map(createArgumentsJsonPathArray) :+
+              governanceLockSubjectObserverArray,
+          )
           synchronizerId <- getDsoRules().map(_.domain)
           result <- storage.query(
             (sql"""

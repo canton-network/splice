@@ -3,10 +3,13 @@
 
 package org.lfdecentralizedtrust.splice.integration.tests
 
+import cats.data.NonEmptyList
+import cats.syntax.foldable.*
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1 as tiv1
-import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock
+import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
+import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.console.LedgerApiExtensions.RichPartyId
 import org.lfdecentralizedtrust.splice.console.{
   ParticipantClientReference,
@@ -17,7 +20,8 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   IntegrationTest,
   SpliceTestConsoleEnvironment,
 }
-import org.lfdecentralizedtrust.splice.util.{GovernanceLockUtil, WalletTestUtil}
+import org.lfdecentralizedtrust.splice.util.{GovernanceLockUtil, Tags, WalletTestUtil}
+import org.lfdecentralizedtrust.splice.wallet.automation.CollectRewardsAndMergeAmuletsTrigger
 import org.lfdecentralizedtrust.splice.wallet.store.{BalanceChangeTxLogEntry, TransferTxLogEntry}
 
 import scala.jdk.OptionConverters.*
@@ -30,13 +34,21 @@ class GovernanceLockIntegrationTest
     with GovernanceLockTest {
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
-    EnvironmentDefinition.simpleTopology1Sv(this.getClass.getSimpleName)
+    EnvironmentDefinition
+      .simpleTopology1Sv(this.getClass.getSimpleName)
+      // Disable automerging to avoid a race with custom controllers proposals
+      .addConfigTransforms((_, config) =>
+        ConfigTransforms.updateAutomationConfig(ConfigTransforms.ConfigurableApp.Validator)(
+          _.withPausedTrigger[CollectRewardsAndMergeAmuletsTrigger]
+        )(config)
+      )
 
-  private val lockKind = SuperValidatorLock
+  private val lockKind = GovernanceLockUtil.LockKind.SuperValidator
   private val lockSubject = "sv1"
 
   private val targetLockAmount = BigDecimal(20000)
   private val partialSubstitutionAmount = BigDecimal(10000)
+  private val remainingLockAmount = targetLockAmount - partialSubstitutionAmount
 
   private def aliceParticipant(implicit env: SpliceTestConsoleEnvironment) =
     aliceValidatorBackend.participantClientWithAdminToken
@@ -46,14 +58,14 @@ class GovernanceLockIntegrationTest
 
   private def governanceLocksFor(participant: ParticipantClientReference, owner: PartyId) =
     participant.ledger_api_extensions.acs
-      .filterJava(governancelock.GovernanceLock.COMPANION)(
+      .filterJava(gl.GovernanceLock.COMPANION)(
         owner,
         predicate = c => c.data.owner == owner.toProtoPrimitive && !isVestingLock(c.data),
       )
 
   private def vestingLocksFor(participant: ParticipantClientReference, owner: PartyId) =
     participant.ledger_api_extensions.acs
-      .filterJava(governancelock.GovernanceLock.COMPANION)(
+      .filterJava(gl.GovernanceLock.COMPANION)(
         owner,
         predicate = c => c.data.owner == owner.toProtoPrimitive && isVestingLock(c.data),
       )
@@ -98,6 +110,35 @@ class GovernanceLockIntegrationTest
   private def testTokenStandardCompat[CId <: ContractId[?], View](
       ops: TokenStandardOps[CId, View]
   ) = {
+    def setup0(
+        alice: RichPartyId,
+        newLockOwnerFunds: Option[(WalletAppClientReference, BigDecimal)],
+        controllers: LockControllers,
+    )(implicit env: SpliceTestConsoleEnvironment) = {
+      aliceWalletClient.tap(targetLockAmount)
+      newLockOwnerFunds.foreach { case (walletClient, amount) =>
+        walletClient.tap(amount)
+      }
+
+      val targetLockCid = ops.createGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        lockSubject,
+        amount = targetLockAmount,
+        controllers,
+      )
+      val targetLock = governanceLocksFor(aliceParticipant, alice.partyId).loneElement
+      eventually() {
+        aliceWalletClient.balance().lockedQty shouldBe targetLockAmount
+        newLockOwnerFunds.foreach { case (walletClient, amount) =>
+          walletClient.balance().unlockedQty should be >= amount
+        }
+      }
+
+      (targetLockCid, targetLock)
+    }
+
     // alice locks `targetLockAmount`, and bob has `bobFunds` of unlocked funds
     def setup(bobFunds: BigDecimal)(implicit env: SpliceTestConsoleEnvironment) = {
       val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
@@ -105,23 +146,9 @@ class GovernanceLockIntegrationTest
       val alice = RichPartyId.local(aliceParty)
       val bob = RichPartyId.local(bobParty)
 
-      aliceWalletClient.tap(targetLockAmount)
-      bobWalletClient.tap(bobFunds)
+      val (_, targetLock) = setup0(alice, Some((bobWalletClient, bobFunds)), LockControllers())
 
-      ops.createGovernanceLock(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        amount = targetLockAmount,
-      )
-      val targetLock = governanceLocksFor(aliceParticipant, aliceParty).loneElement.data
-      eventually() {
-        aliceWalletClient.balance().lockedQty shouldBe targetLockAmount
-        bobWalletClient.balance().unlockedQty should be > BigDecimal(0)
-      }
-
-      (alice, bob, targetLock)
+      (alice, bob, targetLock.data)
     }
 
     def checkSubstitutionView(
@@ -145,13 +172,17 @@ class GovernanceLockIntegrationTest
         val (alice, bob, targetLock) = setup(bobFunds = partialSubstitutionAmount)
         val bobBeforeCreate = latestEventId(bobWalletClient)
 
-        val substitutionCid = ops.substituteGovernanceLock(targetLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          partialSubstitutionAmount,
-        )
+        val (substitutionCid, _) = ops
+          .substituteGovernanceLock(targetLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("the substitution is a pending TransferInstruction from bob to alice") {
           checkSubstitutionView(
@@ -204,7 +235,7 @@ class GovernanceLockIntegrationTest
               GovernanceLockUtil.getGovernanceLockKind(targetLock)
 
             val aliceLock = governanceLocksFor(aliceParticipant, alice.partyId).loneElement.data
-            BigDecimal(aliceLock.amount) shouldBe targetLockAmount - partialSubstitutionAmount
+            BigDecimal(aliceLock.amount) shouldBe remainingLockAmount
 
             aliceWalletClient
               .balance()
@@ -230,13 +261,17 @@ class GovernanceLockIntegrationTest
         val (alice, bob, targetLock) = setup(bobFunds = partialSubstitutionAmount)
         val bobUnlockedBefore = bobWalletClient.balance().unlockedQty
 
-        val substitutionCid = ops.substituteGovernanceLock(targetLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          partialSubstitutionAmount,
-        )
+        val (substitutionCid, _) = ops
+          .substituteGovernanceLock(targetLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("bob's funds are locked in the substitution") {
           eventually()(bobWalletClient.balance().lockedQty shouldBe partialSubstitutionAmount)
@@ -271,13 +306,17 @@ class GovernanceLockIntegrationTest
         val (alice, bob, targetLock) = setup(bobFunds = partialSubstitutionAmount)
         val bobUnlockedBefore = bobWalletClient.balance().unlockedQty
 
-        val substitutionCid = ops.substituteGovernanceLock(targetLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          partialSubstitutionAmount,
-        )
+        val (substitutionCid, _) = ops
+          .substituteGovernanceLock(targetLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("Scan serves a reject choice context for the substitution") {
           ops
@@ -319,22 +358,28 @@ class GovernanceLockIntegrationTest
         val (vestingLockCid, _) = ops
           .unlockGovernanceLock(
             aliceParticipant,
-            alice,
+            NonEmptyList.one(alice),
             lockKind,
             lockSubject,
             unlockAmount = targetLockAmount,
             vestingStartTime = env.environment.clock.now.plusSeconds(30).toInstant,
+            targetLockOwner = None,
+            LockControllers(),
           )
           .value
         val vestingLock = vestingLocksFor(aliceParticipant, alice.partyId).loneElement.data
 
-        val substitutionCid = ops.substituteVestingLock(vestingLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          BigDecimal(vestingLock.amount),
-        )
+        val (substitutionCid, _) = ops
+          .substituteVestingLock(vestingLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            BigDecimal(vestingLock.amount),
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("the substitution is a pending TransferInstruction from bob to alice") {
           substitutionCid.contractId should not be vestingLockCid.contractId
@@ -400,6 +445,174 @@ class GovernanceLockIntegrationTest
           checkTransferHistory(bobWalletClient, bobBeforeAccept, expectedSender, expectedReceivers)
         }
     }
+
+    import customControllers.{CheckUpdatedLocks, Parties, Party, TestProposalArgs}
+
+    def substitutionTransferCheckUpdatedLocks(
+        newOwner: Parties => Party
+    ): CheckUpdatedLocks[CId, View] = (parties, locks) => {
+      val (aliceLocks, newOwnerLocks, otherLocks) = locks.foldMap {
+        case t @ (_, _, lock) if lock.data.owner == parties.alice.partyId.toProtoPrimitive =>
+          (List(t), Nil, Nil)
+        case t @ (_, _, lock) if lock.data.owner == newOwner(parties).partyId.toProtoPrimitive =>
+          (Nil, List(t), Nil)
+        case t => (Nil, Nil, List(t))
+      }
+      // alice and the new owner each have one lock, no other locks exist
+      val (_, aliceLockView, _) = aliceLocks.loneElement
+      val (_, newOwnerLockView, _) = newOwnerLocks.loneElement
+      otherLocks shouldBe empty
+
+      ops.transferValues.sender(aliceLockView) shouldBe parties.alice.partyId.toProtoPrimitive
+      ops.transferValues.sender(newOwnerLockView) shouldBe
+        newOwner(parties).partyId.toProtoPrimitive
+      ops.transferValues.amount(aliceLockView) shouldBe remainingLockAmount
+      ops.transferValues.amount(newOwnerLockView) shouldBe partialSubstitutionAmount
+    }
+
+    def substitutionProposalArgs(
+        makeControllers: Parties => List[List[Party]],
+        makeAcceptProposers: Parties => NonEmptyList[Party],
+        makeAcceptors: Parties => List[Party],
+    )(implicit env: SpliceTestConsoleEnvironment): TestProposalArgs[CId, View] =
+      TestProposalArgs(
+        makeControllers = makeControllers,
+        makeLockControllers = controllers => LockControllers(substitutionControllers = controllers),
+        setupLock = (parties, controllers) => {
+          val cid = setup0(
+            parties.alice.richPartyId,
+            Some((bobWalletClient, partialSubstitutionAmount)),
+            controllers,
+          )._2.id
+          (parties.alice, cid)
+        },
+        makeAcceptProposers = makeAcceptProposers,
+        makeAcceptors = makeAcceptors,
+        makeRejectProposers = parties => NonEmptyList.one(parties.bob),
+        makeRejectors = parties => NonEmptyList.of(parties.alice, parties.charlie),
+        makeWithdrawProposers = parties => NonEmptyList.of(parties.bob),
+        propose = (parties, participant, proposers, controllers) => {
+          eventually()(bobWalletClient.balance().unlockedQty should be >= partialSubstitutionAmount)
+
+          ops.substituteGovernanceLock(parties.alice.partyId)(
+            participant,
+            proposers.toList.loneElement,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            controllers,
+            controllers,
+          )
+        },
+        expectedAmount = partialSubstitutionAmount,
+        expectedReceiver = _.alice.partyId,
+        makeUpdatedLockOwners = parties => List(parties.alice, parties.bob),
+        checkUpdatedLocks = substitutionTransferCheckUpdatedLocks(_.bob),
+      )
+
+    s"TSv${ops.version} multi-step substitution with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
+      implicit env =>
+        customControllers.testProposal(ops, gl.substitution.GovernanceLockSubstitution.COMPANION)(
+          substitutionProposalArgs(
+            makeControllers = parties =>
+              List(
+                List(parties.alice, parties.bob, parties.charlie),
+                List(parties.bob, parties.charlie, parties.sv1),
+              ),
+            makeAcceptProposers = parties => NonEmptyList.one(parties.bob),
+            makeAcceptors = parties => List(parties.alice, parties.charlie),
+          )
+        )
+    }
+
+    s"TSv${ops.version} single-step substitution with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
+      implicit env =>
+        customControllers
+          .testProposalAcceptance(ops, gl.substitution.GovernanceLockSubstitution.COMPANION)(
+            substitutionProposalArgs(
+              makeControllers =
+                parties => List(List(parties.alice, parties.charlie), List(parties.bob)),
+              makeAcceptProposers = parties => NonEmptyList.one(parties.bob),
+              makeAcceptors = _ => Nil,
+            )
+          )
+    }
+
+    def transferProposalArgs(
+        newOwner: Parties => Party,
+        makeControllers: Parties => List[List[Party]],
+        acceptHostCharlieOnAlice: Boolean,
+        makeAcceptProposers: Parties => NonEmptyList[Party],
+        makeAcceptors: Parties => List[Party],
+    )(implicit env: SpliceTestConsoleEnvironment): TestProposalArgs[CId, View] =
+      TestProposalArgs(
+        makeControllers = makeControllers,
+        makeLockControllers = controllers => LockControllers(substitutionControllers = controllers),
+        setupLock = (parties, controllers) => {
+          val cid = setup0(
+            parties.alice.richPartyId,
+            None, // the new owner doesn't need any funds
+            controllers,
+          )._2.id
+          (parties.alice, cid)
+        },
+        acceptHostCharlieOnAlice = acceptHostCharlieOnAlice,
+        makeAcceptProposers = makeAcceptProposers,
+        makeAcceptors = makeAcceptors,
+        makeRejectProposers = parties => NonEmptyList.one(parties.alice),
+        makeRejectors = parties => NonEmptyList.of(parties.charlie, parties.sv1),
+        makeWithdrawProposers = parties => NonEmptyList.one(parties.alice),
+        propose = (parties, participant, proposers, controllers) =>
+          ops.transferGovernanceLock(
+            participant,
+            proposers,
+            lockKind,
+            lockSubject,
+            newLockOwner = newOwner(parties).partyId,
+            targetLockOwner = Some(parties.alice.partyId),
+            partialSubstitutionAmount,
+            controllers,
+            controllers,
+          ),
+        expectedAmount = partialSubstitutionAmount,
+        expectedReceiver = newOwner(_).partyId,
+        makeUpdatedLockOwners = parties => List(parties.alice, newOwner(parties)),
+        checkUpdatedLocks = substitutionTransferCheckUpdatedLocks(newOwner),
+      )
+
+    s"TSv${ops.version} multi-step transfer with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
+      implicit env =>
+        customControllers.testProposal(ops, gl.transfer.GovernanceLockTransfer.COMPANION)(
+          transferProposalArgs(
+            _.bob,
+            // alice and bob are automatically added to each controller set in Daml
+            makeControllers = parties => List(List(parties.charlie), List(parties.sv1)),
+            acceptHostCharlieOnAlice = false,
+            makeAcceptProposers = parties => NonEmptyList.one(parties.alice),
+            makeAcceptors = parties => List(parties.bob, parties.charlie),
+          )
+        )
+    }
+
+    ops match {
+      case `tsv1Operations` =>
+      // Single-step transfers require multiple proposers, which are only supported with TSv2
+      case `tsv2Operations` =>
+        s"TSv${ops.version} single-step transfer with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
+          implicit env =>
+            customControllers
+              .testProposalAcceptance(ops, gl.transfer.GovernanceLockTransfer.COMPANION)(
+                transferProposalArgs(
+                  _.charlie,
+                  // alice is automatically added to each controller set in Daml
+                  makeControllers = parties => List(List(parties.charlie)),
+                  acceptHostCharlieOnAlice = true,
+                  makeAcceptProposers = parties => NonEmptyList.of(parties.alice, parties.charlie),
+                  makeAcceptors = _ => Nil,
+                )
+              )
+        }
+    }
   }
 
   testTokenStandardCompat(tsv1Operations)
@@ -422,20 +635,25 @@ class GovernanceLockIntegrationTest
         lockKind,
         lockSubject,
         initialLockAmount,
+        LockControllers(),
       )
 
-      def proposeFullTransfer() = tsv1Operations.transferGovernanceLock(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = initialLockAmount,
-      )
+      def proposeFullTransfer() = tsv1Operations
+        .transferGovernanceLock(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          bobParty,
+          targetLockOwner = None,
+          transferAmount = initialLockAmount,
+          LockControllers(),
+          LockControllers(),
+        )
+        .value
+        ._1
 
-      def checkClosedAndLockUnchanged(
-          proposalCid: tiv1.TransferInstruction.ContractId
-      ) = {
+      def checkClosedAndLockUnchanged(proposalCid: tiv1.TransferInstruction.ContractId) = {
         listTransferInstructions(aliceParticipant, aliceParty).map(_._1) should not contain
           proposalCid
         governanceLocksFor(aliceParticipant, aliceParty).map(_.id.contractId) shouldBe
@@ -461,14 +679,18 @@ class GovernanceLockIntegrationTest
         _ => checkClosedAndLockUnchanged(withdrawnCid),
       )
 
+      // The default vesting period of SV locks is about a year, so the lock stays vesting for the
+      // rest of the test.
       val (vestingLockCid, _) = tsv1Operations
         .unlockGovernanceLock(
           aliceParticipant,
-          alice,
+          NonEmptyList.one(alice),
           lockKind,
           lockSubject,
           unlockAmount = initialLockAmount,
           vestingStartTime = env.environment.clock.now.plusSeconds(30).toInstant,
+          targetLockOwner = None,
+          LockControllers(),
           isValid = _.originalInstructionCid.toScala.exists(
             _.contractId == lockCid.contractId
           ),
@@ -476,14 +698,19 @@ class GovernanceLockIntegrationTest
         .value
       val vestingLock = vestingLocksFor(aliceParticipant, aliceParty).loneElement.data
 
-      val vestingTransferCid = tsv1Operations.transferVestingLock(vestingLock)(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = vestingTransferAmount,
-      )
+      val (vestingTransferCid, _) = tsv1Operations
+        .transferVestingLock(vestingLock)(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          bobParty,
+          targetLockOwner = None,
+          transferAmount = vestingTransferAmount,
+          LockControllers(),
+          LockControllers(),
+        )
+        .value
 
       actAndCheck(
         "bob accepts the transfer of part of the vesting lock",

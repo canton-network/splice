@@ -771,6 +771,20 @@ trait SvDsoStore
       : ListExpiredContracts[so.SvOnboardingConfirmed.ContractId, so.SvOnboardingConfirmed] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(so.SvOnboardingConfirmed.COMPANION)
 
+  protected val allGovernanceLockControllersJsonPaths = Seq(
+    "$.specification.value.controllers.*.controllers[*][*]",
+    "$.specification.value.vestingControllers.controllers[*][*]",
+  )
+
+  // The subject is only checked when the featured app provider is an observer.
+  protected def makeGovernanceLockSubjectObserverArray(isObserverCondition: String): String =
+    s"case when $isObserverCondition then jsonb_build_array(acs.governance_lock_subject) else '[]'::jsonb end"
+
+  protected val governanceLockSubjectObserverArray =
+    makeGovernanceLockSubjectObserverArray(
+      "acs.create_arguments->>'featuredAppProviderIsObserver' is distinct from 'false'"
+    )
+
   def listExpiredVestingLocks(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
   ): ListExpiredContracts[
@@ -780,10 +794,9 @@ trait SvDsoStore
     multiDomainAcsStore.listExpiredFromPayloadExpiry(
       splice.governancelock.GovernanceLock.COMPANION,
       unavailablePartiesStore,
-      // TODO(canton-network/splice-sv-fa-locking#76): Make sure custom
-      // controllers parties are listed here as well when they are implemented
-      // in Daml.
       ignoredPartyFields = Seq("owner"),
+      ignoredPartyArrayFields = Seq(governanceLockSubjectObserverArray),
+      ignoredPartyArrayJsonPaths = allGovernanceLockControllersJsonPaths,
     )
 
   def listFeaturedAppRightsPastUnderlockDeadline(
@@ -823,6 +836,21 @@ trait SvDsoStore
     splice.governancelock.substitution.GovernanceLockSubstitution.ContractId,
     splice.governancelock.substitution.GovernanceLockSubstitution,
   ]
+
+  def listExpiredUnlockProposals(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.governancelock.unlock.UnlockProposal.ContractId,
+    splice.governancelock.unlock.UnlockProposal,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.governancelock.unlock.UnlockProposal.COMPANION,
+      unavailablePartiesStore,
+      ignoredPartyArrayJsonPaths = Seq(
+        "$.specification.owner",
+        "$.specification.fullSpec.controllers.unlockControllers.controllers[*][*]",
+      ),
+    )
 
   def listExpiredAnsEntries(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
@@ -1947,6 +1975,17 @@ object SvDsoStore {
           contract,
           governanceLockType = Some(lockType.storeValue),
           governanceLockSubject = Some(lockSubject),
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.governancelock.unlock.UnlockProposal.COMPANION)(
+        co => co.payload.specification.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLockCustomControllers(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
           contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
         )
       },

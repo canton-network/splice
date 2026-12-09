@@ -7,6 +7,7 @@ import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.nonempty.NonEmpty
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
@@ -269,66 +270,91 @@ object ChoiceContextBuilder {
     }
   }
 
-  /** The accept of a `GovernanceLockTransfer` merges at most this many
-    * locks with the source key.
-    */
-  private val maxGovernanceLockTransferSourceLocks = 20
+  /** Acceptance of a governance lock proposal merges at most this many locks by key. */
+  private val maxGovernanceLocksByKey = 20
 
-  /** Discloses the locks that the accept of a `GovernanceLockTransfer` resolves
-    * by its source key as the receiver cannot see them. Also discloses the
-    * transfer's `LockedAmulet`s,
+  def getGovernanceLockProposalData(
+      description: String,
+      key: governancelock.GovernanceLockKey,
+      requireLock: Boolean,
+      requireLockedAmulet: Boolean,
+      proposalLockedAmulet: Option[amulet.LockedAmulet.ContractId],
+      store: ScanStore,
+      fetcher: ChoiceContextContractFetcher,
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[
+    (
+        Seq[Contract[governancelock.GovernanceLock.ContractId, governancelock.GovernanceLock]],
+        Seq[Contract[amulet.LockedAmulet.ContractId, amulet.LockedAmulet]],
+    )
+  ] = {
+    def notFound(error: String): Nothing =
+      throw io.grpc.Status.NOT_FOUND.withDescription(error).asRuntimeException()
+
+    for {
+      locks <- store.listGovernanceLocksByKey(key, PageLimit.tryCreate(maxGovernanceLocksByKey))
+      _ = if (requireLock && locks.isEmpty)
+        notFound(s"No GovernanceLock with key $key found for $description")
+      lockedAmuletCids = locks.map(_.payload.lockedAmulet) ++ proposalLockedAmulet
+      lockedAmulets <- NonEmpty.from(lockedAmuletCids) match {
+        case Some(lockedAmuletCids) =>
+          fetcher.lookupContractsById(amulet.LockedAmulet.COMPANION)(lockedAmuletCids)
+        case None => Future.successful(Seq.empty)
+      }
+      found = lockedAmulets.map(_.contractId.contractId).toSet
+      _ = if (requireLockedAmulet)
+        locks
+          .find(lock => !found(lock.payload.lockedAmulet.contractId))
+          .foreach { lock =>
+            val lockedAmuletId = lock.payload.lockedAmulet
+            notFound(
+              s"LockedAmulet '${lockedAmuletId.contractId}' of GovernanceLock " +
+                s"'${lock.contractId.contractId}' not found for $description"
+            )
+          }
+      _ = proposalLockedAmulet.foreach { cid =>
+        if (!found(cid.contractId))
+          notFound(s"LockedAmulet '${cid.contractId}' not found for $description")
+      }
+    } yield (locks.map(_.contract), lockedAmulets)
+  }
+
+  /** Discloses the `LockedAmulet`s of the governance locks that the accept of a governance lock
+    * proposal resolves by key, as the controller may not be able to see them.
+    *
+    * Also discloses the locks themselves when `discloseLocks` is `true`.
     */
-  def getGovernanceLockTransferAcceptContext[
+  def getGovernanceLockProposalContext[
       DisclosedContract,
       ChoiceContext,
       Builder <: ChoiceContextBuilder[DisclosedContract, ChoiceContext, Builder],
   ](
       description: String,
-      source: governancelock.GovernanceLockKey,
+      key: governancelock.GovernanceLockKey,
+      discloseLocks: Boolean,
+      requireLockedAmulet: Boolean,
+      proposalLockedAmulet: Option[amulet.LockedAmulet.ContractId],
       store: ScanStore,
       fetcher: ChoiceContextContractFetcher,
       clock: Clock,
       newBuilder: String => Builder,
-  )(implicit
-      ec: ExecutionContext,
-      tc: TraceContext,
-  ): Future[ChoiceContext] = {
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[ChoiceContext] =
     for {
-      locks <- store.listGovernanceLocksByKey(
-        source,
-        PageLimit.tryCreate(maxGovernanceLockTransferSourceLocks),
+      data <- getGovernanceLockProposalData(
+        description,
+        key,
+        requireLock = true,
+        requireLockedAmulet,
+        proposalLockedAmulet,
+        store,
+        fetcher,
       )
-      _ = if (locks.isEmpty)
-        throw io.grpc.Status.NOT_FOUND
-          .withDescription(s"No GovernanceLock with key $source found for $description")
-          .asRuntimeException()
-      lockedAmulets <- fetcher
-        .lookupContractsById(amulet.LockedAmulet.COMPANION)(
-          locks.map(_.payload.lockedAmulet)
-        )
-      // The batch lookup omits the ids it can't find, so report the first lock
-      // whose `LockedAmulet` is missing.
-      found = lockedAmulets.map(_.contractId.contractId).toSet
-      _ = locks
-        .find(lock => !found(lock.payload.lockedAmulet.contractId))
-        .foreach { lock =>
-          val lockedAmuletId = lock.payload.lockedAmulet
-          throw io.grpc.Status.NOT_FOUND
-            .withDescription(
-              s"LockedAmulet '${lockedAmuletId.contractId}' of GovernanceLock " +
-                s"'${lock.contractId.contractId}' not found for $description"
-            )
-            .asRuntimeException()
-        }
+      (locks, lockedAmulets) = data
       (choiceContextBuilder, _) <- getAmuletRulesTransferContext[
         DisclosedContract,
         ChoiceContext,
         Builder,
       ](store, clock, newBuilder)
-    } yield choiceContextBuilder
-      .discloseAll(locks.map(_.contract))
-      .discloseAll(lockedAmulets)
-      .build()
-  }
-
+      _ = if (discloseLocks) choiceContextBuilder.discloseAll(locks)
+      result = choiceContextBuilder.discloseAll(lockedAmulets).build()
+    } yield result
 }

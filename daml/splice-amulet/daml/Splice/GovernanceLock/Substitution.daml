@@ -52,7 +52,17 @@ template GovernanceLockSubstitution with
     votes : Optional Proposal.ProposalVotes -- ^ Votes recorded so far.
   where
     signatory target.dso, governanceLockSubstitutionProposers this
-    observer target.owner, governanceLockObservers target.specification, allControllers (governanceLockSubstitutionControllers this)
+    observer target.owner,
+             -- The presence of `proposers` is an indicator that we can remove the featured app right provider as an observer.
+             -- Contracts created prior to the addition of custom controllers have the provider as an observer,
+             -- so to remain SCU-compatible we must only remove it on new contracts.
+             --
+             -- We do not want the FA provider to be an observer to avoid funds
+             -- being blocked due to their vetting state being out of date.
+             (case proposers of
+                Some _ -> []
+                None -> governanceLockObservers target.specification),
+             allControllers (governanceLockSubstitutionControllers this)
     -- A proposal by the target lock owner is funded by the target lock, not by `lockedAmulet`
     ensure validationSucceeds (validateGovernanceLockSubstitution this)
 
@@ -230,7 +240,8 @@ governanceLock_executeSubstitution Proposal.ProposalExecuteArgs{..} = do
     lockedAmulet = newLockedAmulet
     specification = setNewGovernanceLockControllers target.specification newControllers
     originalLockCid
-    requestedAt = requestedAt
+    requestedAt
+    featuredAppProviderIsObserver = Some False
   pure GovernanceLock_SubstitutionResult_Completed with
     lockCid = newLockCid
     remainingLockCid

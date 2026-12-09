@@ -116,6 +116,7 @@ testCustomControllers_substitution ops selfSubstitution vestingLock testSingleSt
           specification = expectedSpecification
           originalLockCid = toAnyContractId <$> substitutionCid
           requestedAt
+          featuredAppProviderIsObserver = Some False
 
         [(_, remainingLock)] <- queryFilter @GovernanceLock targetOwner \l -> l.owner == targetOwner && l.specification == target.specification
         remainingLock === GovernanceLock with
@@ -126,6 +127,7 @@ testCustomControllers_substitution ops selfSubstitution vestingLock testSingleSt
           specification = target.specification
           originalLockCid = Some (toAnyContractId fullLockCid)
           requestedAt = target.requestedAt
+          featuredAppProviderIsObserver = Some False
 
   checkLocks [(20000.0, Some substitutionCid)] 50000.0
 
@@ -226,6 +228,7 @@ testCustomControllers_unlock ops = do
       vestingControllers
     originalLockCid = Some (toAnyContractId unlockCid)
     requestedAt = vestingStartTime
+    featuredAppProviderIsObserver = Some False
 
   remainingLock === GovernanceLock with
     dso = lock.dso
@@ -235,6 +238,7 @@ testCustomControllers_unlock ops = do
     specification = GLS_FullLock fullSpec
     originalLockCid = Some (toAnyContractId lockCid)
     requestedAt = lock.requestedAt
+    featuredAppProviderIsObserver = Some False
 
   -- Failures
   -----------
@@ -324,6 +328,7 @@ testCustomControllers_withdraw ops = do
           specification = GLS_VestingLock vestingSpec with vestingPeriod = days 40
           originalLockCid = Some (toAnyContractId fullLockCid)
           requestedAt = vestingLock.requestedAt
+          featuredAppProviderIsObserver = Some False
         -- archive the remaining lock so later tests don't see it
         submit (actAs remainingLock.dso <> actAs alice) $ archiveCmd remainingLockCid
 
@@ -426,6 +431,7 @@ testCustomControllers_transfer ops vestingLock testSingleStep = do
           specification = setNewGovernanceLockControllers source.specification newControllers
           originalLockCid = toAnyContractId <$> transferCid
           requestedAt
+          featuredAppProviderIsObserver = Some False
         [(_, remainingLock)] <- queryFilter @GovernanceLock alice \l -> l.owner == alice
         remainingLock === GovernanceLock with
           dso = source.dso
@@ -435,6 +441,7 @@ testCustomControllers_transfer ops vestingLock testSingleStep = do
           specification = source.specification
           originalLockCid = Some (toAnyContractId fullLockCid)
           requestedAt = source.requestedAt
+          featuredAppProviderIsObserver = Some False
 
   checkLocks [(20000.0, Some transferCid)] 50000.0
 

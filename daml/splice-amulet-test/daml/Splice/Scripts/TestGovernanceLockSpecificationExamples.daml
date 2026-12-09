@@ -140,6 +140,7 @@ test_example_lockDisplay = do
           vestingControllers = Some $ makeControllersSpecification [[a, x]]
         originalLockCid = None
         requestedAt = epoch
+        featuredAppProviderIsObserver = Some False
 
   checkDisplayedAs' (view $ toInterface @V1.TransferInstruction lock) DisplayedTransfer with
     sender = "A"

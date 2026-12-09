@@ -213,6 +213,7 @@ governanceLock_executeTransfer Proposal.ProposalExecuteArgs{..} = do
     specification = setNewGovernanceLockControllers lock.specification newControllers
     originalLockCid = toAnyContractId <$> optional proposalCid Some originalProposalCid
     requestedAt
+    featuredAppProviderIsObserver = Some False
   pure GovernanceLock_TransferResult_Completed with
     lockCid = newLockCid
     remainingLockCid = result.remainingLockCid
