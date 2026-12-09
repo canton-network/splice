@@ -19,94 +19,127 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
 
   "prunable" should {
 
-    "be nothing while bulk storage has committed no updates" in {
-      prunable(
-        days,
-        Some(muchLater),
-        CantonTimestamp.MinValue,
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe None
-    }
-
-    "be nothing with an unlimited analyzable time window" in {
-      prunable(
-        days,
-        None,
-        muchLater,
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe None
-    }
-
-    "be nothing while the first day is not fully committed to bulk storage" in {
-      prunable(
-        days,
-        Some(muchLater),
-        endOfDay1.minusSeconds(1),
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe None
-    }
-
-    "be nothing while the first day ends inside the analyzable time window" in {
-      prunable(
-        days,
-        Some(endOfDay1.minusSeconds(1)),
-        muchLater,
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe None
-    }
-
-    "be the oldest day once it is committed and before the analyzable time window" in {
-      prunable(
-        days,
-        Some(endOfDay1),
-        endOfDay1,
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe Some(day1)
-    }
-
-    "be the oldest day when several days are prunable" in {
-      prunable(
-        days,
-        Some(muchLater),
-        muchLater,
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe Some(day1)
-    }
-
-    "be nothing while the update history is not loaded from bulk storage" in {
-      prunable(
-        days,
-        Some(muchLater),
-        muchLater,
-        updateHistoryLoaded = false,
-        legacyTablesExist = false,
-      ) shouldBe None
-    }
-
-    "be nothing while legacy update history tables exist" in {
-      prunable(
-        days,
-        Some(muchLater),
-        muchLater,
-        updateHistoryLoaded = true,
-        legacyTablesExist = true,
-      ) shouldBe None
-    }
-
-    "be nothing without partitions" in {
-      prunable(
-        Set.empty,
-        Some(muchLater),
-        muchLater,
-        updateHistoryLoaded = true,
-        legacyTablesExist = false,
-      ) shouldBe None
+    "be the oldest day committed and before the analyzable time window" in {
+      forEvery(
+        Table(
+          (
+            "case",
+            "days",
+            "startAtw",
+            "committed",
+            "updateHistoryLoaded",
+            "legacyTablesExist",
+            "expected",
+          ),
+          (
+            "be nothing while bulk storage has committed no updates",
+            days,
+            Some(muchLater),
+            CantonTimestamp.MinValue,
+            true,
+            false,
+            None,
+          ),
+          (
+            "be nothing with an unlimited analyzable time window",
+            days,
+            None,
+            muchLater,
+            true,
+            false,
+            None,
+          ),
+          (
+            "be nothing while the first day is not fully committed to bulk storage",
+            days,
+            Some(muchLater),
+            endOfDay1.minusSeconds(1),
+            true,
+            false,
+            None,
+          ),
+          (
+            "be nothing while the first day ends inside the analyzable time window",
+            days,
+            Some(endOfDay1.minusSeconds(1)),
+            muchLater,
+            true,
+            false,
+            None,
+          ),
+          (
+            "be the oldest day once it is committed and before the analyzable time window",
+            days,
+            Some(endOfDay1),
+            endOfDay1,
+            true,
+            false,
+            Some(day1),
+          ),
+          (
+            "be the oldest day when several days are prunable",
+            days,
+            Some(muchLater),
+            muchLater,
+            true,
+            false,
+            Some(day1),
+          ),
+          (
+            "be nothing while the update history is not loaded from bulk storage",
+            days,
+            Some(muchLater),
+            muchLater,
+            false,
+            false,
+            None,
+          ),
+          (
+            "be the oldest day once the update history is loaded from bulk storage",
+            days,
+            Some(muchLater),
+            muchLater,
+            true,
+            false,
+            Some(day1),
+          ),
+          (
+            "be nothing while legacy update history tables exist",
+            days,
+            Some(muchLater),
+            muchLater,
+            true,
+            true,
+            None,
+          ),
+          (
+            "be the oldest day once no legacy update history tables exist",
+            days,
+            Some(muchLater),
+            muchLater,
+            true,
+            false,
+            Some(day1),
+          ),
+          (
+            "be nothing without partitions",
+            Set.empty[LocalDate],
+            Some(muchLater),
+            muchLater,
+            true,
+            false,
+            None,
+          ),
+        )
+      ) { (_, days, startAtw, committed, updateHistoryLoaded, legacyTablesExist, expected) =>
+        prunable(
+          days,
+          startAtw,
+          committed,
+          updateHistoryLoaded = updateHistoryLoaded,
+          legacyTablesExist = legacyTablesExist,
+        ) shouldBe expected
+      }
     }
   }
 }

@@ -53,7 +53,7 @@ class PruneUpdateHistoryTrigger(
       } yield {
         if (!loaded)
           logger.debug(
-            "Not pruning update history while it is loaded from bulk storage, or its history start is not known"
+            "Not pruning update history while it is being loaded from bulk storage, or its history start is not known"
           )
         PruneUpdateHistoryTrigger
           .prunable(
