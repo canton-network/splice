@@ -18,7 +18,11 @@ import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.sequencing.{GrpcSequencerConnection, SequencerConnections}
+import com.digitalasset.canton.sequencing.{
+  GrpcSequencerConnection,
+  SequencerConnectionPenaltyConfig,
+  SequencerConnections,
+}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.{
   ParticipantId,
@@ -166,6 +170,7 @@ class JoiningNodeInitializer(
             config.participantClient.sequencerConnectionPoolDelays.toInternal,
           subscriptionLivenessLimits =
             config.participantClient.subscriptionLivenessLimits.toInternal,
+          sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
         ),
         // Set manualConnect = true to avoid any issues with interrupted SV onboardings.
         // This is changed to false after SV onboarding completes.
@@ -201,10 +206,16 @@ class JoiningNodeInitializer(
       )
       decentralizedSynchronizerId = psid.logical
       dsoPartyHosting = newDsoPartyHosting(dsoPartyId)
-      dsoPartyIsAuthorized <- dsoPartyHosting.isDsoPartyAuthorizedOn(
-        decentralizedSynchronizerId,
-        registeredGlobalSync,
-        participantId,
+      dsoPartyIsAuthorized <- retryProvider.retry(
+        RetryFor.WaitingOnInitDependency,
+        "isDsoPartyAuthorizedOn",
+        "Check whether the DSO party is authorized on our participant in joinDsoAndOnboardNodes",
+        dsoPartyHosting.isDsoPartyAuthorizedOn(
+          decentralizedSynchronizerId,
+          registeredGlobalSync,
+          participantId,
+        ),
+        logger,
       )
       _ <-
         // do not reconnect if we host the party, as we can be in some LSU stage and the participant cannot reconnect if the new sync is not functional
@@ -298,6 +309,7 @@ class JoiningNodeInitializer(
               retryProvider,
               loggerFactory,
               config.scan,
+              packageVersionSupport,
             )
             dsoAutomation <-
               newSvDsoAutomationService(
@@ -885,6 +897,7 @@ class JoiningNodeInitializer(
                   retryProvider,
                   loggerFactory,
                   config.scan,
+                  packageVersionSupport,
                 )
                 dsoAutomation <- newSvDsoAutomationService(
                   svStore,

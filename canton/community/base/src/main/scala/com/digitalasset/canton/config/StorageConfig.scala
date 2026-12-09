@@ -8,8 +8,9 @@ import com.digitalasset.canton.config.RequireTypes.{PositiveInt, PositiveNumeric
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.logging.{NamedLogging, TracedLogger}
 import com.digitalasset.canton.tracing.TraceContext
-import com.typesafe.config.{Config, ConfigFactory, ConfigValueFactory}
+import com.typesafe.config.{Config, ConfigFactory, ConfigObject, ConfigValueFactory}
 
+import java.util.Locale
 import scala.jdk.CollectionConverters.*
 
 /** Various database related settings
@@ -102,92 +103,42 @@ final case class DbParametersConfig(
 }
 
 /** Various settings to control batching behaviour related to db queries
-  *
-  * @param maxItemsInBatch
-  *   maximum number of items in a batch (default value)
-  * @param maxTopologyWriteBatchSize
-  *   maximum number of items in a write batch
-  * @param maxTopologyUpdateBatchSize
-  *   maximum number of items in an update batch
-  * @param ledgerApiPruningBatchSize
-  *   Number of events to prune from the ledger api server index-database at a time during automatic
-  *   background pruning. Canton-internal store pruning happens at the smaller batch size of
-  *   "maxPruningBatchSize" to minimize memory usage whereas ledger-api-server index-db pruning
-  *   needs sufficiently large batches to amortize the database overhead of "skipping over" active
-  *   contracts.
-  * @param maxAcsImportBatchSize
-  *   maximum number of active contracts in a batch to be imported
-  * @param parallelism
-  *   number of parallel queries to the db. defaults to 8
-  * @param aggregator
-  *   batching configuration for DB queries
-  * @param inFlightAggregationsQueryInterval
-  *   (optionally) split aggregator queries into intervals of this duration to avoid sequential
-  *   scans. When too many query intervals are generated, query interval splitting does not occur.
-  * @param mediatorFetchFinalizedResponsesAggregator
-  *   batching configuration for the mediator for fetching finalized responses
-  * @param mediatorStoreFinalizedResponsesAggregator
-  *   batching configuration for the mediator for storing finalized responses
-  * @param maxPruningBatchSize
-  *   maximum number of events to prune from a participant at a time, used to break up canton
-  *   participant-internal batches
-  * @param maxPruningTimeInterval
-  *   split pruning queries into intervals of this duration to avoid sequential scans
-  * @param pruningParallelism
-  *   number of parallel pruning queries to the db. defaults to 2
-  * @param topologyCacheAggregator
-  *   number of parallel requests for the topology cache read side
-  * @param maxStakeholderGroupsBatchSize
-  *   maximum number of stakeholder groups in a batch when reading commitments from a snapshot
   */
-final case class BatchingConfig(
-    maxItemsInBatch: PositiveNumeric[Int] = BatchingConfig.defaultMaxItemsBatch,
-    maxTopologyWriteBatchSize: PositiveNumeric[Int] =
-      BatchingConfig.defaultMaxTopologyWriteBatchSize,
-    maxTopologyUpdateBatchSize: PositiveNumeric[Int] =
-      BatchingConfig.defaultMaxTopologyUpdateBatchSize,
-    ledgerApiPruningBatchSize: PositiveNumeric[Int] =
-      BatchingConfig.defaultLedgerApiPruningBatchSize,
-    maxAcsImportBatchSize: PositiveNumeric[Int] = BatchingConfig.defaultMaxAcsImportBatchSize,
-    parallelism: PositiveNumeric[Int] = BatchingConfig.defaultBatchingParallelism,
-    aggregator: BatchAggregatorConfig = BatchingConfig.defaultAggregator,
-    inFlightAggregationsQueryInterval: Option[PositiveFiniteDuration] =
-      BatchingConfig.defaultInFlightAggregationsQueryInterval,
-    contractStoreAggregator: BatchAggregatorConfig = BatchingConfig.defaultContractStoreAggregator,
-    mediatorFetchFinalizedResponsesAggregator: BatchAggregatorConfig =
-      BatchingConfig.defaultAggregator,
-    mediatorStoreFinalizedResponsesAggregator: BatchAggregatorConfig =
-      BatchingConfig.defaultAggregator,
-    maxPruningBatchSize: PositiveNumeric[Int] = BatchingConfig.defaultMaxPruningBatchSize,
-    maxPruningTimeInterval: PositiveFiniteDuration = BatchingConfig.defaultMaxPruningTimeInterval,
-    pruningParallelism: PositiveNumeric[Int] = BatchingConfig.defaultPruningParallelism,
-    topologyCacheAggregator: BatchAggregatorConfig = BatchingConfig.defaultAggregator,
-    maxStakeholderGroupsBatchSize: PositiveNumeric[Int] =
-      BatchingConfig.defaultMaxStakeholderGroupsBatchSize,
-)
+trait BatchingConfig {
+
+  /** Maximum number of items in a batch (default value). */
+  def maxItemsInBatch: PositiveNumeric[Int]
+
+  /** Maximum number of items in a write batch. */
+  def maxTopologyWriteBatchSize: PositiveNumeric[Int]
+
+  /** Maximum number of items in an update batch. */
+  def maxTopologyUpdateBatchSize: PositiveNumeric[Int]
+
+  /** Number of parallel queries to the db. Defaults to 8. */
+  def parallelism: PositiveNumeric[Int]
+
+  /** Batching configuration for DB queries. */
+  def aggregator: BatchAggregatorConfig
+
+  /** Number of parallel pruning queries to the db. Defaults to 2. */
+  def pruningParallelism: PositiveNumeric[Int]
+
+  /** Number of parallel requests for the topology cache read side. */
+  def topologyCacheAggregator: BatchAggregatorConfig
+}
 
 object BatchingConfig {
 
-  private val defaultMaxItemsBatch: PositiveInt = PositiveNumeric.tryCreate(100)
-  private val defaultMaxTopologyWriteBatchSize: PositiveInt = PositiveNumeric.tryCreate(1000)
-  private val defaultMaxTopologyUpdateBatchSize: PositiveInt = PositiveNumeric.tryCreate(1000)
-  private val defaultBatchingParallelism: PositiveInt = PositiveNumeric.tryCreate(8)
-  private val defaultLedgerApiPruningBatchSize: PositiveInt = PositiveNumeric.tryCreate(50000)
-  private val defaultMaxAcsImportBatchSize: PositiveNumeric[Int] = PositiveNumeric.tryCreate(1000)
-  private val defaultAggregator: BatchAggregatorConfig.Batching =
+  private[canton] val defaultMaxItemsBatch: PositiveInt = PositiveNumeric.tryCreate(100)
+  private[canton] val defaultMaxTopologyWriteBatchSize: PositiveInt =
+    PositiveNumeric.tryCreate(1000)
+  private[canton] val defaultMaxTopologyUpdateBatchSize: PositiveInt =
+    PositiveNumeric.tryCreate(1000)
+  private[canton] val defaultBatchingParallelism: PositiveInt = PositiveNumeric.tryCreate(8)
+  private[canton] val defaultAggregator: BatchAggregatorConfig.Batching =
     BatchAggregatorConfig.Batching()
-  private val defaultInFlightAggregationsQueryInterval: Option[PositiveFiniteDuration] = None
-  private val defaultContractStoreAggregator: BatchAggregatorConfig.Batching =
-    BatchAggregatorConfig.Batching(
-      maximumInFlight = PositiveNumeric.tryCreate(5),
-      maximumBatchSize = PositiveNumeric.tryCreate(50),
-    )
-  private val defaultMaxPruningBatchSize: PositiveInt = PositiveNumeric.tryCreate(1000)
-  // default of 30min corresponds to 1440 pruning queries after 30 days downtime, which is a reasonable tradeoff
-  private val defaultMaxPruningTimeInterval: PositiveFiniteDuration =
-    PositiveFiniteDuration.ofMinutes(30)
-  private val defaultPruningParallelism: PositiveInt = PositiveNumeric.tryCreate(2)
-  private val defaultMaxStakeholderGroupsBatchSize: PositiveInt = PositiveNumeric.tryCreate(1000)
+  private[canton] val defaultPruningParallelism: PositiveInt = PositiveNumeric.tryCreate(2)
 }
 
 final case class ConnectionAllocation(
@@ -368,16 +319,26 @@ object StorageConfig {
   */
 sealed trait DbConfig extends StorageConfig with PrettyPrinting {
 
-  /** Function to combine the defined migration path together with dev version changes */
-  final def buildMigrationsPaths(devVersionSupport: Boolean): Seq[String] =
+  /** Function to combine the defined migration path together with dev version changes
+    *
+    * @param includeRepeatableMigrations
+    *   Repeatable migrations reference tables that might not exist in older revisions. Set to false
+    *   to skip them.
+    */
+  final def buildMigrationsPaths(
+      devVersionSupport: Boolean,
+      includeRepeatableMigrations: Boolean = true,
+  ): Seq[String] =
     if (parameters.migrationsPaths.nonEmpty)
       parameters.migrationsPaths
-    else if (devVersionSupport)
-      Seq(stableMigrationPath, devMigrationPath, defaultTableSettingsPath) ++
-        parameters.repeatableMigrationsPaths
-    else
-      Seq(stableMigrationPath, defaultTableSettingsPath) ++
-        parameters.repeatableMigrationsPaths
+    else {
+      val versionedMigrationsPaths =
+        if (devVersionSupport) Seq(stableMigrationPath, devMigrationPath)
+        else Seq(stableMigrationPath)
+      if (includeRepeatableMigrations)
+        versionedMigrationsPaths ++ (defaultTableSettingsPath +: parameters.repeatableMigrationsPaths)
+      else versionedMigrationsPaths
+    }
 
   protected def devMigrationPath: String
   protected def stableMigrationPath: String
@@ -385,10 +346,7 @@ sealed trait DbConfig extends StorageConfig with PrettyPrinting {
 
   override protected def pretty: Pretty[DbConfig] =
     prettyOfClass(
-      param(
-        "config",
-        _.config.toString.replaceAll("\"password\":\".*?\"", "\"password\":\"???\"").unquoted,
-      ),
+      param("config", c => DbConfig.hideConfidential(c.config).toString.unquoted),
       param("parameters", _.parameters),
     )
 }
@@ -508,7 +466,7 @@ object DbConfig {
             assertOnString(c, "url", _.contains(":mem:"))
           if (isInMemory && !containsOption(c, "DB_CLOSE_DELAY", "-1")) {
             logger.warn(
-              s"Given H2 config is in-memory and does not contain DB_CLOSE_DELAY=-1. Automatically added this to avoid accidentally losing all data. $c"
+              "Given H2 config is in-memory and does not contain DB_CLOSE_DELAY=-1. Automatically added this to avoid accidentally losing all data."
             )
             c.withValue("properties.DB_CLOSE_DELAY", ConfigValueFactory.fromAnyRef("-1"))
           } else c
@@ -544,15 +502,33 @@ object DbConfig {
       c
   }
 
-  /** strip the password and the url out of the config object */
+  /** Masks every value whose key contains "password" or "url" (ignoring case), at the root and in
+    * `properties`. This covers the keys that Slick, HikariCP and the JDBC drivers accept, such as
+    * `jdbcUrl`, `properties.URL` and `properties.sslpassword`. URLs are masked in full because they
+    * can embed credentials.
+    */
   def hideConfidential(config: Config): Config = {
-    val hidden = ConfigValueFactory.fromAnyRef("****")
-    val replace = Seq("password", "properties.password", "url", "properties.url")
-    replace.foldLeft(config) { case (acc, path) =>
-      if (acc.hasPath(path))
-        acc.withValue(path, hidden)
-      else acc
-    }
+    val root = maskConfidentialKeys(config.root())
+    Option(root.get("properties"))
+      .collect { case properties: ConfigObject =>
+        root.withValue("properties", maskConfidentialKeys(properties))
+      }
+      .getOrElse(root)
+      .toConfig
+  }
+
+  private def maskConfidentialKeys(obj: ConfigObject): ConfigObject =
+    obj
+      .keySet()
+      .asScala
+      .filter(isConfidentialKey)
+      .foldLeft(obj)((acc, key) =>
+        acc.withValue(key, ConfigValueFactory.fromAnyRef(Confidential.Mask))
+      )
+
+  private def isConfidentialKey(key: String): Boolean = {
+    val lowerCaseKey = key.toLowerCase(Locale.ROOT)
+    lowerCaseKey.contains("password") || lowerCaseKey.contains("url")
   }
 
 }

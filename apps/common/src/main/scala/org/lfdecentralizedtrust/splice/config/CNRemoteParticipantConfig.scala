@@ -3,7 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.config
 
-import com.digitalasset.canton.config.FullClientConfig
+import com.digitalasset.canton.config.{Confidential, FullClientConfig}
 import com.digitalasset.canton.participant.config.{BaseParticipantConfig, RemoteParticipantConfig}
 
 trait BaseParticipantClientConfig extends BaseParticipantConfig {
@@ -19,8 +19,8 @@ trait BaseParticipantClientConfig extends BaseParticipantConfig {
     RemoteParticipantConfig(
       adminApi.clientConfig,
       ledgerApi.clientConfig,
-      token = ledgerApi.authConfig.adminToken,
-      adminApiToken = adminApi.authConfig.adminToken,
+      token = ledgerApi.authConfig.adminToken.map(Confidential(_)),
+      adminApiToken = adminApi.authConfig.adminToken.map(Confidential(_)),
     )
 }
 

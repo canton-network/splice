@@ -37,7 +37,6 @@ class DockerComposeValidatorFrontendIntegrationTest
   val testDumpDir: Path = Paths.get("apps/app/src/test/resources/dumps")
   val partyHint = "da-ComposeValidator-1"
 
-  // The wallet gateway and portfolio UI deployed by `start.sh -g` (see compose-wallet-gateway.yaml)
   override protected val walletGatewayUrl = "http://walletgateway.localhost/"
   override protected val portfolioUrl = "http://portfolio.localhost/"
   override protected val walletGatewayNetworkName = "Splice validator"
@@ -67,6 +66,8 @@ class DockerComposeValidatorFrontendIntegrationTest
       "-w",
       "-p",
       partyHint,
+      // TODO(#8730) switch to -B before -b is removed in 0.12.0; the local SV publishes its sequencer as
+      //  http://localhost:5108, which the validator container cannot reach, so this needs a reachable published URL first.
       "-b",
     ) ++ startFlags).asJava
     val builder = new ProcessBuilder(command)
@@ -116,7 +117,7 @@ class DockerComposeValidatorFrontendIntegrationTest
         .resolve("compose-validator-backup")
         .resolve(java.time.Instant.now.toEpochMilli.toString)
 
-    withComposeValidator(startFlags = Seq("-g")) {
+    withComposeValidator() {
       withFrontEnd("frontend") { implicit webDriver =>
         eventuallySucceeds()(go to s"http://wallet.localhost")
         actAndCheck(timeUntilSuccess = 60.seconds)(
@@ -450,7 +451,7 @@ class DockerComposeValidatorFrontendIntegrationTest
       clue("Restart the validator, with auth") {
         startComposeValidator(
           extraClue = "with auth",
-          startFlags = Seq("-a", "-g", "-P", "da-composeValidator-13"),
+          startFlags = Seq("-a", "-P", "da-composeValidator-13"),
           extraEnv = Seq(
             "GCP_CLUSTER_BASENAME" -> "cidaily" // Any cluster should work, as long as its UI auth0 apps were created with the localhost callback URLs
           ),

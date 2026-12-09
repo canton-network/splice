@@ -16,7 +16,6 @@ import qualified DA.Map as Map
 import DA.Optional (fromOptional, isNone, isSome, optionalToList, whenSome)
 import DA.Set (Set)
 import qualified DA.Set as Set
-import DA.TextMap (TextMap)
 import qualified DA.TextMap as TextMap
 import DA.Traversable (forA)
 import qualified DA.Text as T
@@ -29,10 +28,11 @@ import Splice.Api.Token.HoldingV1 qualified as Api.Token.HoldingV1
 import Splice.Api.Token.TransferInstructionV1(TransferInstruction_Update(..), TransferInstructionResult, TransferInstruction)
 
 import Splice.TokenStandard.Utils
-  ( basicAccount, eventLog_holdingsChangeDefaultImpl, reasonToMeta, mintAccount, burnAccount )
+  ( basicAccount, eventLog_holdingsChangeDefaultImpl, reasonToMeta, mintAccount, burnAccount, require', isLessR )
 
 import Splice.Amulet
 import Splice.Amulet.CryptoHash qualified as CryptoHash
+import Splice.Amulet.DedicatedSynchronizer
 import Splice.Amulet.RewardAccountingV2
 import Splice.Amulet.TokenApiUtils
 import Splice.AmuletConfig
@@ -168,6 +168,23 @@ data AmuletRules_UpdateExternalPartyConfigStatesResult = AmuletRules_UpdateExter
     newExternalPartyConfigStateCid : ContractId ExternalPartyConfigState
   deriving (Show, Eq, Serializable)
 
+data AmuletRules_MigrateContractStateSchemaResult = AmuletRules_MigrateContractStateSchemaResult
+  with
+    newAmuletRulesCid : ContractId AmuletRules
+    changesDescription : [(Int, Text)]
+      -- ^ Short description of what changed, for each schema version for which migration was applied.
+  deriving (Show, Eq, Serializable)
+
+-- | The latest contract state schema version that AmuletRules can be migrated to.
+-- When bumping this, add the corresponding migration step to `AmuletRules_MigrateContractStateSchema`.
+--
+-- Version 0 corresponds to `contractStateSchemaVersion = None`. There are no migrations yet,
+-- so `AmuletRules_MigrateContractStateSchema` cannot be exercised successfully yet.
+--
+-- When a migration is added perform the `AmuletRules_MigrateContractStateSchema` in `DsoBootstrap_Bootstrap`.
+latestContractStateSchemaVersion : Int
+latestContractStateSchemaVersion = 0
+
 -- | The rules governing how Amulet users can modify the Amulet state managed by the DSO party.
 template AmuletRules
   with
@@ -176,7 +193,6 @@ template AmuletRules
     isDevNet : Bool
     contractStateSchemaVersion : Optional Int
       -- Schema version for amulet rules and associated contracts. Intended for bootstrapping new required contracts.
-      -- Currently still unused but added so apps can start recompiling against the new version and don't break once it will be set.
   where
     ensure validAmuletConfig configSchedule.initialValue && null configSchedule.futureValues && fromOptional 0 contractStateSchemaVersion >= 0
 
@@ -302,6 +318,9 @@ template AmuletRules
         -- Party that the sender expects to represent the DSO party of the AmuletRules contract they are calling.
         -- Must always be set to protect from malicious delegees swapping the AmuletRules contract out for
         -- one under their control.
+        optPaymasterTrafficPurchase : Optional PaymasterTrafficPurchase
+        -- A paymaster's purchase for its dedicated synchronizer. Must be given for a synchronizer
+        -- that is not part of the decentralized synchronizer, and must not be given for one that is.
       controller provider
       do
         checkExpectedDso dso expectedDso
@@ -311,6 +330,7 @@ template AmuletRules
         csum <- summarizeAndValidateContext eventLogCid context dso
           (getDevelopmentFundManagerBlacklist configUsd) provider provider
         let trafficConfig = trafficPurchaseConfigFromAmuletConfig configUsd contextMiningRound
+        paymaster <- fetchOptPaymasterPurchaseReceipt dso trafficConfig provider synchronizerId trafficAmount optPaymasterTrafficPurchase
         result <- buyMemberTraffic eventLogCid csum trafficConfig
           MemberTrafficPurchase with
             provider
@@ -318,6 +338,7 @@ template AmuletRules
             synchronizerId
             migrationId
             trafficAmount
+            paymaster
           (trafficCost trafficConfig csum.amuletPrice trafficAmount)
           inputs
           (IssueValidatorRewardCoupon contextMiningRound.round)
@@ -423,6 +444,7 @@ template AmuletRules
       controller provider
       do
         require "isDevNet flag is true" isDevNet
+        require "opsParties has at most 20 entries" (optional 0 length opsParties <= 20)
         featuredAppRightCid <- create FeaturedAppRight with dso; provider; activityWeight; appKind; opsParties
         return AmuletRules_DevNet_FeatureAppResult with ..
 
@@ -971,15 +993,19 @@ template AmuletRules
             markerCids <- forA (optionalToList configUsd.featuredAppActivityMarkerAmount) $ \amountUsd -> do
               let amountAmulet = amountUsd / round.amuletPrice
               if amountAmulet > 0.0
-                then
-                  forA (Map.toList groupedMarkers) $ \((provider, beneficiary), weight) ->
-                    create AppRewardCoupon with
-                      dso
-                      provider
-                      beneficiary = Some beneficiary
-                      featured = True
-                      round = round.round
-                      amount = amountAmulet * weight
+                then do
+                  let coupons = do
+                        ((provider, beneficiary), weight) <- Map.toList groupedMarkers
+                        let amount = amountAmulet * weight
+                        guard (amount > 0.0)
+                        pure AppRewardCoupon with
+                          dso
+                          provider
+                          beneficiary = Some beneficiary
+                          featured = True
+                          round = round.round
+                          amount
+                  forA coupons create
                 else pure []
             pure AmuletRules_ConvertFeaturedAppActivityMarkersResult with appRewardCouponCids = concat markerCids
 
@@ -997,7 +1023,9 @@ template AmuletRules
           let instrView = view instr
 
           require "The controller must be the admin of the transfer instruction's instrument" (instrView.transfer.instrumentId.admin == dso)
-
+          -- Only exercise transfer instructions created with the DSO party's authority, i.e., by Amulet's
+          -- AmuletTransferInstruction. We cannot check the template directly, as its module imports this one.
+          require "The transfer instruction must be signed by the DSO party" (dso `elem` signatory instr)
 
           exercise input.transferInstructionCid TransferInstruction_Update with
             extraActors = []
@@ -1039,6 +1067,20 @@ template AmuletRules
           amuletSwitchOverTimes = config.amuletSwitchOverTimes
           governanceLockConfig = config.governanceLockConfig
         pure AmuletRules_UpdateExternalPartyConfigStatesResult with ..
+
+    -- Migrate the contract state schema to latest version and create necessary contracts
+    choice AmuletRules_MigrateContractStateSchema : AmuletRules_MigrateContractStateSchemaResult
+      controller dso
+      do
+        let currentVersion = fromOptional 0 contractStateSchemaVersion
+        require' ("currentVersion", currentVersion) isLessR
+          ("latestContractStateSchemaVersion", latestContractStateSchemaVersion)
+        -- Add the migration steps for every version > currentVersion here,
+        -- and describe each of them in the result.
+        let changesDescription = []
+        newAmuletRulesCid <- create this with
+          contractStateSchemaVersion = Some latestContractStateSchemaVersion
+        pure AmuletRules_MigrateContractStateSchemaResult with newAmuletRulesCid; changesDescription
 
 
 data OpenMiningRoundTriple = OpenMiningRoundTriple
@@ -1142,12 +1184,6 @@ mkInsufficientFundsFailure missingAmount =
         <> requiredAmount
         <> " to complete this transfer.")
       (TextMap.fromList [("requiredAmount", requiredAmount)])
-
-spliceErrorId : Text -> Text
-spliceErrorId t = "splice.lfdecentralizedtrust.org/" <> t
-
-mkFailureStatus : Text -> FailureCategory -> Text -> TextMap Text -> FailureStatus
-mkFailureStatus errorId category message' meta = FailureStatus with message = message'; ..
 
 checkTransferConstraints: Transfer -> TransferSummary -> TransferConfigV2 unit -> Either FailureStatus ()
 checkTransferConstraints transfer summary transferConfigAmulet
@@ -1824,20 +1860,70 @@ data MemberTrafficPurchaseResult = MemberTrafficPurchaseResult with
     trafficCostUsd : Decimal
     meta : Metadata
 
-validateBuyMemberTrafficInputs : TrafficPurchaseConfig -> Text -> Int -> Either FailureStatus ()
-validateBuyMemberTrafficInputs trafficConfig synchronizerId trafficAmount
-  | not (synchronizerId `elem` trafficConfig.supportedSynchronizerIds) =
-      Left $ mkUnknownSynchronizerFailure synchronizerId
-  | trafficAmount < trafficConfig.minTrafficTopupAmount =
-      Left $ mkInsufficientTopupAmountFailure trafficAmount trafficConfig.minTrafficTopupAmount
-  | otherwise = Right ()
+-- | Validates a traffic purchase.
+--
+-- A purchase for a member of the decentralized synchronizer must be for one of the
+-- `supportedSynchronizerIds` and give a memberId.
+--
+-- A paymaster's purchase for its dedicated synchronizer must be for a synchronizer that is not one
+-- of the `supportedSynchronizerIds`, which `fetchOptPaymasterPurchaseReceipt` already selects by. The
+-- paymaster pays for the synchronizer as a whole, so the purchase's `memberId` must be empty, and a
+-- dedicated synchronizer has no migrations, so the migration id must be 0.
+--
+-- Both purchases must be for at least the `minTrafficTopupAmount`.
+validateBuyMemberTrafficInputs : TrafficPurchaseConfig -> MemberTrafficPurchase -> Either FailureStatus ()
+validateBuyMemberTrafficInputs trafficConfig purchase = do
+  case purchase.paymaster of
+    None -> validateMemberPurchase
+    Some _ -> validatePaymasterPurchase
+  validateTopupAmount
+  where
+    isSupported = purchase.synchronizerId `elem` trafficConfig.supportedSynchronizerIds
+    validateMemberPurchase
+      | not isSupported =
+          Left $ mkUnknownSynchronizerFailure purchase.synchronizerId
+      | T.isEmpty purchase.memberId =
+          Left $ mkInvalidMemberIdFailure
+            ("Traffic for synchronizer " <> purchase.synchronizerId <> " needs a memberId")
+            purchase.memberId
+      | otherwise = Right ()
+    validatePaymasterPurchase
+      | isSupported =
+          Left $ mkPaymasterPurchaseForDecentralizedSynchronizerFailure purchase.synchronizerId
+      | purchase.migrationId /= 0 =
+          Left $ mkInvalidMigrationIdFailure purchase.synchronizerId purchase.migrationId
+      | not (T.isEmpty purchase.memberId) =
+          Left $ mkInvalidMemberIdFailure
+            ("Traffic for dedicated synchronizer " <> purchase.synchronizerId <> " must have an empty memberId")
+            purchase.memberId
+      | otherwise = Right ()
+    validateTopupAmount
+      | purchase.trafficAmount < trafficConfig.minTrafficTopupAmount =
+          Left $ mkInsufficientTopupAmountFailure purchase.trafficAmount trafficConfig.minTrafficTopupAmount
+      | otherwise = Right ()
 
--- | Burn amulet to buy extra traffic on a synchronizer.
+-- | Selects the kind of a traffic purchase by its synchronizer, never by the given
+-- `PaymasterTrafficPurchase` alone. Traffic for one of the `supportedSynchronizerIds` is for a
+-- member of the decentralized synchronizer, and must not come with a paymaster's purchase. Traffic
+-- for any other synchronizer is a paymaster's purchase for its dedicated synchronizer, and needs one.
+fetchOptPaymasterPurchaseReceipt : Party -> TrafficPurchaseConfig -> Party -> Text -> Int -> Optional PaymasterTrafficPurchase -> Update (Optional PaymasterPurchaseReceipt)
+fetchOptPaymasterPurchaseReceipt dso trafficConfig provider synchronizerId trafficAmount optPaymasterTrafficPurchase
+  | synchronizerId `elem` trafficConfig.supportedSynchronizerIds = do
+      whenSome optPaymasterTrafficPurchase $ \_ ->
+        failWithStatus (mkPaymasterPurchaseForDecentralizedSynchronizerFailure synchronizerId)
+      pure None
+  | otherwise = case optPaymasterTrafficPurchase of
+      None -> failWithStatus (mkUnknownSynchronizerFailure synchronizerId)
+      Some paymasterTrafficPurchase ->
+        Some <$> fetchPaymasterPurchaseReceipt dso provider synchronizerId trafficAmount paymasterTrafficPurchase
+
+-- | Burn amulet to buy extra traffic on a synchronizer, for a member of the decentralized
+-- synchronizer or, given a paymaster's purchase, for a dedicated synchronizer as a whole.
 buyMemberTraffic
   : ContractId TransferEventsV2.EventLog -> TransferContextSummaryV2 -> TrafficPurchaseConfig
   -> MemberTrafficPurchase -> (Decimal, Decimal) -> [TransferInput] -> BurnRewardPolicy -> Update MemberTrafficPurchaseResult
 buyMemberTraffic eventLogCid csum trafficConfig purchase (trafficCostAmulet, trafficCostUsd) inputs burnRewardPolicy = do
-  case validateBuyMemberTrafficInputs trafficConfig purchase.synchronizerId purchase.trafficAmount of
+  case validateBuyMemberTrafficInputs trafficConfig purchase of
     Left failureStatus -> failWithStatus failureStatus
     Right _ -> pure ()
   (transferResult, meta) <-
@@ -1852,6 +1938,18 @@ buyMemberTraffic eventLogCid csum trafficConfig purchase (trafficCostAmulet, tra
     numPurchases = 1
     amuletSpent = trafficCostAmulet
     usdSpent = trafficCostUsd
+  -- A paymaster's purchase records its activity through the ActivityRecorder hook of
+  -- https://github.com/canton-foundation/cips/blob/main/cip-0104/cip-0104.md#app-activity-recording-extension-hook.
+  -- Zero activity is left out, so that a purchase that earns none records nothing.
+  whenSome purchase.paymaster $ \receipt -> do
+    let nonZero activity = if activity > 0 then [(receipt.paymaster, activity)] else []
+        appActivity = nonZero receipt.appActivity
+        assetActivity = nonZero receipt.assetActivity
+    unless (null appActivity && null assetActivity) $ do
+      recorderCid <- create ActivityRecorder with dso = csum.dso
+      void $ exercise recorderCid ActivityRecorder_DsoRecordActivity with
+        appActivity
+        assetActivity
   pure MemberTrafficPurchaseResult with ..
 
 data AppTransferContext = AppTransferContext

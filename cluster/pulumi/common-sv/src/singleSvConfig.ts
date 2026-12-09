@@ -48,7 +48,6 @@ const SvParticipantConfigSchema = z
     additionalJvmOptions: z.string().optional(),
     cloudSql: CloudSqlWithOverrideConfigSchema,
     resources: K8sResourceSchema,
-    disableParticipantAdminApiAuth: z.boolean().optional(),
   })
   .strict();
 const Auth0ConfigSchema = z
@@ -75,27 +74,56 @@ const SvAppConfigSchema = z
     resources: K8sResourceSchema,
   })
   .strict();
-const BulkStorageConfigSchema = z.object({
-  enabled: z.boolean(),
-});
+const BulkStorageConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    // copy the bulk storage objects before the Scan's history start from
+    // other SVs
+    backfilling: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+    // load the update history before the Scan's history start from its bulk
+    // storage
+    updateHistoryLoad: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+  })
+  .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
+    message: 'updateHistoryLoad.enabled needs bulk storage enabled',
+  })
+  .refine(c => !c.updateHistoryLoad?.enabled || c.backfilling?.enabled, {
+    message: 'updateHistoryLoad.enabled needs backfilling.enabled',
+  });
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
 
 // 1. Extract ScanBigQueryConfigSchema to validate all Datastream settings.
 //    All new fields are optional to ensure existing deployments do not fail parsing.
 const SECONDS_PER_DAY = 24 * 3600;
+// The legacy Datastream's dataFreshness on prod-like clusters, which
+// becomes its tables' max_staleness when it creates them. Existing
+// tables must be altered by hand, see
+// https://github.com/canton-network/splice/issues/2011
+export const LEGACY_DATASTREAM_DATA_FRESHNESS_SECONDS = 4 * 3600;
 export const ScanBigQueryConfigSchema = z
   .object({
     dataset: z.string(),
     prefix: z.string(),
-    functionsDataset: z.string().optional(),
-    silverDataset: z.string().optional(),
-    goldDataset: z.string().optional(),
     enableLegacyDatastream: z.boolean().default(true),
     enableStagProdDatastream: z.boolean().default(true),
-    useProdDataForFunctions: z.boolean().default(false),
     legacyDesiredState: z.enum(['RUNNING', 'PAUSED']).default('RUNNING'),
     stagProdDesiredState: z.enum(['RUNNING', 'PAUSED']).default('RUNNING'),
+    // Alert when a legacy Datastream table's max_staleness is below this,
+    // e.g. when it was lowered for debugging and not raised again.
+    legacyMinSafeStalenessSeconds: z
+      .number()
+      .int()
+      .positive()
+      .default(LEGACY_DATASTREAM_DATA_FRESHNESS_SECONDS),
     retentionPeriodSeconds: z
       .number()
       .min(3 * SECONDS_PER_DAY, {

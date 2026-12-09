@@ -33,6 +33,7 @@ import com.digitalasset.canton.participant.*
 import com.digitalasset.canton.participant.admin.*
 import com.digitalasset.canton.participant.admin.data.{LateLsuRequest, ManualLsuRequest}
 import com.digitalasset.canton.participant.admin.party.{
+  FreezingToOnboardingScheduler,
   OnboardingClearanceScheduler,
   PartyReplicationTopologyWorkflow,
   PartyReplicationTriggers,
@@ -47,7 +48,6 @@ import com.digitalasset.canton.participant.store.SynchronizerConnectionConfigSto
 import com.digitalasset.canton.participant.sync.ConnectedSynchronizer.SubmissionReady
 import com.digitalasset.canton.participant.sync.LogicalSynchronizerUpgrade.FullAutomaticLsuRequest
 import com.digitalasset.canton.participant.sync.SyncServiceError.{
-  SyncServiceBecamePassive,
   SyncServiceFailedSynchronizerConnection,
   SyncServiceSynchronizerDisabledUs,
   SyncServiceSynchronizerDisconnect,
@@ -1202,6 +1202,16 @@ private[sync] class SynchronizerConnectionsManager(
             timeouts,
           )
 
+          freezingToOnboardingScheduler = new FreezingToOnboardingScheduler(
+            participantId,
+            clearanceWorkflowContext,
+            persistent.pendingFreezingToOnboardingStore,
+            persistent.pendingOnboardingClearanceStore,
+            clock,
+            loggerFactory,
+            timeouts,
+          )
+
           lsuHandler =
             if (parameters.lsuConfig.automaticallyPerformLsu) {
               this
@@ -1224,6 +1234,7 @@ private[sync] class SynchronizerConnectionsManager(
                 parameters.cachingConfigs.transparencyCheckCache,
                 synchronizerConnectionConfig,
                 onboardingClearanceScheduler,
+                freezingToOnboardingScheduler,
                 participantId,
                 synchronizerLoggerFactory,
                 lsuHandler,
@@ -1276,8 +1287,10 @@ private[sync] class SynchronizerConnectionsManager(
                   missingKeysAlerter,
                   sequencerConnectionSuccessorListener,
                   onboardingClearanceScheduler,
+                  freezingToOnboardingScheduler,
                   synchronizerHandle.topologyClient,
                   ephemeral.recordOrderPublisher,
+                  ephemeral.ledgerApiIndexer,
                   pendingLsuOperationsStore = pendingLsuOperationsStore,
                   synchronizerConnectionConfigStore = synchronizerConnectionConfigStore,
                   persistent.pendingOnboardingClearanceStore,
@@ -1285,6 +1298,7 @@ private[sync] class SynchronizerConnectionsManager(
                   synchronizerConnectionConfig.predecessor,
                   ledgerApiIndexer.asEval.value.ledgerApiStore,
                   partyReplicationTriggersO,
+                  SynchronizerConnectionsManager.this,
                   metrics,
                 ),
               missingKeysAlerter,
@@ -1350,10 +1364,6 @@ private[sync] class SynchronizerConnectionsManager(
             case Success(UnlessShutdown.Outcome(denied: CloseReason.PermissionDenied)) =>
               handleCloseDegradation(connectedSynchronizer, fatal = false)(
                 SyncServiceSynchronizerDisabledUs.Error(synchronizerAlias, denied.cause)
-              ).discard
-            case Success(UnlessShutdown.Outcome(CloseReason.BecamePassive)) =>
-              handleCloseDegradation(connectedSynchronizer, fatal = false)(
-                SyncServiceBecamePassive.Error(synchronizerAlias)
               ).discard
             case Success(UnlessShutdown.Outcome(error: CloseReason.UnrecoverableError)) =>
               if (isClosing)
@@ -1585,7 +1595,7 @@ private[sync] class SynchronizerConnectionsManager(
         pendingLsuOperationsStore,
         parameters.lsuConfig,
         loggerFactory.append("lsu", synchronizerSuccessor.psid.suffix),
-        parameters.acsCommitments.disableOldAcsCommitmentProcessor,
+        parameters.acsCommitments.doDisableOldAcsCommitmentProcessor,
       )(FullAutomaticLsuRequest(alias, currentPsid, synchronizerSuccessor, successorPsid))
 
       _ <- upgrader.upgrade()

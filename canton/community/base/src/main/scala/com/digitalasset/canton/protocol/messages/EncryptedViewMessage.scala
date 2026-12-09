@@ -32,7 +32,7 @@ import com.digitalasset.canton.store.ConfirmationRequestSessionKeyStore
 import com.digitalasset.canton.topology.{ParticipantId, PhysicalSynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.*
-import com.digitalasset.canton.validation.ProtoValidation
+import com.digitalasset.canton.validation.{ProtoValidation, ValidationParam}
 import com.digitalasset.canton.version.*
 import com.digitalasset.nonempty.NonEmpty
 import com.google.protobuf.ByteString
@@ -112,7 +112,6 @@ object EncryptedView {
       encryptionOps: EncryptionOps,
       viewKey: SymmetricKey,
       aViewType: VT,
-      protocolVersion: ProtocolVersion,
   )(
       aViewTree: aViewType.View,
       maxBytesToDecompress: MaxBytesToDecompress,
@@ -125,7 +124,7 @@ object EncryptedView {
         EncryptionError.MaxViewSizeExceeded(viewSize, maxBytesToDecompress.limit),
       )
       encryptedView <- encryptionOps
-        .encryptSymmetricWith(CompressedView(aViewTree)(protocolVersion), viewKey)
+        .encryptSymmetricWith(CompressedView(aViewTree), viewKey)
         .map(apply(aViewType))
     } yield encryptedView
   }
@@ -134,15 +133,13 @@ object EncryptedView {
       encryptionOps: EncryptionOps,
       viewKey: SymmetricKey,
       encryptedViewTree: Encrypted[CompressedView[View]],
-      protocolVersion: ProtocolVersion,
   )(
       deserialize: ByteString => Either[DeserializationError, View],
       maxBytesToDecompress: MaxBytesToDecompress,
   ): Either[DecryptionError, View] =
     encryptionOps
       .decryptWith(encryptedViewTree, viewKey)(
-        CompressedView
-          .fromByteString[View](deserialize)(_, maxBytesToDecompress)(protocolVersion)
+        CompressedView.fromByteString[View](deserialize)(_, maxBytesToDecompress)
       )
       .map(_.value)
 }
@@ -172,7 +169,6 @@ object EncryptedMultipleViews {
       encryptionOps: EncryptionOps,
       viewKey: SymmetricKey,
       viewType: VT,
-      protocolVersion: ProtocolVersion,
   )(
       viewTrees: NonEmpty[Seq[viewType.View]],
       maxBytesToDecompress: MaxBytesToDecompress,
@@ -187,11 +183,48 @@ object EncryptedMultipleViews {
         EncryptionError.MaxViewSizeExceeded(size, maxBytesToDecompress.limit),
       )
       encryptedViews <- encryptionOps.encryptSymmetricWith(
-        CompressedView(multiView)(protocolVersion),
+        CompressedView(multiView),
         viewKey,
       )
     } yield EncryptedMultipleViews(viewType, encryptedViews)
   }
+
+  /** Parses the uncompressed view trees. The number of view trees is bounded by
+    * [[com.digitalasset.canton.protocol.TransactionProtocolLimits.maxViewsPerMessage]] from
+    * [[com.digitalasset.canton.version.ProtocolVersion.v38]].
+    */
+  private[messages] def deserializeViewTrees[View <: ViewTree with HasToByteString](
+      protocolVersion: ProtocolVersion,
+      limits: TransactionProtocolLimits,
+      deserialize: ByteString => Either[DeserializationError, View],
+  )(bytestring: ByteString): Either[DeserializationError, MultipleViewTrees[View]] =
+    ProtoConverter
+      .protoParser(v31.EncryptedMultipleViewsMessage.UncompressedViewTrees.parseFrom)(bytestring)
+      .leftMap(err => DefaultDeserializationError(err.message))
+      .flatMap { protoTrees =>
+        ProtoValidation
+          // Shares maxViewsPerMessage with view_hashes: one entry per view of the group, the
+          // number of views that have identical recipients in one transaction (see view_hashes
+          // below). No existing limit bounds that count on the receiver: maxTransactionRootViews
+          // is not enforced and maxTransactionSubViews is per root view and checked by the sender
+          // only.
+          .validateLength(
+            protoTrees.viewTrees,
+            "view_trees",
+            ProtocolVersionValidation.PV(protocolVersion),
+            ValidationParam(ProtocolVersion.v38 -> limits.maxViewsPerMessage),
+          )
+          .leftMap(err => DefaultDeserializationError(err.message))
+          .flatMap(_.traverse(deserialize))
+      }
+      .flatMap { viewTrees =>
+        NonEmpty
+          .from(viewTrees)
+          .toRight(
+            DefaultDeserializationError("An empty collection of view trees is not allowed")
+          )
+      }
+      .map(MultipleViewTrees.apply)
 
   def decrypt[View <: ViewTree with HasToByteString](
       protocolVersion: ProtocolVersion,
@@ -201,40 +234,18 @@ object EncryptedMultipleViews {
   )(
       deserialize: ByteString => Either[DeserializationError, View],
       maxBytesToDecompress: MaxBytesToDecompress,
+      limits: TransactionProtocolLimits,
   ): Either[DecryptionError, MultipleViewTrees[View]] = {
 
     def deserializeMultiView(
         bytestring: ByteString
     ): Either[DeserializationError, MultipleViewTrees[View]] =
-      ProtoConverter
-        .protoParser(v31.EncryptedMultipleViewsMessage.UncompressedViewTrees.parseFrom)(bytestring)
-        .leftMap(err => DefaultDeserializationError(err.message))
-        .flatMap { protoTrees =>
-          ProtoValidation
-            .validateLength(
-              protoTrees.viewTrees,
-              "view_trees",
-              ProtocolVersionValidation.PV(protocolVersion),
-              ProtoValidation.MaxCollectionSize,
-            )
-            .leftMap(err => DefaultDeserializationError(err.message))
-            .flatMap(_.traverse(deserialize))
-        }
-        .flatMap { viewTrees =>
-          NonEmpty
-            .from(viewTrees)
-            .toRight(
-              DefaultDeserializationError("An empty collection of view trees is not allowed")
-            )
-        }
-        .map(MultipleViewTrees.apply)
+      deserializeViewTrees(protocolVersion, limits, deserialize)(bytestring)
 
     encryptionOps
       .decryptWith(encryptedViewTrees, viewKey)(
         CompressedView
-          .fromByteString[MultipleViewTrees[View]](deserializeMultiView)(_, maxBytesToDecompress)(
-            protocolVersion
-          )
+          .fromByteString[MultipleViewTrees[View]](deserializeMultiView)(_, maxBytesToDecompress)
       )
       .map(_.value)
   }
@@ -247,28 +258,25 @@ object EncryptedMultipleViews {
   * is ignored by decryption) and we want to avoid that this is applied to
   * [[com.digitalasset.canton.serialization.HasCryptographicEvidence]] instances.
   */
-final case class CompressedView[+V <: HasToByteString] private (value: V)(pv: ProtocolVersion)
-    extends HasToByteString {
+final case class CompressedView[+V <: HasToByteString] private (value: V) extends HasToByteString {
   override def toByteString: ByteString =
-    ByteStringUtil.compress(value.toByteString, CompressionAlgo(pv))
+    ByteStringUtil.compressZstd(value.toByteString)
 }
 
 object CompressedView {
-  private[messages] def apply[V <: HasToByteString](value: V)(
-      pv: ProtocolVersion
-  ): CompressedView[V] =
-    new CompressedView(value)(pv)
+  private[messages] def apply[V <: HasToByteString](value: V): CompressedView[V] =
+    new CompressedView(value)
 
   private[messages] def fromByteString[V <: HasToByteString](
       deserialize: ByteString => Either[DeserializationError, V]
   )(
       bytes: ByteString,
       maxBytesToDecompress: MaxBytesToDecompress,
-  )(pv: ProtocolVersion): Either[DeserializationError, CompressedView[V]] =
+  ): Either[DeserializationError, CompressedView[V]] =
     ByteStringUtil
-      .decompress(bytes, CompressionAlgo(pv), maxBytesLimit = maxBytesToDecompress)
+      .decompressZstd(bytes, maxBytesLimit = maxBytesToDecompress)
       .flatMap(deserialize)
-      .map(CompressedView(_)(pv))
+      .map(CompressedView(_))
 }
 
 /** An encrypted view message. The view message is encrypted with a symmetric key derived from the
@@ -346,7 +354,7 @@ final case class EncryptedViewMessage[+VT <: ViewType](
 }
 
 object EncryptedViewMessage
-    extends VersioningCompanion[EncryptedViewMessage[ViewType]]
+    extends VersioningCompanionContext[EncryptedViewMessage[ViewType], TransactionProtocolLimits]
     with PrettyPrintingCompanion[EncryptedViewMessage[ViewType]] {
 
   override protected val pretty: Pretty[EncryptedViewMessage[ViewType]] = prettyOfClass(
@@ -359,7 +367,9 @@ object EncryptedViewMessage
   )
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.v36)(v32.EncryptedMultipleViewsMessage)(
+    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.minimum)(
+      v32.EncryptedMultipleViewsMessage
+    )(
       supportedProtoVersionPVV(_)(EncryptedViewMessage.fromProtoV32),
       _.toProtoV32,
     )
@@ -384,6 +394,7 @@ object EncryptedViewMessage
 
   def fromProtoV32(
       pvv: ProtocolVersionValidation,
+      limits: TransactionProtocolLimits,
       encryptedViewMessageP: v32.EncryptedMultipleViewsMessage,
   ): ParsingResult[EncryptedViewMessage[ViewType]] = {
     val v32.EncryptedMultipleViewsMessage(
@@ -403,12 +414,17 @@ object EncryptedViewMessage
         "encryptionScheme",
       )
 
-      signature <- signatureP.traverse(Signature.fromProtoV30)
+      signature <- signatureP.traverse(Signature.fromProtoV30(pvv, _))
+      // Shares maxViewsPerMessage with view_trees: both lists have one entry per view of the group
+      // and the same length on honest senders (EncryptedViewMessageFactory.encryptGroupedViews
+      // builds viewHashes as viewTrees.map(_.viewHash)). The lengths can only be compared once the
+      // view trees are decrypted (ViewMessageDecrypterImplV2.decryptMessageWithRandomness does so
+      // from v38), so each list also gets the limit on its own here.
       viewHashesSeqP <- ProtoValidation.validateLength(
         viewHashesP,
         "view_hashes",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        ValidationParam(ProtocolVersion.v38 -> limits.maxViewsPerMessage),
       )
       viewHashes <- parseRequiredNonEmpty(
         ViewHash.fromProtoPrimitive,
@@ -416,11 +432,18 @@ object EncryptedViewMessage
         viewHashesSeqP,
       )
 
+      // Reuses maxRecipientsPerEnvelope instead of a dedicated limit: an honest sender puts one
+      // entry per informee participant of the view group
+      // (EncryptedViewMessageFactory.createRandomnessMap, a Map keyed by participant), and those
+      // participants are the recipients of the envelope that carries this message
+      // (Witnesses.toRecipients). sequencing.protocol.Recipients.fromProtoV30 bounds the distinct
+      // recipients of an envelope by maxRecipientsPerEnvelope (from PV37), so honest messages stay
+      // within it.
       sessionKeyLookupSeqP <- ProtoValidation.validateLength(
         sessionKeyLookupP,
         "session_key_lookup",
         pvv,
-        ProtoValidation.MaxCollectionSize,
+        ValidationParam(ProtocolVersion.v38 -> limits.maxRecipientsPerEnvelope),
       )
       viewEncryptionKeyRandomness <- parseRequiredNonEmpty(
         EncryptedViewMessage.deserializeEncryptedRandomness,
@@ -594,6 +617,8 @@ object EncryptedViewMessage
           )(
             deserialize,
             maxBytesToDecompress = maxBytesToDecompress,
+            limits =
+              pureCrypto.staticSynchronizerParameters.synchronizerLimits.transactionProtocolLimits,
           )
           .leftMap(EncryptedViewMessageError.SymmetricDecryptError.apply)
       )
@@ -681,6 +706,11 @@ object EncryptedViewMessageError extends PrettyPrintingCompanion[EncryptedViewMe
 
   final case class TransparencyCheckError(
       err: String
+  ) extends EncryptedViewMessageError
+
+  final case class ViewHashesLengthMismatch(
+      numViewTrees: Int,
+      numViewHashes: Int,
   ) extends EncryptedViewMessageError
 
   final case class SyncCryptoEncryptError(

@@ -16,7 +16,7 @@ import {
   failOnAppVersionMismatch,
   fetchAndInstallParticipantBootstrapDump,
   getAdditionalJvmOptions,
-  getValidatorAppApiAudience,
+  getApiAudience,
   installSpliceHelmChart,
   installValidatorOnboardingSecret,
   installValidatorSecrets,
@@ -88,9 +88,6 @@ type BasicValidatorConfig = {
     // note that this doesn't currently cover all use cases
     connectionType: string;
     url: string;
-  };
-  participant?: {
-    disableParticipantAdminApiAuth?: boolean;
   };
 };
 
@@ -231,10 +228,7 @@ export async function installValidatorApp(
       auth: config.disableAuth
         ? undefined
         : {
-            audience: getValidatorAppApiAudience(
-              config.auth0Client.getCfg(),
-              config.xns.logicalName
-            ),
+            audience: getApiAudience('validatorApi', config.xns.logicalName),
             jwksUrl: `https://${config.auth0Client.getCfg().auth0Domain}/.well-known/jwks.json`,
           },
       walletSweep,
@@ -249,6 +243,8 @@ export async function installValidatorApp(
         ? [
             `https://wallet.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
             `https://${ansDomainPrefix}.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
+            // The Portfolio UI calls the validator API with the Wallet Gateway's tokens
+            `https://portfolio.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
           ]
         : undefined,
       logLevel: config.logLevel,
@@ -261,12 +257,6 @@ export async function installValidatorApp(
         volumeName: `domain-migration-validator-${pvcSuffix}`,
       },
       persistentDataPvc: persistentHeapDumpsPvc(),
-      participantClient: {
-        adminApi: {
-          // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-          disableAuth: config.participant?.disableParticipantAdminApiAuth ?? false,
-        },
-      },
     },
     config.version,
     { dependsOn }

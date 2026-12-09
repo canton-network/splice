@@ -57,6 +57,8 @@ object Dependencies {
 
   lazy val aws_s3 = "software.amazon.awssdk" % "s3" % CantonDependencies.aws_version
 
+  lazy val circe_yaml = "io.circe" %% "circe-yaml" % "0.15.1"
+
   lazy val s3mock_testcontainers = "com.adobe.testing" % "s3mock-testcontainers" % "4.12.4" % "test"
 
   private lazy val jackson_version = "2.22.4"
@@ -81,5 +83,9 @@ object Dependencies {
     "org.apache.httpcomponents.core5" % "httpcore5-h2" % "5.4.4",
     "org.apache.logging.log4j" % "log4j-core" % "2.25.5",
     "org.apache.logging.log4j" % "log4j-api" % "2.25.5",
+    "commons-codec" % "commons-codec" % "1.23.0",
+    "org.bouncycastle" % "bcprov-jdk18on" % "1.87",
+    "org.bouncycastle" % "bcpkix-jdk18on" % "1.87",
+    "org.bouncycastle" % "bcutil-jdk18on" % "1.87",
   )
 }

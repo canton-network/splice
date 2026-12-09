@@ -13,7 +13,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestC
 import org.lfdecentralizedtrust.splice.util.*
 import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponTrigger
 import org.lfdecentralizedtrust.splice.http.v0.definitions
-import definitions.DamlValueEncoding.members.{CompactJson, ProtobufJson}
+import definitions.DamlValueEncoding.members.{LedgerApiJson, ProtobufJson}
 import definitions.EventHistoryItem
 import definitions.UpdateHistoryItemV2.members.{
   UpdateHistoryReassignment,
@@ -69,7 +69,7 @@ class ScanEventHistoryIntegrationTest
       val eventHistoryAfterCursor = sv1ScanBackend.getEventHistory(
         count = pageLimit,
         after = Some(cursor),
-        encoding = CompactJson,
+        encoding = LedgerApiJson,
       )
       eventHistoryAfterCursor shouldBe empty withClue "EventHistory after pre-tap cursor"
       cursor
@@ -97,13 +97,15 @@ class ScanEventHistoryIntegrationTest
       lastRtAfter should be >= lastRtBefore
       errorsAfter shouldBe errorsBefore
     }
+    scanVerdictMaxBatchSizeMetric() shouldBe
+      sv1ScanBackend.config.mediatorVerdictIngestion.batchSize.toLong
 
     // Basic checks for page limit and encoding
     val smallerLimit = math.max(1, eventHistory.size - 1)
     val withCompactEncoding = sv1ScanBackend.getEventHistory(
       count = smallerLimit,
       after = Some(cursorBeforeTap),
-      encoding = CompactJson,
+      encoding = LedgerApiJson,
     )
 
     withCompactEncoding.size shouldBe smallerLimit
@@ -119,7 +121,7 @@ class ScanEventHistoryIntegrationTest
     val txIdsCompact = extractTxUpdateIds(withCompactEncoding).toSet
     val txIdsProtobuf = extractTxUpdateIds(withProtobufEncoding).toSet
 
-    withClue("Mismatch between CompactJson and ProtobufJson update ids") {
+    withClue("Mismatch between LedgerApiJson and ProtobufJson update ids") {
       txIdsProtobuf shouldBe txIdsCompact
     }
   }
@@ -195,7 +197,7 @@ class ScanEventHistoryIntegrationTest
       val historyWhileDown = sv1ScanBackend.getEventHistory(
         count = pageLimit,
         after = Some(cursorBefore),
-        encoding = CompactJson,
+        encoding = LedgerApiJson,
       )
       historyWhileDown shouldBe empty withClue "EventHistory while mediator ingestion down"
     }
@@ -219,7 +221,7 @@ class ScanEventHistoryIntegrationTest
       expectedUpdateIds.foreach { id =>
         val res = sv1ScanBackend.getEventById(
           id,
-          Some(CompactJson),
+          Some(LedgerApiJson),
         )
         res shouldBe None
       }
@@ -235,7 +237,7 @@ class ScanEventHistoryIntegrationTest
       expectedUpdateIds.foreach { id =>
         val eventByIdO = sv1ScanBackend.getEventById(
           id,
-          Some(CompactJson),
+          Some(LedgerApiJson),
         )
         eventByIdO match {
           case Some(eventById) =>
@@ -280,7 +282,7 @@ class ScanEventHistoryIntegrationTest
       sv1ScanBackend
         .getEventById(
           updateIdFromTap,
-          Some(CompactJson),
+          Some(LedgerApiJson),
         )
         .getOrElse(fail("Expected event for valid update id"))
     }
@@ -292,7 +294,7 @@ class ScanEventHistoryIntegrationTest
     val missingId = "does-not-exist-12345"
     val res = sv1ScanBackend.getEventById(
       missingId,
-      Some(CompactJson),
+      Some(LedgerApiJson),
     )
     res shouldBe None
   }
@@ -387,7 +389,7 @@ class ScanEventHistoryIntegrationTest
     val eventHistory = sv1ScanBackend.getEventHistory(
       count = pageLimit,
       after = after,
-      encoding = CompactJson,
+      encoding = LedgerApiJson,
     )
 
     val txItems = eventHistory.collect {
@@ -446,6 +448,9 @@ class ScanEventHistoryIntegrationTest
       env: SpliceTestConsoleEnvironment
   ): Long =
     getLongMetricOr0(s"$MetricsPrefix.scan.verdict_ingestion.last_record_time_us")
+
+  private def scanVerdictMaxBatchSizeMetric()(implicit env: SpliceTestConsoleEnvironment): Long =
+    getLongMetricOr0(s"$MetricsPrefix.scan.verdict_ingestion.max_batch_size")
 
   private def scanVerdictErrorsMetric()(implicit env: SpliceTestConsoleEnvironment): Long =
     getLongMetricOr0(s"$MetricsPrefix.scan.verdict_ingestion.errors")

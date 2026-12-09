@@ -15,6 +15,7 @@ import org.lfdecentralizedtrust.splice.environment.{
   SpliceLedgerConnection,
 }
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.util.AssignedContract
 
@@ -76,7 +77,7 @@ trait SvTaskBasedTrigger[T <: PrettyPrinting] {
       if (_) {
         Future.successful(
           TaskSuccess(
-            s"Skipping because task ${task.toString} is already completed"
+            s"Skipping because task ${task.toString} no longer needs to be processed"
           )
         )
       } else {
@@ -93,7 +94,7 @@ trait SvTaskBasedTrigger[T <: PrettyPrinting] {
               if (_) {
                 Future.successful(
                   TaskSuccess(
-                    s"Skipping because task ${task.toString} is already completed after waiting a delay of $delay ms"
+                    s"Skipping because task ${task.toString} no longer needs to be processed after waiting a delay of $delay ms"
                   )
                 )
               } else {
@@ -124,5 +125,6 @@ object SvTaskBasedTrigger {
       delegatelessAutomationExpiredRewardCouponNumBatches: Int,
       packageVersionSupport: PackageVersionSupport,
       vettingLookupService: PackageVettingLookupService,
+      unavailablePartiesMetrics: UnavailablePartiesMetrics,
   )
 }

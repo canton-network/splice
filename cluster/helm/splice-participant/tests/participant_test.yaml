@@ -12,12 +12,18 @@ chart:
   version: 0.1.1
   appVersion: 0.1.0
 set:
+  nodeIdentifier: participant-1
   persistence:
     host: mock-pg-host
     schema: participant
   auth:
     jwksUrl: "https://mock.com/.well-known/jwks.json"
     targetAudience: "mock_audience"
+  adminApi:
+    auth:
+      jwksUrl: "https://mock.com/.well-known/jwks.json"
+      targetAudience: "mock_admin_api_audience"
+      user: "mock-user@clients"
 tests:
   - it: "sets labels as expected"
     set:
@@ -203,6 +209,12 @@ tests:
               type = unsafe-jwt-hmac-256
               target-audience = "https://ledger_api.example.com"
               secret = "unsafe"
+            }, {
+              # The validator API's audience without auth. The Wallet Gateway issues its users a
+              # single token, which the Portfolio UI uses for both the ledger API and the validator API.
+              type = unsafe-jwt-hmac-256
+              target-audience = "https://validator.example.com"
+              secret = "unsafe"
             }]
       - notExists:
           path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='AUTH_JWKS_URL')].value
@@ -225,6 +237,26 @@ tests:
       - equal:
           path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_ENABLE_KEY_DOWNLOAD')].value
           value: canton.parameters.enable-key-download = yes
+  - it: "auto-initializes the participant by default"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_MANUAL_INIT')]
+  - it: "switches the participant to manual init when enableAutoInit is false"
+    set:
+      enableAutoInit: false
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_MANUAL_INIT')].value
+          pattern: 'init\.identity = null'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_MANUAL_INIT')].value
+          pattern: 'init\.identity = \{ type = manual \}'
   - it: "does not enable repair commands by default"
     documentSelector:
       path: kind
@@ -579,3 +611,14 @@ tests:
           content:
             name: ADDITIONAL_CONFIG_HTTP_HEALTH_SERVER
             value: canton.participants.participant.monitoring.http-health-server.port = 5071
+
+  - it: "sets the node identifier when provided"
+    set:
+      nodeIdentifier: Digital-Asset-2
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='CANTON_PARTICIPANT_IDENTIFIER')].value
+          value: Digital-Asset-2

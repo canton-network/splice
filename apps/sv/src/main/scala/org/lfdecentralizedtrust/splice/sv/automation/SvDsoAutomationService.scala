@@ -49,7 +49,8 @@ import org.lfdecentralizedtrust.splice.scan.admin.api.client.{
 import org.lfdecentralizedtrust.splice.scan.config.ScanAppClientConfig
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.{DomainTimeSynchronization, UnavailablePartiesStore}
-import org.lfdecentralizedtrust.splice.sv.{CantonBftSequencerConfig, LocalSynchronizerNode}
+import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.SvDsoAutomationService.{
   LocalSequencerClientConfig,
   LocalSequencerClientContext,
@@ -91,7 +92,7 @@ class SvDsoAutomationService(
     spliceInstanceNamesConfig: SpliceInstanceNamesConfig,
     override protected val loggerFactory: NamedLoggerFactory,
     grpcClientMetrics: GrpcClientMetrics,
-    packageVersionSupport: PackageVersionSupport,
+    val packageVersionSupport: PackageVersionSupport,
     synchronizerId: SynchronizerId,
     enabledFeatures: EnabledFeaturesConfig,
     val synchronizerNodeReconciler: SynchronizerNodeReconciler,
@@ -264,6 +265,9 @@ class SvDsoAutomationService(
 
   // notice the absence of UpdateHistory: the history for the dso party is duplicate with Scan
 
+  private val unavailablePartiesMetrics =
+    new UnavailablePartiesMetrics(triggerContext.metricsFactory)
+
   private[splice] val dsoDelegateBasedAutomation =
     new DsoDelegateBasedAutomationService(
       clock,
@@ -277,6 +281,7 @@ class SvDsoAutomationService(
         config.delegatelessAutomationExpiredRewardCouponNumBatches,
         packageVersionSupport,
         packageVettingService,
+        unavailablePartiesMetrics,
       ),
       () => getOrCreateOwnScanConnection(),
       () => getOrCreatePeerScanConnection(),
@@ -403,26 +408,22 @@ class SvDsoAutomationService(
       triggerContext.loggerFactory,
     )
     def registerTriggersForSynchronizers(node: LocalSynchronizerNode): Unit = {
-      node.sequencerConfig match {
-        case CantonBftSequencerConfig() =>
-          registerTrigger(
-            new SvBftSequencerPeerOffboardingTrigger(
-              triggerContext,
-              dsoStore,
-              node.sequencerAdminConnection,
-              aggregatingScanConnection,
-            )
-          )
-          registerTrigger(
-            new SvBftSequencerPeerOnboardingTrigger(
-              triggerContext,
-              dsoStore,
-              node.sequencerAdminConnection,
-              aggregatingScanConnection,
-            )
-          )
-        case _ =>
-      }
+      registerTrigger(
+        new SvBftSequencerPeerOffboardingTrigger(
+          triggerContext,
+          dsoStore,
+          node.sequencerAdminConnection,
+          aggregatingScanConnection,
+        )
+      )
+      registerTrigger(
+        new SvBftSequencerPeerOnboardingTrigger(
+          triggerContext,
+          dsoStore,
+          node.sequencerAdminConnection,
+          aggregatingScanConnection,
+        )
+      )
     }
 
     registerTriggersForSynchronizers(synchronizerNodeService.nodes.current)
@@ -616,6 +617,7 @@ class SvDsoAutomationService(
         connection(SpliceLedgerConnectionPriority.Low),
         config.scan,
         upgradesConfig,
+        packageVersionSupport,
       )
     )
 
@@ -693,15 +695,12 @@ class SvDsoAutomationService(
         new SequencerPruningTrigger(
           contextWithSpecificPolling,
           dsoStore,
-          config.scan,
-          upgradesConfig,
           sequencerContext.sequencerAdminConnection,
           sequencerContext.mediatorAdminConnection,
           clock,
           pruningConfig.retentionPeriod,
           pruningConfig.pruningSafetyCheckPercentage,
           participantAdminConnection,
-          dsoStore.domainMigrationId,
           grpcClientMetrics,
         )
       )

@@ -51,7 +51,7 @@ spec:
         - name: SPLICE_APP_UI_NAME_SERVICE_NAME_ACRONYM
           value: {{ .Values.spliceInstanceNames.nameServiceNameAcronym | quote }}
         - name: SPLICE_APP_UI_POLL_INTERVAL
-          value: {{ .Values.uiPollInterval | quote }}
+          value: {{ .Values.uiPollInterval | default "" | quote }}
         {{- if .Values.disableAuth }}
         - name: SPLICE_APP_UI_UNSAFE
           value: "true"

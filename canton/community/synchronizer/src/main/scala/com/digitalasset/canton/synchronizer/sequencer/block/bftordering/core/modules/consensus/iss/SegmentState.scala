@@ -86,7 +86,7 @@ class SegmentState(
     membership.orderingTopology.sequencingParameters,
   )(abort)
   private val viewChangeMessageValidator =
-    new ViewChangeMessageValidator(membership, segment.slotNumbers)
+    new ViewChangeMessageValidator(membership, segment.slotNumbers, pbftMessageValidator)
 
   // Only one view is active at a time, starting at view=0, inViewChange=false
   // - Upon view change start, due to timeout or >= f+1 votes, increment currentView and inViewChange=true
@@ -396,7 +396,7 @@ class SegmentState(
         // remote node is either is a previous view, or in the same view but in an unfinished view change that we've completed.
         // so we give them the new-view message and all messages we have for blocks they haven't completed yet
         case _ =>
-          val newView = viewChangeState(currentViewNumber).newViewMessage.toList
+          val newView = viewChangeState.get(currentViewNumber).flatMap(_.newViewMessage).toList
           val result = addMessages(
             // TODO(#24442): rethink commit certs here, considering that some certs will be in the new-view message.
             // we could either: exclude sending commit certs that are already in the new-view,
@@ -932,14 +932,16 @@ class SegmentState(
         )
       } yield processResult
 
-    // Call process (and advance) to bootstrap each block with the PrePrepare included in the NewView message
+    // Track acceptance of each NewView PrePrepare so NewViewStored only confirms blocks
+    //  that accepted it.
     val postViewChangeResults =
       for {
         (blockNumber, prePrepare) <- blockToPrePrepare.toList
           .sortBy(_._1)
           // filtering out completed blocks from commit certificates since there is no more need to process these pre-prepares
           .filterNot(kv => blockToCommitCert.contains(kv._1))
-        processResult <- processPbftNormalCaseMessage(prePrepare, blockNumber)
+        processResult <- segmentBlocks(segment.relativeBlockIndex(blockNumber))
+          .processNewViewPrePrepare(prePrepare)
       } yield processResult
 
     // Return the full set of ProcessResults, starting with ViewChangeCompleted

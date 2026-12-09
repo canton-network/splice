@@ -14,7 +14,8 @@ import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeLong, PositiveInt}
 import com.digitalasset.canton.config.{ProcessingTimeout, TestingConfigInternal}
 import com.digitalasset.canton.crypto.SynchronizerCryptoClient
-import com.digitalasset.canton.data.{CantonTimestamp, ReassignmentSubmitterMetadata}
+import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.error.TransactionRoutingError
 import com.digitalasset.canton.health.{
   AtomicHealthComponent,
   CloseableHealthComponent,
@@ -33,10 +34,7 @@ import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory,
 import com.digitalasset.canton.participant.ParticipantNodeParameters
 import com.digitalasset.canton.participant.admin.PackageService
 import com.digitalasset.canton.participant.admin.party.OnboardingClearanceScheduler
-import com.digitalasset.canton.participant.commitment.{
-  ReceivedAcsCommitmentValidator,
-  ReceivedAcsCommitmentValidatorImpl,
-}
+import com.digitalasset.canton.participant.commitment.ReceivedAcsCommitmentValidatorImpl
 import com.digitalasset.canton.participant.config.AcsCommitmentConfig
 import com.digitalasset.canton.participant.event.{AcsChangeListener, RecordTime}
 import com.digitalasset.canton.participant.metrics.ConnectedSynchronizerMetrics
@@ -54,6 +52,7 @@ import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentPro
   SynchronizerNotReady,
 }
 import com.digitalasset.canton.participant.protocol.submission.{
+  ChangeIdHash,
   SeedGenerator,
   TransactionConfirmationRequestFactory,
 }
@@ -82,8 +81,11 @@ import com.digitalasset.canton.participant.traffic.{
 }
 import com.digitalasset.canton.participant.util.{DAMLe, TimeOfChange}
 import com.digitalasset.canton.platform.apiserver.execution.CommandProgressTracker
-import com.digitalasset.canton.platform.apiserver.services.command.TrafficEnforcementBackend
 import com.digitalasset.canton.platform.apiserver.services.command.interactive.CostEstimationHints
+import com.digitalasset.canton.platform.apiserver.services.command.{
+  SubmissionAccounting,
+  TrafficEnforcementBackend,
+}
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.protocol.WellFormedTransaction.WithoutSuffixes
 import com.digitalasset.canton.sequencing.*
@@ -126,11 +128,7 @@ import com.digitalasset.canton.tracing.{TraceContext, Traced}
 import com.digitalasset.canton.util.*
 import com.digitalasset.canton.util.PackageConsumer.PackageResolver
 import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
-import com.digitalasset.canton.version.{
-  InterpretationConfig,
-  ParticipantProtocolFeatureFlags,
-  ProtocolVersion,
-}
+import com.digitalasset.canton.version.{InterpretationConfig, ParticipantProtocolFeatureFlags}
 import com.digitalasset.daml.lf.engine.Engine
 import com.digitalasset.nonempty.NonEmpty
 import io.grpc.Status
@@ -286,6 +284,8 @@ class ConnectedSynchronizer(
     futureSupervisor,
     testingConfig = testingConfig,
     promiseUSFactory,
+    trafficEnforcementBackendO.map(_.value),
+    packageService.getPackageMetadataView,
   )
 
   private val assignmentProcessor: AssignmentProcessor = new AssignmentProcessor(
@@ -308,6 +308,7 @@ class ConnectedSynchronizer(
     futureSupervisor,
     testingConfig,
     promiseUSFactory,
+    trafficEnforcementBackendO.map(_.value),
   )
 
   private val trafficCostEstimation = {
@@ -425,20 +426,20 @@ class ConnectedSynchronizer(
     synchronizerHandle.topologyClient,
     sequencerClient,
     ephemeral.timeTracker,
+    disableAuthorizedStoreDispatching = synchronizerConnectionConfigStore
+      .get(psid)
+      .exists(_.config.disableAuthorizedStoreDispatching),
   )
 
   private val messageDispatcher: MessageDispatcher = {
-    val receivedAcsCommitmentValidator =
-      if (staticSynchronizerParameters.protocolVersion >= ProtocolVersion.v36)
-        new ReceivedAcsCommitmentValidatorImpl(
-          psid,
-          participantId,
-          synchronizerCrypto,
-          metrics.commitments,
-          validationParallelism = parameters.acsCommitments.receivedCommitmentValidationParallelism,
-          loggerFactory,
-        )
-      else ReceivedAcsCommitmentValidator.Noop
+    val receivedAcsCommitmentValidator = new ReceivedAcsCommitmentValidatorImpl(
+      psid,
+      participantId,
+      synchronizerCrypto,
+      metrics.commitments,
+      validationParallelism = parameters.acsCommitments.receivedCommitmentValidationParallelism,
+      loggerFactory,
+    )
 
     messageDispatcherFactory.create(
       psid,
@@ -970,6 +971,13 @@ class ConnectedSynchronizer(
         )
 
         FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
+          ephemeral.freezingToOnboardingScheduler.requestPendingMoves()(
+            initializationTraceContext
+          ),
+          "Pending moves from Freezing to Onboarding scheduling",
+        )
+
+        FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
           completeAssignment,
           "Failed to complete outstanding assignments on startup. " +
             "You may have to complete the assignments manually.",
@@ -1063,7 +1071,6 @@ class ConnectedSynchronizer(
                 Target(staticSynchronizerParameters),
                 reassignmentCoordination,
                 data.contractsBatch.stakeholders.all,
-                data.submitterMetadata,
                 participantId,
                 data.targetTimestamp,
                 data.unassignmentTs,
@@ -1099,7 +1106,8 @@ class ConnectedSynchronizer(
     for {
       // Wait to see a timestamp >= now from the synchronizer -- when we see such a timestamp, it means that the participant
       // has "caught up" on messages from the synchronizer (and so should have seen all the assignments)
-      // TODO(i9009): This assumes the participant and synchronizer clocks are synchronized, which may not be the case
+      // NOTE: This assumes that the participant and synchronizer clocks are synchronized, which
+      // may not be the case.
       _waitForReplay <- FutureUnlessShutdown.outcomeF(
         timeTracker.awaitTick(clock.now).getOrElse(Future.unit)
       )
@@ -1136,16 +1144,20 @@ class ConnectedSynchronizer(
   ): EitherT[Future, ERROR, FutureUnlessShutdown[RESULT]] =
     synchronizeWithClosing(name)(Nested(f)).value.onShutdown(Left(onClosing))
 
-  /** @return
+  /** @param reassignContracts
+    *   Reassigns the input contracts of the transaction to this synchronizer.
+    * @return
     *   The outer future completes after the submission has been registered as in-flight. The inner
     *   future completes after the submission has been sequenced or if it will never be sequenced.
     */
   def submitTransaction(
       submitterInfo: SubmitterInfo,
+      accounting: SubmissionAccounting,
       transactionMeta: TransactionMeta,
       transaction: WellFormedTransaction[WithoutSuffixes],
       disclosedContracts: Map[LfContractId, ContractInstance],
       topologySnapshot: TopologySnapshot,
+      reassignContracts: () => EitherT[FutureUnlessShutdown, TransactionRoutingError, Unit],
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, TransactionSubmissionError, FutureUnlessShutdown[
@@ -1159,20 +1171,80 @@ class ConnectedSynchronizer(
       transactionProcessor
         .submit(
           submitterInfo,
+          accounting,
           transactionMeta,
           transaction,
           disclosedContracts,
           topologySnapshot,
+          reassignContracts,
         )
     }
 
-  override def submitUnassignments(
-      submitterMetadata: ReassignmentSubmitterMetadata,
+  def submitAutoUnassignments(
+      submissionInfo: ReassignmentSubmissionInfo,
+      validatedContractIds: Map[LfContractId, Set[LfPackageId]],
+      targetSynchronizer: Target[PhysicalSynchronizerId],
+      sourceTopology: Source[TopologySnapshot],
+      accounting: SubmissionAccounting,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[Future, ReassignmentProcessorError, FutureUnlessShutdown[
+    UnassignmentProcessingSteps.SubmissionResult
+  ]] = submitUnassignmentsInternal(
+    submissionInfo,
+    validatedContractIds.keys.toSeq,
+    targetSynchronizer,
+    sourceTopology,
+    overrideSourceValidationPkgIds = Source(Map.empty),
+    overrideTargetValidationPkgIds = Target(Map.empty),
+    validatedContractPackageIds = validatedContractIds,
+    accounting,
+    ChangeIdHash.routedUnassignment(
+      submissionInfo.userId,
+      submissionInfo.commandId,
+      submissionInfo.submitter,
+      validatedContractIds.keySet,
+    ),
+  )
+
+  def submitManualUnassignments(
+      submissionInfo: ReassignmentSubmissionInfo,
       contractIds: Seq[LfContractId],
       targetSynchronizer: Target[PhysicalSynchronizerId],
       sourceTopology: Source[TopologySnapshot],
-      overrideSourceValidationPkgIds: Map[LfContractId, LfPackageId],
-      overrideTargetValidationPkgIds: Map[LfContractId, LfPackageId],
+      overrideSourceValidationPkgIds: Source[Map[LfContractId, LfPackageId]],
+      overrideTargetValidationPkgIds: Target[Map[LfContractId, LfPackageId]],
+      accounting: SubmissionAccounting,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[Future, ReassignmentProcessorError, FutureUnlessShutdown[
+    UnassignmentProcessingSteps.SubmissionResult
+  ]] = submitUnassignmentsInternal(
+    submissionInfo,
+    contractIds,
+    targetSynchronizer,
+    sourceTopology,
+    overrideSourceValidationPkgIds,
+    overrideTargetValidationPkgIds,
+    validatedContractPackageIds = Map.empty,
+    accounting,
+    ChangeIdHash.ledgerApiUnassignment(
+      submissionInfo.userId,
+      submissionInfo.commandId,
+      submissionInfo.submitter,
+    ),
+  )
+
+  private def submitUnassignmentsInternal(
+      submissionInfo: ReassignmentSubmissionInfo,
+      contractIds: Seq[LfContractId],
+      targetSynchronizer: Target[PhysicalSynchronizerId],
+      sourceTopology: Source[TopologySnapshot],
+      overrideSourceValidationPkgIds: Source[Map[LfContractId, LfPackageId]],
+      overrideTargetValidationPkgIds: Target[Map[LfContractId, LfPackageId]],
+      validatedContractPackageIds: Map[LfContractId, Set[LfPackageId]],
+      accounting: SubmissionAccounting,
+      changeIdHash: ChangeIdHash,
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, ReassignmentProcessorError, FutureUnlessShutdown[
@@ -1198,20 +1270,24 @@ class ConnectedSynchronizer(
           .submit(
             UnassignmentProcessingSteps
               .SubmissionParam(
-                submitterMetadata,
+                submissionInfo,
                 contractIds,
                 targetSynchronizer,
                 overrideSourceValidationPkgIds = overrideSourceValidationPkgIds,
                 overrideTargetValidationPkgIds = overrideTargetValidationPkgIds,
+                validatedContractPackageIds = validatedContractPackageIds,
+                accounting = accounting,
+                changeIdHash = changeIdHash,
               ),
             sourceTopology.unwrap,
           )
     }
 
   override def submitAssignments(
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       reassignmentId: ReassignmentId,
       targetTopology: Target[TopologySnapshot],
+      accounting: SubmissionAccounting,
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, ReassignmentProcessorError, FutureUnlessShutdown[
@@ -1234,7 +1310,7 @@ class ConnectedSynchronizer(
         assignmentProcessor
           .submit(
             AssignmentProcessingSteps
-              .SubmissionParam(submitterMetadata, reassignmentId),
+              .SubmissionParam(submissionInfo, reassignmentId, accounting),
             targetTopology.unwrap,
           )
     }
@@ -1398,7 +1474,7 @@ object ConnectedSynchronizer {
       )
       val oldCommitmentProcessorEnabled =
         AcsCommitmentConfig.DisableOldAcsCommitmentProcessor.isOldProcessorEnabled(
-          parameters.acsCommitments.disableOldAcsCommitmentProcessor,
+          parameters.acsCommitments.doDisableOldAcsCommitmentProcessor,
           synchronizerHandle.psid.protocolVersion,
         )
       val journalGarbageCollector = new JournalGarbageCollector(

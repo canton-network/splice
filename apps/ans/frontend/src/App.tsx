@@ -29,15 +29,18 @@ const Providers: React.FC<React.PropsWithChildren> = ({ children }) => {
   const config = useAnsConfig();
   const refetchInterval = useConfigPollInterval();
 
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchInterval,
-        structuralSharing: replaceEqualDeep,
-        retry: retryQuery,
-      },
-    },
-  });
+  const [queryClient] = React.useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            refetchInterval,
+            structuralSharing: replaceEqualDeep,
+            retry: retryQuery,
+          },
+        },
+      })
+  );
 
   return (
     <AuthProvider authConf={config.auth}>

@@ -11,6 +11,7 @@ import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.networking.Endpoint
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId.Synchronizer
 import com.digitalasset.canton.topology.transaction.GrpcConnection
 import com.digitalasset.canton.version.ProtocolVersion
@@ -86,7 +87,7 @@ class RollForwardLsuDRIntegrationTest
   val trafficExportTimeFile = File.newTemporaryFile()
 
   // This needs to be long enough in the future that we can start Canton and initialize for SVs.
-  val maxSequencingTime = CantonTimestamp.now().plusSeconds(300)
+  val maxSequencingTime = CantonTimestamp.now().plusSeconds(480)
   // 5s chosen by fair dice roll
   val lowerBoundSequencingTimeExclusive = maxSequencingTime.plusSeconds(5)
   val upgradeTime = lowerBoundSequencingTimeExclusive
@@ -145,7 +146,7 @@ class RollForwardLsuDRIntegrationTest
                         .RollForwardLsu(
                           c.value.name,
                           NonNegativeInt.tryCreate(2),
-                          ProtocolVersion.v37,
+                          ProtocolVersion.v38,
                           exportTimes = Some(
                             SvOnboardingConfig.RollForwardLsuTimestampConfig(
                               topologyExportTime = LsuRollForwardTimestamp.TimestampFromFile(
@@ -171,8 +172,6 @@ class RollForwardLsuDRIntegrationTest
                   .modify(c => c.copy(legacy = c.current.some))
             ),
           ),
-        // TODO (#8263): remove, EnvironmentDefinition already enables DA BFT for all nodes
-        (_, config) => ConfigTransforms.withBftSequencers(_.contains("Local"))(config),
       )
       .addConfigTransform((_, config) =>
         ConfigTransforms.useDecentralizedSynchronizerSplitwell()(config)
@@ -450,6 +449,8 @@ class RollForwardLsuDRIntegrationTest
                 )
               )
               .toMap,
+            // The roll-forward skips the serial of the failed LSU.
+            forceFlags = Set(LsuForceFlag.AllowNonConsecutiveSerial),
           )
         }
 
@@ -476,7 +477,9 @@ class RollForwardLsuDRIntegrationTest
 
         clue("stop apps manually to prevent errors from the synchronizer being force stopped") {
           stopAllAsync(
-            ((allSvLocalBackends: Seq[AppBackendReference]) ++ allScanLocalBackends)*
+            (Seq[AppBackendReference](
+              aliceValidatorBackend
+            ) ++ allSvLocalBackends ++ allScanLocalBackends)*
           ).futureValue
           allSvLocalBackends.par.foreach(
             _.participantClient.synchronizers.disconnect_all()

@@ -65,3 +65,72 @@ groups:
           runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepersistentvolumefillingup
           summary: PersistentVolume is too full.
         isPaused: false
+  - orgId: 1
+    name: jobs
+    folder: k8s
+    interval: 5m
+    rules:
+      - uid: ajobpodstuck1x
+        title: KubeJobPodStuck
+        condition: stuck_job_pod
+        data:
+          - refId: job_pod_waiting
+            relativeTimeRange:
+              from: 360
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              # Containers of Job-owned pods that are in a bad waiting state. A pod in e.g. ImagePullBackOff stays
+              # Pending and keeps retrying, so the Job itself never becomes Failed (KubeJobFailed does not fire).
+              # max by(...) keeps one series per container.
+              # reason is deliberately not kept as a label: kubelet can alternate a stuck
+              # container between ErrImagePull and ImagePullBackOff, which would change the alert instance identity and keep resetting the for timer.
+              # max_over_time(...[10m]): a crash-looping container (restart backoff is capped at 5m)
+              # is not in the waiting state for ~1-2 min of every cycle, so the series disappears. Without the lookback, an
+              # evaluation landing in that window returns no data and resets the timer
+              expr: max by (namespace, pod, container) ((max_over_time(kube_pod_container_status_waiting_reason{reason=~"ImagePullBackOff|ErrImagePull|CrashLoopBackOff|CreateContainerConfigError"}[10m]) > 0) * on (namespace, pod) group_left () kube_pod_owner{owner_kind="Job"})
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              maxDataPoints: 43200
+              range: false
+              refId: job_pod_waiting
+          - refId: stuck_job_pod
+            relativeTimeRange:
+              from: 360
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: []
+                  reducer:
+                    params: []
+                    type: avg
+                  type: query
+              datasource:
+                name: Expression
+                type: __expr__
+                uid: __expr__
+              expression: job_pod_waiting
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: stuck_job_pod
+              type: threshold
+        # An empty query result is the healthy case (no stuck Job pods), so no data must not alert.
+        noDataState: OK
+        execErrState: Alerting
+        for: 30m
+        annotations:
+          severity: warning
+          summary: A Job pod is stuck in a failing state.
+          description: Container {{ index $labels "container" }} of pod {{ index $labels "pod" }} (owned by a Job) in Namespace {{ index $labels "namespace" }} has been stuck in a failing waiting state (e.g. ImagePullBackOff, CrashLoopBackOff) for more than 30 minutes. The Job is not marked as failed while the pod keeps retrying. Check `kubectl -n {{ index $labels "namespace" }} describe pod {{ index $labels "pod" }}` for events (image name/tag, pull secrets, config) and fix or delete the Job.
+        isPaused: false

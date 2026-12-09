@@ -395,6 +395,10 @@ tests:
       auth.secretOverrides.clientId: "vault:kv/data/validator/auth-client-id"
       auth.secretOverrides.clientSecret: "vault:kv/data/validator/auth-client-secret"
       auth.secretOverrides.scope: "vault:kv/data/validator/auth-scope"
+      participantClient.adminApi.auth.secretOverrides.url: "vault:kv/data/validator/admin-api-auth-url"
+      participantClient.adminApi.auth.secretOverrides.clientId: "vault:kv/data/validator/admin-api-auth-client-id"
+      participantClient.adminApi.auth.secretOverrides.clientSecret: "vault:kv/data/validator/admin-api-auth-client-secret"
+      participantClient.adminApi.auth.secretOverrides.audience: "vault:kv/data/validator/admin-api-auth-aud"
       svValidator: true
       scanClient.scanType: "trust-single"
       scanClient.scanAddress: "http://scan"
@@ -640,3 +644,16 @@ tests:
       - equal:
           path: spec.template.spec.containers[?(@.name=='validator-app')].env[?(@.name=='SPLICE_APP_VALIDATOR_LEDGER_API_AUTH_USER_NAME')].valueFrom.secretKeyRef.name
           value: my-custom-ledger-auth
+
+  - it: "renders SPLICE_APP_VALIDATOR_SCAN_ADDRESS as a string when scanClient is set"
+    set:
+      scanClient:
+        scanType: "trust-single"
+        scanAddress: "https://scan.mock.com"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=="validator-app")].env[?(@.name=="SPLICE_APP_VALIDATOR_SCAN_ADDRESS")].value
+          value: ""

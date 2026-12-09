@@ -52,7 +52,7 @@ runs:
             # just set tmpdir to a place where we can write and execute, to fix protoc execution issue: https://github.com/DACH-NY/cn-test-failures/issues/5129
             mkdir -p "${HOME}/tmp"
             ABS_TMP_DIR="${HOME}/tmp"
-            export SBT_OPTS="${SBT_OPTS} -Djava.io.tmpdir=${ABS_TMP_DIR}"
+            export SBT_OPTS="${SBT_OPTS} -Djava.io.tmpdir=${ABS_TMP_DIR} -XX:+PerfDisableSharedMem"
 
             run_sbt() {
               export ${{ inputs.extra_env_vars }}

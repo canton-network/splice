@@ -1,8 +1,8 @@
 # Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# full-1.0.19@sha256:48cca37f4c0ec2b85fe54b9b572877444fe84ad78387858cfcdc2b14adf56f83
-FROM europe-docker.pkg.dev/da-images/public/docker/da-base-image@sha256:48cca37f4c0ec2b85fe54b9b572877444fe84ad78387858cfcdc2b14adf56f83
+# full-1.0.21@sha256:6d4f54cec2923180d134565a279b4832cc322d98e0a8a0e6a39310d238b81329
+FROM europe-docker.pkg.dev/da-images/public/docker/da-base-image@sha256:6d4f54cec2923180d134565a279b4832cc322d98e0a8a0e6a39310d238b81329
 
 WORKDIR /app
 

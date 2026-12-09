@@ -8,6 +8,7 @@ import cats.syntax.either.*
 import com.daml.metrics.api.MetricsContext
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.SynchronizerCryptoClient
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
@@ -109,6 +110,12 @@ class GrpcSequencerConnectService(
           Right(
             GetSynchronizerParametersResponse(
               Parameters.V32(staticSynchronizerParameters.toProtoV32)
+            )
+          )
+        case ProtoVersion(33) =>
+          Right(
+            GetSynchronizerParametersResponse(
+              Parameters.V33(staticSynchronizerParameters.toProtoV33)
             )
           )
         case unsupported =>
@@ -270,6 +277,7 @@ class GrpcSequencerConnectService(
             ForceFlags.all,
             expectFullAuthorization = true,
           )
+          .map(_.discard)
           .leftMap(err =>
             if (sanitizePublicErrorMessages) {
               // Sanitize because it is too hard to reason about the contents of err.
@@ -306,7 +314,7 @@ class GrpcSequencerConnectService(
             SignedTopologyTransaction.fromProtoV30(
               pvv,
               TopologyTransactionDeserializationContext(
-                staticSynchronizerParameters.synchronizerLimits
+                staticSynchronizerParameters.synchronizerLimits.topologyLimitsView
               ),
               tx,
             )

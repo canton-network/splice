@@ -56,6 +56,7 @@ class ExpireGovernanceLockSubstitutionTrigger(
       task.work.vettedVersion.toString,
       task.work.stakeholders,
       ignoreUnresponsiveParties = true,
+      unprocessed = task.work.expiredContracts.size,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
 
   private def completeExpiryTaskAsDsoDelegate(task: Task, controller: String)(implicit
