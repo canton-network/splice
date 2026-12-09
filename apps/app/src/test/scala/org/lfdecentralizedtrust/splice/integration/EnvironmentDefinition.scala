@@ -118,6 +118,7 @@ case class EnvironmentDefinition(
         })
       // The apps are already running unless they are started manually, and the SV apps wait for their user.
       // Under simtime, we let the SV nodes initialize one at a time, see `EnvironmentDefinition.startNodes`.
+      // TODO(#9051): Initialize the SV nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
       val startSvsSequentially =
         EnvironmentDefinition.isSimTime(env) && !environment.config.parameters.manualStart
       // Validators other than the SVs' are onboarded through sv1 and don't need sv2-sv4, so we allocate their
@@ -707,6 +708,7 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
     * the existing sequencers reject or lose submissions, and under simulated time these are never retried
     * (DACH-NY/cn-test-failures#11255).
     */
+  // TODO(#9051): Start all nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
   def startNodes(nodes: Seq[AppBackendReference]): Unit = {
     val svNodes = nodes
       .collect { case sv: SvAppBackendReference if isSimTime(sv.spliceConsoleEnvironment) => sv }
