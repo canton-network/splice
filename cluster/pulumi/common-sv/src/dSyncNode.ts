@@ -1,7 +1,9 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 import {
+  ActiveMigrationInfoSchema,
   DecentralizedSynchronizerMigrationConfig,
+  defaultActiveMigration,
   EnvVarConfigSchema,
   K8sResourceSchema,
   SynchronizerMigrationSchema,
@@ -29,15 +31,24 @@ const DsyncNodeConfigSchema = SyncNodeSchema.extend({
   syncOperator: SyncOperatorConfigSchema.optional(),
 });
 
+// Same as the shared SynchronizerMigrationSchema, but the active migration additionally says whether
+// pulumi should run the dsync bootstrap job for it (only relevant for dsyncs, hence not in the shared schema).
+const DSyncMigrationSchema = SynchronizerMigrationSchema.extend({
+  active: ActiveMigrationInfoSchema.extend({
+    bootstrap: z.boolean().default(false),
+  }).prefault({ ...defaultActiveMigration, bootstrap: false }),
+});
+
 const DSyncSchema = z
   .object({
-    migration: SynchronizerMigrationSchema,
+    migration: DSyncMigrationSchema,
     nodes: z.record(z.string(), DsyncNodeConfigSchema).default({}),
   })
   .transform(dsync => {
     const migrationConfig = new DecentralizedSynchronizerMigrationConfig(dsync.migration);
     return {
       migrationConfig,
+      bootstrapActiveMigration: dsync.migration.active.bootstrap,
       nodes: Object.fromEntries(
         Object.entries(dsync.nodes).map(([nodeName, nodeConfig]) => [
           nodeName,
@@ -96,6 +107,11 @@ export const dSyncMigrationConfigForNode = (
   dSyncNodeName: string
 ): DecentralizedSynchronizerMigrationConfig => {
   return dsyncForNode(dSyncNodeName).migrationConfig;
+};
+
+// Whether pulumi should bootstrap the dsync of the given node for its active migration
+export const dSyncBootstrapActiveMigrationForNode = (dSyncNodeName: string): boolean => {
+  return dsyncForNode(dSyncNodeName).bootstrapActiveMigration;
 };
 
 export const staticSvConfigFromDSyncNodeConfig = (nodeName: string): StaticSvConfig => {
