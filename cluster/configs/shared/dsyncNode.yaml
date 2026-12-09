@@ -7,6 +7,11 @@ mediator:
       memory: "2Gi"
 participant:
   enableKeyDownload: false
+  additionalEnvVars:
+    # The bootstrap script pings between participants, and PingService is not in the default admin API allowlist.
+    - name: ADDITIONAL_CONFIG_ADMIN_API_ALLOWED_SERVICES
+      value: |
+        _default_admin_api_user_allowed_services += "com.digitalasset.canton.admin.participant.v30.PingService"
   resources:
     limits:
       memory: "18Gi"
