@@ -557,6 +557,7 @@ class ScanApp(
         scanEventStore,
         store, // TODO(#7728): switch to DbVotesStore once backfilling is ready
         historicalVotesStore,
+        dsoRulesStore,
         bulkStorage.map(_.reader),
         scanAppMetrics.httpApi,
         dsoAnsResolver,

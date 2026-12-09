@@ -37,7 +37,13 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
 }
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.db.{DbKeyValueStore, SplicePostgresTest}
-import org.lfdecentralizedtrust.splice.store.{HardLimit, KeyValueStore, Limit, StoreTestBase}
+import org.lfdecentralizedtrust.splice.store.{
+  HardLimit,
+  KeyValueStore,
+  Limit,
+  PageLimit,
+  StoreTestBase,
+}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.lfdecentralizedtrust.splice.util.{
   Contract,
@@ -219,6 +225,44 @@ class DbDsoRulesStoreTest
           DsoRules.fromJson(row.payload) shouldBe first.payload
         }
         completeAfter shouldBe true
+      }
+    }
+
+    "serve its DsoRules to peers backwards, ordered by record time, event number and contract id" in {
+      // Two DsoRules with the same record time and event number, like the ones imported with a hard
+      // synchronizer migration, and two DsoRules created in the same transaction
+      val sameTime = Seq(dsoRules(1), dsoRules(2))
+      val sameTx = Seq(dsoRules(3), dsoRules(4))
+      val txs = sameTime.map(rules => createTx(t1, Seq(rules))(nextOffset())) :+
+        createTx(t2, sameTx)(nextOffset())
+      val start = DbDsoRulesStore.DsoRulesBackfillCursor(CantonTimestamp.assertFromInstant(t3), 0, "")
+      def pages(
+          store: DbDsoRulesStore,
+          before: DbDsoRulesStore.DsoRulesBackfillCursor,
+      ): Future[Seq[Seq[DbDsoRulesStore.HistoricalDsoRules]]] =
+        store.listBackfillPage(before, PageLimit.tryCreate(3)).flatMap { page =>
+          page.lastOption match {
+            case None => Future.successful(Seq.empty)
+            case Some(last) =>
+              pages(
+                store,
+                DbDsoRulesStore.DsoRulesBackfillCursor(last.recordTime, last.eventNumber, last.contractId),
+              ).map(page +: _)
+          }
+        }
+      for {
+        stores <- mkStores()
+        store = stores.dsoRulesStore
+        _ <- store.insertBackfilledDsoRules(txs, start)
+        served <- pages(store, start)
+      } yield {
+        val expected = (sameTime.map(rules => (t1, 0, rules.contractId.contractId)) ++
+          sameTx.zipWithIndex.map { case (rules, i) => (t2, i, rules.contractId.contractId) })
+          .sortBy { case (t, eventNumber, contractId) => (t, eventNumber, contractId) }
+          .reverse
+        served.map(_.size) shouldBe Seq(3, 1)
+        served.flatten.map(row => (row.recordTime.toInstant, row.eventNumber, row.contractId)) shouldBe
+          expected
       }
     }
 

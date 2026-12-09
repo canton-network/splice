@@ -20,6 +20,8 @@ import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, DbKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.{
   AdditionalIngestionSink,
   KeyValueStore,
+  LimitHelpers,
+  PageLimit,
   PreparedIngestionAction,
   SetFirstIngestedRecordTime,
 }
@@ -56,6 +58,7 @@ class DbDsoRulesStore private (
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
     with DsoRulesBackfillingStore
+    with LimitHelpers
     with NamedLogging {
 
   import DbDsoRulesStore.*
@@ -124,6 +127,26 @@ class DbDsoRulesStore private (
       )
     ).map(_ => ())
   }
+
+  /** Serves [[DsoRulesStoreBackfilling]] running on a peer: a page of this store's own rows, strictly
+    * before `before`, ordered backwards by `(record_time, event_number, contract_id)`.
+    */
+  def listBackfillPage(
+      before: DsoRulesBackfillCursor,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[HistoricalDsoRules]] =
+    futureUnlessShutdownToFuture(
+      storage.query(
+        sql"""select #$columns
+              from #$table
+              where store_id = $storeId
+                and (record_time, event_number, contract_id) <
+                    (${before.recordTime.toMicros}, ${before.eventNumber}, ${lengthLimited(before.contractId)})
+              order by record_time desc, event_number desc, contract_id desc
+              limit ${sqlLimit(limit)}""".as[HistoricalDsoRules],
+        "DbDsoRulesStore.listBackfillPage",
+      )
+    )
 }
 
 object DbDsoRulesStore {
