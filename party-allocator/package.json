@@ -6,6 +6,7 @@
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=build/bundle.js --sourcemap=inline --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "compile": "tsc --noEmit",
     "start": "node ./build/index.js",
+    "postinstall": "node ../apps/scripts/link-generated-packages.mjs",
     "test": "LOG_LEVEL=silent vitest",
     "test:sbt": "LOG_LEVEL=silent vitest --run",
     "type:check": "tsc --noEmit",
@@ -20,8 +21,6 @@
   "license": "ISC",
   "description": "",
   "devDependencies": {
-    "@canton-network/canton-json-api-v2-openapi": "file:../token-standard/dependencies/canton-json-api-v2/openapi-ts-client",
-    "@canton-network/transfer-instruction-openapi": "file:../token-standard/splice-api-token-transfer-instruction-v1/openapi-ts-client",
     "@opentelemetry/exporter-prometheus": "^0.205.0",
     "@opentelemetry/sdk-metrics": "^2.1.0",
     "@types/node": "^24.3.1",
@@ -36,8 +35,6 @@
   },
   "type": "module",
   "allowScripts": {
-    "esbuild": true,
-    "file:../../../token-standard/splice-api-token-transfer-instruction-v1/openapi-ts-client": true,
-    "file:../../../token-standard/dependencies/canton-json-api-v2/openapi-ts-client": true
+    "esbuild": true
   }
 }

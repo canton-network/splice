@@ -807,8 +807,12 @@ lazy val `party-allocator` =
           false,
         ),
       ),
+      // The generated OpenAPI client is not an npm dependency: generated-packages.json lists it and
+      // the install links it. The token-standard install compiles it and provides its dependencies.
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ (`token-standard-cli` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
       npmRootDir := baseDirectory.value,
