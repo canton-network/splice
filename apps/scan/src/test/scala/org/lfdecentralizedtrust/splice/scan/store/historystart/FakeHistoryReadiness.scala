@@ -11,7 +11,7 @@ import scala.concurrent.Future
 class FakeHistoryReadiness(
     backfilled: => Boolean = false,
     start: => Option[HistoryStart] = None,
-    snapshotSeeded: => Boolean = false,
+    snapshotSeeded: Boolean = false,
     updateHistoryLoadComplete: => Boolean = false,
     loadedFrom: Option[CantonTimestamp] = None,
 ) extends HistoryReadiness {
@@ -24,10 +24,12 @@ class FakeHistoryReadiness(
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(snapshotSeeded)
 
-  override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
+  override protected[this] def isUpdateHistoryLoadComplete(implicit
+      tc: TraceContext
+  ): Future[Boolean] =
     Future.successful(updateHistoryLoadComplete)
 
-  override def updateHistoryLoadedFrom(implicit
+  override protected[this] def updateHistoryLoadedFrom(implicit
       tc: TraceContext
   ): Future[Option[CantonTimestamp]] =
     Future.successful(loadedFrom)

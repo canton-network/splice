@@ -117,7 +117,7 @@ final case class BulkStorageConfig(
 ) {
 
   /** Whether this Scan has bulk storage: both buckets are configured. */
-  private def isConfigured: Boolean = staging.isDefined && committed.isDefined
+  private[this] def isConfigured: Boolean = staging.isDefined && committed.isDefined
 
   /** Whether this Scan loads its update history from bulk storage, which
     * needs bulk storage. A Scan without it backfills its update history from
