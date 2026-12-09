@@ -161,7 +161,7 @@ class DistributedDomainIntegrationTest
           .toSet
       signingKeySpecs(sv4Backend.participantClient) shouldBe Set(SigningKeySpec.MlDsa65)
       signingKeySpecs(bobValidatorBackend.participantClient) shouldBe Set(SigningKeySpec.MlDsa65)
-      signingKeySpecs(sv1Backend.participantClient) shouldBe Set(SigningKeySpec.EcCurve25519)
+      signingKeySpecs(sv1Backend.participantClient) shouldBe Set(SigningKeySpec.EcP384)
     }
 
     // Check that SVs can all submit transactions through their own sequencers
