@@ -21,7 +21,7 @@
   "license": "ISC",
   "description": "",
   "devDependencies": {
-    "@opentelemetry/exporter-prometheus": "^0.205.0",
+    "@opentelemetry/exporter-prometheus": "^0.301.2",
     "@opentelemetry/sdk-metrics": "^3.1.1",
     "@types/node": "^24.3.1",
     "@typescript-eslint/eslint-plugin": "^7.7.1",
