@@ -107,10 +107,22 @@ case class EnvironmentDefinition(
     copy(preSetup = env => {
       import env.*
       this.preSetup(env)
+      def allocateValidatorUsers(): Unit =
+        validators.local.foreach(validator => {
+          if (
+            !validator.name.startsWith("sv") && !validator.name
+              .endsWith("Local") && !extraIgnoredValidatorPrefixes.exists(validator.name.startsWith)
+          ) {
+            EnvironmentDefinition.withAllocatedValidatorUser(validator)
+          }
+        })
       // The apps are already running unless they are started manually, and the SV apps wait for their user.
       // Under simtime, we let the SV nodes initialize one at a time, see `EnvironmentDefinition.startNodes`.
       val startSvsSequentially =
         EnvironmentDefinition.isSimTime(env) && !environment.config.parameters.manualStart
+      // Validators other than the SVs' are onboarded through sv1 and don't need sv2-sv4, so we allocate their
+      // users first: otherwise they wait for all SV nodes, close to their wait-for-user retry limit.
+      allocateValidatorUsers()
       val sortedSvs = svs.local.sortBy(_.name)
       sortedSvs.foreach(sv => {
         if (
@@ -125,14 +137,6 @@ case class EnvironmentDefinition(
             EnvironmentDefinition.waitForInitialization(
               EnvironmentDefinition.svNodeApps(sv, amuletNodes.local)
             )
-        }
-      })
-      validators.local.foreach(validator => {
-        if (
-          !validator.name.startsWith("sv") && !validator.name
-            .endsWith("Local") && !extraIgnoredValidatorPrefixes.exists(validator.name.startsWith)
-        ) {
-          EnvironmentDefinition.withAllocatedValidatorUser(validator)
         }
       })
     })
