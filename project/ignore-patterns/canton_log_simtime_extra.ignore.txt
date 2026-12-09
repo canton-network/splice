@@ -38,7 +38,7 @@ UNAVAILABLE/Channel shutdown invoked
 Error\(RequestFailed\(No connection available
 Previous channel ManagedChannelImpl.* was garbage collected without being shut down!
 
-# TODO(#6524): Fix mismatches
+# TODO(canton-network/splice#8539): Review log ignore patterns that wait on Canton fixes or flakes
 ACS_COMMITMENT_MISMATCH
 Backing off .* after error: Requested pruning timestamp .* is later than the earliest available pruning timestamp.*MediatorPruningScheduler
 

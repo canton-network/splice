@@ -19,6 +19,7 @@ import com.digitalasset.canton.config.{
   *,
 }
 import com.digitalasset.canton.console.FeatureFlag
+import com.digitalasset.canton.crypto.{SigningAlgorithmSpec, SigningKeySpec}
 import com.digitalasset.canton.http.{JsonApiConfig, WebsocketConfig}
 import com.digitalasset.canton.participant.config.{
   AcsCommitmentConfig,
@@ -110,6 +111,18 @@ object ConfigTransforms {
         )
     }
     tmp
+  }
+
+  private lazy val mlDsaDefaultSigning = {
+    val enabled = sys.env.get("CANTON_ML_DSA_DEFAULT_SIGNING").map(_.toLowerCase).contains("true")
+    if (enabled) {
+      LoggerFactory
+        .getLogger(getClass)
+        .info(
+          "CANTON_ML_DSA_DEFAULT_SIGNING is set. Using ML-DSA-65 as the default signing scheme."
+        )
+    }
+    enabled
   }
 
   def toggleTopologyStateConsistencyChecks(enable: Boolean): ConfigTransform =
@@ -393,6 +406,7 @@ object ConfigTransforms {
             SessionSigningKeysConfig.enabled
           else SessionSigningKeysConfig.disabled
         ),
+        setMlDsaDefaultSigningSchemeOnNodes,
         ConfigTransforms.setAcsCommitmentSendDelay(0.0d, 0.0d),
         lowerMaxNumUpdatesBetweenDigestCheckpoints,
         disableOldAcsCommitmentProcessor,
@@ -518,6 +532,54 @@ object ConfigTransforms {
         config.focus(_.crypto.sessionSigningKeys).replace(sessionSigningKeysConfig)
       case (_, config) => config
     }
+
+  /** Removes the ML-DSA-65 default signing scheme set by `CANTON_ML_DSA_DEFAULT_SIGNING`, so that a
+    * node falls back to the provider default.
+    *
+    * @param crypto
+    *   The crypto config of the node.
+    */
+  def dropMlDsaDefaultSigningScheme(crypto: CryptoConfig): CryptoConfig =
+    if (
+      mlDsaDefaultSigning &&
+      crypto.signing.algorithms.default.contains(SigningAlgorithmSpec.MlDsa65) &&
+      crypto.signing.keys.default.contains(SigningKeySpec.MlDsa65)
+    )
+      crypto
+        .focus(_.signing.algorithms.default)
+        .replace(None)
+        .focus(_.signing.keys.default)
+        .replace(None)
+    else crypto
+
+  /** Use ML-DSA-65 as the default signing key and algorithm spec if `CANTON_ML_DSA_DEFAULT_SIGNING`
+    * is set, the config configures neither default, allows ML-DSA-65 and has no encrypted private
+    * key store.
+    *
+    * @param crypto
+    *   The crypto config to update.
+    */
+  def setMlDsaDefaultSigningScheme(crypto: CryptoConfig): CryptoConfig =
+    if (
+      mlDsaDefaultSigning &&
+      crypto.signing.algorithms.default.isEmpty &&
+      crypto.signing.keys.default.isEmpty &&
+      crypto.signing.algorithms.allowed.forall(_.contains(SigningAlgorithmSpec.MlDsa65)) &&
+      crypto.signing.keys.allowed.forall(_.contains(SigningKeySpec.MlDsa65)) &&
+      crypto.privateKeyStore.encryption.isEmpty
+    )
+      crypto
+        .focus(_.signing.algorithms.default)
+        .replace(Some(SigningAlgorithmSpec.MlDsa65))
+        .focus(_.signing.keys.default)
+        .replace(Some(SigningKeySpec.MlDsa65))
+    else crypto
+
+  /** Applies [[setMlDsaDefaultSigningScheme]] to all nodes. */
+  def setMlDsaDefaultSigningSchemeOnNodes: ConfigTransform =
+    updateAllParticipantConfigs_(_.focus(_.crypto).modify(setMlDsaDefaultSigningScheme))
+      .compose(updateAllSequencerConfigs_(_.focus(_.crypto).modify(setMlDsaDefaultSigningScheme)))
+      .compose(updateAllMediatorConfigs_(_.focus(_.crypto).modify(setMlDsaDefaultSigningScheme)))
 
   /** Configure the environment with static time */
   def useStaticTime: ConfigTransform = {
