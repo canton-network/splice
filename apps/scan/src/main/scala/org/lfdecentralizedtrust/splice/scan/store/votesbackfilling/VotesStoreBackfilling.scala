@@ -155,8 +155,11 @@ class VotesStoreBackfilling(
           }
     }
 
-  private def localIfIngested(start: LocalVotesSource.FromGenesis, firstIngested: CantonTimestamp)(
-      implicit tc: TraceContext
+  private[this] def localIfIngested(
+      start: LocalVotesSource.FromGenesis,
+      firstIngested: CantonTimestamp,
+  )(implicit
+      tc: TraceContext
   ): Option[BackfillingSource] =
     if (start.ingestedUpTo.exists(_ >= firstIngested)) Some(FromLocalHistory(start))
     else {

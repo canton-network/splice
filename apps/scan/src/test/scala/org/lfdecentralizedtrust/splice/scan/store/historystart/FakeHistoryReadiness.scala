@@ -24,10 +24,12 @@ class FakeHistoryReadiness(
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(snapshotSeeded)
 
-  override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
+  override protected[this] def isUpdateHistoryLoadComplete(implicit
+      tc: TraceContext
+  ): Future[Boolean] =
     Future.successful(updateHistoryLoadComplete)
 
-  override def updateHistoryLoadedFrom(implicit
+  override protected[this] def updateHistoryLoadedFrom(implicit
       tc: TraceContext
   ): Future[Option[CantonTimestamp]] =
     Future.successful(loadedFrom)

@@ -20,12 +20,14 @@ trait HistoryReadiness {
   /** Whether [[UpdateHistoryLoadFromBulkStorage]] recorded that it is
     * complete, or does not run on this Scan and never started.
     */
-  def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
+  protected[this] def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
 
   /** From when the update history that [[UpdateHistoryLoadFromBulkStorage]]
     * loaded has no gaps, if it loaded anything.
     */
-  def updateHistoryLoadedFrom(implicit tc: TraceContext): Future[Option[CantonTimestamp]]
+  protected[this] def updateHistoryLoadedFrom(implicit
+      tc: TraceContext
+  ): Future[Option[CantonTimestamp]]
 
   /** Whether this Scan holds the update history it can hold in its database:
     * from genesis, or, when its history starts later, from the start of the
@@ -33,7 +35,7 @@ trait HistoryReadiness {
     * is loaded from bulk storage (if that load runs). Update history pruning
     * waits for it. False while the history start is not known.
     */
-  final def isUpdateHistoryLoaded(implicit
+  private[scan] final def isUpdateHistoryLoaded(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Boolean] =
@@ -48,7 +50,7 @@ trait HistoryReadiness {
     * ([[isUpdateHistoryLoaded]]), and the load skipped no segment after
     * `from`. The votes store reads its own update history only then.
     */
-  final def isUpdateHistoryLoadedFrom(from: CantonTimestamp)(implicit
+  private[scan] final def isUpdateHistoryLoadedFrom(from: CantonTimestamp)(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Boolean] =
@@ -90,10 +92,12 @@ class ScanHistoryReadiness(
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
     Future.successful(false)
 
-  override def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean] =
+  override protected[this] def isUpdateHistoryLoadComplete(implicit
+      tc: TraceContext
+  ): Future[Boolean] =
     updateHistoryLoadProgress.isLoadComplete()
 
-  override def updateHistoryLoadedFrom(implicit
+  override protected[this] def updateHistoryLoadedFrom(implicit
       tc: TraceContext
   ): Future[Option[CantonTimestamp]] =
     updateHistoryLoadProgress.readLoadedFrom()

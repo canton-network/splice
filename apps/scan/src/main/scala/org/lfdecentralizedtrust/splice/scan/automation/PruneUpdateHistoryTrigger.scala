@@ -99,7 +99,7 @@ object PruneUpdateHistoryTrigger {
     * ([[HistoryReadiness.isUpdateHistoryLoaded]]): the load creates partitions
     * for the days it loads, and inserts into them.
     */
-  def prunable(
+  private[automation] def prunable(
       days: Set[LocalDate],
       startAtw: Option[CantonTimestamp],
       committedInBulkStorage: CantonTimestamp,

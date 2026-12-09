@@ -95,7 +95,7 @@ object ScanHistoryStart {
   /** @param forgetRecorded whether to forget the recorded history start, so
     *   it is determined again from the current data
     */
-  def create(
+  private[scan] def create(
       store: HistoryStartStore,
       sources: HistoryStartSources,
       forgetRecorded: Boolean,
