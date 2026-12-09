@@ -97,12 +97,14 @@ class LsuIntegrationTest
       Set,
       SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
       SigningAlgorithmSpec.EcDsaSha256,
+      SigningAlgorithmSpec.EcDsaSha384,
       SigningAlgorithmSpec.MlDsa65,
     ),
     keys = NonEmpty(
       Set,
       SigningKeySpec.EcCurve25519: SigningKeySpec,
       SigningKeySpec.EcP256,
+      SigningKeySpec.EcP384,
       SigningKeySpec.MlDsa65,
     ),
   )
