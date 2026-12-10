@@ -52,10 +52,7 @@ trait ExternallySignedPartyTestUtil extends TestCommon {
       preGenerateExternalParty(partyHint.getOrElse(UUID.randomUUID().toString)),
     )
 
-  /** Onboard an external party through the Ledger API, i.e., without the deprecated validator endpoints
-    * (TODO(#9131)). The Ledger API embeds the party's signing keys in the PartyToParticipant mapping
-    * instead of creating a separate PartyToKeyMapping.
-    */
+  /** onboard external party with keys embedded in the p2p instead of a separate p2k mapping, via ledger API */
   def onboardExternalPartyWithEmbeddedKeys(
       validatorBackend: ValidatorAppBackendReference,
       partyHint: Option[String] = None,
@@ -85,9 +82,6 @@ trait ExternallySignedPartyTestUtil extends TestCommon {
       onboardingTopology.topologyTransactions.map(_ -> Seq.empty),
       multiSignatures = Seq(signature),
     )
-    // Unlike the deprecated topology/submit endpoint, this does not grant the validator user actAs rights
-    // for the party. The validator's ValidatorRightTrigger grants them once the party accepts its
-    // ExternalPartySetupProposal.
 
     OnboardingResult(onboardingTopology.partyId, generatedKey, privateKey)
   }
