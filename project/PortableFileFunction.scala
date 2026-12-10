@@ -6,6 +6,16 @@ import sbt.io.Hash
 
 object PortableFileFunction {
 
+  /** Replacement for `sbt.util.FileFunction.cached(..., FileInfo.hash)`.
+    *
+    * `FileFunction.cached` cannot be used across different workspace paths
+    * because sbt's `FileInfo.hash` and `FileInfo.exists` JSON formats hardcode
+    * `CacheImplicits.fileStringIso`, which serializes every input and output
+    * `File` as an absolute `file://` URI and provides no hook to relativize
+    * paths. Restoring the cache under a different root therefore causes every
+    * input to mismatch and every cached output path to point to the old
+    * workspace.
+    */
   def cached(cacheDirectory: File, root: File)(
       action: Set[File] => Set[File]
   ): Set[File] => Set[File] = { inputs =>
