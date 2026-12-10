@@ -8,7 +8,11 @@ import {
   conditionalString,
   config,
 } from '@canton-network/splice-pulumi-common';
-import { legacyMaxStalenessErrorTag } from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
+import {
+  appendRoutineId,
+  appendRoutineIdPrefix,
+  legacyMaxStalenessErrorTag,
+} from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
 
 import { slackAlertNotificationChannel, slackToken } from './alertings';
 import { type GcpQuotaAlertsConfig, monitoringConfig, type NatPortUsageConfig } from './config';
@@ -731,3 +735,42 @@ export function installLegacyBqMaxStalenessAlert(
     ],
   });
 }
+
+// Fires while an hourly append of a BigQuery staging table to its
+// production table, a scheduled query calling sp_append_<table> (common-sv
+// bigQuery.ts), fails. The purge removes rows from staging
+// `stagingRetentionSeconds` after their record time, appended or not.
+export function installBqAppendFailedAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel,
+  stagingRetentionSeconds: number
+): void {
+  const displayName = `BigQuery append to production failed in ${CLUSTER_BASENAME}`;
+  const retentionDays = stagingRetentionSeconds / (24 * 60 * 60);
+  new gcp.monitoring.AlertPolicy('bqAppendFailedAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // as for installLegacyBqMaxStalenessAlert: log-match conditions need a
+    // rate limit, and autoClose spans two hourly runs
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
+    },
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        `An hourly append of a staging table to production in **${CLUSTER_BASENAME}** failed; the incident's log entry names the routine \`${appendRoutineId('<table>')}\` and the error.`,
+        `A failed append commits nothing, and the next run retries its rows. A single failure, e.g. \`Could not serialize access to table ... due to concurrent update\`, needs no action. If the appends keep failing, production falls behind, and the purge removes rows from staging ${retentionDays} days after their record time, appended or not: fix the cause within ${retentionDays} days of the first failure, or the rows not yet appended are lost.`,
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${appendRoutineIdPrefix}"`,
+        },
+      },
+    ],
+  });
+}
+
