@@ -50,6 +50,7 @@ import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInt
 
 import java.io.File
 import scala.collection.mutable
+import scala.concurrent.Future
 import scala.concurrent.duration.FiniteDuration
 import scala.jdk.CollectionConverters.*
 
@@ -173,7 +174,7 @@ class CryptoHashEquivalenceIntegrationTest extends IntegrationTest with WalletTe
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
         isFirstSv = false,
         // TODO(#249): pinned off until the extra-activity ingestion pipeline is live.
-        extraReady = () => false,
+        extraReady = () => Future.successful(false),
         loggerFactory,
       )
       rewardsStore = new DbScanAppRewardsStore(

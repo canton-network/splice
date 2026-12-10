@@ -138,7 +138,7 @@ class VerdictStoreIngestionPerformanceTest(
         ),
         isFirstSv = false,
         // TODO(#249): pinned off until the extra-activity ingestion pipeline is live.
-        extraReady = () => false,
+        extraReady = () => Future.successful(false),
         loggerFactory,
       )
       val appActivityStore = new DbAppActivityRecordStore(

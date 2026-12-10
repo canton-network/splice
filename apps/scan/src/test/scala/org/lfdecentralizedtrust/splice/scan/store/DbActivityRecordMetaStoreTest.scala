@@ -219,7 +219,7 @@ class DbActivityRecordMetaStoreTest
       // threads the flag through: with extraReady=true, partial extra state
       // is NOT ignored, so latestComplete comes back as None.
       for {
-        metaStore <- newStores(extraReady = () => true)
+        metaStore <- newStores(extraReady = () => Future.successful(true))
         _ <- metaStore.insertAppActivityRecordMetaForTesting(
           CantonTimestamp.ofEpochMicro(100L),
           4L,
@@ -242,7 +242,7 @@ class DbActivityRecordMetaStoreTest
       // up. Under extraReady = () => false the combined fallback gives
       // app-only semantics; this case pins the post-switchover behavior.
       for {
-        metaStore <- newStores(extraReady = () => true)
+        metaStore <- newStores(extraReady = () => Future.successful(true))
         _ <- metaStore.insertAppActivityRecordMetaForTesting(
           CantonTimestamp.ofEpochMicro(100L),
           4L,
@@ -816,9 +816,9 @@ class DbActivityRecordMetaStoreTest
       versions: DbActivityRecordMetaStore.IngestionVersions =
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
       isFirstSv: Boolean = false,
-      // TODO(#249): default returns `false` until the switch-over; tests
-      // that exercise post-switch-over behavior pass `() => true`.
-      extraReady: () => Boolean = () => false,
+      // TODO(#249): default returns `false` until the rollout; tests that
+      // exercise post-rollout behavior pass `() => Future.successful(true)`.
+      extraReady: () => Future[Boolean] = () => Future.successful(false),
   ): Future[DbActivityRecordMetaStore] = {
     val n = storeCounter.getAndIncrement()
     val participantId = mkParticipantId(s"activity-meta-test-$n")

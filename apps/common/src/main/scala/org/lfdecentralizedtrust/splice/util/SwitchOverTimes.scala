@@ -36,6 +36,15 @@ object SwitchOverTimes {
   def hasSwitchedOverAsOf(asOf: CantonTimestamp, dsoRules: DsoRules, key: String): Boolean =
     hasSwitchedOverAsOf(asOf, dsoRules.config.svOperationsSwitchOverTimes, key)
 
+  /** The configured switch-over time for `key` in `dsoRules`, if any. Lets callers
+    * snapshot the raw timestamp into a synchronous cache (e.g. an AtomicReference)
+    * for use from contexts that cannot fetch `DsoRules` asynchronously.
+    */
+  def switchOverTimeFor(dsoRules: DsoRules, key: String): Option[CantonTimestamp] = {
+    val m = dsoRules.config.svOperationsSwitchOverTimes.orElse(java.util.Map.of())
+    Option(m.get(key)).map(CantonTimestamp.assertFromInstant)
+  }
+
   private def shouldSwitchOver(clock: Clock, dsoRules: DsoRules, key: String): Boolean =
     hasSwitchedOverAsOf(clock.now, dsoRules, key)
 

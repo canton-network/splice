@@ -178,7 +178,7 @@ class DbActivityRecordMetaStore(
     // once the extra-activity ingestion pipeline is writing extra meta
     // rows; `false` until then, which makes the combined readers fall
     // back to app-only semantics when the extra meta row is absent.
-    extraReady: () => Boolean,
+    extraReady: () => Future[Boolean],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends ActivityRecordMetaStore
@@ -266,30 +266,33 @@ class DbActivityRecordMetaStore(
   ): Future[CombinedMeta] = {
     val codeVersion = ingestionVersions.code
     val userVersion = ingestionVersions.user
-    runQuerySingle(
-      sql"""with app_meta as (
-              select earliest_ingested_round, last_archived_round
-              from #${Tables.appActivityRecordMeta}
-              where history_id = $historyId
-                and activity_ingestion_code_version = $codeVersion
-                and activity_ingestion_user_version = $userVersion
-            ), extra_meta as (
-              select earliest_ingested_round, last_archived_round
-              from #${Tables.extraActivityRecordMeta}
-              where store_id = $extraStoreId
-            )
-            select
-              (select earliest_ingested_round from app_meta),
-              (select last_archived_round   from app_meta),
-              (select earliest_ingested_round from extra_meta),
-              (select last_archived_round   from extra_meta)
-         """.as[(Option[Long], Option[Long], Option[Long], Option[Long])].headOption,
-      "activityRecordMeta.combinedMeta",
-    ).map(
-      _.map { case (appEi, appLa, extraEi, extraLa) =>
-        CombinedMeta(appEi, appLa, extraEi, extraLa, extraReady = extraReady())
-      }.getOrElse(CombinedMeta.Empty)
-    )
+    for {
+      ready <- extraReady()
+      rowO <- runQuerySingle(
+        sql"""with app_meta as (
+                select earliest_ingested_round, last_archived_round
+                from #${Tables.appActivityRecordMeta}
+                where history_id = $historyId
+                  and activity_ingestion_code_version = $codeVersion
+                  and activity_ingestion_user_version = $userVersion
+              ), extra_meta as (
+                select earliest_ingested_round, last_archived_round
+                from #${Tables.extraActivityRecordMeta}
+                where store_id = $extraStoreId
+              )
+              select
+                (select earliest_ingested_round from app_meta),
+                (select last_archived_round   from app_meta),
+                (select earliest_ingested_round from extra_meta),
+                (select last_archived_round   from extra_meta)
+           """.as[(Option[Long], Option[Long], Option[Long], Option[Long])].headOption,
+        "activityRecordMeta.combinedMeta",
+      )
+    } yield rowO
+      .map { case (appEi, appLa, extraEi, extraLa) =>
+        CombinedMeta(appEi, appLa, extraEi, extraLa, extraReady = ready)
+      }
+      .getOrElse(CombinedMeta.Empty)
   }
 
   // ============ App-side meta ============

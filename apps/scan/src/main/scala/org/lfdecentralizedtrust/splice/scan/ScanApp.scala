@@ -7,7 +7,6 @@ import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.ProcessingTimeout
-import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.LifeCycle
 import com.digitalasset.canton.logging.{NamedLoggerFactory, TracedLogger}
 import com.digitalasset.canton.resource.{DbStorage, Storage}
@@ -389,15 +388,20 @@ class ScanApp(
         storage,
         loggerFactory,
       )
-      // EXPERIMENT (do not merge): demonstrate that `extraReady: () => Boolean`
-      // can be satisfied by a real clock-driven switchover check. Uses the
-      // existing CIP-104 switchover key as a stand-in; the real follow-up PR
-      // will introduce a dedicated key (e.g. `UseExtraActivityIngestionAfter`).
-      extraReadySwitchoverTime =
-        SwitchOverTimes.defaultSvOperationsSwitchOverTimes.getOrElse(
-          SwitchOverTimes.UseCip104AmendedCalculationAfter,
-          CantonTimestamp.MaxValue,
-        )
+      // EXPERIMENT (do not merge): demonstrate that
+      // `extraReady: () => Future[Boolean]` can be satisfied by a direct
+      // governance consult, matching the existing reader pattern in
+      // `AppActivityComputation.computeFASubmitted`. Uses the existing CIP-104
+      // switchover key as a stand-in; the real follow-up PR will introduce a
+      // dedicated key (e.g. `UseExtraActivityIngestionAfter`).
+      //
+      // Because the `ScanRewardsReferenceStore` is constructed later in this
+      // for-comprehension, we use a holder populated after that construction.
+      // Before the holder is populated, the thunk returns `Future.successful(false)`
+      // — matching the "pre-rollout" fallback the reader expects.
+      rewardsStoreHolder = new java.util.concurrent.atomic.AtomicReference[
+        Option[ScanRewardsReferenceStore]
+      ](None)
       activityRecordMetaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
@@ -407,7 +411,22 @@ class ScanApp(
           config.activityIngestionUserVersion.fold(0)(_.toInt),
         ),
         config.isFirstSv,
-        extraReady = () => clock.now >= extraReadySwitchoverTime,
+        extraReady = () =>
+          rewardsStoreHolder.get() match {
+            case Some(rrs) =>
+              rrs
+                .lookupDsoRulesAsOf(clock.now)(TraceContext.empty)
+                .map(
+                  _.exists(dr =>
+                    SwitchOverTimes.hasSwitchedOverAsOf(
+                      clock.now,
+                      dr,
+                      SwitchOverTimes.UseCip104AmendedCalculationAfter,
+                    )
+                  )
+                )
+            case None => Future.successful(false)
+          },
         loggerFactory,
       )
       appActivityRecordStore = new DbAppActivityRecordStore(
@@ -497,6 +516,10 @@ class ScanApp(
         config.parameters.defaultLimit,
       )
       _ = {
+        // EXPERIMENT (do not merge): populate the holder captured by the
+        // `extraReady` thunk above, so the thunk can route through
+        // `rewardsReferenceStore.lookupDsoRulesAsOf` for the governance check.
+        rewardsStoreHolder.set(Some(rewardsReferenceStore))
         automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
         automation.registerRewardComputationTrigger(rewardsReferenceStore)
         automation.registerPruneRewardAccountingTrigger(rewardsReferenceStore, scanVerdictStore)
