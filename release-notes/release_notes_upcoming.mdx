@@ -45,7 +45,7 @@
 
   - LocalNet
 
-    - **Behavior change** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
+    - **Breaking** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
 
   - Scan App
 
@@ -170,6 +170,8 @@
       - participant Admin API authentication is now enabled by default in the Helm charts and, with `-a`, in the Docker Compose validator.
         configure it in your auth provider, or opt out with `adminApi.disableAuth` / `participantClient.adminApi.disableAuth` in Helm
         or `--disable-participant-admin-api-auth` in `start.sh`.
+
+      - the LocalNet participant Admin APIs now require authentication, with the same tokens as the Ledger APIs.
 
     - Protocol Changes:
 
