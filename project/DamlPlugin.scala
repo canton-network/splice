@@ -247,42 +247,57 @@ object DamlPlugin extends AutoPlugin {
 
     lazy val damlTestSetting =
       damlTest := Def.inputTaskDyn {
+        val log = streams.value.log
         val args = damlTestArgsParserSetting.parsed
         // Resolve and check the paths before the inner task, so that a bad path fails before damlBuild runs
-        val files = args.files.map(resolveDamlTestFile((ThisBuild / baseDirectory).value, _))
-        Def
-          .task {
-            damlBuild.value
-            val sourceDirectory = damlSourceDirectory.value
-            val damlProjectFiles =
-              sourceDirectory ** "daml.yaml"
-            val log = streams.value.log
-            val damlVersion = damlCompilerVersion.value
-            val damlDebug = sys.env.get("DAML_DEBUG")
-            val stdoutLogger = new ProcessLogger {
-              // We overwrite this because by default this ends up being an error log
-              // in sbt while damlc really just logs debug information there.
-              override def err(message: => String) = log.out(s"stderr: $message")
-              override def out(message: => String) = log.out(message)
-              override def buffer[T](f: => T) = f
-            }
-            damlProjectFiles.get.toList.foreach { projectFile =>
-              val projectDirectory = projectFile.getParentFile.getCanonicalFile
-              val selectedFiles =
-                files.filter(_.toPath.startsWith(projectDirectory.toPath))
-              if (files.nonEmpty && selectedFiles.isEmpty) {
-                log.warn(
-                  s"damlTest: skipping $projectDirectory, none of the --files are in this package"
-                )
-              } else {
+        val allFiles = args.files.map(resolveDamlTestFile((ThisBuild / baseDirectory).value, _))
+        val (damlProjectDirectoriesWithFiles, invalidFiles) =
+          (damlSourceDirectory.value ** "daml.yaml").get.toList.foldLeft(
+            (Seq.empty[(File, Seq[File])], allFiles.toSet)
+          ) { case ((accFiles, accNotInPackage), projectFile) =>
+            val projectDirectory = projectFile.getParentFile.getCanonicalFile
+            val selectedFiles = allFiles.filter(_.toPath.startsWith(projectDirectory.toPath))
+            val updNotInPackage = accNotInPackage -- selectedFiles
+
+            // Some --files were passed but they're not in this package,
+            // so we should skip the test run for this package
+            if (allFiles.nonEmpty && selectedFiles.isEmpty) (accFiles, updNotInPackage)
+            else (accFiles :+ (projectDirectory -> selectedFiles), updNotInPackage)
+          }
+
+        if (allFiles.nonEmpty && damlProjectDirectoriesWithFiles.isEmpty) {
+          // None of the --files are in this project. Skip it without building, so that running
+          // `damlTest --files ...` from the root aggregate only builds and tests the projects that contain the files
+          log.warn(
+            s"damlTest: skipping ${thisProject.value.id}, none of the --files are in this project"
+          )
+          Def.task(())
+        } else {
+          if (invalidFiles.nonEmpty)
+            log.warn(
+              s"damlTest: skipping --files not in this project: ${invalidFiles.mkString(", ")}"
+            )
+
+          Def
+            .task {
+              damlBuild.value
+              val damlDebug = sys.env.get("DAML_DEBUG")
+              val stdoutLogger = new ProcessLogger {
+                // We overwrite this because by default this ends up being an error log
+                // in sbt while damlc really just logs debug information there.
+                override def err(message: => String) = log.out(s"stderr: $message")
+                override def out(message: => String) = log.out(message)
+                override def buffer[T](f: => T) = f
+              }
+              damlProjectDirectoriesWithFiles.foreach { case (projectDirectory, files) =>
                 val result = Process(
                   command = Seq(
                     "dpm",
                     "test",
                     "--package-root",
                     projectDirectory.toString,
-                  ) ++ Seq("--files").filter(_ => selectedFiles.nonEmpty) ++
-                    selectedFiles.map(_.toString) ++
+                  ) ++ Seq("--files").filter(_ => files.nonEmpty) ++
+                    files.map(_.toString) ++
                     args.testPattern.toList.flatMap(Seq("--test-pattern", _)) ++
                     Seq("--debug").filter(_ => damlDebug.isDefined),
                   cwd = projectDirectory,
@@ -294,8 +309,8 @@ object DamlPlugin extends AutoPlugin {
                 }
               }
             }
-          }
-          .tag(damlTestTag)
+            .tag(damlTestTag)
+        }
       }.evaluated
 
   }
