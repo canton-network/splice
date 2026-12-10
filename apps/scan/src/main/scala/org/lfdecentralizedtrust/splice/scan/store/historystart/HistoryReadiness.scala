@@ -3,7 +3,6 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
-import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
@@ -21,13 +20,6 @@ trait HistoryReadiness {
     * complete, or does not run on this Scan and never started.
     */
   protected[this] def isUpdateHistoryLoadComplete(implicit tc: TraceContext): Future[Boolean]
-
-  /** From when the update history that [[UpdateHistoryLoadFromBulkStorage]]
-    * loaded has no gaps, if it loaded anything.
-    */
-  protected[this] def updateHistoryLoadedFrom(implicit
-      tc: TraceContext
-  ): Future[Option[CantonTimestamp]]
 
   /** Whether [[UpdateHistoryLoadFromBulkStorage]] runs on this Scan and is
     * not complete, so it may still insert into the partitions of the days it
@@ -49,20 +41,6 @@ trait HistoryReadiness {
       case Some(HistoryStart.Genesis) => Future.successful(true)
       case Some(HistoryStart.From(_)) => isUpdateHistoryLoadComplete
       case None => Future.successful(false)
-    }
-
-  /** Whether this Scan's update history holds every update from `from` on,
-    * as far as the update history load is concerned: it is loaded
-    * ([[isUpdateHistoryLoaded]]), and the load skipped no segment after
-    * `from`. The votes store reads its own update history only then.
-    */
-  private[scan] final def isUpdateHistoryLoadedFrom(from: CantonTimestamp)(implicit
-      tc: TraceContext,
-      ec: ExecutionContext,
-  ): Future[Boolean] =
-    isUpdateHistoryLoaded.flatMap {
-      case false => Future.successful(false)
-      case true => updateHistoryLoadedFrom.map(_.forall(_ <= from))
     }
 
   final def acsSnapshotsMayStart(migrationId: Long)(implicit
@@ -107,9 +85,4 @@ class ScanHistoryReadiness(
       tc: TraceContext
   ): Future[Boolean] =
     updateHistoryLoadProgress.isLoadComplete()
-
-  override protected[this] def updateHistoryLoadedFrom(implicit
-      tc: TraceContext
-  ): Future[Option[CantonTimestamp]] =
-    updateHistoryLoadProgress.readLoadedFrom()
 }

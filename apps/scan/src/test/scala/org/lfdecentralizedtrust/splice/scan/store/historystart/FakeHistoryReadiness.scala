@@ -3,7 +3,6 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
-import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.tracing.TraceContext
 
 import scala.concurrent.Future
@@ -13,7 +12,6 @@ class FakeHistoryReadiness(
     start: => Option[HistoryStart] = None,
     snapshotSeeded: Boolean = false,
     updateHistoryLoadComplete: Boolean = false,
-    loadedFrom: Option[CantonTimestamp] = None,
     updateHistoryBeingLoaded: => Boolean = false,
 ) extends HistoryReadiness {
   override def isHistoryBackfilled(migrationId: Long)(implicit tc: TraceContext): Future[Boolean] =
@@ -34,9 +32,4 @@ class FakeHistoryReadiness(
       tc: TraceContext
   ): Future[Boolean] =
     Future.successful(updateHistoryLoadComplete)
-
-  override protected[this] def updateHistoryLoadedFrom(implicit
-      tc: TraceContext
-  ): Future[Option[CantonTimestamp]] =
-    Future.successful(loadedFrom)
 }
