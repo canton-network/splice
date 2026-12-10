@@ -50,6 +50,7 @@ pvc:
   volumeName: domain-migration-validator-pvc
   volumeStorageClass: standard-rwo
 
+# TODO(#8730) remove for 0.12.0
 useSequencerConnectionsFromScan: true
 
 failOnAppVersionMismatch: true
