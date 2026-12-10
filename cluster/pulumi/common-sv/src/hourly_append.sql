@@ -96,8 +96,6 @@ BEGIN
       record_date
     FROM temp_incremental;
 
-    -- past the current watermark, as temp_incremental has rows
-    -- between the two
     INSERT INTO {{watermarksTable}} (table_name, last_watermark_time)
     VALUES ('{{tableName}}', UNIX_MICROS(max_closed_timestamp));
 
