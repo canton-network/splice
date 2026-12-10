@@ -454,15 +454,6 @@ object UpdateHistoryLoadFromBulkStorage {
     ): Future[Boolean] =
       if (loadRuns) readLoadComplete(kvProvider).map(!_)
       else Future.successful(false)
-
-    /** From when the loaded update history has no gaps, if the load loaded
-      * anything ([[Progress.readLoadedFrom]]).
-      */
-    private[scan] def readLoadedFrom()(implicit
-        tc: TraceContext,
-        ec: ExecutionContext,
-    ): Future[Option[CantonTimestamp]] =
-      readLoadedFromKv(kvProvider)
   }
 
   /** Forgets all progress of the load when `debugReresolveHistoryStart` or
@@ -515,14 +506,6 @@ object UpdateHistoryLoadFromBulkStorage {
       .readValueAndLogOnDecodingFailure[TimestampWithMigrationId](loadBeforeKvStoreKey)
       .value
   }
-
-  private[this] def readLoadedFromKv(kvProvider: ScanKeyValueProvider)(implicit
-      tc: TraceContext,
-      ec: ExecutionContext,
-  ): Future[Option[CantonTimestamp]] =
-    kvProvider.store
-      .readValueAndLogOnDecodingFailure[CantonTimestamp](loadedFromKvStoreKey)
-      .value
 
   /** Why the load does not run even when it is enabled, None if it runs.
     *
@@ -709,7 +692,9 @@ object UpdateHistoryLoadFromBulkStorage {
         tc: TraceContext,
         ec: ExecutionContext,
     ): Future[Option[CantonTimestamp]] =
-      readLoadedFromKv(kvProvider)
+      kvProvider.store
+        .readValueAndLogOnDecodingFailure[CantonTimestamp](loadedFromKvStoreKey)
+        .value
 
     private[UpdateHistoryLoadFromBulkStorage] def persistLoadedFrom(loadedFrom: CantonTimestamp)(
         implicit tc: TraceContext

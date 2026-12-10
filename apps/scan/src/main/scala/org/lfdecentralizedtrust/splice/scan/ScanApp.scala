@@ -362,7 +362,6 @@ class ScanApp(
           ),
           peers,
           historicalVotesStore,
-          historyReadiness,
           loggerFactory,
         )
       }
