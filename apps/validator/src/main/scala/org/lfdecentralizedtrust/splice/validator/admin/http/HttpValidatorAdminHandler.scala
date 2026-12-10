@@ -97,8 +97,7 @@ class HttpValidatorAdminHandler(
       tc: TraceContext
   ): Unit =
     logger.warn(
-      s"$endpoint is deprecated and will be removed in Splice 0.12.0. Use $replacement instead. " +
-        "This warning is only logged on the first use of the endpoint since the validator app started."
+      s"$endpoint is deprecated and will be removed in Splice 0.12.0. Use $replacement instead. "
     )
 
   private def requireWalletEnabled[T](handleRequest: UserWalletManager => T): T = {
