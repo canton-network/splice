@@ -114,9 +114,7 @@ class VotesStoreBackfilling(
     * The local update history is only used if it has everything between the start of the network and
     * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
     * When this Scan's history starts after genesis, the update history before then is loaded from bulk
-    * storage: it must be loaded, without segments skipped after the founding transaction
-    * ([[HistoryReadiness.isUpdateHistoryLoadedFrom]]); until then, peers are used. Peers are also used
-    * while this Scan's history start is not known.
+    * storage, and peers are used. Peers are also used while this Scan's history start is not known.
     */
   private def chooseSource(
       firstIngested: CantonTimestamp
@@ -140,17 +138,12 @@ class VotesStoreBackfilling(
         } else
           historyReadiness.historyStart().flatMap {
             case Some(HistoryStart.From(historyStart)) =>
-              historyReadiness.isUpdateHistoryLoadedFrom(start.foundingRecordTime).map {
-                case true => localIfIngested(start, firstIngested)
-                case false =>
-                  logger.info(
-                    s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
-                      s"but this Scan's history starts at $historyStart, and the update history before then " +
-                      "is still being loaded from bulk storage, or the load skipped segments after the founding " +
-                      "transaction: backfilling from peers instead"
-                  )
-                  Some(FromPeers)
-              }
+              logger.info(
+                s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+                  s"but this Scan's history starts at $historyStart, and the update history before then " +
+                  "is loaded from bulk storage: backfilling from peers instead"
+              )
+              Future.successful(Some(FromPeers))
             case Some(HistoryStart.Genesis) =>
               Future.successful(localIfIngested(start, firstIngested))
             case None =>

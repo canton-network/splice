@@ -182,12 +182,11 @@ class VotesStoreBackfillingTest
   private val genesisReadiness = new FakeHistoryReadiness(start = Some(HistoryStart.Genesis))
 
   // The update history before the history start at 50 is loaded from bulk
-  // storage, from the segment starting at `loadedFrom` on
-  private def fromReadiness(loadComplete: Boolean, loadedFrom: Option[CantonTimestamp]) =
+  // storage
+  private def fromReadiness(loadComplete: Boolean) =
     new FakeHistoryReadiness(
       start = Some(HistoryStart.From(ts(50))),
       updateHistoryLoadComplete = loadComplete,
-      loadedFrom = loadedFrom,
     )
 
   private def backfillsFromPeers(historyReadiness: HistoryReadiness) = {
@@ -254,27 +253,9 @@ class VotesStoreBackfillingTest
       }
     }
 
-    "copy from the update history once the update history before the history start is loaded" in {
-      val store = new FakeStore(Some(ts(100)))
-      val peers = new ScriptedPeers()
-      val local = new ScriptedLocal(Seq(fromGenesis(10, ingestedUpTo = Some(100))), noOlderUpdates)
-      val steps = service(
-        store,
-        peers,
-        local,
-        historyReadiness = fromReadiness(loadComplete = true, loadedFrom = Some(ts(5))),
-      ).mksrc().runWith(Sink.seq).futureValue
-      steps shouldBe Seq(Started(cursor(100)), Completed)
-      local.calls.get() shouldBe Vector(ts(100) -> 2)
-      peers.calls.get() shouldBe empty
-    }
-
-    "backfill from peers while the update history before the history start is loaded" in {
-      backfillsFromPeers(fromReadiness(loadComplete = false, loadedFrom = Some(ts(5))))
-    }
-
-    "backfill from peers when the update history load skipped segments after the founding transaction" in {
-      backfillsFromPeers(fromReadiness(loadComplete = true, loadedFrom = Some(ts(20))))
+    "backfill from peers when the history starts after genesis, also once the update history before it is loaded" in {
+      backfillsFromPeers(fromReadiness(loadComplete = false))
+      backfillsFromPeers(fromReadiness(loadComplete = true))
     }
 
     "backfill from peers while the history start is not determined yet" in {
