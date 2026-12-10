@@ -19,9 +19,8 @@ runs:
       uses: ./.github/actions/nix/run
       with:
         cmd: |
-          temp="$(pwd)/../../_temp"
-          mkdir -p ${temp}/daml
-          find ${{ inputs.splice_root }} -type d -name ".daml" | tar --use-compress-program=pigz -cf ${temp}/daml/daml.tar.gz -T -
+          mkdir -p /tmp/daml
+          find ${{ inputs.splice_root }} -type d -name ".daml" | tar --use-compress-program=pigz -cf /tmp/daml/daml.tar.gz -T -
     - name: Not archiving Daml artifacts
       if: ${{ fromJson(inputs.load_cache_hit) }}
       shell: bash
@@ -31,9 +30,7 @@ runs:
       if: ${{ ! fromJson(inputs.load_cache_hit) }}
       uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
       with:
-        # Relative to the workspace on purpose, not runner.temp: the cache version is derived from this string,
-        # and runner.temp differs between the k8s and the docker runners, so their caches would never match.
         path: |
-          ../../_temp/daml
+          /tmp/daml
           ${{ format('{0}/apps/common/frontend/daml.js', inputs.splice_root) }}
         key: ${{ inputs.cache_key }}
