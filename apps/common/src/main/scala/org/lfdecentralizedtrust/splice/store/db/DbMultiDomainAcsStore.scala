@@ -409,7 +409,35 @@ final class DbMultiDomainAcsStore[TXE] private[db] (
       ignoredPartyFields: Seq[String] = Seq.empty,
   )(implicit
       companionClass: ContractCompanion[C, TCid, T]
-  ): ListExpiredContracts[TCid, T] = { (now, limit) => implicit traceContext =>
+  ): ListExpiredContracts[TCid, T] = {
+    val unbatched: ListExpiredContracts[TCid, T] = { (now, limit) => implicit traceContext =>
+      listExpiredFromPayloadExpiryUnbatched(
+        companion,
+        unavailablePartiesStore,
+        ignoredPartyFields,
+        now,
+        limit,
+      )
+    }
+    unavailablePartiesStore match {
+      case Some(db: DbUnavailablePartiesStore) if ignoredPartyFields.nonEmpty =>
+        listExpiredFromPayloadExpiryInBatches(companion, db, ignoredPartyFields)
+      case _ => unbatched
+    }
+  }
+
+  private def listExpiredFromPayloadExpiryUnbatched[C, TCid <: ContractId[
+    T
+  ], T <: Template](
+      companion: C,
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
+      ignoredPartyFields: Seq[String],
+      now: CantonTimestamp,
+      limit: PageLimit,
+  )(implicit
+      companionClass: ContractCompanion[C, TCid, T],
+      traceContext: TraceContext,
+  ): Future[Seq[AssignedContract[TCid, T]]] = {
     for {
       ignoredPartiesFilter: SQLActionBuilder <- unavailablePartiesStore match {
         case Some(db: DbUnavailablePartiesStore) =>
@@ -445,6 +473,115 @@ final class DbMultiDomainAcsStore[TXE] private[db] (
       limited = applyLimit("listExpiredFromPayloadExpiry", limit, result)
       assigned = limited.map(assignedContractFromRow(companion)(_))
     } yield assigned
+  }
+
+  /** Number of expired contracts examined per poll by [[listExpiredFromPayloadExpiryInBatches]]. */
+  private val ExpiredScanBatchSize = 10000
+
+  /** Like the unbatched variant, but each poll only examines the next `ExpiredScanBatchSize` expired contracts
+    * (ordered by `(contract_expires_at, event_number)`), starting after the last contract examined by the
+    * previous poll, and wraps around once the end is reached.
+    *
+    * This bounds the cost of a poll when a large backlog of expired contracts is excluded because their parties
+    * are unavailable: those contracts are examined a batch at a time instead of all at once on every poll.
+    * With a backlog of `n` contracts it takes about `n / ExpiredScanBatchSize` polls to cover everything; a backlog
+    * smaller than one batch is covered by every poll, as before.
+    * The cursor is kept in memory, so a restart begins again from the start.
+    */
+  private def listExpiredFromPayloadExpiryInBatches[C, TCid <: ContractId[
+    T
+  ], T <: Template](
+      companion: C,
+      unavailableParties: DbUnavailablePartiesStore,
+      ignoredPartyFields: Seq[String],
+  )(implicit
+      companionClass: ContractCompanion[C, TCid, T]
+  ): ListExpiredContracts[TCid, T] = {
+    // (contract_expires_at in micros, event_number) of the last contract examined, None = start from the beginning
+    val cursor = new AtomicReference[Option[(Long, Long)]](None)
+    val packageQualifiedName = companionClass.packageQualifiedName(companion)
+
+    (now, limit) =>
+      implicit traceContext => {
+        val nowMicros = now.toMicros
+        val start = cursor.get()
+        val afterCursor: SQLActionBuilder = start match {
+          case Some((exp, ev)) =>
+            sql""" and acs.contract_expires_at >= $exp
+                   and (acs.contract_expires_at, acs.event_number) > ($exp, $ev)"""
+          case None => sql""
+        }
+        for {
+          _ <- waitUntilAcsIngested()
+          // 1. the keys of the next batch of expired contracts, cheap because it only reads the index and narrow columns
+          keys <- storage.query(
+            (sql"""
+              select acs.contract_expires_at, acs.event_number
+              from #$acsTableName acs
+              where acs.store_id = $acsStoreId
+                and acs.migration_id = $domainMigrationId
+                and acs.package_name = ${packageQualifiedName.packageName}
+                and acs.template_id_qualified_name = ${packageQualifiedName.qualifiedName}
+                and acs.contract_expires_at < $nowMicros""" ++ afterCursor ++
+              sql"""
+              order by acs.contract_expires_at, acs.event_number
+              limit $ExpiredScanBatchSize""").toActionBuilder.as[(Long, Long)],
+            "listExpiredFromPayloadExpiryBatchKeys",
+          )
+          result <- keys.lastOption match {
+            case None =>
+              // nothing (left) to examine, start from the beginning on the next poll
+              cursor.set(None)
+              Future.successful(Seq.empty[AssignedContract[TCid, T]])
+            case Some((lastExp, lastEv)) =>
+              // 2. exclude unavailable parties within exactly that range: materialize the batch, then filter it
+              val exclusion = unavailableParties.excludeUnavailableClause(
+                ignoredPartyFields.map(f => s"b.create_arguments->>'$f'")
+              )
+              storage
+                .query(
+                  (sql"""
+                    with expired_batch as materialized (
+                      select acs.*
+                      from #$acsTableName acs
+                      where acs.store_id = $acsStoreId
+                        and acs.migration_id = $domainMigrationId
+                        and acs.package_name = ${packageQualifiedName.packageName}
+                        and acs.template_id_qualified_name = ${packageQualifiedName.qualifiedName}
+                        and acs.contract_expires_at < $nowMicros""" ++ afterCursor ++
+                    sql"""
+                        and (acs.contract_expires_at, acs.event_number) <= ($lastExp, $lastEv)
+                      order by acs.contract_expires_at, acs.event_number
+                      limit $ExpiredScanBatchSize)
+                    select #${SelectFromAcsTableResult.sqlColumnsCommaSeparated("b.")}
+                    from expired_batch b
+                    where true""" ++ exclusion ++
+                    sql"""
+                    order by b.contract_expires_at, b.event_number
+                    limit ${sqlLimit(limit)}""").toActionBuilder
+                    .as[AcsQueries.SelectFromAcsTableResult],
+                  "listExpiredFromPayloadExpiryBatch",
+                )
+                .map { rows =>
+                  val limited = applyLimit("listExpiredFromPayloadExpiry", limit, rows)
+                  val reachedEnd = keys.size < ExpiredScanBatchSize
+                  val truncated = limited.size >= limit.limit
+                  cursor.set(
+                    if (truncated) {
+                      // more eligible contracts in this batch than the poll may return, continue after the last returned
+                      limited.lastOption.flatMap(r =>
+                        r.contractExpiresAt.map(ts =>
+                          (CantonTimestamp.assertFromInstant(ts.toInstant).toMicros, r.eventNumber)
+                        )
+                      )
+                    } else if (reachedEnd) None
+                    else Some((lastExp, lastEv))
+                  )
+                  limited.map(assignedContractFromRow(companion)(_))
+                }
+          }
+        } yield result
+      }
   }
 
   override def listContractsOnDomain[C, TCid <: ContractId[?], T](
