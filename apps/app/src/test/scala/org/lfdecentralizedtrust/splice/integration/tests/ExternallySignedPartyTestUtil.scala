@@ -16,13 +16,6 @@ import com.digitalasset.canton.metrics.{
   DecryptionHistograms,
 }
 import com.digitalasset.canton.topology.PartyId
-import com.digitalasset.canton.topology.transaction.{
-  HostingParticipant,
-  ParticipantPermission,
-  PartyToParticipant,
-  TopologyChangeOp,
-  TopologyTransaction,
-}
 import com.digitalasset.canton.util.HexString
 import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.nonempty.NonEmpty
@@ -59,63 +52,44 @@ trait ExternallySignedPartyTestUtil extends TestCommon {
       preGenerateExternalParty(partyHint.getOrElse(UUID.randomUUID().toString)),
     )
 
-  /** onboard external party with keys embedded in the p2p instead of a separate p2k mapping */
+  /** Onboard an external party through the Ledger API, i.e., without the deprecated validator endpoints
+    * (TODO(#9131)). The Ledger API embeds the party's signing keys in the PartyToParticipant mapping
+    * instead of creating a separate PartyToKeyMapping.
+    */
   def onboardExternalPartyWithEmbeddedKeys(
       validatorBackend: ValidatorAppBackendReference,
       partyHint: Option[String] = None,
   )(implicit env: SpliceTestConsoleEnvironment): OnboardingResult = {
     val participantClient = validatorBackend.participantClient
+    val hint = partyHint.getOrElse(UUID.randomUUID().toString)
     // Generate the key locally, as participants do not allow downloading private keys
-    val preGenerated = preGenerateExternalParty(partyHint.getOrElse(UUID.randomUUID().toString))
+    val preGenerated = preGenerateExternalParty(hint)
     val keyPair = CryptoKeyPair.fromTrustedByteString(preGenerated.keyPairBytes).value
     val generatedKey = keyPair.publicKey.asInstanceOf[SigningPublicKey]
     val privateKey = keyPair.privateKey.asInstanceOf[SigningPrivateKey]
 
-    val partyId = preGenerated.partyId
-    val psid = participantClient.synchronizers
-      .list_connected()
-      .map(_.physicalSynchronizerId)
-      .find(_.logical == decentralizedSynchronizerId)
-      .valueOrFail("Participant is not connected to the global synchronizer")
-    val partyToParticipantTx = TopologyTransaction
-      .create(
-        TopologyChangeOp.Replace,
-        serial = PositiveInt.one,
-        PartyToParticipant.tryCreate(
-          partyId = partyId,
-          threshold = PositiveInt.one,
-          participants = Seq(
-            HostingParticipant(participantClient.id, ParticipantPermission.Confirmation)
-          ),
-          partySigningKeysWithThreshold = Some(
-            SigningKeysWithThreshold(
-              keys = NonEmpty.mk(Set, generatedKey),
-              threshold = PositiveInt.one,
-            )
-          ),
-        ),
-        psid.protocolVersion,
-      )
-      .value
+    val onboardingTopology = participantClient.ledger_api.parties.generate_topology(
+      decentralizedSynchronizerId,
+      hint,
+      generatedKey,
+    )
     val signature = crypto(env.executionContext)
       .sign(
-        hash = partyToParticipantTx.hash.hash,
+        hash = onboardingTopology.multiHash,
         signingKey = privateKey,
         usage = NonEmpty.mk(Set, SigningKeyUsage.Namespace, SigningKeyUsage.Protocol),
       )
       .value
-    // the participant api always creates p2ps with embedded keys.
     participantClient.ledger_api.parties.allocate_external(
-      psid.logical,
-      Seq(partyToParticipantTx -> Seq(signature)),
-      multiSignatures = Seq.empty,
+      decentralizedSynchronizerId,
+      onboardingTopology.topologyTransactions.map(_ -> Seq.empty),
+      multiSignatures = Seq(signature),
     )
-    validatorBackend.participantClientWithAdminToken.ledger_api.users.rights.grant(
-      validatorBackend.getValidatorUserInfo().userName,
-      actAs = Set(partyId),
-    )
+    // Unlike the deprecated topology/submit endpoint, this does not grant the validator user actAs rights
+    // for the party. The validator's ValidatorRightTrigger grants them once the party accepts its
+    // ExternalPartySetupProposal.
 
-    OnboardingResult(partyId, generatedKey, privateKey)
+    OnboardingResult(onboardingTopology.partyId, generatedKey, privateKey)
   }
 
   def submitTopologyAndOnboard(
