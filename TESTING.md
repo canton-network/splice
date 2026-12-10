@@ -99,6 +99,8 @@ and fetch no other branches by default.
 `scripts/check-git-fetch-depth.py`, run in the static tests, rejects `fetch-depth: 0` and `git fetch`/`git clone`
 without `--depth`, `--deepen`, `--shallow-*` or `--filter`.
 If full history is really needed, add `# full-history-ok: <reason>` on that line or the line above.
+`build-tools/get-snapshot-version` fetches the commit history itself in shallow checkouts and falls back to the shallow commit count if that fails;
+set `SPLICE_VERSION_REQUIRE_GIT_HISTORY=true` where versions must match across jobs, so that it fails instead.
 
 ## Running Tests Locally
 

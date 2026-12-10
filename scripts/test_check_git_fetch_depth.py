@@ -56,3 +56,14 @@ class CheckGitFetchDepthTest(unittest.TestCase):
             [],
         )
         self.assertEqual(len(self.findings("a.sh", "# full-history-ok: x", "", "git fetch origin")), 1)
+
+    def test_quoted_fetch_depth_0(self) -> None:
+        self.assertEqual(len(self.findings(".github/workflows/a.yml", '  fetch-depth: "0"', "  fetch-depth: '0'")), 2)
+        self.assertEqual(self.findings(".github/workflows/a.yml", '  fetch-depth: "10"'), [])
+
+    def test_git_options_before_subcommand(self) -> None:
+        self.assertEqual(
+            len(self.findings("a.sh", "git -C dir fetch origin", "git -c k=v clone url", "git --git-dir=x fetch origin")),
+            3,
+        )
+        self.assertEqual(self.findings("a.sh", 'git -C "$dir" fetch --depth=1 origin', "git log fetch"), [])

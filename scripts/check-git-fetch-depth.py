@@ -7,7 +7,8 @@
 # - `fetch-depth: 0` in .github
 # - `git fetch` / `git clone` without --depth, --deepen, --shallow-* or --filter
 # A finding is allowed if the line or the line above contains `# full-history-ok: <reason>`.
-# Calls through wrapper functions are not checked; annotate the wrapper's own `git fetch`.
+# Calls through wrapper functions or variables (e.g. `"${git[@]}" fetch`) are not checked; bound or
+# annotate the wrapper's own `git fetch`.
 # Usable as a library: another repo's script can `run()` this with its own pathspecs.
 
 import argparse
@@ -40,8 +41,11 @@ PATHSPECS = [
 ALLOW_MARKER = "# full-history-ok:"
 # A `#` at the start of the line or after whitespace starts a shell, YAML or Python comment.
 COMMENT_RE = re.compile(r"(^|\s)#.*")
-FETCH_DEPTH_0_RE = re.compile(r"fetch-depth:\s*0\b")
-FETCH_OR_CLONE_RE = re.compile(r"\bgit\s+(fetch|clone)\b(?![-_])")
+FETCH_DEPTH_0_RE = re.compile(r"fetch-depth:\s*['\"]?0\b")
+# Allows global options before the subcommand, e.g. `git -C dir fetch` or `git -c k=v clone`.
+FETCH_OR_CLONE_RE = re.compile(
+    r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[A-Za-z][\w-]*(?:=\S+)?))*\s+(fetch|clone)\b(?![-_])"
+)
 BOUNDED_RE = re.compile(r"--(depth|deepen|shallow-|filter)")
 
 
