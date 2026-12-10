@@ -22,9 +22,7 @@ runs:
       id: restore
       uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
       with:
-        # Relative to the workspace on purpose, not runner.temp: the cache version is derived from this string,
-        # and runner.temp differs between the k8s and the docker runners, so their caches would never match.
-        path: ../../_temp/classes
+        path: /tmp/classes
         key: classes-${{ inputs.cache_version }} dependencies:${{ hashFiles(format('{0}/project/build.properties', inputs.splice_root), format('{0}/project/BuildCommon.scala', inputs.splice_root), format('{0}/project/DamlPlugin.scala', inputs.splice_root), format('{0}/project/Dependencies.scala', inputs.splice_root), format('{0}/project/CantonDependencies.scala', inputs.splice_root), format('{0}/project/Houserules.scala', inputs.splice_root), format('{0}/project/plugins.sbt', inputs.splice_root), format('{0}/build.sbt', inputs.splice_root), format('{0}/daml/dars.lock', inputs.splice_root), format('{0}/openapi-cache-key.txt', inputs.splice_root)) }} rev:${{ github.sha }}
         # A PR that changes a build file has no classes for its dependencies hash: start it from the newest classes of
         # its base branch, sbt recompiles what changed. Only PRs, as they never save caches; pushes to main/release-line
@@ -32,15 +30,18 @@ runs:
         restore-keys: |
           classes-${{ inputs.cache_version }} dependencies:${{ hashFiles(format('{0}/project/build.properties', inputs.splice_root), format('{0}/project/BuildCommon.scala', inputs.splice_root), format('{0}/project/DamlPlugin.scala', inputs.splice_root), format('{0}/project/Dependencies.scala', inputs.splice_root), format('{0}/project/CantonDependencies.scala', inputs.splice_root), format('{0}/project/Houserules.scala', inputs.splice_root), format('{0}/project/plugins.sbt', inputs.splice_root), format('{0}/build.sbt', inputs.splice_root), format('{0}/daml/dars.lock', inputs.splice_root), format('{0}/openapi-cache-key.txt', inputs.splice_root)) }}
           ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && format('classes-{0} dependencies:', inputs.cache_version) || '' }}
+    - name: Move the restored precompiled classes
+      uses: ./.github/actions/cache/move_restored
+      with:
+        path: /tmp/classes
     - name: Extract precompiled classes
       uses: ./.github/actions/nix/run
       with:
         cmd: |
           set -euo pipefail
-          temp="$(pwd)/../../_temp"
-          if [[ -e ${temp}/classes/classes.tar.gz ]]; then
+          if [[ -e /tmp/classes/classes.tar.gz ]]; then
             pushd ${{ inputs.splice_root }}
-            tar --use-compress-program=pigz -xf ${temp}/classes/classes.tar.gz
+            tar --use-compress-program=pigz -xf /tmp/classes/classes.tar.gz
             # For some reason, the reset below may change file modification times stamps, if we don't run `git status`.
             git status
             # Reset changes to files under version control.
