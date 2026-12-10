@@ -126,6 +126,7 @@ object SvOnboardingConfig {
       developmentFundPercentage: Option[BigDecimal] = None,
       developmentFundManager: Option[PartyId] = None,
       initialExternalPartyConfigStateTickDuration: Option[NonNegativeFiniteDuration] = None,
+      initialTokenStandardMaxTTL: Option[NonNegativeFiniteDuration] = None,
       optValidatorFaucetCap: Option[BigDecimal] = None,
       // Networks default to FeaturedAppMarkers minting with TrafficBasedAppRewards
       // dry-run alongside. Tests default to TrafficBasedAppRewards minting (no
@@ -529,6 +530,7 @@ case class SvAppBackendConfig(
     delegatelessAutomationExpiredGovernanceLockTransferBatchSize: Int = 100,
     delegatelessAutomationExpiredGovernanceLockSubstitutionBatchSize: Int = 100,
     delegatelessAutomationExpiredUnlockProposalBatchSize: Int = 100,
+    delegatelessAutomationExpiredWithdrawVestedFundsProposalBatchSize: Int = 100,
     delegatelessAutomationUnhideRewardCouponV2SampleSize: Int = 100,
     // As RewardCouponV2 have default TTL of 36h, at max 216 (36*6) should be active
     // So try to unhide all in single batch and avoid race among SVs

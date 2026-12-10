@@ -297,6 +297,14 @@ class DsoDelegateBasedAutomationService(
       )
     )
     registerTrigger(
+      new ExpireWithdrawVestedFundsProposalTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
       new ProvisionalFeaturedAppLockConversionTrigger(
         config,
         triggerContext,
@@ -369,6 +377,7 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[ExpireGovernanceLockTransferTrigger],
     aTrigger[ExpireGovernanceLockSubstitutionTrigger],
     aTrigger[ExpireUnlockProposalTrigger],
+    aTrigger[ExpireWithdrawVestedFundsProposalTrigger],
     aTrigger[ProvisionalFeaturedAppLockConversionTrigger],
     aTrigger[FeaturedAppPermanentUnderlockTrigger],
     aTrigger[MergeFeaturedAppRightsTrigger],

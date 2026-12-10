@@ -852,6 +852,21 @@ trait SvDsoStore
       ),
     )
 
+  def listExpiredWithdrawVestedFundsProposals(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.governancelock.withdraw.WithdrawVestedFundsProposal.ContractId,
+    splice.governancelock.withdraw.WithdrawVestedFundsProposal,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.governancelock.withdraw.WithdrawVestedFundsProposal.COMPANION,
+      unavailablePartiesStore,
+      ignoredPartyArrayJsonPaths = Seq(
+        "$.specification.owner",
+        "$.specification.vestingSpec.vestingControllers.controllers[*][*]",
+      ),
+    )
+
   def listExpiredAnsEntries(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
   ): ListExpiredContracts[
@@ -1979,6 +1994,17 @@ object SvDsoStore {
         )
       },
       mkFilter(splice.governancelock.unlock.UnlockProposal.COMPANION)(
+        co => co.payload.specification.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLockCustomControllers(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.governancelock.withdraw.WithdrawVestedFundsProposal.COMPANION)(
         co => co.payload.specification.dso == dso,
         versionGuard = { case (pkgVersionSupport, now) =>
           (tc) => pkgVersionSupport.supportsGovernanceLockCustomControllers(Seq(dsoParty), now)(tc)

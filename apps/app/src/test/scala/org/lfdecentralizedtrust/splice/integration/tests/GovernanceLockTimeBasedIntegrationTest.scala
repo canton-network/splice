@@ -26,6 +26,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
   ExpireGovernanceLockTransferTrigger,
   ExpireUnlockProposalTrigger,
   ExpireVestingLockTrigger,
+  ExpireWithdrawVestedFundsProposalTrigger,
 }
 import org.lfdecentralizedtrust.splice.sv.config.InitialGovernanceLockConfig
 import org.lfdecentralizedtrust.splice.util.{
@@ -57,6 +58,7 @@ class GovernanceLockTimeBasedIntegrationTest
 
   private val triggerBatchSize = 2
   private val vestingDuration = Duration.ofMinutes(2)
+  private val tokenStandardMaxTTL = Duration.ofMinutes(10)
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -73,7 +75,12 @@ class GovernanceLockTimeBasedIntegrationTest
                 superValidatorLockVestingDuration =
                   Some(NonNegativeFiniteDuration.tryFromJavaDuration(vestingDuration))
               )
-            )
+            ),
+            // Withdrawal proposals expire after the max TTL, 90 days by default. Shorten it so they
+            // can expire in a test, but no lower than the 10-minute transfer lifetime of the token
+            // standard test helpers, which must not exceed it.
+            initialTokenStandardMaxTTL =
+              Some(NonNegativeFiniteDuration.tryFromJavaDuration(tokenStandardMaxTTL)),
           )
         )(config)
       )
@@ -92,6 +99,7 @@ class GovernanceLockTimeBasedIntegrationTest
             .withPausedTrigger[ExpireGovernanceLockSubstitutionTrigger]
             .withPausedTrigger[ExpireVestingLockTrigger]
             .withPausedTrigger[ExpireUnlockProposalTrigger]
+            .withPausedTrigger[ExpireWithdrawVestedFundsProposalTrigger]
         )(config)
       )
 
@@ -797,6 +805,86 @@ class GovernanceLockTimeBasedIntegrationTest
       }
   }
 
+  "ExpireWithdrawVestedFundsProposalTrigger archives expired withdrawal proposals" taggedAs Tags.SpliceAmulet_0_1_27 in {
+    implicit env =>
+      val trigger =
+        sv1Backend.dsoDelegateBasedAutomation.trigger[ExpireWithdrawVestedFundsProposalTrigger]
+      val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      val charlieParty = onboardWalletUser(charlieWalletClient, aliceValidatorBackend)
+      val alice = RichPartyId.local(aliceParty)
+      val aliceParticipant = aliceValidatorBackend.participantClientWithAdminToken
+      // alice cannot withdraw without charlie, so her withdrawal stays a pending proposal
+      val controllers = LockControllers(vestingControllers = List(List(aliceParty, charlieParty)))
+      val vestingStartTime = getLedgerTime.plusSeconds(1).toInstant
+
+      aliceWalletClient.tap(walletAmuletToUsd(lockAmount * 2))
+      tsv1Operations.createGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        lockSubject,
+        lockAmount,
+        controllers,
+      )
+      val (vestingLockCid, _) = tsv1Operations
+        .unlockGovernanceLock(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          unlockAmount = lockAmount,
+          vestingStartTime = vestingStartTime,
+          targetLockOwner = Some(aliceParty),
+          controllers,
+        )
+        .value
+      val vestingLock = aliceParticipant.ledger_api_extensions.acs
+        .filterJava(gl.GovernanceLock.COMPANION)(
+          aliceParty,
+          predicate = _.id.contractId == vestingLockCid.contractId,
+        )
+        .loneElement
+        .data
+
+      advanceTime(Duration.ofSeconds(31))
+
+      actAndCheck(
+        "alice proposes to withdraw from her vesting lock",
+        tsv1Operations
+          .withdrawVestingLock(
+            aliceParticipant,
+            NonEmptyList.one(alice),
+            lockKind,
+            lockSubject,
+            vestingLock,
+            vestedUntilTime = vestingStartTime.plusSeconds(30),
+            targetLockOwner = Some(aliceParty),
+            controllers,
+          )
+          .value,
+      )(
+        "SvDsoStore ingests the WithdrawVestedFundsProposal",
+        _ => listWithdrawVestedFundsProposals should have length 1,
+      )
+
+      clue("The proposal is not yet expired, so the trigger has no work") {
+        runExpectingNoTask(trigger)
+        listWithdrawVestedFundsProposals should have length 1
+      }
+
+      // The trigger reads `now` 5s behind the clock (`clockSkewAutomationDelay`), so step well past
+      // the proposal's `expiresAt`.
+      advanceTime(tokenStandardMaxTTL.plusSeconds(10))
+
+      clue("The trigger archives the expired proposal and leaves the vesting lock untouched") {
+        runUntilTaskSucceeds(trigger)
+        listWithdrawVestedFundsProposals shouldBe empty
+        governanceLocks(aliceParticipant, aliceParty).map(_._1.contractId) shouldBe Seq(
+          vestingLockCid.contractId
+        )
+      }
+  }
+
   "a received lock is merged with the receiver's own lock when transferred on, and the final receiver can unlock and withdraw it" in {
     implicit env =>
       val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
@@ -1131,6 +1219,11 @@ class GovernanceLockTimeBasedIntegrationTest
   private def listUnlockProposals(implicit env: SpliceTestConsoleEnvironment) =
     sv1Backend.appState.dsoStore.multiDomainAcsStore
       .listContracts(gl.unlock.UnlockProposal.COMPANION)
+      .futureValue
+
+  private def listWithdrawVestedFundsProposals(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.appState.dsoStore.multiDomainAcsStore
+      .listContracts(gl.withdraw.WithdrawVestedFundsProposal.COMPANION)
       .futureValue
 
   private def listVestingLocks(implicit env: SpliceTestConsoleEnvironment) =

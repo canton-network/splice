@@ -829,6 +829,116 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
 
     }
 
+    "listExpiredWithdrawVestedFundsProposals" should {
+
+      "return proposals past their expiresAt, and never those of another DSO" in {
+        val owner = userParty(1)
+        val dsoProposal = withdrawVestedFundsProposal(
+          owner,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(2).toInstant,
+        )
+        val laterDsoProposal = withdrawVestedFundsProposal(
+          owner,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(4).toInstant,
+        )
+        // The 'dso' party differs from the one 'mkStore()' uses below, so this
+        // proposal is never ingested and must not show up even past its expiry.
+        val otherDsoProposal = withdrawVestedFundsProposal(
+          owner,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(2).toInstant,
+          dso = userParty(4),
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(dsoProposal, laterDsoProposal, otherDsoProposal)
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        } yield {
+          def cidsAt(t: CantonTimestamp) = store
+            .listExpiredWithdrawVestedFundsProposals(None)(t, PageLimit.tryCreate(10))(
+              TraceContext.empty
+            )
+            .futureValue
+            .map(_.contract.contractId)
+
+          cidsAt(time(1)) should be(empty)
+          // 'contract_expires_at < now' is strict: a proposal is not expired at its own expiresAt.
+          cidsAt(time(2)) should be(empty)
+          cidsAt(time(3)) should contain theSameElementsAs Seq(dsoProposal.contractId)
+          cidsAt(time(5)) should contain theSameElementsAs Seq(
+            dsoProposal.contractId,
+            laterDsoProposal.contractId,
+          )
+        }
+      }
+
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored owners and vesting controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val provider = userParty(2)
+          val vestingController = userParty(3)
+          val ownerProposal = withdrawVestedFundsProposal(
+            owner,
+            Instant.EPOCH,
+            NonEmptyList.one(owner),
+            time(2).toInstant,
+          )
+          val faProposal = withdrawVestedFundsProposal(
+            userParty(5),
+            Instant.EPOCH,
+            NonEmptyList.one(userParty(5)),
+            time(2).toInstant,
+            vestingSpec = vestingLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              ),
+              time(2).toInstant,
+            ).vestingLockSpecificationValue,
+          )
+          val controlledProposal = withdrawVestedFundsProposal(
+            userParty(6),
+            Instant.EPOCH,
+            NonEmptyList.one(vestingController),
+            time(2).toInstant,
+            vestingSpec = vestingLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+              time(2).toInstant,
+              vestingControllers = Some(Seq(Seq(userParty(6)), Seq(vestingController))),
+            ).vestingLockSpecificationValue,
+          )
+          val allProposals = Seq(ownerProposal, faProposal, controlledProposal)
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(allProposals)(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredWithdrawVestedFundsProposals(
+                Some(mkUnavailablePartiesStore(ignored).futureValue)
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set.empty) should contain theSameElementsAs allProposals.map(_.contractId)
+            cidsIgnoring(Set(owner)) should contain theSameElementsAs
+              Seq(faProposal.contractId, controlledProposal.contractId)
+            cidsIgnoring(Set(vestingController)) should contain theSameElementsAs
+              Seq(ownerProposal.contractId, faProposal.contractId)
+            cidsIgnoring(Set(provider, dsoParty)) should contain theSameElementsAs
+              allProposals.map(_.contractId)
+          }
+        }
+      }
+
+    }
+
     "contractFilter" should {
 
       "ingest GovernanceLocks scoped to the DSO party" in {

@@ -368,13 +368,14 @@ object SpliceUtil {
       developmentFundPercentage: Option[BigDecimal] = None,
       developmentFundManager: Option[PartyId] = None,
       initialExternalPartyConfigStateTickDuration: Option[NonNegativeFiniteDuration] = None,
+      initialTokenStandardMaxTTL: Option[NonNegativeFiniteDuration] = None,
       optValidatorFaucetCap: Option[BigDecimal] = None,
       initialRewardConfig: Option[splice.amuletconfig.RewardConfig] = None,
       initialGovernanceLockConfig: Option[splice.amuletconfig.GovernanceLockConfig] = None,
   ): splice.amuletconfig.AmuletConfig[splice.amuletconfig.USD] =
     new splice.amuletconfig.AmuletConfig(
       // transferConfig
-      defaultTransferConfig(initialMaxNumInputs, holdingFee),
+      defaultTransferConfig(initialMaxNumInputs, holdingFee, initialTokenStandardMaxTTL),
 
       // issuance curve
       defaultIssuanceCurve(developmentFundPercentage, optValidatorFaucetCap),
@@ -467,6 +468,7 @@ object SpliceUtil {
   def defaultTransferConfig(
       initialMaxNumInputs: Long,
       holdingFee: BigDecimal,
+      tokenStandardMaxTTL: Option[NonNegativeFiniteDuration] = None,
   ): splice.amuletconfig.TransferConfig[splice.amuletconfig.USD] =
     new splice.amuletconfig.TransferConfig(
       // Fee to create a new amulet.
@@ -504,7 +506,9 @@ object SpliceUtil {
       // 2.5 min default duration
 
       // token standard state TTL
-      java.util.Optional.empty(),
+      tokenStandardMaxTTL
+        .map(t => new RelTime(TimeUnit.NANOSECONDS.toMicros(t.duration.toNanos)))
+        .toJava,
     )
 
   def baseRateLimits(baseRateBurstAmount: Long, baseRateBurstWindow: NonNegativeFiniteDuration) = {

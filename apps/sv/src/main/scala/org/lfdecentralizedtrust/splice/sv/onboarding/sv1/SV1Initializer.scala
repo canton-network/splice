@@ -698,6 +698,7 @@ class SV1Initializer(
                   developmentFundManager = sv1Config.developmentFundManager,
                   initialExternalPartyConfigStateTickDuration =
                     sv1Config.initialExternalPartyConfigStateTickDuration,
+                  initialTokenStandardMaxTTL = sv1Config.initialTokenStandardMaxTTL,
                   optValidatorFaucetCap = sv1Config.optValidatorFaucetCap,
                   initialRewardConfig = sv1Config.initialRewardConfig.map(_.toRewardConfig),
                   initialGovernanceLockConfig =
