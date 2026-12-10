@@ -172,6 +172,52 @@ class VotesStoreBackfillingTest
       loggerFactory,
     )
 
+  "VotesStoreBackfilling.chooseSource" should {
+    val firstIngested = ts(100)
+    val maxLocalHistory = NonNegativeFiniteDuration.ofSeconds(90)
+    val complete = fromGenesis(10, ingestedUpTo = Some(100))
+
+    def choose(start: LocalVotesSource.HistoryStart) =
+      VotesStoreBackfilling.chooseSource(start, firstIngested, maxLocalHistory)
+
+    "use the update history if it starts with the founding transaction and is not too long" in {
+      inside(choose(complete)) { case Use(source, _) =>
+        source shouldBe FromLocalHistory(complete)
+      }
+      // The update history is always ahead of the votes store on a Scan that runs for a while
+      val ahead = fromGenesis(10, ingestedUpTo = Some(200))
+      inside(choose(ahead)) { case Use(source, _) =>
+        source shouldBe FromLocalHistory(ahead)
+      }
+    }
+
+    "use peers if the update history does not start with the founding transaction" in {
+      inside(choose(LocalVotesSource.NotFromGenesis)) { case Use(source, _) =>
+        source shouldBe FromPeers
+      }
+    }
+
+    "use peers if the founding transaction is too long ago" in {
+      val tooLong = fromGenesis(9, ingestedUpTo = Some(100))
+      inside(choose(tooLong)) { case Use(source, reason) =>
+        source shouldBe FromPeers
+        reason should include("too much update history")
+      }
+    }
+
+    "wait until the update history has ingested up to where the votes store started" in {
+      forEvery(
+        Seq(
+          LocalVotesSource.NotIngested,
+          fromGenesis(10, ingestedUpTo = None),
+          fromGenesis(10, ingestedUpTo = Some(99)),
+        )
+      ) { start =>
+        choose(start) shouldBe a[WaitFor]
+      }
+    }
+  }
+
   "VotesStoreBackfilling" should {
 
     "copy from the update history if it starts with the founding transaction, without asking peers" in {

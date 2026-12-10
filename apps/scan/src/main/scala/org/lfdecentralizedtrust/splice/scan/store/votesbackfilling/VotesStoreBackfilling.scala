@@ -104,38 +104,20 @@ class VotesStoreBackfilling(
         }
     }
 
-  /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet.
-    *
-    * The local update history is only used if it has everything between the start of the network and
-    * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
-    */
+  /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet. */
   private def chooseSource(
       firstIngested: CantonTimestamp
   )(implicit tc: TraceContext): Future[Option[BackfillingSource]] =
-    local.historyStart().map {
-      case LocalVotesSource.NotIngested =>
-        logger.debug("The update history has not ingested anything yet, waiting")
-        None
-      case LocalVotesSource.NotFromGenesis =>
-        Some(FromPeers)
-      case start: LocalVotesSource.FromGenesis =>
-        val localHistory =
-          java.time.Duration.between(start.foundingRecordTime.toInstant, firstIngested.toInstant)
-        if (localHistory.compareTo(maxLocalHistory.asJava) > 0) {
-          logger.info(
-            s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
-              s"but that is more than $maxLocalHistory before the vote store started ingesting at $firstIngested: " +
-              "backfilling from peers instead of reading that much update history"
-          )
-          Some(FromPeers)
-        } else if (start.ingestedUpTo.exists(_ >= firstIngested)) {
-          Some(FromLocalHistory(start))
-        } else {
-          logger.debug(
-            s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
-          )
+    local.historyStart().map { start =>
+      VotesStoreBackfilling
+        .chooseSource(start, firstIngested, maxLocalHistory) match {
+        case WaitFor(reason) =>
+          logger.debug(s"$reason, waiting")
           None
-        }
+        case Use(source, reason) =>
+          logger.info(s"Backfilling the vote store $source: $reason")
+          Some(source)
+      }
     }
 
   private def localStep(
@@ -262,14 +244,60 @@ class VotesStoreBackfilling(
 object VotesStoreBackfilling {
   val description = "VotesStoreBackfilling"
 
-  private sealed trait BackfillingSource extends Product with Serializable
-  private case object FromPeers extends BackfillingSource {
+  private[votesbackfilling] sealed trait BackfillingSource extends Product with Serializable
+  private[votesbackfilling] case object FromPeers extends BackfillingSource {
     override def toString: String = "from peers"
   }
-  private final case class FromLocalHistory(start: LocalVotesSource.FromGenesis)
+  private[votesbackfilling] final case class FromLocalHistory(start: LocalVotesSource.FromGenesis)
       extends BackfillingSource {
     override def toString: String = "from the update history"
   }
+
+  private[votesbackfilling] sealed trait SourceChoice extends Product with Serializable
+  private[votesbackfilling] final case class WaitFor(reason: String) extends SourceChoice
+  private[votesbackfilling] final case class Use(source: BackfillingSource, reason: String)
+      extends SourceChoice
+
+  /** Chooses where to read the vote results before `firstIngested` from.
+    *
+    * The local update history is only used if it has everything between the start of the network and
+    * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
+    *
+    * @param localHistoryStart where the update history of this Scan starts
+    */
+  private[votesbackfilling] def chooseSource(
+      localHistoryStart: LocalVotesSource.HistoryStart,
+      firstIngested: CantonTimestamp,
+      maxLocalHistory: NonNegativeFiniteDuration,
+  ): SourceChoice =
+    localHistoryStart match {
+      case LocalVotesSource.NotIngested =>
+        WaitFor("The update history has not ingested anything yet")
+      case LocalVotesSource.NotFromGenesis =>
+        Use(
+          FromPeers,
+          "the update history does not start with the founding transaction in the current migration id",
+        )
+      case start: LocalVotesSource.FromGenesis =>
+        val localHistory =
+          java.time.Duration.between(start.foundingRecordTime.toInstant, firstIngested.toInstant)
+        if (localHistory.compareTo(maxLocalHistory.asJava) > 0)
+          Use(
+            FromPeers,
+            s"the update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+              s"but that is more than $maxLocalHistory before the vote store started ingesting at $firstIngested, " +
+              "which is too much update history to read",
+          )
+        else if (start.ingestedUpTo.exists(_ >= firstIngested))
+          Use(
+            FromLocalHistory(start),
+            s"the update history starts with the founding transaction at ${start.foundingRecordTime}",
+          )
+        else
+          WaitFor(
+            s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo})"
+          )
+    }
 
   private sealed trait State extends Product with Serializable
   private case object NotStarted extends State
