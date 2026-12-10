@@ -33,8 +33,7 @@
       during that time.
 
     - The validator app no longer stores any update history.
-      A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) when the database holds only validator and wallet histories.
-      Databases that also hold Scan, SV or Splitwell histories are not affected.
+      A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
 
   - Docker Compose
 
