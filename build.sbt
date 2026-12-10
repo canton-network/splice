@@ -47,15 +47,6 @@ inThisBuild(
   )
 )
 
-// relativize semantic DB target root which is part of the scalac options
-// https://github.com/sbt/sbt/issues/6027#issuecomment-717064450
-Seq(Compile, Test).flatMap { c =>
-  (c / semanticdbTargetRoot) := {
-    val old = (c / semanticdbTargetRoot).value.toPath
-    (LocalRootProject / baseDirectory).value.toPath.relativize(old).toFile
-  }
-}
-
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
 /*
@@ -1984,7 +1975,7 @@ lazy val pulumi =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2025,7 +2016,7 @@ lazy val `load-tester` =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }

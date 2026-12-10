@@ -14,7 +14,8 @@ validator1:
     additionalEnvVars:
       - name: ADDITIONAL_CONFIG_VALIDATOR1_DUMMY_NAME
         value: ADDITIONAL_CONFIG_VALIDATOR1_DUMMY_NAME
-multiValidator: !include(../../configs/shared/multi-validator.yaml)
+  participant: !include(../../configs/shared/purge-obsolete-topology.yaml) {}
+multiValidator: !include(../../configs/shared/multi-validator.yaml;../../configs/shared/purge-obsolete-topology.yaml)
   # Load Tests
   # 5 deployments with 10 validators in each so 50 total
   instanceCount: 5
@@ -50,7 +51,7 @@ sv:
             fillInterval: 60s
 splitwell:
   maxDarVersion: '0.1.24'
-  participant:
+  participant: !include(../../configs/shared/purge-obsolete-topology.yaml)
     # Required for periodic identities backups, as this participant does not use KMS
     enableKeyDownload: true
   participantPruningSchedule:
@@ -489,7 +490,7 @@ validators:
       cron: "0 /10 * * * ?" # Run every 10min
       maxDuration: "5m"
       retention: "30d"
-    participant:
+    participant: !include(../../configs/shared/purge-obsolete-topology.yaml)
       # Required for periodic identities backups, as this participant does not use KMS
       enableKeyDownload: true
       additionalEnvVars:
@@ -510,6 +511,7 @@ validators:
     namespace: extra-validator
     partyHint: 'extra-validator'
     walletGateway: !include(../../configs/shared/wallet_gateway.yaml) {}
+    participant: !include(../../configs/shared/purge-obsolete-topology.yaml) {}
 cloudArmor:
   enabled: true
   logging:

@@ -12,6 +12,7 @@ import {
   getAdditionalJvmOptions,
   getParticipantKmsHelmResources,
   installSpliceHelmChart,
+  renderPurgeObsoleteTopologyCantonConfig,
   loadYamlFromFile,
   SPLICE_ROOT,
   SpliceCustomResourceOptions,
@@ -90,6 +91,11 @@ export async function installParticipant(
     enableRepairCommands: validatorConfig.participant.enableRepairCommands,
   };
 
+  const purgeObsoleteTopology = renderPurgeObsoleteTopologyCantonConfig(
+    validatorConfig.participant.purgeObsoleteTopology,
+    'participant'
+  );
+
   const name = 'participant';
   const pgName = `participant_${DecentralizedSynchronizerUpgradeConfig.frozenMigrationId}`;
   const release = installSpliceHelmChart(
@@ -119,9 +125,13 @@ export async function installParticipant(
       ),
       nodeIdentifier,
       enableAutoInit,
-      additionalEnvVars: (participantValues.additionalEnvVars ?? []).concat(
-        validatorConfig.participant?.additionalEnvVars ?? []
-      ),
+      additionalEnvVars: (participantValues.additionalEnvVars ?? [])
+        .concat(
+          purgeObsoleteTopology !== undefined
+            ? [{ name: 'ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY', value: purgeObsoleteTopology }]
+            : []
+        )
+        .concat(validatorConfig.participant?.additionalEnvVars ?? []),
       enablePostgresMetrics: true,
       resources: validatorConfig.participant.resources,
       disableAuth: disableAuth || false,
