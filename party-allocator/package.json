@@ -25,7 +25,7 @@
     "@opentelemetry/exporter-prometheus": "^0.301.2",
     "@opentelemetry/sdk-metrics": "^3.1.1",
     "@types/node": "^26.6.6",
-    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "pino": "^10.4.0",
