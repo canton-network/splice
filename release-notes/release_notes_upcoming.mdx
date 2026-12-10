@@ -82,7 +82,8 @@
 
     - SV participants are connected only to their own sequencer now by default (after onboarding),
       mirroring the established practice.
-      SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true` - this config option has been removed.
+      SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true`
+      and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
       Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
 
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
