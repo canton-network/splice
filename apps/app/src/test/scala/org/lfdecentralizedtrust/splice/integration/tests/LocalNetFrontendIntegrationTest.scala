@@ -11,6 +11,7 @@ import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.util.{FrontendLoginUtil, WalletFrontendTestUtil}
 import com.digitalasset.canton.config.Confidential
+import com.digitalasset.canton.console.CommandFailure
 import com.digitalasset.canton.http.json.v2.JsStateServiceCodecs.*
 import com.digitalasset.canton.version.ProtocolVersion
 import com.daml.ledger.api.v2.state_service.GetConnectedSynchronizersResponse
@@ -131,6 +132,33 @@ class LocalNetFrontendIntegrationTest
 
   private val token = AuthUtil.testToken(AuthUtil.testAudience, "ledger-api-user", "unsafe")
 
+  private def appProviderParticipant(token: Option[String])(implicit
+      env: FixtureParam
+  ): ParticipantClientReference = {
+    val remoteParticipant =
+      env.participants.remote
+        .find(_.name == "app-provider")
+        .getOrElse(fail("app-provider participant not found"))
+    new ParticipantClientReference(
+      env,
+      remoteParticipant.name,
+      remoteParticipant.config.copy(token = token.map(Confidential(_))),
+    )
+  }
+
+  private def testParticipantAdminApiAuth(implicit env: FixtureParam): Unit = {
+    clue("The participant Admin API rejects a call without a token") {
+      loggerFactory.assertThrowsAndLogs[CommandFailure](
+        appProviderParticipant(token = None).synchronizers.list_connected(),
+        _.errorMessage should include("UNAUTHENTICATED"),
+      )
+    }
+    clue("The validator user can ping through the participant Admin API") {
+      val participant = appProviderParticipant(Some(token))
+      participant.health.ping(participant.id)
+    }
+  }
+
   private def testTokenStandardApi(implicit env: FixtureParam): Unit =
     clue("Test token standard APIs") {
       val registryInfo = scancl("scanClient").getRegistryInfo()
@@ -182,6 +210,7 @@ class LocalNetFrontendIntegrationTest
       testSvUi()
       testTokenStandardApi
       testMultiSynchronizerSupport(isMultiSync = false)
+      testParticipantAdminApiAuth
     }
   }
 
@@ -193,17 +222,7 @@ class LocalNetFrontendIntegrationTest
 
   "localnet supports configurable protocol versions" in { implicit env =>
     withLocalNet(Seq("-p", "37")) { implicit env =>
-      val appProviderParticipant =
-        env.participants.remote
-          .find(_.name == "app-provider")
-          .getOrElse(fail("app-provider participant not found"))
-
-      val participantClient = new ParticipantClientReference(
-        env,
-        appProviderParticipant.name,
-        appProviderParticipant.config.copy(token = Some(Confidential(token))),
-      )
-      participantClient.synchronizers
+      appProviderParticipant(Some(token)).synchronizers
         .list_connected()
         .loneElement
         .physicalSynchronizerId

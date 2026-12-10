@@ -44,6 +44,10 @@
       The default deployment requires `LEDGER_API_AUTH_AUDIENCE` and `VALIDATOR_AUTH_AUDIENCE` in `.env` to be equal and,
       with authentication (`-a`), `WALLET_GATEWAY_UI_CLIENT_ID` to be set; otherwise `start.sh` exits with an error.
 
+  - LocalNet
+
+    - **Behavior change** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
+
   - Scan App
 
     - SVs can enable bulk storage: Scan exports its update history and daily ACS snapshots to S3-compatible object
