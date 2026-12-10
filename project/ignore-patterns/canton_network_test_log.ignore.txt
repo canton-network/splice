@@ -187,3 +187,6 @@ Failed to connect to scan of.*NonZeroRoundBootstrapBftTimeBasedIntegrationTest
 
 # TODO(#8730) remove again; Tests using withSequencerConnectionsFromScanDisabled set the deprecated static sequencer URL on non-SV validators
 domains.global.url .* is deprecated and will be removed in a future version
+
+# TODO(#9131) remove together with the deprecated endpoints; tests still onboard external parties through them
+/v0/admin/external-party/.* is deprecated and will be removed in Splice 0\.12\.0
