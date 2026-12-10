@@ -7,6 +7,7 @@ import { installCloudArmorRejectionsMetrics } from './cloudArmorMetrics';
 import { cloudArmorConfig, monitoringConfig } from './config';
 import {
   getNotificationChannel,
+  installBqAppendFailedAlert,
   installBulkStorageCommittedDeletesAlert,
   installCloudSQLMaintenanceUpdateAlerts,
   installCloudSqlTxIdUtilizationAlert,
@@ -74,6 +75,7 @@ if (enableGcpAlerts) {
     }
     installNatAlerts(notificationChannel, monitoringConfig.alerting.alerts.natPortUsage);
     installLegacyBqMaxStalenessAlert(notificationChannel);
+    installBqAppendFailedAlert(notificationChannel);
     installBulkStorageCommittedDeletesAlert(notificationChannel);
   }
 }
