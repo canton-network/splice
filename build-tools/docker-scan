@@ -148,13 +148,14 @@ function upload_sbom() {
     "${sbom_dir}/image.cdx.json" > "${sbom_dir}/sbom.cdx.json"
 
   local token
+  token=$(curl -sSf --retry 5 -X POST \
+    -H "Authorization: token ${BLACKDUCK_HUBDETECT_TOKEN}" \
+    -H "Accept: application/vnd.blackducksoftware.user-4+json" \
+    https://digitalasset.blackducksoftware.com/api/tokens/authenticate | jq -er '.bearerToken')
+
   local delay=1
   for attempt in {1..5}; do
-    if token=$(curl -sSf -X POST \
-        -H "Authorization: token ${BLACKDUCK_HUBDETECT_TOKEN}" \
-        -H "Accept: application/vnd.blackducksoftware.user-4+json" \
-        https://digitalasset.blackducksoftware.com/api/tokens/authenticate | jq -er '.bearerToken') &&
-      curl -sS --fail-with-body -w '\n' -X POST \
+    if curl -sS --fail-with-body -w '\n' -X POST \
         -H "Authorization: Bearer ${token}" \
         -F "file=@${sbom_dir}/sbom.cdx.json;type=application/vnd.cyclonedx" \
         -F "projectName=${project}" \
