@@ -524,6 +524,14 @@
               }
             }
           },
+          "containers": [
+            {
+              "name": "prometheus",
+              "startupProbe": {
+                "failureThreshold": 960
+              }
+            }
+          ],
           "enableFeatures": [
             "memory-snapshot-on-shutdown",
             "promql-experimental-functions"
