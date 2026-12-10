@@ -37,9 +37,10 @@ runs:
       with:
         cmd: |
           set -euo pipefail
-          if [[ -e ${{ runner.temp }}/classes/classes.tar.gz ]]; then
+          temp="$(pwd)/../../_temp"
+          if [[ -e ${temp}/classes/classes.tar.gz ]]; then
             pushd ${{ inputs.splice_root }}
-            tar --use-compress-program=pigz -xf ${{ runner.temp }}/classes/classes.tar.gz
+            tar --use-compress-program=pigz -xf ${temp}/classes/classes.tar.gz
             # For some reason, the reset below may change file modification times stamps, if we don't run `git status`.
             git status
             # Reset changes to files under version control.

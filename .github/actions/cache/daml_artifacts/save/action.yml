@@ -19,8 +19,9 @@ runs:
       uses: ./.github/actions/nix/run
       with:
         cmd: |
-          mkdir -p ${{ runner.temp }}/daml
-          find ${{ inputs.splice_root }} -type d -name ".daml" | tar --use-compress-program=pigz -cf ${{ runner.temp }}/daml/daml.tar.gz -T -
+          temp="$(pwd)/../../_temp"
+          mkdir -p ${temp}/daml
+          find ${{ inputs.splice_root }} -type d -name ".daml" | tar --use-compress-program=pigz -cf ${temp}/daml/daml.tar.gz -T -
     - name: Not archiving Daml artifacts
       if: ${{ fromJson(inputs.load_cache_hit) }}
       shell: bash

@@ -38,8 +38,9 @@ runs:
       uses: ./.github/actions/nix/run
       with:
         cmd: |
-          if [[ -e ${{ runner.temp }}/daml/daml.tar.gz ]]; then
-            tar --use-compress-program=pigz -xf ${{ runner.temp }}/daml/daml.tar.gz
+          temp="$(pwd)/../../_temp"
+          if [[ -e ${temp}/daml/daml.tar.gz ]]; then
+            tar --use-compress-program=pigz -xf ${temp}/daml/daml.tar.gz
           else
             echo "No cached daml artifacts files found. Skipping..."
           fi
