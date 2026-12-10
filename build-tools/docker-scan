@@ -118,6 +118,59 @@ function do_scan() {
 
 }
 
+# images built on the canton base image contain an SBOM,
+# we need to make blackduck aware of the SBOM explicitly
+function upload_sbom() {
+  local image="$1"
+  local image_name="$2"
+  local version="$3"
+  local index="$4"
+
+  local project="DACH-NY_canton-network-internal_images-${image_name}"
+  local sbom_dir="/tmp/blackduck-docker-scan/${index}/sbom"
+  mkdir -p "${sbom_dir}"
+
+  local cid
+  cid=$(docker create --platform linux/amd64 "$image")
+  if ! docker cp -L "$cid:/etc/sbom.cdx.json" "${sbom_dir}/image.cdx.json"; then
+    docker rm "$cid" > /dev/null
+    echo "No SBOM found in image: $image, skipping SBOM upload"
+    return 0
+  fi
+  docker rm "$cid" > /dev/null
+
+  # Black Duck rejects an SBOM already mapped to another project version
+  # so, we create a per-project SBOM
+  local serial
+  serial=$(python -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, sys.argv[1]))' "${project}/${version}")
+  jq --arg serial "urn:uuid:${serial}" --arg project "$project" --arg version "$version" \
+    '.serialNumber = $serial | .metadata.component.name = $project | .metadata.component.version = $version' \
+    "${sbom_dir}/image.cdx.json" > "${sbom_dir}/sbom.cdx.json"
+
+  local token
+  local delay=1
+  for attempt in {1..5}; do
+    if token=$(curl -sSf -X POST \
+        -H "Authorization: token ${BLACKDUCK_HUBDETECT_TOKEN}" \
+        -H "Accept: application/vnd.blackducksoftware.user-4+json" \
+        https://digitalasset.blackducksoftware.com/api/tokens/authenticate | jq -er '.bearerToken') &&
+      curl -sS --fail-with-body -w '\n' -X POST \
+        -H "Authorization: Bearer ${token}" \
+        -F "file=@${sbom_dir}/sbom.cdx.json;type=application/vnd.cyclonedx" \
+        -F "projectName=${project}" \
+        -F "versionName=${version}" \
+        https://digitalasset.blackducksoftware.com/api/scan/data; then
+      echo "SBOM upload completed successfully for image: $image"
+      return 0
+    fi
+    echo "SBOM upload failed (attempt $attempt) for image: $image, retrying in ${delay} seconds..."
+    sleep "$delay"
+    delay=$((delay * 2))
+  done
+  echo "SBOM upload failed after 5 attempts for image: $image"
+  return 1
+}
+
 image="$(<target/image-tag)"
 image_name="$(basename "$(pwd)")"
 image_version="$(get-snapshot-version)"
@@ -129,6 +182,7 @@ index=$(ls .. | grep -nx "${image_name}" | sed 's/:.*//')
 
 # <version>-full is used to scan the full image, including the base image.
 do_scan "$image" "$image_name" "$image_version"-full "$index"
+upload_sbom "$image" "$image_name" "$image_version"-full "$index"
 
 # <version> is used to scan only the layers added by this image, on top of the base image.
 top_base_layer=$(get_top_base_layer)
