@@ -27,7 +27,7 @@ object Headers {
     headerResources / excludeFilter := "*",
   )
 
-  val ApacheDAHeaderLicense = Some(
+  val HeaderLicenseText = Some(
     HeaderLicense
       .Custom(
         """|Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
@@ -125,7 +125,7 @@ object Headers {
     }
 
   // Changed `.daml` files and all `.rst` files below `base`.
-  private def apacheDASources(base: File): Seq[File] =
+  private def damlRstSources(base: File): Seq[File] =
     changedDamlFiles(base) ++ filesMatching(base, "*.rst")(!_.startsWith("src/app_dev/api/"))
 
   // Projects with a prebuilt dar. The root project does not aggregate them, so it covers their
@@ -136,22 +136,22 @@ object Headers {
     "token-standard/splice-api-token-burn-mint-v1",
   )
 
-  lazy val ApacheDAHeaderSettings = Seq(
-    headerLicense := ApacheDAHeaderLicense,
+  lazy val CommonSettings = Seq(
+    headerLicense := HeaderLicenseText,
     headerSources / excludeFilter := HiddenFileFilter,
     headerResources / excludeFilter := HiddenFileFilter,
-    Compile / headerSources ++= apacheDASources((Compile / baseDirectory).value),
     headerMappings := allHeaderMappings,
+  )
+
+  lazy val ScalaDamlHeaderSettings = CommonSettings ++ Seq(
+    Compile / headerSources ++= damlRstSources((Compile / baseDirectory).value)
   )
 
   private def firstLinePattern(firstLinePattern: String) =
     s"""($firstLinePattern(?:\\s+))([\\S\\s]*)""".r
 
   // Settings for ts files with no empty line after the header, to make `npm prettier` happy
-  lazy val TsHeaderSettings = Seq(
-    headerLicense := ApacheDAHeaderLicense,
-    headerSources / excludeFilter := HiddenFileFilter,
-    headerResources / excludeFilter := HiddenFileFilter,
+  lazy val TsHeaderSettings = CommonSettings ++ Seq(
     Compile / headerSources ++= {
       val base = (Compile / baseDirectory).value
       filesMatching(base, "*.tsx", "*.ts", "*.js") { path =>
@@ -163,16 +163,12 @@ object Headers {
           fileName(path) != "mockServiceWorker.js")
       }
     },
-    headerMappings := allHeaderMappings,
     headerEmptyLine := false,
   )
 
   // Header settings for anything that's not otherwise processes by SBT
   // (to be included in the root Compile settings)
-  lazy val OtherHeaderSettings = Seq(
-    headerLicense := ApacheDAHeaderLicense,
-    headerSources / excludeFilter := HiddenFileFilter,
-    headerResources / excludeFilter := HiddenFileFilter,
+  lazy val OtherHeaderSettings = CommonSettings ++ Seq(
     Compile / headerSources := {
       val base = (Compile / baseDirectory).value
       val notOurs = Seq("configs", "configs-private", "community", "node_modules")
@@ -192,11 +188,10 @@ object Headers {
 
       val helmSources = filesMatching(base / "cluster" / "helm", "*.yaml")(_ => true)
 
-      val prebuiltDarSources = prebuiltDarProjects.flatMap(dir => apacheDASources(base / dir))
+      val prebuiltDarSources = prebuiltDarProjects.flatMap(dir => damlRstSources(base / dir))
 
       pySources ++ shSources ++ sbtScalaSources ++ mkSources ++ helmSources ++ prebuiltDarSources
-    },
-    headerMappings := allHeaderMappings,
+    }
   )
 
   lazy val allHeaderMappings = Map(

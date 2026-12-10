@@ -192,7 +192,7 @@ lazy val `build-tools-dar-lock-checker` = project
       CantonDependencies.daml_lf_archive_reader,
       Dependencies.scalatest % Test,
     ),
-    Headers.ApacheDAHeaderSettings,
+    Headers.ScalaDamlHeaderSettings,
   )
 
 lazy val `tools` = project
@@ -200,7 +200,7 @@ lazy val `tools` = project
   .dependsOn(`apps-app` % "compile->test")
   .settings(
     libraryDependencies += auth0,
-    Headers.ApacheDAHeaderSettings,
+    Headers.ScalaDamlHeaderSettings,
     excludeTranscodeConflictingDependencies,
   )
 
@@ -320,7 +320,7 @@ lazy val docs = project
     },
     cleanFiles += baseDirectory.value / "html",
     cleanFiles += sourceDirectory.value / "app_dev" / "api",
-    Headers.ApacheDAHeaderSettings,
+    Headers.ScalaDamlHeaderSettings,
   )
 
 // Shared token standard code
@@ -1205,14 +1205,14 @@ lazy val `canton-fork-community-common-test` =
         CantonDependencies.canton_community_common,
         CantonDependencies.pekko_stream_testkit,
       ),
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `canton-fork-base` =
   project
     .in(file("canton-fork/base"))
     .dependsOn(`canton-community-base`)
-    .settings(Headers.ApacheDAHeaderSettings)
+    .settings(Headers.ScalaDamlHeaderSettings)
 
 lazy val `canton-fork-common` =
   project
@@ -1220,7 +1220,7 @@ lazy val `canton-fork-common` =
     .dependsOn(`canton-community-base`)
     .settings(
       libraryDependencies += CantonDependencies.canton_community_common,
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `canton-fork-testing` =
@@ -1229,7 +1229,7 @@ lazy val `canton-fork-testing` =
     .dependsOn(`canton-community-testing`)
     .settings(
       scalacOptions --= JvmRulesPlugin.scalacOptionsToDisableForTests,
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `canton-fork-app-base` =
@@ -1237,7 +1237,7 @@ lazy val `canton-fork-app-base` =
     .in(file("canton-fork/app-base"))
     .dependsOn(`canton-community-app-base`)
     .settings(
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
       CantonDependencies.excludeTranscodeConflictingDependencies,
     )
 
@@ -1868,7 +1868,7 @@ lazy val `apps-frontends` = {
       `apps-splitwell-frontend`,
     )
     .settings(
-      Headers.ApacheDAHeaderSettings
+      Headers.ScalaDamlHeaderSettings
     )
 }
 
@@ -2375,7 +2375,7 @@ lazy val `apps-metrics-docs` =
     )
     .settings(
       excludeTranscodeConflictingDependencies,
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `apps-dar-resources-generator` =
@@ -2413,7 +2413,7 @@ lazy val `apps-dar-resources-generator` =
       `splice-util-batched-markers-daml`,
     )
     .settings(
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
       libraryDependencies ++= Seq(
         Dependencies.better_files,
         CantonDependencies.canton_util_external,

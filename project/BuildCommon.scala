@@ -88,7 +88,7 @@ object BuildCommon {
   val pbTsDirectory = SettingKey[File]("output directory for ts protobuf definitions")
 
   lazy val sharedAppSettings: Seq[Def.Setting[_]] =
-    sharedSettings ++ cantonWarts ++ spliceWarts ++ unusedImportsSetting ++ Headers.ApacheDAHeaderSettings ++
+    sharedSettings ++ cantonWarts ++ spliceWarts ++ unusedImportsSetting ++ Headers.ScalaDamlHeaderSettings ++
       Seq(
         Compile / PB.deleteTargetDirectory := false,
         // ^^ do not let protocGenerate delete the entire target directory, otherwise the different apps
