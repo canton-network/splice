@@ -12,7 +12,7 @@ import {
   SupportedActionTag,
   UpdateSvRewardWeightProposal,
 } from '../utils/types';
-import { Box, Typography } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
 import { useSvConfig } from '../utils';
 import {
   actionTagToTitle,
@@ -37,8 +37,16 @@ export const VoteRequestDetails: React.FC = () => {
 
   const dsoInfosQuery = useDsoInfos();
 
-  const { hasVoteRequest, hasVoteResult, voteRequest, voteResult, isPending } =
-    useVoteRequestResultByCid(contractId as ContractId<VoteRequest>);
+  const {
+    hasVoteRequest,
+    hasVoteResult,
+    voteRequest,
+    voteResult,
+    isPending,
+    isUnavailable,
+    awaitingClosedResult,
+    retry,
+  } = useVoteRequestResultByCid(contractId as ContractId<VoteRequest>);
 
   const request = hasVoteRequest
     ? voteRequest?.payload
@@ -65,9 +73,16 @@ export const VoteRequestDetails: React.FC = () => {
 
   if (!request) {
     return (
-      <Typography variant="body1">
-        Error, something went wrong. Unable to find the proposal with Contract ID {contractId}.
-      </Typography>
+      <Box>
+        <Typography variant="body1">
+          {awaitingClosedResult
+            ? 'This proposal is closed. Its result could not be loaded.'
+            : isUnavailable
+              ? 'Unable to load the proposal. Try again.'
+              : `Unable to find the proposal with Contract ID ${contractId}.`}
+        </Typography>
+        <Button onClick={retry}>Retry</Button>
+      </Box>
     );
   }
 

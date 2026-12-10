@@ -11,6 +11,7 @@ import { type UseQueryResult, useInfiniteQuery, useQuery } from '@tanstack/react
 import { useEffect, useRef } from 'react';
 
 import {
+  GovernanceReadClient,
   useGovernanceReadClient,
   VoteResultsPageToken,
 } from '../contexts/GovernanceReadClientContext';
@@ -77,6 +78,32 @@ export const useListVoteRequestResult = (
   });
 };
 
+export async function fetchVoteResultsPage(
+  listVoteRequestResults: GovernanceReadClient['listVoteRequestResults'],
+  accepted: boolean,
+  pageToken?: VoteResultsPageToken
+): Promise<{
+  results: DsoRules_CloseVoteRequestResult[];
+  nextPageToken?: VoteResultsPageToken;
+}> {
+  const response = await listVoteRequestResults(
+    PAGINATED_VOTE_RESULTS_PAGE_SIZE,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    accepted,
+    pageToken
+  );
+
+  return {
+    results: List(DsoRules_CloseVoteRequestResult).decoder.runWithException(
+      response.dso_rules_vote_results
+    ),
+    nextPageToken: response.next_page_token,
+  };
+}
+
 function usePaginatedVoteRequestResultsBucket(
   contractId: string,
   accepted: boolean,
@@ -84,6 +111,8 @@ function usePaginatedVoteRequestResultsBucket(
   shouldContinueRef: React.MutableRefObject<() => boolean>
 ) {
   const { listVoteRequestResults } = useGovernanceReadClient();
+  const fetchPage = (pageToken?: VoteResultsPageToken) =>
+    fetchVoteResultsPage(listVoteRequestResults, accepted, pageToken);
   const queryKey = [
     PAGINATED_VOTE_RESULTS_QUERY_KEY,
     contractId,
@@ -101,24 +130,7 @@ function usePaginatedVoteRequestResultsBucket(
     isSuccess,
   } = useInfiniteQuery({
     queryKey,
-    queryFn: async ({ pageParam }) => {
-      const response = await listVoteRequestResults(
-        PAGINATED_VOTE_RESULTS_PAGE_SIZE,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        accepted,
-        pageParam ?? undefined
-      );
-
-      return {
-        results: List(DsoRules_CloseVoteRequestResult).decoder.runWithException(
-          response.dso_rules_vote_results
-        ),
-        nextPageToken: response.next_page_token,
-      };
-    },
+    queryFn: ({ pageParam }) => fetchPage(pageParam ?? undefined),
     initialPageParam: null as VoteResultsPageToken | null,
     getNextPageParam: lastPage => lastPage?.nextPageToken ?? null,
     enabled,

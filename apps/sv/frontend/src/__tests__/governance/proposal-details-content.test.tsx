@@ -1333,7 +1333,7 @@ describe('Proposal Details > Votes & Voting', () => {
 
     const successMessage = await screen.findByTestId('vote-submission-success');
 
-    expect(successMessage.textContent).toMatch(/Vote successfully updated/);
+    expect(successMessage.textContent).toMatch(/Vote submitted successfully/);
   });
 
   test('render failure message after api returns error', async () => {
