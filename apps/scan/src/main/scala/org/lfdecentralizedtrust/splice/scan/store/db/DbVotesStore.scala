@@ -929,7 +929,10 @@ object DbVotesStore {
                     tx.getSynchronizerId,
                     tx.getUpdateId,
                     eventNumber,
-                  ).copy(error = Some(e.getMessage.take(MaxErrorLength)))
+                  ).copy(error =
+                    // Not every exception has a message, and this must not throw either
+                    Some(Option(e.getMessage).getOrElse(e.toString).take(MaxErrorLength))
+                  )
                 )
             }
           case _ => None
