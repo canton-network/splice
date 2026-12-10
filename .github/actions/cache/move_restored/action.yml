@@ -17,15 +17,20 @@ runs:
       env:
         CACHE_PATH: ${{ inputs.path }}
         TARGET: ${{ inputs.target || inputs.path }}
-        SAVED_FROM_WORKSPACE: /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
       run: |
         set -euo pipefail
+        repo="${GITHUB_REPOSITORY#*/}"
+        saved_from_workspace="/__w/${repo}/${repo}"
         target="$(realpath -m "${TARGET/#\~/${HOME}}")"
-        restored="$(realpath -m "${GITHUB_WORKSPACE}/$(realpath -m --relative-to="${SAVED_FROM_WORKSPACE}" "${CACHE_PATH}")")"
+        restored="$(realpath -m "${GITHUB_WORKSPACE}/$(realpath -m --relative-to="${saved_from_workspace}" "${CACHE_PATH}")")"
         if [[ "${restored}" != "${target}" && -e "${restored}" ]]; then
           echo "Moving the cache restored at ${restored} to ${target}"
           if [[ -e "${target}" ]]; then
-            cp -a "${restored}/." "${target}/"
+            link=""
+            if [[ "$(stat -Lc %d "${restored}")" == "$(stat -Lc %d "${target}")" ]]; then
+              link="l"
+            fi
+            cp "-a${link}" "${restored}/." "${target}/"
             rm -rf "${restored}"
           else
             mkdir -p "$(dirname "${target}")"
