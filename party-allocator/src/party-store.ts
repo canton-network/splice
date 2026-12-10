@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 
-export type KeyPair = crypto.KeyPairSyncResult<Buffer, string>;
+export type KeyPair = { publicKey: Buffer; privateKey: string };
 
 export class PartyStoreError extends Error {
   constructor(operation: string, cause: unknown) {

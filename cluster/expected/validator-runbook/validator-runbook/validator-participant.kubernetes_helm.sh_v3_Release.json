@@ -11,6 +11,10 @@
     "values": {
       "additionalEnvVars": [
         {
+          "name": "ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY",
+          "value": "canton.participants.participant.parameters.lsu.purge-obsolete-topology {\n  cron = \"0 0 * * * ?\"\n}\n"
+        },
+        {
           "name": "ADDITIONAL_ENV_VAR_VALIDATOR_PARTICIPANT_NAME",
           "value": "ADDITIONAL_ENV_VAR_VALIDATOR_PARTICIPANT_VALUE"
         }

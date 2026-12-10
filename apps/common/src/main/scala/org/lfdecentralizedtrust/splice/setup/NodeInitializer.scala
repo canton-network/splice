@@ -433,11 +433,17 @@ class NodeInitializer(
   )(implicit tc: TraceContext, ec: ExecutionContext): Future[Unit] = {
     val member = nodeIdentity(id)
     for {
-      nsTxHistory <- connection.listAllTransactions(
-        store = TopologyStoreId.Synchronizer(synchronizerId),
-        timeQuery = TimeQuery.Range(None, None),
-        includeMappings = Set(OwnerToKeyMapping.code),
-        filterNamespace = Some(member.namespace),
+      nsTxHistory <- retryProvider.retry(
+        RetryFor.WaitingOnInitDependency,
+        "list_owner_to_key_mapping_history",
+        s"${connection.serviceName} answers the OwnerToKeyMapping history request on $synchronizerId",
+        connection.listAllTransactions(
+          store = TopologyStoreId.Synchronizer(synchronizerId),
+          timeQuery = TimeQuery.Range(None, None),
+          includeMappings = Set(OwnerToKeyMapping.code),
+          filterNamespace = Some(member.namespace),
+        ),
+        logger,
       )
       ownerToKeyMappings = nsTxHistory.filter(_.transaction.mapping match {
         case mapping: OwnerToKeyMapping => mapping.member == member
