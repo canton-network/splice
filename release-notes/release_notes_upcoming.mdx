@@ -80,7 +80,7 @@
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
 
-    - SV participants are connected only to their own sequencer now by default (after onboarding),
+    - SV participants are always connected only to their own sequencer now after onboarding,
       mirroring the established practice.
       SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true`
       and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
