@@ -76,13 +76,10 @@ if (enableGcpAlerts) {
     }
     installNatAlerts(notificationChannel, monitoringConfig.alerting.alerts.natPortUsage);
     installLegacyBqMaxStalenessAlert(notificationChannel);
-    // the SVs whose scan replicates to BigQuery; the alert names the
-    // shortest staging retention among them
-    const stagingRetentionSeconds = allSvsConfiguration.flatMap(sv =>
-      sv.scanApp?.bigQuery ? [sv.scanApp.bigQuery.retentionPeriodSeconds] : []
-    );
-    if (stagingRetentionSeconds.length > 0) {
-      installBqAppendFailedAlert(notificationChannel, Math.min(...stagingRetentionSeconds));
+    // the SV whose scan replicates to BigQuery, if any
+    const bigQueryConfig = allSvsConfiguration.find(sv => sv.scanApp?.bigQuery)?.scanApp?.bigQuery;
+    if (bigQueryConfig) {
+      installBqAppendFailedAlert(notificationChannel, bigQueryConfig.retentionPeriodSeconds);
     }
     installBulkStorageCommittedDeletesAlert(notificationChannel);
   }
