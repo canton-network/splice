@@ -38,7 +38,6 @@ async function fetchAmuletRules() {
   return retry(
     "get amulet rules",
     async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const body = await fetchJson<any>(
         `${config.scanApiUrl}/api/scan/v0/amulet-rules`,
         {
@@ -71,7 +70,6 @@ async function fetchOpenRound() {
   return retry(
     "get open round",
     async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const body = await fetchJson<any>(
         `${config.scanApiUrl}/api/scan/v0/open-and-issuing-mining-rounds`,
         {
@@ -114,7 +112,6 @@ async function getValidatorPartyId() {
   return retry(
     "get validator party id",
     async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const body = await fetchJson<any>(
         `${config.validatorApiUrl}/api/validator/v0/validator-user`,
       );

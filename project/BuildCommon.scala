@@ -1039,8 +1039,9 @@ object BuildCommon {
     val args: Seq[String] =
       dars.map(_.toString) ++ Seq[String]("-o", damlTsCodegenDir.value.toString)
     val cacheDir = streams.value.cacheDirectory
+    val buildRoot = (ThisBuild / baseDirectory).value
     val cache =
-      FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+      PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
         damlTsCodegenDir.value.delete()
         BuildUtil.runCommand("dpm" +: "codegen-js" +: args, log)
         (baseDirectory.value / "daml.js" ** "*").get.toSet
@@ -1062,7 +1063,7 @@ object BuildCommon {
     val npmInstallScript = buildDir / "build-tools" / "npm-install.sh"
     val cacheDir = streams.value.cacheDirectory / "npmInstall"
     val cache =
-      FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+      PortableFileFunction.cached(cacheDir, buildDir) { _ =>
         val i = id.getAndIncrement()
         println(s"Npm install called for ${npmRootDir.value}. Id: $i")
         BuildUtil.runCommandWithRetries(
@@ -1096,6 +1097,7 @@ object BuildCommon {
       baseDirectory.value / "../../",
       baseDirectory.value,
       cacheDir,
+      (ThisBuild / baseDirectory).value,
       frontendWorkspace.value,
       log,
     )
@@ -1107,6 +1109,7 @@ object BuildCommon {
         workingDir: File,
         baseDir: File,
         cacheDir: File,
+        buildRoot: File,
         workspace: String,
         log: ManagedLogger,
     ): (File, Set[File]) = {
@@ -1115,7 +1118,7 @@ object BuildCommon {
       val cache =
         // We use hashes to detect changes in input files, thus avoid having to deal with file timestamps,
         // and also support cases where we don't cache the entire build pipeline
-        FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+        PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
           runWorkspaceCommand(workingDir, "build", workspace, log)
 
           // TODO(#985) - we have to run the type check here because it depends on other things to be built first (e.g. common-frontend, openapi-ts-client, etc). Ideally we run this as part of our static checks instead (npmLint)
@@ -1184,12 +1187,13 @@ object BuildCommon {
     ): Def.Initialize[Task[Seq[File]]] = Def.task {
       val log = streams.value.log
       val cacheDir = streams.value.cacheDirectory / directory
+      val buildRoot = (ThisBuild / baseDirectory).value
 
       val npmName = s"@canton-network/$unscopedNpmName"
       val openApiSpecFile = baseDirectory.value / subPath / openApiSpec
       val template = templateDirectory.value
       val outputDir = outputPrefix.fold(baseDirectory.value)(new java.io.File(_)) / directory
-      val cache = FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+      val cache = PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
         runCommand(
           Seq(
             "openapi-generator-cli",
