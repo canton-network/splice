@@ -9,7 +9,7 @@
 
   - LocalNet
 
-    - **Behavior change** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
+    - **Breaking** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
 
   - SV App
 
@@ -58,6 +58,8 @@
         `/v1/scan-proxy/dso` instead.
 
     - Breaking Deployment Changes:
+
+      - the LocalNet participant Admin APIs now require authentication, with the same tokens as the Ledger APIs.
 
     - Protocol Changes:
 
