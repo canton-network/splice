@@ -19,7 +19,7 @@
     ],
     "displayName": "BigQuery append to production failed in mock",
     "documentation": {
-      "content": "An hourly append of a staging table to production in **mock** failed; the incident's log entry names the routine `sp_append_<table>` and the error.\n\nA failed append commits nothing, and the next run retries its rows. A single failure, e.g. `Could not serialize access to table ... due to concurrent update`, needs no action. If the appends keep failing, production falls behind, and rows are lost once the purge removes them from staging: fix the cause before the staging retention period ends.",
+      "content": "An hourly append of a staging table to production in **mock** failed; the incident's log entry names the routine `sp_append_<table>` and the error.\n\nA failed append commits nothing, and the next run retries its rows. A single failure, e.g. `Could not serialize access to table ... due to concurrent update`, needs no action. If the appends keep failing, production falls behind, and the purge removes rows from staging 7 days after their record time, appended or not: fix the cause within 7 days of the first failure, or the rows not yet appended are lost.",
       "mimeType": "text/markdown",
       "subject": "BigQuery append to production failed in mock"
     },

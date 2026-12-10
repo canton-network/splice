@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as k8s from '@pulumi/kubernetes';
 import { enableGcpAlerts, ExactNamespace } from '@canton-network/splice-pulumi-common';
+import { allSvsConfiguration } from '@canton-network/splice-pulumi-common-sv/src/singleSvConfig';
 
 import { installCloudArmorRejectionsMetrics } from './cloudArmorMetrics';
 import { cloudArmorConfig, monitoringConfig } from './config';
@@ -75,7 +76,14 @@ if (enableGcpAlerts) {
     }
     installNatAlerts(notificationChannel, monitoringConfig.alerting.alerts.natPortUsage);
     installLegacyBqMaxStalenessAlert(notificationChannel);
-    installBqAppendFailedAlert(notificationChannel);
+    // the SVs whose scan replicates to BigQuery; the alert names the
+    // shortest staging retention among them
+    const stagingRetentionSeconds = allSvsConfiguration.flatMap(sv =>
+      sv.scanApp?.bigQuery ? [sv.scanApp.bigQuery.retentionPeriodSeconds] : []
+    );
+    if (stagingRetentionSeconds.length > 0) {
+      installBqAppendFailedAlert(notificationChannel, Math.min(...stagingRetentionSeconds));
+    }
     installBulkStorageCommittedDeletesAlert(notificationChannel);
   }
 }
