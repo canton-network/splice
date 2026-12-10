@@ -276,6 +276,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1524,6 +1527,9 @@ validators:
     nodeIdentifier: 'validator-runbook'
     onboardingSecret: 'validatorsecret'
     participant:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       enableKeyDownload: true
     partyHint: 'digitalasset-testValidator-1'
     walletGateway:
