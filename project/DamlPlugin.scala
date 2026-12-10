@@ -90,11 +90,12 @@ object DamlPlugin extends AutoPlugin {
         val settings = damlCodeGeneration.value
         val javaOutputDirectory = damlJavaCodegenOutput.value
         val cacheDirectory = streams.value.cacheDirectory
+        val buildRoot = (ThisBuild / baseDirectory).value
         val log = streams.value.log
         val enableJavaCodegen = damlEnableJavaCodegen.value
         val enableUseProject = damlCodegenUseProject.value
 
-        val cache = FileFunction.cached(cacheDirectory, FileInfo.hash) { input =>
+        val cache = PortableFileFunction.cached(cacheDirectory, buildRoot) { input =>
           val codegens =
             if (enableJavaCodegen) Seq(javaOutputDirectory) else Seq.empty
           codegens.foreach { (outputDirectory) => IO.delete(outputDirectory) }
@@ -125,6 +126,7 @@ object DamlPlugin extends AutoPlugin {
         val log = streams.value.log
         // we don't really know dependencies between daml files, so just assume if any change then we need to rebuild all packages
         val cacheDir = streams.value.cacheDirectory
+        val buildRoot = (ThisBuild / baseDirectory).value
 
         prebuiltDar.fold {
           // All daml files outside of .daml
@@ -155,7 +157,7 @@ object DamlPlugin extends AutoPlugin {
           }
 
           val cache =
-            FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+            PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
               // we're ignoring the cache as we don't know the dependency
 
               // build the daml files in a sorted way, using the build order definition
@@ -177,7 +179,7 @@ object DamlPlugin extends AutoPlugin {
 
         } { prebuiltDarFile =>
           // Skip compilation and use pre-built DARs
-          val cache = FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+          val cache = PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
             // Copy pre-built DARs into the output directory so downstream tasks find them there.
             // Also create a -current.dar copy to match the convention of buildDamlProject,
             // which downstream tasks (damlCodeGeneration, copyDarResources) rely on.

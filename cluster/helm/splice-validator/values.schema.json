@@ -553,7 +553,12 @@
           "type": "boolean"
         },
         "useSequencerConnectionsFromScan": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Deprecated for non-SV validators; use synchronizer instead. Ignored if synchronizer is set."
+        },
+        "decentralizedSynchronizerUrl": {
+          "type": "string",
+          "description": "Static sequencer URL, used if useSequencerConnectionsFromScan is false. Deprecated for non-SV validators; use synchronizer instead."
         },
         "extraDomains": {
           "type": "array",
