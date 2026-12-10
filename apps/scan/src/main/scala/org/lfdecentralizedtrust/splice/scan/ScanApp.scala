@@ -322,6 +322,7 @@ class ScanApp(
         new VotesStoreBackfilling(
           config.votesStoreBackfillingPollingInterval,
           config.votesStoreBackfillingPageSize,
+          config.isFirstSv,
           config.votesStoreBackfillingMaxLocalHistory,
           new UpdateHistoryVotesSource(
             updateHistory,

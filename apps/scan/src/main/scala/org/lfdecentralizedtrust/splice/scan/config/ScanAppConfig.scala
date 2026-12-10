@@ -154,8 +154,8 @@ case class ScanAppBackendConfig(
     votesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
     votesStoreBackfillingPageSize: Int = 100,
-    // A scan whose update history starts with the founding transaction of the network copies the votes
-    // from there instead of from its peers, if that is at most this much history to read.
+    // The scan of the founding SV copies the votes from its update history instead of from its peers,
+    // if that starts with the founding transaction of the network and is at most this much history to read.
     votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
     cache: ScanCacheConfig = ScanCacheConfig(),
