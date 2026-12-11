@@ -50,6 +50,7 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   RewardAccountingRootHashCannotProvide,
   RewardAccountingRootHashOk,
   RewardAccountingRootHashUndetermined,
+  VotesAvailability,
 }
 
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.{
@@ -58,6 +59,7 @@ import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.{
 }
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftScanConnection.Bft
 import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkObjectKind
+import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.VotesBackfillCursor
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.{
   BulkStorageObjects,
   DomainScans,
@@ -1133,6 +1135,33 @@ class BftScanConnectionTest
           never should contain theSameElementsAs connections.map(_.url)
         }
       }
+    }
+  }
+
+  "BftScanConnection for votes backfilling" should {
+    "log a peer that fails to return votes below WARN when the other peers agree" in {
+      val connections = getMockedConnections(n = 3)
+      connections.foreach { connection =>
+        when(connection.getVotesAvailability(any[CantonTimestamp])(any[TraceContext]))
+          .thenReturn(Future.successful(VotesAvailability.Available))
+      }
+      when(connections(0).getVotesBefore(any[VotesBackfillCursor], any[Int])(any[TraceContext]))
+        .thenReturn(Future.failed(new RuntimeException("Connection refused")))
+      connections.drop(1).foreach { connection =>
+        when(connection.getVotesBefore(any[VotesBackfillCursor], any[Int])(any[TraceContext]))
+          .thenReturn(Future.successful(Seq.empty))
+      }
+
+      loggerFactory
+        .assertEventuallyLogsSeq(SuppressionRule.LevelAndAbove(Level.INFO))(
+          getBft(connections).getVotesBefore(VotesBackfillCursor(ctime(1), 0), 10),
+          logs => {
+            val disagreements = logs.filter(_.message.contains("disagreed with consensus"))
+            disagreements should not be empty
+            forAll(disagreements)(_.level shouldBe Level.INFO)
+          },
+        )
+        .map(_ shouldBe empty)
     }
   }
 

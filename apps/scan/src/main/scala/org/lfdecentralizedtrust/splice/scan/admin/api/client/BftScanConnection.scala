@@ -511,6 +511,7 @@ class BftScanConnection(
         endpoint = "getVotesBefore",
         callConfig = BftCallConfig.default(scanList.scanConnections),
         consensusFailureLogLevel = Level.INFO,
+        disagreementLogLevel = Level.INFO,
         notEnoughScansLogLevel = Level.DEBUG,
       )
       .flatMap(_.toFuture)
