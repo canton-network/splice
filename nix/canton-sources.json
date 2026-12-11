@@ -1,8 +1,8 @@
 {
-  "version": "3.8.1-snapshot.20261209.21498.0.v8123ce4f",
-  "oss_sha256": "sha256:1jmzknjpmkjmp2qxx5mklv0623505qa15zpkjapxl2f7p6ca7sch",
-  "canton_base_image_sha256": "sha256:dabd61cb624c746dbb4df97c27ccaed3172dd1618ea971decebbe60463a6de22",
-  "canton_participant_image_sha256": "sha256:2abbd5628d0c6f12eb85676d663ef4194c3b10f29bc192df2e93c237ccf45cec",
-  "canton_mediator_image_sha256": "sha256:db0c9d4e870c5fc9a9e9793d7b48ad9289ee88b5d5460a0d5a37ade807d433a0",
-  "canton_sequencer_image_sha256": "sha256:524ea6bf9611e753de8d494bfe7602736a3fcfbcf58f8be536b662cbe960df4b"
+  "version": "3.8.1",
+  "oss_sha256": "sha256:12faw6l95k8pjbk895byl0497p4n19p732gl5wqaia92wcw0x98i",
+  "canton_base_image_sha256": "sha256:67b9dd0d455df6c06cd50ca0f18e8428585aaa5c5aac7709e711f074b4446ec1",
+  "canton_participant_image_sha256": "sha256:93c092eaf65504e03f009106529dc87e34d1389f836f795802cfa4c2063da8e0",
+  "canton_mediator_image_sha256": "sha256:7411c8b8e6ad8729aba7a09dae29ab748593db3cdd5ac543eb5a4fc29b91c515",
+  "canton_sequencer_image_sha256": "sha256:fd37b8743ca4e5cf4a6c52cd6c0a630663483e9aea5569a99e1f1b9f84d29177"
 }
