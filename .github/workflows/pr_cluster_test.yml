@@ -31,9 +31,9 @@ jobs:
           script: |
             // The test is triggered by a maintainer with cncluster; this job only tells them how.
             const tests = {
-              cluster_test: { label: 'a cluster test', subcommand: 'deploy_basic' },
-              upgrade_test: { label: 'an upgrade test', subcommand: 'deploy_upgrade' },
-              lsu_test: { label: 'a logical synchronizer upgrade (LSU) test', subcommand: 'deploy_lsu' },
+              cluster_test: { label: 'a cluster test', subcommand: 'basic_test' },
+              upgrade_test: { label: 'an upgrade test', subcommand: 'upgrade_test' },
+              lsu_test: { label: 'a logical synchronizer upgrade (LSU) test', subcommand: 'lsu_test' },
             };
 
             let workflow = process.env.INPUTS_WORKFLOW || '';

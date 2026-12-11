@@ -1540,21 +1540,21 @@ function subcmd_validate_lock() {
     _info "Cluster lock validated."
 }
 
-subcommand_whitelist[deploy_basic]='Trigger a basic cluster test deploy for a PR and post the run link back on the PR.'
+subcommand_whitelist[basic_test]='Trigger a basic cluster test deploy for a PR and post the run link back on the PR.'
 
-function subcmd_deploy_basic() {
+function subcmd_basic_test() {
     _deploy_cluster_workflow "deploy_scratchnet_basic.yml" "Cluster test" "$@"
 }
 
-subcommand_whitelist[deploy_upgrade]='Trigger a scratchnet upgrade test deploy for a PR and post the run link back on the PR.'
+subcommand_whitelist[upgrade_test]='Trigger a scratchnet upgrade test deploy for a PR and post the run link back on the PR.'
 
-function subcmd_deploy_upgrade() {
+function subcmd_upgrade_test() {
     _deploy_cluster_workflow "deploy_scratchnet_upgrade.yml" "Upgrade test" "$@"
 }
 
-subcommand_whitelist[deploy_lsu]='Trigger a scratchnet logical synchronizer upgrade (LSU) test deploy for a PR and post the run link back on the PR.'
+subcommand_whitelist[lsu_test]='Trigger a scratchnet logical synchronizer upgrade (LSU) test deploy for a PR and post the run link back on the PR.'
 
-function subcmd_deploy_lsu() {
+function subcmd_lsu_test() {
     _deploy_cluster_workflow "deploy_scratchnet_lsu.yml" "LSU test" "$@"
 }
 
