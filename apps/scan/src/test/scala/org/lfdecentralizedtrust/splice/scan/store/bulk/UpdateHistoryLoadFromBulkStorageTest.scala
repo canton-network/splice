@@ -16,6 +16,7 @@ import org.lfdecentralizedtrust.splice.scan.config.{ScanStorageConfig, UpdateHis
 import org.lfdecentralizedtrust.splice.store.{
   HistoryMetrics,
   PageLimit,
+  TimestampWithMigrationId,
   TreeUpdateWithMigrationId,
   UpdateHistory,
   UpdateHistoryTestBase,
@@ -124,10 +125,11 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
-    "skip the segments that end before the start of the analyzable time window when restarted" in {
+    "keep loading after the last loaded segment when the analyzable time window has moved past it" in {
       // With a window of 200 minutes, the destination's window starts at
       // 00:50 at first. Its next ingested update, at 06:30, moves it to 03:10,
-      // past the end of the segment after the last loaded one.
+      // past the end of the segment after the last loaded one. The range to
+      // load is fixed by the first loaded segment.
       for {
         data <- setupTestData(
           committedUpTo = Some(at(2, 0)),
@@ -138,63 +140,33 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           .mksrc()
           .collectWhile { case loaded: SegmentLoaded => loaded }
           .runWith(Sink.seq)
-        loadedFromFirst <- data.progress.readLoadedFrom()
+        loadCompleteAfterFirstRun <- data.progress.isLoadComplete()
         _ <- data.ingestOnDestinationToo(at(6, 30))
         _ = data.segments.commitUpTo(at(7, 0))
         secondRun <- data.service().mksrc().runWith(Sink.seq)
-        loadedFrom <- data.progress.readLoadedFrom()
+        loadComplete <- data.progress.isLoadComplete()
         updates <- data.destination.getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1000))
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
-        secondRun shouldBe Seq(SegmentLoaded(segment(3, 4), 1), Loaded(firstIngested))
-        loadedFromFirst shouldBe Some(
-          firstRun.headOption.value.segment.fromTimestamp.immediateSuccessor
+        loadCompleteAfterFirstRun shouldBe false
+        secondRun shouldBe Seq(
+          SegmentLoaded(segment(2, 3), 2),
+          SegmentLoaded(segment(3, 4), 1),
+          Loaded(firstIngested),
         )
-        // The skipped segment leaves a gap up to 03:00
-        loadedFrom shouldBe Some(at(3, 0).immediateSuccessor)
-        // Without the updates of the skipped segment, at 02:30 and 02:59
+        loadComplete shouldBe true
         updates.map(_.update.update.recordTime) shouldBe Seq(
           at(0, 10),
           at(0, 40),
           at(1, 20),
           at(1, 50),
+          at(2, 30),
+          at(2, 59),
           historyStart,
           firstIngested,
           at(4, 10),
           at(6, 30),
         )
-      }
-    }
-
-    "finish once the start of the analyzable time window passes the end of the load" in {
-      // With a window of 200 minutes, it starts at 00:50 at first. The
-      // destination's next ingested update, at 07:00, moves it to 03:40, past
-      // the end of the load at 03:30.
-      for {
-        data <- setupTestData(
-          committedUpTo = Some(at(2, 0)),
-          destinationAtw = NonNegativeDuration.tryFromDuration(200.minutes),
-        )
-        firstRun <- data
-          .service()
-          .mksrc()
-          .collectWhile { case loaded: SegmentLoaded => loaded }
-          .runWith(Sink.seq)
-        _ <- data.ingestOnDestinationToo(at(7, 0))
-        _ = data.segments.commitUpTo(at(8, 0))
-        loadCompleteAfterFirstRun <- data.progress.isLoadComplete()
-        secondRun <- data.service().mksrc().runWith(Sink.seq)
-        loaded <- data.progress.readLastLoadedSegment()
-        loadComplete <- data.progress.isLoadComplete()
-        loadedFrom <- data.progress.readLoadedFrom()
-      } yield {
-        firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
-        loadCompleteAfterFirstRun shouldBe false
-        secondRun shouldBe Seq(Loaded(firstIngested))
-        loaded shouldBe Some(segment(1, 2))
-        loadComplete shouldBe true
-        // The segments after 02:00 are not loaded
-        loadedFrom shouldBe Some(firstIngested)
       }
     }
 
@@ -229,15 +201,11 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
-    "wait for the start of the analyzable time window after a restart before loading further" in {
-      // With a window of 200 minutes, it starts at 00:50 before the restart.
-      // After it, the destination knows no start until it ingests its next
-      // update, at 06:30, which moves the start to 03:10.
+    "continue after a restart without waiting for the start of the analyzable time window" in {
+      // After a restart, the destination knows no start of the window until
+      // it ingests its next update; the segments after the last loaded one
+      // do not depend on it.
       val atw = NonNegativeDuration.tryFromDuration(200.minutes)
-      val stepsSoFar = new java.util.concurrent.ConcurrentLinkedQueue[Step]()
-      def segmentsLoaded = stepsSoFar.asScala.toSeq.collect { case loaded: SegmentLoaded =>
-        loaded
-      }
       for {
         data <- setupTestData(committedUpTo = Some(at(2, 0)), destinationAtw = atw)
         firstRun <- data
@@ -247,50 +215,141 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
           .runWith(Sink.seq)
         restarted <- data.restarted(atw)
         _ = data.segments.commitUpTo(at(5, 0))
-        done = restarted
-          .service()
-          .mksrc()
-          .runWith(Sink.foreach { step => stepsSoFar.add(step); () })
-        _ = eventually() {
-          stepsSoFar.asScala should contain(
-            Waiting("the start of the analyzable time window to be known")
-          )
-        }
-        _ = segmentsLoaded shouldBe empty
-        _ <- restarted.ingestOnDestinationToo(at(6, 30))
-        _ <- done
+        secondRun <- restarted.service().mksrc().runWith(Sink.seq)
       } yield {
         firstRun.lastOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
-        segmentsLoaded shouldBe Seq(SegmentLoaded(segment(3, 4), 1))
-        stepsSoFar.asScala.lastOption shouldBe Some(Loaded(firstIngested))
+        secondRun shouldBe Seq(
+          SegmentLoaded(segment(2, 3), 2),
+          SegmentLoaded(segment(3, 4), 1),
+          Loaded(firstIngested),
+        )
       }
     }
 
-    "load the segments before the update history it loaded once the analyzable time window is widened" in {
+    "load the earlier segments when restarted with a longer analyzable time window after the load is complete" in {
       // The destination ingested up to 04:10, so a window of 150 minutes
-      // starts at 01:40: the load is complete from 01:00 on. After a restart
-      // with an unlimited window, it loads the genesis segment too.
+      // starts at 01:40: the load starts with the segment from 01:00. With
+      // the longer window it runs again from genesis, up to the earliest
+      // update it holds, at 01:20.
       for {
         data <- setupTestData(destinationAtw = NonNegativeDuration.tryFromDuration(150.minutes))
         firstRun <- data.service().mksrc().runWith(Sink.seq)
-        loadedFromFirst <- data.progress.readLoadedFrom()
         widened <- data.restarted(NonNegativeDuration.tryFromDuration(Duration.Inf))
         secondRun <- widened.service().mksrc().runWith(Sink.seq)
-        _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
-        loadedFrom <- widened.progress.readLoadedFrom()
         loadComplete <- widened.progress.isLoadComplete()
-        thirdRun <- widened.service().mksrc().runWith(Sink.seq)
+        _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
       } yield {
         firstRun.headOption shouldBe Some(SegmentLoaded(segment(1, 2), 2))
-        loadedFromFirst shouldBe Some(at(1, 0).immediateSuccessor)
         secondRun shouldBe Seq(
           SegmentLoaded(genesisSegment, 2),
-          Loaded(at(1, 0).immediateSuccessor),
+          SegmentLoaded(segment(1, 2), 0),
+          Loaded(at(1, 20)),
         )
-        loadedFrom shouldBe Some(CantonTimestamp.MinValue.immediateSuccessor)
         loadComplete shouldBe true
-        thirdRun shouldBe Seq(AlreadyLoaded)
       }
+    }
+
+    "load what was pruned since when restarted with a longer analyzable time window after the load is complete" in {
+      // After the load, everything before 04:00 goes, as update history
+      // pruning drops it: also what the destination ingested itself at 03:30.
+      for {
+        data <- setupTestData(destinationAtw = NonNegativeDuration.tryFromDuration(150.minutes))
+        _ <- data.service().mksrc().runWith(Sink.seq)
+        _ <- data.destination.deleteEarlierUpdates(TimestampWithMigrationId(at(4, 0), migration1))
+        widened <- data.restarted(NonNegativeDuration.tryFromDuration(Duration.Inf))
+        secondRun <- widened.service().mksrc().runWith(Sink.seq)
+        loadComplete <- widened.progress.isLoadComplete()
+        _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
+      } yield {
+        secondRun shouldBe Seq(
+          SegmentLoaded(genesisSegment, 2),
+          SegmentLoaded(segment(1, 2), 2),
+          SegmentLoaded(segment(2, 3), 2),
+          SegmentLoaded(segment(3, 4), 2),
+          SegmentLoaded(segment(4, 5), 0),
+          Loaded(at(4, 10)),
+        )
+        loadComplete shouldBe true
+      }
+    }
+
+    "load the earlier segments when a Scan with history from genesis is restarted with a longer analyzable time window" in {
+      // The destination holds its updates from 03:30 on only, as after
+      // update history pruning.
+      for {
+        data <- setupTestData(
+          start = Some(HistoryStart.Genesis),
+          destinationAtw = NonNegativeDuration.tryFromDuration(150.minutes),
+        )
+        firstRun <- data.service().mksrc().runWith(Sink.seq)
+        widened <- data.restarted(NonNegativeDuration.tryFromDuration(Duration.Inf))
+        secondRun <- widened.service().mksrc().runWith(Sink.seq)
+        loadComplete <- widened.progress.isLoadComplete()
+        _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
+      } yield {
+        firstRun shouldBe Seq(NothingToLoad)
+        secondRun shouldBe Seq(
+          SegmentLoaded(genesisSegment, 2),
+          SegmentLoaded(segment(1, 2), 2),
+          SegmentLoaded(segment(2, 3), 2),
+          SegmentLoaded(segment(3, 4), 1),
+          Loaded(firstIngested),
+        )
+        loadComplete shouldBe true
+      }
+    }
+
+    "do nothing when a complete load has no analyzable time window recorded, and record it" in {
+      val atw = NonNegativeDuration.tryFromDuration(150.minutes)
+      for {
+        data <- setupTestData(destinationAtw = atw)
+        _ <- data.service().mksrc().runWith(Sink.seq)
+        _ <- data.progressReader.kvProvider.store
+          .deleteKey("update_history_from_bulk_storage_window")
+        restarted <- data.restarted(atw)
+        secondRun <- restarted.service().mksrc().runWith(Sink.seq)
+        widened <- data.restarted(NonNegativeDuration.tryFromDuration(Duration.Inf))
+        thirdRun <- widened.service().mksrc().runWith(Sink.seq)
+      } yield {
+        secondRun shouldBe Seq(AlreadyLoaded)
+        thirdRun.headOption shouldBe Some(SegmentLoaded(genesisSegment, 2))
+      }
+    }
+
+    "skip the segments before a shorter analyzable time window set during the load" in {
+      // With an unlimited window the load starts at genesis. After a restart
+      // with a window of 200 minutes and an update ingested at 06:30, the
+      // window starts at 03:10: the segment from 02:00 is not loaded.
+      for {
+        data <- setupTestData(committedUpTo = Some(at(2, 0)))
+        firstRun <- data
+          .service()
+          .mksrc()
+          .collectWhile { case loaded: SegmentLoaded => loaded }
+          .runWith(Sink.seq)
+        narrowed <- data.restarted(NonNegativeDuration.tryFromDuration(200.minutes))
+        _ <- narrowed.ingestOnDestinationToo(at(6, 30))
+        _ = data.segments.commitUpTo(at(7, 0))
+        secondRun <- narrowed.service().mksrc().runWith(Sink.seq)
+        loadComplete <- narrowed.progress.isLoadComplete()
+      } yield {
+        firstRun shouldBe Seq(SegmentLoaded(genesisSegment, 2), SegmentLoaded(segment(1, 2), 2))
+        secondRun.collect { case loaded: SegmentLoaded => loaded } shouldBe Seq(
+          SegmentLoaded(segment(3, 4), 1)
+        )
+        secondRun.lastOption shouldBe Some(Loaded(firstIngested))
+        loadComplete shouldBe true
+      }
+    }
+
+    "do nothing when restarted with the same analyzable time window after the load is complete" in {
+      val atw = NonNegativeDuration.tryFromDuration(150.minutes)
+      for {
+        data <- setupTestData(destinationAtw = atw)
+        _ <- data.service().mksrc().runWith(Sink.seq)
+        restarted <- data.restarted(atw)
+        secondRun <- restarted.service().mksrc().runWith(Sink.seq)
+      } yield secondRun shouldBe Seq(AlreadyLoaded)
     }
 
     "insert nothing twice when a loaded segment is loaded again" in {
