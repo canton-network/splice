@@ -22,6 +22,13 @@ import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
   UndecodablePeerVoteResult,
   VotesBackfillCursor,
 }
+import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory
+import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory.{
+  FromLocalHistory,
+  FromPeers,
+  Use,
+  WaitFor,
+}
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesStoreBackfilling.*
 import org.scalatest.wordspec.AsyncWordSpec
 import org.slf4j.event.Level
@@ -120,11 +127,11 @@ class VotesStoreBackfillingTest
 
   /** An update history that starts with the founding transaction at `foundingSeconds`. */
   private def fromGenesis(foundingSeconds: Int, ingestedUpTo: Option[Int]) =
-    LocalVotesSource.FromGenesis(synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
+    FoundingSvHistory.FromGenesis(synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
 
   /** Answers `historyStart` in order, staying at the last answer, and the page requests in order. */
   private class ScriptedLocal(
-      starts: Seq[LocalVotesSource.HistoryStart],
+      starts: Seq[FoundingSvHistory.HistoryStart],
       pages: Try[LocalVotesSource.Page]*
   ) extends LocalVotesSource {
     private val remainingStarts = new AtomicReference(starts.toList)
@@ -137,7 +144,7 @@ class VotesStoreBackfillingTest
       )
 
     override def votesBefore(
-        start: LocalVotesSource.FromGenesis,
+        start: FoundingSvHistory.FromGenesis,
         before: CantonTimestamp,
         count: Int,
     )(implicit tc: TraceContext) = {
@@ -153,7 +160,7 @@ class VotesStoreBackfillingTest
     Success(LocalVotesSource.Page(votes, Some(ts(oldestSeconds))))
   private val noOlderUpdates = Success(LocalVotesSource.Page(Seq.empty, None))
 
-  private val notFromGenesis = new ScriptedLocal(Seq(LocalVotesSource.NotFromGenesis))
+  private val notFromGenesis = new ScriptedLocal(Seq(FoundingSvHistory.NotFromGenesis))
 
   private def service(
       store: FakeStore,
@@ -194,14 +201,14 @@ class VotesStoreBackfillingTest
     val maxLocalHistory = NonNegativeFiniteDuration.ofSeconds(90)
     val complete = fromGenesis(10, ingestedUpTo = Some(100))
 
-    def choose(isFoundingSv: Boolean, start: LocalVotesSource.HistoryStart) =
+    def choose(isFoundingSv: Boolean, start: FoundingSvHistory.HistoryStart) =
       VotesStoreBackfilling.chooseSource(isFoundingSv, start, firstIngested, maxLocalHistory)
 
     "never use the update history of an SV that did not found the network, whatever is in there" in {
       forEvery(
         Seq(
-          LocalVotesSource.NotIngested,
-          LocalVotesSource.NotFromGenesis,
+          FoundingSvHistory.NotIngested,
+          FoundingSvHistory.NotFromGenesis,
           // E.g., a prefix of the history that is loaded from bulk storage, with a gap after it
           complete,
           fromGenesis(10, ingestedUpTo = None),
@@ -225,7 +232,7 @@ class VotesStoreBackfillingTest
     }
 
     "use peers on the founding SV if its update history does not start with the founding transaction" in {
-      inside(choose(isFoundingSv = true, LocalVotesSource.NotFromGenesis)) { case Use(source, _) =>
+      inside(choose(isFoundingSv = true, FoundingSvHistory.NotFromGenesis)) { case Use(source, _) =>
         source shouldBe FromPeers
       }
     }
@@ -241,7 +248,7 @@ class VotesStoreBackfillingTest
     "wait on the founding SV until its update history has ingested up to where the votes store started" in {
       forEvery(
         Seq(
-          LocalVotesSource.NotIngested,
+          FoundingSvHistory.NotIngested,
           fromGenesis(10, ingestedUpTo = None),
           fromGenesis(10, ingestedUpTo = Some(99)),
         )
@@ -318,7 +325,7 @@ class VotesStoreBackfillingTest
       val store = new FakeStore(Some(ts(100)))
       val local = new ScriptedLocal(
         Seq(
-          LocalVotesSource.NotIngested,
+          FoundingSvHistory.NotIngested,
           fromGenesis(10, ingestedUpTo = None),
           fromGenesis(10, ingestedUpTo = Some(99)),
           fromGenesis(10, ingestedUpTo = Some(100)),

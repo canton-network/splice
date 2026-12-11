@@ -1467,6 +1467,56 @@ paths:
         "400":
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/400"
 
+  /v0/backfilling/dso-rules-status:
+    get:
+      tags: [internal, scan]
+      x-jvm-package: scan
+      operationId: "getDsoRulesBackfillingStatus"
+      description: |
+        Whether this Scan can serve `/v0/backfilling/dso-rules-before` for all DsoRules contracts created before the
+        given record time.
+      parameters:
+        - name: "before_record_time"
+          in: "query"
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GetDsoRulesBackfillingStatusResponse"
+
+  /v0/backfilling/dso-rules-before:
+    post:
+      tags: [internal, scan]
+      x-jvm-package: scan
+      operationId: "getDsoRulesBefore"
+      description: |
+        Retrieve the DsoRules contracts created strictly before the given `(record_time, event_number, contract_id)`,
+        for backfilling the historical DsoRules of a Scan. Meant for Scan-to-Scan backfilling only, and offers no
+        compatibility guarantees.
+
+        Fails unless `/v0/backfilling/dso-rules-status` reports "available" for the same record time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/GetDsoRulesBeforeRequest"
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GetDsoRulesBeforeResponse"
+        "400":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/400"
+
   /v0/acs/{party}:
     get:
       deprecated: true
@@ -3855,6 +3905,101 @@ components:
         choice_result:
           description: |
             The JSON-encoded `DsoRules_CloseVoteRequestResult`, as stored by the Scan that serves it.
+          type: object
+
+    GetDsoRulesBeforeRequest:
+      type: object
+      required:
+        - before_record_time
+        - before_event_number
+        - before_contract_id
+        - count
+      properties:
+        before_record_time:
+          description: |
+            Only return DsoRules contracts that were created at a record time strictly smaller than this time,
+            or at this record time and at a position strictly before `(before_event_number, before_contract_id)`.
+            The contract id orders the DsoRules contracts that were imported with a hard synchronizer migration,
+            which all have the same record time and event number.
+          type: string
+          format: date-time
+        before_event_number:
+          type: integer
+          format: int32
+        before_contract_id:
+          type: string
+        count:
+          description: |
+            Return at most this many DsoRules contracts. The actual number returned may be smaller.
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1000
+
+    GetDsoRulesBackfillingStatusResponse:
+      type: object
+      required:
+        - availability
+      properties:
+        availability:
+          $ref: "#/components/schemas/DsoRulesAvailability"
+
+    DsoRulesAvailability:
+      type: string
+      description: |
+        Whether this Scan holds all DsoRules contracts created before the requested record time.
+        "available": it does.
+        "ingesting": not yet. Its DsoRules contracts are fully backfilled, but its own ingestion has not
+        reached the requested record time yet; it will answer "available" once it has.
+        "backfilling": its own DsoRules contracts are not fully backfilled yet, so it does not know
+        whether earlier ones exist, and must not be used as a source for backfilling.
+      enum:
+        - "available"
+        - "ingesting"
+        - "backfilling"
+
+    GetDsoRulesBeforeResponse:
+      type: object
+      required:
+        - dso_rules
+      properties:
+        dso_rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/DsoRulesForBackfilling"
+
+    DsoRulesForBackfilling:
+      description: |
+        A DsoRules contract, and the transaction in which it was created.
+      type: object
+      required:
+        - record_time
+        - synchronizer_id
+        - update_id
+        - event_number
+        - contract_id
+        - package_id
+        - payload
+      properties:
+        record_time:
+          type: string
+          format: date-time
+        synchronizer_id:
+          type: string
+        update_id:
+          type: string
+        event_number:
+          type: integer
+          format: int32
+        contract_id:
+          type: string
+        package_id:
+          description: |
+            The package of the template of the contract.
+          type: string
+        payload:
+          description: |
+            The payload of the contract, in the JSON encoding of the JSON Ledger API.
           type: object
 
     VoteResultsFiltersV1:

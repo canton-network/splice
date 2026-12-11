@@ -35,7 +35,11 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanEventStore,
   ScanStore,
 }
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbVotesStore}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbDsoRulesStore,
+  DbScanAppRewardsStore,
+  DbVotesStore,
+}
 import org.lfdecentralizedtrust.splice.store.{
   AppStoreWithIngestion,
   HistoricalVotesStore,
@@ -143,6 +147,7 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
       eventStore = mock[ScanEventStore],
       historicalVotesStore = mock[HistoricalVotesStore],
       votesStore = votesStore,
+      dsoRulesStore = mock[DbDsoRulesStore],
       bulkStorage = None,
       scanApiMetrics = mock[ScanHttpApiMetrics],
       dsoAnsResolver = mock[DsoAnsResolver],

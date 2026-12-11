@@ -13,11 +13,15 @@ import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory,
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
+import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueProvider
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.DsoRulesBackfillingStore
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, DbKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.{
   AdditionalIngestionSink,
   KeyValueStore,
+  LimitHelpers,
+  PageLimit,
   PreparedIngestionAction,
   SetFirstIngestedRecordTime,
 }
@@ -28,6 +32,7 @@ import org.lfdecentralizedtrust.splice.util.{
   ValueJsonCodecProtobuf,
   ValueJsonCodecTranscode,
 }
+import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile}
 
@@ -36,15 +41,14 @@ import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
 
 /** Historical DsoRules contracts: every DsoRules contract that was created since the ingestion of this store started.
-  * DsoRules created before that are not in the store yet.
-  *
-  * TODO(#8081): backfill the DsoRules created before the ingestion of this store started.
+  * DsoRules created before that are backfilled by [[DsoRulesStoreBackfilling]].
   *
   * The DsoRules that a vote result refers to (`votes_store_results.contract_id`, see [[DbVotesStore]])
   * can be looked up here, e.g. to resolve the SV names of the vote result to party ids.
   *
-  * Owns table `dso_rules_store`, and the key `dso_rules_store_first_ingested_record_time_<storeId>`
-  * in the key value store.
+  * Owns table `dso_rules_store`, and the keys `dso_rules_store_first_ingested_record_time_<storeId>`,
+  * `dso_rules_store_backfill_cursor_<storeId>` and `dso_rules_store_backfill_complete_<storeId>` in the
+  * key value store.
   */
 class DbDsoRulesStore private (
     storage: DbStorage,
@@ -53,6 +57,8 @@ class DbDsoRulesStore private (
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
+    with DsoRulesBackfillingStore
+    with LimitHelpers
     with NamedLogging {
 
   import DbDsoRulesStore.*
@@ -60,11 +66,9 @@ class DbDsoRulesStore private (
   override val profile: JdbcProfile = PostgresProfile
 
   /** The record time of the first transaction that the ingestion of this store has seen.
-    * DsoRules created before that time are not in the store yet.
-    *
-    * TODO(#8081): backfill the DsoRules created before that time.
+    * DsoRules created before that time are backfilled, see [[DsoRulesStoreBackfilling]].
     */
-  def getFirstIngestedRecordTime()(implicit
+  override def getFirstIngestedRecordTime()(implicit
       tc: TraceContext
   ): Future[Option[CantonTimestamp]] = {
     import KeyValueStore.timestampCodec
@@ -85,6 +89,87 @@ class DbDsoRulesStore private (
         "DbDsoRulesStore.lookupByContractId",
       )
     )
+
+  override def getBackfillingCursor()(implicit
+      tc: TraceContext
+  ): Future[Option[DsoRulesBackfillCursor]] = {
+    import ScanKeyValueProvider.dsoRulesBackfillCursorCodec
+    kvStore
+      .readValueAndLogOnDecodingFailure[DsoRulesBackfillCursor](backfillCursorKey(storeId))
+      .value
+  }
+
+  override def isBackfillingComplete()(implicit tc: TraceContext): Future[Boolean] =
+    kvStore
+      .readValueAndLogOnDecodingFailure[Boolean](backfillCompleteKey(storeId))
+      .value
+      .map(_.getOrElse(false))
+
+  override def markBackfillingComplete()(implicit tc: TraceContext): Future[Unit] =
+    kvStore.setValue(backfillCompleteKey(storeId), true).map { _ =>
+      logger.info("DbDsoRulesStore backfilling is complete")
+    }
+
+  override def insertBackfilledDsoRules(
+      transactions: Seq[Transaction],
+      cursor: DsoRulesBackfillCursor,
+  )(implicit tc: TraceContext): Future[Unit] = {
+    import ScanKeyValueProvider.dsoRulesBackfillCursorCodec
+    import profile.api.jdbcActionExtensionMethods
+    val inserts = transactions.flatMap(parseTransaction(_, storeId))
+    futureUnlessShutdownToFuture(
+      storage.queryAndUpdate(
+        DBIO
+          .seq(inserts.map(_.action)*)
+          .andThen(kvStore.setValueAction(backfillCursorKey(storeId), cursor))
+          .transactionally,
+        "DbDsoRulesStore.insertBackfilledDsoRules",
+      )
+    ).map(_ => ())
+  }
+
+  /** Inserts DsoRules backfilled from peers as they served them, and persists `cursor`
+    * in the same transaction, so that backfilling never inserts the same page twice.
+    * DsoRules that are in the store already are left as they are.
+    */
+  override def insertPeerDsoRules(
+      rows: Seq[HistoricalDsoRules],
+      cursor: DsoRulesBackfillCursor,
+  )(implicit tc: TraceContext): Future[Unit] = {
+    import ScanKeyValueProvider.dsoRulesBackfillCursorCodec
+    import profile.api.jdbcActionExtensionMethods
+    futureUnlessShutdownToFuture(
+      storage.queryAndUpdate(
+        DBIO
+          .seq(rows.map(toInsert(_, storeId).action)*)
+          .andThen(kvStore.setValueAction(backfillCursorKey(storeId), cursor))
+          .transactionally,
+        "DbDsoRulesStore.insertPeerDsoRules",
+      )
+    ).map(_ => ())
+  }
+
+  /** Serves [[DsoRulesStoreBackfilling]] running on a peer: a page of this store's own rows, strictly
+    * before `before`, ordered backwards by `(record_time, event_number, contract_id)`.
+    */
+  def listBackfillPage(
+      before: DsoRulesBackfillCursor,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[HistoricalDsoRules]] =
+    futureUnlessShutdownToFuture(
+      storage.query(
+        sql"""select #$columns
+              from #$table
+              where store_id = $storeId
+                and (record_time, event_number, contract_id) <
+                    (${before.recordTime.toMicros}, ${before.eventNumber}, ${lengthLimited(
+            before.contractId
+          )})
+              order by record_time desc, event_number desc, contract_id desc
+              limit ${sqlLimit(limit)}""".as[HistoricalDsoRules],
+        "DbDsoRulesStore.listBackfillPage",
+      )
+    )
 }
 
 object DbDsoRulesStore {
@@ -103,6 +188,21 @@ object DbDsoRulesStore {
   // See DbVotesStore for why the store id is part of the key.
   def firstIngestedRecordTimeKey(storeId: Int): String =
     s"dso_rules_store_first_ingested_record_time_$storeId"
+  def backfillCursorKey(storeId: Int): String =
+    s"dso_rules_store_backfill_cursor_$storeId"
+  def backfillCompleteKey(storeId: Int): String =
+    s"dso_rules_store_backfill_complete_$storeId"
+
+  /** Where [[DsoRulesStoreBackfilling]] should resume: every DsoRules at or after
+    * `(recordTime, eventNumber, contractId)` in this order is in the store already, and backfilling
+    * continues strictly before it. The contract id is part of the order, as DsoRules that were imported
+    * with a hard synchronizer migration all have the same record time and event number.
+    */
+  final case class DsoRulesBackfillCursor(
+      recordTime: CantonTimestamp,
+      eventNumber: Int,
+      contractId: String,
+  )
 
   /** The columns of [[HistoricalDsoRules]], in the order that [[getResultHistoricalDsoRules]] reads them. */
   val columns =
@@ -205,7 +305,7 @@ object DbDsoRulesStore {
       ingestionStateInitialized = true
   }
 
-  private val dsoRulesName = PackageQualifiedName.fromJavaCodegenCompanion(DsoRules.COMPANION)
+  val dsoRulesName = PackageQualifiedName.fromJavaCodegenCompanion(DsoRules.COMPANION)
 
   /** The DsoRules creates in the transaction, of any package version.
     *
@@ -261,6 +361,20 @@ object DbDsoRulesStore {
   }
 
   private val MaxErrorLength = 1000
+
+  private def toInsert(row: HistoricalDsoRules, storeId: Int): InsertDsoRules =
+    InsertDsoRules(
+      storeId = storeId,
+      recordTime = row.recordTime.toMicros,
+      synchronizerId = String2066.tryCreate(row.synchronizerId),
+      updateId = String2066.tryCreate(row.updateId),
+      eventNumber = row.eventNumber,
+      contractId = String2066.tryCreate(row.contractId),
+      packageId = String2066.tryCreate(row.packageId),
+      payloadFormat = row.payloadFormat,
+      payload = String256M.tryCreate(row.payload),
+      error = row.error,
+    )
 
   final case class InsertDsoRules(
       storeId: Int,

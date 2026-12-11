@@ -82,6 +82,11 @@ import org.lfdecentralizedtrust.splice.scan.store.bulk.{
   UpdateHistoryLoadFromBulkStorage,
 }
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.{
+  BftPeerDsoRulesSource,
+  DsoRulesStoreBackfilling,
+  UpdateHistoryDsoRulesSource,
+}
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
   BftPeerVotesSource,
   UpdateHistoryVotesSource,
@@ -335,6 +340,42 @@ class ScanApp(
         kvStore,
         loggerFactory,
       )
+      dsoRulesPeerSource = Option.when(config.dsoRulesStoreBackfillingEnabled) {
+        new BftPeerDsoRulesSource(
+          new PeerBftScanConnection(
+            store,
+            svName,
+            ledgerClient,
+            config.automation,
+            amuletAppParameters.upgradesConfig,
+            new WallClock(retryProvider.timeouts, loggerFactory),
+            retryProvider,
+            loggerFactory,
+          )
+        )
+      }
+      dsoRulesStoreBackfillingService = dsoRulesPeerSource.map { peers =>
+        new DsoRulesStoreBackfilling(
+          config.dsoRulesStoreBackfillingPollingInterval,
+          config.dsoRulesStoreBackfillingPageSize,
+          config.isFirstSv,
+          config.dsoRulesStoreBackfillingMaxLocalHistory,
+          new UpdateHistoryDsoRulesSource(
+            updateHistory,
+            store.key.dsoParty,
+            domainMigrationId,
+            config.dsoRulesStoreBackfillingWindow.asJava,
+            loggerFactory,
+          ),
+          peers,
+          dsoRulesStore,
+          loggerFactory,
+        ).asPekkoRetryingService(
+          config.automation,
+          new WallClock(retryProvider.timeouts, loggerFactory),
+          retryProvider,
+        )
+      }
       votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
         new BftPeerVotesSource(
           new PeerBftScanConnection(
@@ -545,6 +586,7 @@ class ScanApp(
         scanEventStore,
         store, // TODO(#7728): switch to DbVotesStore once backfilling is ready
         historicalVotesStore,
+        dsoRulesStore,
         bulkStorage.map(_.reader),
         scanAppMetrics.httpApi,
         dsoAnsResolver,
@@ -692,6 +734,8 @@ class ScanApp(
         votesStoreBackfillingService,
         votesPeerSource,
         dsoRulesStore,
+        dsoRulesStoreBackfillingService,
+        dsoRulesPeerSource,
         historyStart,
         verdictAutomation,
         scanEventStore,
@@ -794,6 +838,8 @@ object ScanApp {
       votesStoreBackfillingService: Option[PekkoRetryingService[VotesStoreBackfilling.Step]],
       votesPeerSource: Option[BftPeerVotesSource],
       dsoRulesStore: DbDsoRulesStore,
+      dsoRulesStoreBackfillingService: Option[PekkoRetryingService[DsoRulesStoreBackfilling.Step]],
+      dsoRulesPeerSource: Option[BftPeerDsoRulesSource],
       historyStart: ScanHistoryStart,
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
@@ -815,7 +861,9 @@ object ScanApp {
           cleanups ++
           bulkStorage.toList ++
           votesStoreBackfillingService.toList ++
+          dsoRulesStoreBackfillingService.toList ++
           votesPeerSource.toList ++
+          dsoRulesPeerSource.toList ++
           Seq(
             automation,
             verdictAutomation,
