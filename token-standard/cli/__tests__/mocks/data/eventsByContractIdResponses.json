@@ -33,7 +33,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -65,7 +65,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -106,7 +106,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -144,7 +144,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -169,7 +169,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -203,7 +203,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -241,7 +241,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -266,7 +266,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -300,7 +300,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -338,7 +338,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -363,7 +363,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -397,7 +397,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -427,7 +427,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "1385c84f161e8d63593b4ac58149642fc2d15cea813861df3231bb47d8be2907",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -456,7 +456,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-token-test-dummy-holding",
-        "representativePackageId" : "1385c84f161e8d63593b4ac58149642fc2d15cea813861df3231bb47d8be2907",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "alice::normalized"
         ],
@@ -485,7 +485,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "1385c84f161e8d63593b4ac58149642fc2d15cea813861df3231bb47d8be2907",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -514,7 +514,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-token-test-dummy-holding",
-        "representativePackageId" : "1385c84f161e8d63593b4ac58149642fc2d15cea813861df3231bb47d8be2907",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "alice::normalized"
         ],
@@ -549,7 +549,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-wallet",
-        "representativePackageId" : "727c0fb9711d59b506fbb3cff2342e55eb583bb88682a946220525c304feca4a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "aliceValidator::normalized",
           "alice::normalized"
@@ -584,7 +584,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "aliceValidator::normalized",
           "alice::normalized"
@@ -634,7 +634,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-wallet",
-        "representativePackageId" : "727c0fb9711d59b506fbb3cff2342e55eb583bb88682a946220525c304feca4a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "alice::normalized"
         ],
@@ -685,7 +685,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "aliceValidator::normalized",
@@ -740,7 +740,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -765,7 +765,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -799,7 +799,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -853,7 +853,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -878,7 +878,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -912,7 +912,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -966,7 +966,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -991,7 +991,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1025,7 +1025,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1079,7 +1079,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1104,7 +1104,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1138,7 +1138,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1200,7 +1200,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -1249,7 +1249,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1303,7 +1303,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1328,7 +1328,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1362,7 +1362,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1425,7 +1425,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1457,7 +1457,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1498,7 +1498,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1560,7 +1560,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -1609,7 +1609,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1663,7 +1663,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1688,7 +1688,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1722,7 +1722,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1785,7 +1785,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1817,7 +1817,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -1858,7 +1858,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -1920,7 +1920,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -1969,7 +1969,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2023,7 +2023,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2048,7 +2048,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2082,7 +2082,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2145,7 +2145,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2177,7 +2177,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2218,7 +2218,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2280,7 +2280,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -2329,7 +2329,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2383,7 +2383,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2408,7 +2408,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2442,7 +2442,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2505,7 +2505,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2537,7 +2537,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2578,7 +2578,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2625,7 +2625,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -2674,7 +2674,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2728,7 +2728,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2753,7 +2753,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2787,7 +2787,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2841,7 +2841,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2866,7 +2866,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2900,7 +2900,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -2954,7 +2954,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -2979,7 +2979,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3013,7 +3013,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -3067,7 +3067,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3092,7 +3092,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3126,7 +3126,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -3188,7 +3188,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -3237,7 +3237,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "bob::normalized"
@@ -3299,7 +3299,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -3348,7 +3348,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "bob::normalized"
@@ -3410,7 +3410,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -3459,7 +3459,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "bob::normalized"
@@ -3506,7 +3506,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.TransferInstructionV1:TransferInstruction",
             "viewStatus" : {
               "code" : 0,
@@ -3555,7 +3555,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "bob::normalized"
@@ -3609,7 +3609,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3634,7 +3634,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3668,7 +3668,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -3722,7 +3722,7 @@
         "createdEventBlob" : "",
         "interfaceViews" : [
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV1:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3747,7 +3747,7 @@
             }
           },
           {
-            "implementationPackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+            "implementationPackageId" : "package-id::normalized",
             "interfaceId" : "#package-name:Splice.Api.Token.HoldingV2:Holding",
             "viewStatus" : {
               "code" : 0,
@@ -3781,7 +3781,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "alice::normalized"
@@ -3831,7 +3831,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-wallet",
-        "representativePackageId" : "727c0fb9711d59b506fbb3cff2342e55eb583bb88682a946220525c304feca4a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "alice::normalized"
         ],
@@ -3868,7 +3868,7 @@
         ],
         "offset" : 42,
         "packageName" : "splice-amulet",
-        "representativePackageId" : "fb10433a48c24f30076a7aee03a3e314b7ab02fe9a22e2069e3af92d2b6ac88a",
+        "representativePackageId" : "package-id::normalized",
         "signatories" : [
           "dso::normalized",
           "aliceValidator::normalized",
