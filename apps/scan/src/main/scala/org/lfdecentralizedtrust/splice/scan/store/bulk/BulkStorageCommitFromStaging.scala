@@ -166,34 +166,36 @@ class BulkStorageCommitFromStaging[T](
     }
   }
 
+  private def bftChecksWithoutAgreement(
+      t: T,
+      obj: Seq[ObjectKeyAndChecksum],
+  ): Source[Unit, NotUsed] =
+    Source.unfoldAsync(())(_ =>
+      checkBftForObjects(getRequiredCatchupTimestamp(t), obj).map(agreed =>
+        Option.when(!agreed)(() -> ())
+      )
+    )
+
   private def waitForBftAgreement: Flow[
     (T, Seq[ObjectKeyAndChecksum]),
     (T, Seq[ObjectKeyAndChecksum]),
     NotUsed,
   ] = {
     Flow[(T, Seq[ObjectKeyAndChecksum])].flatMapConcat { case (t, obj) =>
-      Source
-        .unfoldAsync(false) {
-          case true => Future.successful(None)
-          case false =>
-            checkBftForObjects(getRequiredCatchupTimestamp(t), obj).map(bftReached =>
-              Some((bftReached, bftReached))
-            )
+      bftChecksWithoutAgreement(t, obj)
+        .flatMapConcat { _ =>
+          logger.debug(
+            s"BFT agreement not yet reached for the objects at $t. Will retry after delay."
+          )
+          Source.single(()).delay(appConfig.bftRetryInterval.underlying)
         }
-        .flatMapConcat {
-          case true =>
-            logger.debug(
-              s"BFT agreement reached for the objects of $t. Proceeding with commit."
-            )
-            Source.single(true)
-
-          case false =>
-            logger.debug(
-              s"BFT agreement not yet reached for the objects at $t. Will retry after delay."
-            )
-            Source.single(false).delay(appConfig.bftRetryInterval.underlying)
+        .fold(())((_, _) => ())
+        .map { _ =>
+          logger.debug(
+            s"BFT agreement reached for the objects of $t. Proceeding with commit."
+          )
+          (t, obj)
         }
-        .collect { case true => (t, obj) }
     }
   }
 
