@@ -100,6 +100,20 @@
       The `trust-single` synchronizer connection type, the `useSequencerConnectionsFromScan` and `decentralizedSynchronizerUrl` Helm values
       of the `splice-validator` chart, and the `-b` and `-q` flags of Docker Compose's `start.sh` will be removed in Splice 0.12.0.
 
+    - The following validator API endpoints are now **deprecated** and will be removed in Splice 0.12.0.
+      Use the [Ledger API](https://docs.canton.network/appdev/deep-dives/external-signing) instead,
+      which also supports other signing schemes than Ed25519 and parties with multiple signing keys:
+
+      - `/v0/admin/external-party/topology/generate` and `/v0/admin/external-party/topology/submit`:
+        allocate the external party with `GenerateExternalPartyTopology` and `AllocateExternalParty`
+        of the `PartyManagementService`.
+      - `/v0/admin/external-party/setup-proposal/prepare-accept` and `/v0/admin/external-party/setup-proposal/submit-accept`:
+        accept the `ExternalPartySetupProposal` by preparing and executing its `ExternalPartySetupProposal_Accept` choice
+        through the `InteractiveSubmissionService`.
+      - `/v0/admin/external-party/balance`: read the external party's token standard holdings.
+
+      `/v0/admin/external-party/setup-proposal` is not deprecated.
+
 ## Upcoming for next minor release (template):
 
   - Helm charts and Docker images
