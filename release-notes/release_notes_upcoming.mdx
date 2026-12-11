@@ -42,6 +42,15 @@
       `transfer-instruction-v2.yaml`, `allocation-instruction-v2.yaml`, `allocation-v2.yaml`).
       This change is backwards compatible.
 
+    - Registries can now declare on which synchronizers token standard workflows for an instrument can be executed,
+      using the new optional `synchronizers` property of instruments in the token metadata API (`token-metadata-v1.yaml`).
+      Each entry provides the synchronizer id, a display name, an optional human-readable description of what the
+      registry supports on that synchronizer, and the token standard APIs supported for the instrument on that synchronizer.
+      The entries are listed in the order of the registry's preference, and the first one is the synchronizer that the
+      registry uses for requests that do not specify a `synchronizerId`.
+      Wallets can use this information to let users choose the synchronizer when initiating a token standard workflow.
+      This change is backwards compatible.
+
   - SV, Scan and Validator Apps
 
     - Some database indexes of the SV, Scan, validator and wallet stores now use smaller, fixed-size keys.

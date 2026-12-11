@@ -7,7 +7,7 @@ info:
   description: |
     Implemented by token registries for the purpose of serving metadata about
     their tokens and the standards supported by the registry.
-  version: 1.2.0
+  version: 1.3.0
 paths:
 
   /registry/metadata/v1/info:
@@ -192,6 +192,23 @@ components:
             Note that wallets should always show non-null account providers and
             account ids when displaying transfers and allocations.
           $ref: "#/components/schemas/AccountInputFieldsToShow"
+        synchronizers:
+          description: |
+            The synchronizers on which token standard workflows for this instrument
+            can be executed, in the order of the registry's preference.
+
+            Wallets SHOULD use this list to let users choose the synchronizer,
+            e.g., in a drop-down, and pass the chosen one as `synchronizerId` in the
+            requests to the registry's off-ledger APIs.
+
+            The first entry is the synchronizer that the registry uses for requests
+            that do not specify a synchronizer.
+
+            If not set, then the registry does not declare its synchronizers,
+            and clients SHOULD not set the `synchronizerId` in their requests.
+          type: array
+          items:
+            $ref: "#/components/schemas/InstrumentSynchronizer"
       required:
         [
           "id",
@@ -261,3 +278,36 @@ components:
       enum:
         - provider
         - accountId
+
+    InstrumentSynchronizer:
+      description: |
+        A synchronizer on which token standard workflows for an instrument can be executed.
+      type: object
+      properties:
+        synchronizerId:
+          description: |
+            The id of the synchronizer, as used in the `synchronizerId` field of
+            Ledger API command submissions, i.e., the logical synchronizer id.
+          type: string
+        name:
+          description: |
+            The display name of the synchronizer recommended by the instrument admin,
+            e.g., for an entry in a drop-down. This is not necessarily unique.
+          type: string
+        description:
+          description: |
+            A human-readable explanation of what the registry supports for this instrument
+            on this synchronizer, and when to use it.
+            For example, "Use for DvP settlement with venue X. Transfer offers are not supported."
+          type: string
+        supportedApis:
+          description: |
+            The token standard APIs supported for this instrument on this synchronizer.
+            Use it, e.g., to only offer the synchronizers that support the workflow being initiated.
+          $ref: "#/components/schemas/SupportedApis"
+      required:
+        [
+          "synchronizerId",
+          "name",
+          "supportedApis"
+        ]

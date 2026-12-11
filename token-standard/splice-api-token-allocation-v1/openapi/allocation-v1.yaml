@@ -136,6 +136,9 @@ components:
             The synchronizer on which the client intends to submit the transaction
             exercising the choice, i.e., the synchronizer id that the client sets
             on its Ledger API command submission.
+            Clients can discover the synchronizers supported by the registry
+            via the `synchronizers` field of the instrument metadata
+            served by the token metadata API.
 
             If set, then the registry MUST either respond with the choice context
             required for a submission against that synchronizer to succeed,
