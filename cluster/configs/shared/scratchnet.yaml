@@ -21,6 +21,16 @@ cluster:
       minNodes: 0
       maxNodes: 3
       zones: '*'
+deployment:
+  projectsToDeploy:
+    - canton-network
+    - infra
+    - observability
+    - splitwell
+    - sv
+    - sv-canton
+    - validator-runbook
+    - validator1
 infra:
   prometheus:
     retentionDuration: "30d"
