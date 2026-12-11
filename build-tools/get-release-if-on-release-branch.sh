@@ -24,8 +24,13 @@ if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
     history_dir="$(git rev-parse --path-format=absolute --git-common-dir)/release-line-history.git"
     [ -d "$history_dir" ] || git init --quiet --bare "$history_dir"
     history_git=(git --git-dir="$history_dir")
-    "${history_git[@]}" fetch --quiet --no-tags --filter=tree:0 "$(git remote get-url origin)" "$sha" \
+    # Not $sha itself: it may be a local commit, e.g. a backport cherry-pick, which origin refuses to send
+    "${history_git[@]}" fetch --quiet --no-tags --filter=tree:0 "$(git remote get-url origin)" \
         '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release-line-*:refs/remotes/origin/release-line-*'
+    if ! "${history_git[@]}" cat-file -e "$sha^{commit}" 2>/dev/null; then
+        # No branch of origin contains $sha
+        exit 0
+    fi
 fi
 if ! ("${history_git[@]}" branch -r --contains "$sha" | grep -q "\borigin/main\b"); then
     if [[ $("${history_git[@]}" branch -r --contains "$sha") =~ origin/release-line-[0-9]+\.[0-9]+\.[0-9]+ ]]; then
