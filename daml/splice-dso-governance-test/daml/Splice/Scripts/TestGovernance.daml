@@ -1518,7 +1518,8 @@ testActionTextLimits = do
 -- governance dApp does with the contracts it reads from Scan.
 --
 -- A submission that lacks a disclosure fails like any other rejected one, so the negative tests check the error.
--- The results of the DsoRules choices have no Show instance, which submitMustFail'' needs, so those tests drop them.
+-- The results of DsoRules_RequestVote and DsoRules_CastVote have no Show instance, which submitMustFail'' needs, so
+-- the tests of failing vote requests and votes drop them.
 
 -- | Check that a submission fails because the authorization of the given controller is missing.
 submitMustFailWithAuthorizationError : Party -> SubmitOptions -> Commands a -> Script ()
@@ -1552,6 +1553,13 @@ requesterVote sv castAt optVoterParty = Vote with
   reason = Reason with url = ""; body = "I accept, as I requested the vote."
   optCastAt = Some castAt
   optVoterParty
+
+-- | Close a vote request as the given SV, without AmuletRules, which the actions of these tests do not need.
+closeVoteRequestCmd : ContractId DsoRules -> Party -> ContractId VoteRequest -> Commands DsoRules_CloseVoteRequestResult
+closeVoteRequestCmd dsoRulesCid sv requestCid = exerciseCmd dsoRulesCid DsoRules_CloseVoteRequest with
+  requestCid
+  amuletRulesCid = None
+  sv = Some sv
 
 testVoteDelegationRequiresVoterPartyOtherThanSv : Script ()
 testVoteDelegationRequiresVoterPartyOtherThanSv = do
@@ -1990,3 +1998,109 @@ testVoteDelegationCastVoteRejectsWrongVoterParty = do
       exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
         dsoRulesCid
         castVote = mkCastVote voter
+
+-- | A vote cast through the delegation counts like one cast by the operator: when it decides a vote request,
+-- closing the request applies its action, and the vote result records the voter party on that vote.
+testVoteDelegationDecidesVoteRequest : Script ()
+testVoteDelegationDecidesVoteRequest = do
+  (_app, dso, (sv1, sv2, _sv3, sv4)) <- initMainNet
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+
+  delegationCid <- submit sv4 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv4
+    voterParty
+
+  -- sv1 requests to grant a featured app right; with four SVs, three acceptances decide the request
+  let action = ARC_DsoRules with
+        dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
+          provider
+          activityWeight = Some 2.5
+          appKind = None
+          opsParties = None
+  let reason = Reason with url = ""; body = "grant a featured app right"
+  requestedAt <- getTime
+  requested <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
+    requester = sv1
+    voterParty = None
+    action
+    reason
+    targetEffectiveAt = None
+    voteRequestTimeout = Some (days 5)
+
+  -- the operator of sv2 accepts: two acceptances do not decide the request yet
+  let sv2Vote = Vote with
+        sv = sv2
+        accept = True
+        reason = Reason with url = ""; body = "sv2 accepts"
+        optCastAt = None
+        optVoterParty = None
+  passTime (minutes 2)
+  sv2VotedAt <- getTime
+  sv2Voted <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
+    requestCid = requested.voteRequest
+    vote = sv2Vote
+    voterParty = None
+  submitMustFail'' (expectMessageContains "no definite outcome for voting request without effectivity")
+    (actAs sv1 <> readAs dso) $
+    closeVoteRequestCmd dsoRulesCid sv1 sv2Voted.voteRequest
+
+  -- the voter party of sv4 casts the third acceptance through the delegation, which decides the request
+  let sv4Vote = Vote with
+        sv = sv4
+        accept = True
+        reason = Reason with url = ""; body = "sv4 accepts through its voter party"
+        optCastAt = None
+        optVoterParty = None
+  passTime (minutes 3)
+  sv4VotedAt <- getTime
+  voteRequestDisclosure <- queryDisclosure' dso sv2Voted.voteRequest
+  delegated <- submitWithDisclosures' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+      dsoRulesCid
+      castVote = DsoRules_CastVote with
+        requestCid = sv2Voted.voteRequest
+        vote = sv4Vote
+        voterParty = Some voterParty
+
+  -- sv1 closes the decided request shortly after, as the automation of the SV app does; closing applies the action
+  passTime (seconds 30)
+  closedAt <- getTime
+  result <- submit (actAs sv1 <> readAs dso) $ closeVoteRequestCmd dsoRulesCid sv1 delegated.voteRequest
+
+  -- the vote result, which Scan serves, records the voter party on the vote that decided the request, and the time
+  -- of the close as the time at which the request was completed and its action took effect
+  result === DsoRules_CloseVoteRequestResult with
+    request = VoteRequest with
+      dso
+      requester = "sv1"
+      action
+      reason
+      voteBefore = addRelTime requestedAt (days 5)
+      votes = Map.fromList
+        [ ("sv1", requesterVote sv1 requestedAt None)
+        , ("sv2", sv2Vote with optCastAt = Some sv2VotedAt)
+        , ("sv4", sv4Vote with optCastAt = Some sv4VotedAt; optVoterParty = Some voterParty)
+        ]
+      trackingCid = Some requested.voteRequest
+      targetEffectiveAt = None
+      optRequesterVoterParty = None
+    completedAt = closedAt
+    offboardedVoters = []
+    abstainingSvs = ["sv3"]
+    outcome = VRO_Accepted with effectiveAt = closedAt
+
+  -- the featured app right is granted, and the request is archived
+  [(_, right)] <- query @FeaturedAppRight provider
+  right === FeaturedAppRight with
+    dso
+    provider
+    activityWeight = Some 2.5
+    appKind = None
+    opsParties = None
+  [] <- query @VoteRequest dso
+  pure ()
