@@ -9,7 +9,7 @@ repos:
         language: system
         require_serial: true
         entry: "bash -c 'sbt --client \"headerCreate\"' bash"
-        files: '(.*\.daml|.*\.scala|.*\.sh|.*\.py|.*\.tsx|.*\.rst)'
+        files: '\.(daml|scala|sh|py|tsx?|js|rst|mk)$|^cluster/helm/.*\.yaml$'
       - id: scalafmt
         name: scalafmt
         language: system
