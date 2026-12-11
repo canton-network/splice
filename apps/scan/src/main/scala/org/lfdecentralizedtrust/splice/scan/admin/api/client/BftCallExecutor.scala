@@ -11,6 +11,7 @@ import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.LoggerUtil
 import com.digitalasset.canton.util.retry.{ErrorKind, ExceptionRetryPolicy}
 import io.circe.Json
+import io.grpc.Status
 import org.apache.pekko.http.scaladsl.model.{StatusCode, Uri}
 import org.lfdecentralizedtrust.splice.admin.api.client.commands.HttpCommandException
 import org.lfdecentralizedtrust.splice.environment.{BaseAppConnection, BftCallFailed, RetryProvider}
@@ -271,13 +272,23 @@ object BftCallExecutor {
       mc: MetricsContext,
   ): Future[BftOutcome[T]] = {
     retryProvider
-      .retryForClientCalls(
-        "bft_call",
-        operationDescription,
-        operation,
-        logger,
-        (_: String) => ConsensusNotReachedRetryable,
+      .waitUnlessShutdown(
+        retryProvider
+          .retryForClientCalls(
+            "bft_call",
+            operationDescription,
+            operation,
+            logger,
+            (_: String) => ConsensusNotReachedRetryable,
+          )
       )
+      .failOnShutdownTo {
+        Status.UNAVAILABLE
+          .withDescription(
+            s"Aborted $operationDescription, as RetryProvider(${retryProvider.loggerFactory.properties}) is shutting down"
+          )
+          .asRuntimeException()
+      }
       .transform {
         case Success(Right((data, peers))) =>
           markBftCall("ok", connectionMetrics)
