@@ -35,6 +35,13 @@ spliceInstanceNames:
 #     region: COMMITTED_REGION
 #     endpoint: COMMITTED_ENDPOINT
 #     secretName: splice-app-bulk-storage-committed-credentials
+#   # Copy the bulk storage objects before this Scan's history start from
+#   # other SVs, and load the update history before then from them. Both
+#   # default to true; to turn backfilling off, turn the load off too.
+#   backfilling:
+#     enabled: true
+#   updateHistoryLoad:
+#     enabled: true
 # # public URL of this Scan, used in the download links of the bulk storage listings
 # publicUrl: "https://scan.sv.YOUR_HOSTNAME"
 # BULK_STORAGE_END

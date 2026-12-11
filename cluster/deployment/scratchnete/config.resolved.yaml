@@ -303,6 +303,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -371,6 +377,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -442,6 +454,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -510,6 +528,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -578,6 +602,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -646,6 +676,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -714,6 +750,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -782,6 +824,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -850,6 +898,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -918,6 +972,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -986,6 +1046,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1054,6 +1120,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1122,6 +1194,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1190,6 +1268,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1258,6 +1342,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1326,6 +1416,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1394,6 +1490,12 @@ svs:
       sequencer:
         enabled: false
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'
@@ -1463,6 +1565,12 @@ svs:
         enabled: false
     publicName: 'Digital-Asset-1'
     scanApp:
+      bulkStorage:
+        backfilling:
+          enabled: true
+        enabled: false
+        updateHistoryLoad:
+          enabled: true
       resources:
         limits:
           memory: '4Gi'

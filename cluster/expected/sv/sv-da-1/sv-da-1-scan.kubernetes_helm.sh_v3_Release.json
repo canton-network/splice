@@ -49,6 +49,9 @@
       },
       "apiRequestLogLevel": "DEBUG",
       "bulkStorage": {
+        "backfilling": {
+          "enabled": true
+        },
         "committed": {
           "bucketName": "mock-sv-da-1-bulk-committed",
           "endpoint": "https://storage.googleapis.com",
@@ -60,6 +63,9 @@
           "endpoint": "https://storage.googleapis.com",
           "region": "europe-west6",
           "secretName": "splice-app-bulk-storage-credentials"
+        },
+        "updateHistoryLoad": {
+          "enabled": true
         }
       },
       "cluster": {

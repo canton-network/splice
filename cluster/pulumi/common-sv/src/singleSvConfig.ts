@@ -81,24 +81,19 @@ const BulkStorageConfigSchema = z
     enabled: z.boolean(),
     // copy the bulk storage objects before the Scan's history start from
     // other SVs
-    backfilling: z
-      .object({
-        enabled: z.boolean(),
-      })
-      .optional(),
+    backfilling: z.object({
+      enabled: z.boolean(),
+    }),
     // load the update history before the Scan's history start from its bulk
     // storage
-    updateHistoryLoad: z
-      .object({
-        enabled: z.boolean(),
-      })
-      .optional(),
+    updateHistoryLoad: z.object({
+      enabled: z.boolean(),
+    }),
   })
-  .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
-    message: 'updateHistoryLoad.enabled needs bulk storage enabled',
-  })
-  .refine(c => !c.updateHistoryLoad?.enabled || c.backfilling?.enabled, {
-    message: 'updateHistoryLoad.enabled needs backfilling.enabled',
+  // Without bulk storage, Scan ignores both.
+  .refine(c => !c.enabled || c.backfilling.enabled || !c.updateHistoryLoad.enabled, {
+    message:
+      'updateHistoryLoad.enabled needs backfilling.enabled: to turn backfilling off, set updateHistoryLoad.enabled to false too',
   });
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
