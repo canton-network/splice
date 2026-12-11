@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as k8s from '@pulumi/kubernetes';
 import { enableGcpAlerts, ExactNamespace } from '@canton-network/splice-pulumi-common';
+import { allSvsConfiguration } from '@canton-network/splice-pulumi-common-sv/src/singleSvConfig';
 
 import { installCloudArmorRejectionsMetrics } from './cloudArmorMetrics';
 import { cloudArmorConfig, monitoringConfig } from './config';
 import {
   getNotificationChannel,
+  installBqAppendFailedAlert,
   installBulkStorageCommittedDeletesAlert,
   installCloudSQLMaintenanceUpdateAlerts,
   installCloudSqlTxIdUtilizationAlert,
@@ -73,7 +75,15 @@ if (enableGcpAlerts) {
       installSequencerParticipantRegistrationAlert(notificationChannel);
     }
     installNatAlerts(notificationChannel, monitoringConfig.alerting.alerts.natPortUsage);
-    installLegacyBqMaxStalenessAlert(notificationChannel);
+    // the SV whose scan replicates to BigQuery, if any, which installs
+    // the scheduled queries these alerts watch (common-sv bigQuery.ts)
+    const bigQueryConfig = allSvsConfiguration.find(sv => sv.scanApp?.bigQuery)?.scanApp?.bigQuery;
+    if (bigQueryConfig?.enableLegacyDatastream) {
+      installLegacyBqMaxStalenessAlert(notificationChannel);
+    }
+    if (bigQueryConfig?.enableStagProdDatastream) {
+      installBqAppendFailedAlert(notificationChannel, bigQueryConfig.retentionPeriodSeconds);
+    }
     installBulkStorageCommittedDeletesAlert(notificationChannel);
   }
 }

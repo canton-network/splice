@@ -225,11 +225,17 @@ paths:
                 "$ref": "#/components/schemas/ListTransferPreapprovalsResponse"
 
   /v0/admin/external-party/topology/generate:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [ validator ]
       x-jvm-package: validator_admin
       operationId: "generateExternalPartyTopology"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Only supports a single Ed25519 signing key.
+        Allocate external parties through the Ledger API's `PartyManagementService` instead
+        (`GenerateExternalPartyTopology` and `AllocateExternalParty`).
+
         Creates a root namespace topology transaction, which will create the party and sets the public key
         controlling the party namespace,
         a party to participant mapping topology transaction, which hosts the party on the participant with Confirmation rights,
@@ -255,11 +261,17 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/topology/submit:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [ validator ]
       x-jvm-package: validator_admin
       operationId: "submitExternalPartyTopology"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Only supports a single Ed25519 signing key.
+        Allocate external parties through the Ledger API's `PartyManagementService` instead
+        (`GenerateExternalPartyTopology` and `AllocateExternalParty`).
+
         Constructs a SignedTopologyTransaction and writes the topology transactions to the authorized store.
         The input will consist of the unchanged topology transaction and the signed hash from the /v0/external-party-topology/generate endpoint
       security:
@@ -286,9 +298,11 @@ paths:
       x-jvm-package: validator_admin
       operationId: "createExternalPartySetupProposal"
       description: |
-        Create the ExternalPartySetupProposal contract as the validator operator
-        which then has to be accepted by the external party using /v0/admin/external-party/setup-proposal/prepare-accept
-        and /v0/admin/external-party/setup-proposal/submit-accept
+        Create the ExternalPartySetupProposal contract as the validator operator.
+        The validator operator pays the fee for the transfer preapproval.
+        The external party then accepts it by exercising the `ExternalPartySetupProposal_Accept` choice,
+        through an interactive submission (prepare and execute) on the Ledger API.
+        This creates a `TransferPreapproval` and a `ValidatorRight` for the external party.
       security:
         - adminAuth: []
       requestBody:
@@ -329,11 +343,16 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/setup-proposal/prepare-accept:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [validator]
       x-jvm-package: validator_admin
       operationId: "prepareAcceptExternalPartySetupProposal"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Instead, accept the proposal by preparing and executing
+        the `ExternalPartySetupProposal_Accept` choice through an interactive submission on the Ledger API.
+
         Given a contract id of an ExternalPartySetupProposal, prepare the transaction
         to accept it such that it can be signed externally and then submitted using
         /v0/admin/external-party/setup-proposal/submit-accept
@@ -360,11 +379,17 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/setup-proposal/submit-accept:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [validator]
       x-jvm-package: validator_admin
       operationId: "submitAcceptExternalPartySetupProposal"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Only supports a single Ed25519 signing key.
+        Instead, accept the proposal by preparing and executing the `ExternalPartySetupProposal_Accept` choice
+        through an interactive submission on the Ledger API.
+
         Submit a transaction prepared using /v0/admin/external-party/setup-proposal/prepare-accept
         together with its signature.
       security:
@@ -388,11 +413,16 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/balance:
+    # TODO(#9131): remove in Splice 0.12.0
     get:
+      deprecated: true
       tags: [validator]
       x-jvm-package: validator_admin
       operationId: "getExternalPartyBalance"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Read the external party's token standard holdings
+        through the Ledger API instead.
+
         Get the balance of an external party.
       security:
         - adminAuth: []

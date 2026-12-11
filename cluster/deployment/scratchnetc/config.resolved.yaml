@@ -287,7 +287,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       resources:
         limits:
           memory: '18Gi'
@@ -355,7 +357,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -426,7 +427,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -494,7 +494,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -562,7 +561,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -630,7 +628,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -698,7 +695,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -766,7 +762,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -834,7 +829,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -902,7 +896,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -970,7 +963,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1038,7 +1030,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1106,7 +1097,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1174,7 +1164,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1242,7 +1231,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1310,7 +1298,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1378,7 +1365,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1446,7 +1432,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1535,6 +1520,9 @@ validators:
     nodeIdentifier: 'validator-runbook'
     onboardingSecret: 'validatorsecret'
     participant:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       enableKeyDownload: true
     partyHint: 'digitalasset-testValidator-1'
     walletGateway:

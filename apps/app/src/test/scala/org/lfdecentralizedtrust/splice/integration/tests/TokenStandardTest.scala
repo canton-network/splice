@@ -144,8 +144,11 @@ trait TokenStandardTest extends ExternallySignedPartyTestUtil {
       ),
       emptyExtraArgs,
     )
-    val scanResponse @ (factory, kind) = sv1ScanBackend.getTransferFactory(choiceArgs)
-    aliceValidatorBackend.scanProxy.getTransferFactory(choiceArgs) shouldBe scanResponse
+    val (factory, kind) = eventually() {
+      val scanResponse = sv1ScanBackend.getTransferFactory(choiceArgs)
+      aliceValidatorBackend.scanProxy.getTransferFactory(choiceArgs) shouldBe scanResponse
+      scanResponse
+    }
     kind shouldBe expectedKind
     (factory, senderHoldingCids)
   }

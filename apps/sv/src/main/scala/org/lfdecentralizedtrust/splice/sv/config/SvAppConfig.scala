@@ -512,7 +512,6 @@ case class SvAppBackendConfig(
     delegatelessAutomationProvisionalFeaturedAppLockConversionBatchSize: Int = 50,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
-    bftSequencerConnection: Boolean = true,
     // Skip synchronizer initialization and synchronizer config reconciliation.
     // Can be safely set to true for an SV that has completed onboarding unless you
     // 1. try to reset one of your sequencers or mediators
