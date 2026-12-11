@@ -67,12 +67,14 @@ export const buildSvMock = (svUrl: string): HttpHandler[] => [
   }),
 
   http.get(`${svUrl}/v0/admin/sv/voterequests/:id`, ({ params }) => {
-    const { id } = params;
-    return HttpResponse.json<LookupDsoRulesVoteRequestResponse>({
-      dso_rules_vote_request: voteRequests.dso_rules_vote_requests.filter(
-        vr => vr.contract_id === id
-      )[0],
-    });
+    const voteRequest = voteRequests.dso_rules_vote_requests.find(
+      request => request.contract_id === params.id
+    );
+    return voteRequest
+      ? HttpResponse.json<LookupDsoRulesVoteRequestResponse>({
+          dso_rules_vote_request: voteRequest,
+        })
+      : HttpResponse.json({ error: 'Vote request not found' }, { status: 404 });
   }),
 
   http.post(`${svUrl}/v0/admin/sv/voterequest/create`, () => {
