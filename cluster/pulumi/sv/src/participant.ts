@@ -9,14 +9,14 @@ import {
   DomainMigrationIndex,
   ExactNamespace,
   getAdditionalJvmOptions,
+  getApiAudience,
   getClientId,
-  getLedgerApiAudience,
-  getParticipantAdminApiAudience,
   getParticipantKmsHelmResources,
   InstalledHelmChart,
   installSpliceHelmChart,
   loadYamlFromFile,
   persistentHeapDumpsPvc,
+  renderPurgeObsoleteTopologyCantonConfig,
   SPLICE_ROOT,
   spliceConfig,
   SpliceCustomResourceOptions,
@@ -107,6 +107,11 @@ function installParticipantChart(
     ? getParticipantKmsHelmResources(xns, participant.kms)
     : { kmsValues: {}, kmsDependencies: [] };
 
+  const purgeObsoleteTopology = renderPurgeObsoleteTopologyCantonConfig(
+    participant?.purgeObsoleteTopology ?? { enabled: false },
+    'participant'
+  );
+
   const values: ChartValues = {
     ...defaultValues,
     persistence: {
@@ -119,8 +124,6 @@ function installParticipantChart(
     },
     adminApi: {
       ...defaultValues.adminApi,
-      // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-      disableAuth: participant?.disableParticipantAdminApiAuth ?? false,
       auth: {
         ...defaultValues.adminApi?.auth,
         additionalUsers: [`${getClientId(auth0, 'sv', xns.logicalName)}@clients`],
@@ -130,6 +133,9 @@ function installParticipantChart(
     additionalEnvVars: [
       ...(kmsValues.additionalEnvVars ?? []),
       ...(participant?.additionalEnvVars ?? []),
+      ...(purgeObsoleteTopology !== undefined
+        ? [{ name: 'ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY', value: purgeObsoleteTopology }]
+        : []),
     ],
     logLevel: logging?.cantonLogLevel,
     logLevelStdout: logging?.cantonStdoutLogLevel,
@@ -165,12 +171,12 @@ function loadDefaultParticipantValues(
     {
       MIGRATION_ID: `${migrationId}`,
       OIDC_AUTHORITY_URL: auth0.auth0Domain,
-      OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getLedgerApiAudience(auth0, xns.logicalName),
-      OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE: getParticipantAdminApiAudience(
-        auth0,
+      OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getApiAudience('ledgerApi', xns.logicalName),
+      OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE: getApiAudience(
+        'participantAdminApi',
         xns.logicalName
       ),
-      VALIDATOR_CLIENT_ID: getClientId(auth0, 'validator', xns.logicalName),
+      VALIDATOR_CLIENT_SUB: `${getClientId(auth0, 'validator', xns.logicalName)}@clients`,
     }
   );
 }

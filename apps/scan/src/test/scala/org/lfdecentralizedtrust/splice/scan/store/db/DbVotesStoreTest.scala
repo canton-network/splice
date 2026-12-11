@@ -11,7 +11,11 @@ import com.daml.ledger.javaapi.data.{
   Transaction,
   Unit as damlUnit,
 }
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.noop.NoOpMetricsFactory
+import com.daml.metrics.api.testing.InMemoryMetricsFactory
+import org.lfdecentralizedtrust.splice.environment.SpliceMetrics
+import org.lfdecentralizedtrust.splice.scan.metrics.VotesStoreConversionMetrics
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
@@ -21,6 +25,7 @@ import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
+import cats.syntax.either.*
 import io.grpc.{Status, StatusRuntimeException}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules_MiningRound_Archive
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.{
@@ -28,7 +33,10 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequir
   ARC_DsoRules,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.amuletrules_actionrequiringconfirmation.CRARC_MiningRound_Archive
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_UpdateSvRewardWeight
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.{
+  SRARC_CreateUnallocatedUnclaimedActivityRecord,
+  SRARC_UpdateSvRewardWeight,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.voterequestoutcome.{
   VRO_Accepted,
   VRO_Expired,
@@ -38,6 +46,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   ActionRequiringConfirmation,
   DsoRules,
   DsoRules_CloseVoteRequestResult,
+  DsoRules_CreateUnallocatedUnclaimedActivityRecord,
   DsoRules_UpdateSvRewardWeight,
   Reason,
   Vote,
@@ -45,7 +54,9 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   VoteRequestOutcome as VRO,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.ClosedMiningRound
-import org.lfdecentralizedtrust.splice.config.IngestionConfig
+import org.lfdecentralizedtrust.splice.automation.{TriggerContext, TriggerEnabledSynchronization}
+import org.lfdecentralizedtrust.splice.config.{AutomationConfig, IngestionConfig}
+import org.lfdecentralizedtrust.splice.scan.automation.VotesStoreTranscodeTrigger
 import org.lfdecentralizedtrust.splice.environment.ledger.api.{
   TransactionTreeUpdate,
   TreeUpdateOrOffsetCheckpoint,
@@ -70,8 +81,11 @@ import org.lfdecentralizedtrust.splice.store.{
   StoreTestBase,
   VoteResultsFilters,
 }
-import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
-import com.digitalasset.canton.daml.lf.value.json.ApiCodecCompressed
+import org.lfdecentralizedtrust.splice.util.{
+  ResourceTemplateDecoder,
+  TemplateJsonDecoder,
+  ValueJsonCodecProtobuf,
+}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.slf4j.event.Level
 import slick.dbio.DBIO
@@ -296,24 +310,76 @@ class DbVotesStoreTest
         }
       }
 
-      // /v1/admin/sv/voteresults serves the stored JSON, /v0/admin/sv/voteresults re-encodes the decoded result
-      "store the JSON in the same format as /v0/admin/sv/voteresults encodes it" in {
+    }
+
+    "choice_result" should {
+      // As the Ledger API serves them: numerics with the scale of their type, which is 10 here.
+      // The codegen writes zero with this scale as "0E-10", and small numbers like this one as "1.000E-7".
+      lazy val numericResults = Seq("0.0000000000", "0.0000001000").map(amount =>
+        voteResult(
+          requester = userParty(1),
+          action = unclaimedActivityRecordAction(new java.math.BigDecimal(amount)),
+          completedAt = base.plusSeconds(10),
+          outcome = expired,
+        )
+      )
+      lazy val fixtures = numericResults.zipWithIndex.map { case (result, i) =>
+        VoteFixture(base.plus(30, ChronoUnit.DAYS).plusSeconds(i.toLong), Seq(result))
+      }
+
+      "be the JSON of the JSON Ledger API, independent of the app version" in {
         for {
           stores <- mkStores()
-          _ <- ingestAll(stores, voteFixtures)
-          page <- stores.votesStore.listVoteResults(DbVotesStore.Filters(), PageLimit.Max, None)
+          _ <- ingestAll(stores, fixtures ++ voteFixtures)
+          rows <- listAllRows(stores.votesStore)
         } yield {
-          page.resultsInPage should have size voteFixtures.flatMap(_.votes).size.toLong
-          forAll(page.resultsInPage) { row =>
-            val v0Encoding = ApiCodecCompressed
-              .apiValueToJsValue(
-                Contract.javaValueToLfValue(
-                  DsoRules_CloseVoteRequestResult.fromJson(row.choiceResult).toValue
-                )
-              )
-              .compactPrint
-            io.circe.parser.parse(row.choiceResult) shouldBe io.circe.parser.parse(v0Encoding)
+          val expected = (fixtures ++ voteFixtures).flatMap(_.votes)
+          rows should have size expected.size.toLong
+          all(
+            rows.map(_.choiceResultFormat)
+          ) shouldBe DbVotesStore.ChoiceResultFormat.Transcode.dbValue
+          val stored = rows.map(row => parse(row.choiceResult))
+          stored should contain theSameElementsAs expected.map(result =>
+            parse(DbVotesStore.encodeChoiceResult(result.toValue).valueOr(fail(_)))
+          )
+          forAll(expected) { result =>
+            val transcoded = parse(DbVotesStore.encodeChoiceResult(result.toValue).valueOr(fail(_)))
+            // The JSON that older app versions stored: with trailing null fields, or without the fields that
+            // their Daml model did not have yet (here: the last optional field of VoteRequest)
+            val codegenJson = result.toJson
+            val olderCodegenJson = parse(codegenJson).hcursor
+              .downField("request")
+              .downField("targetEffectiveAt")
+              .delete
+              .top
+              .getOrElse(fail("Missing request.targetEffectiveAt"))
+              .noSpaces
+            clue("Transcoding the JSON of older app versions gives the same JSON") {
+              parse(
+                DbVotesStore.transcodeChoiceResult(codegenJson).valueOr(fail(_))
+              ) shouldBe transcoded
+              parse(
+                DbVotesStore.transcodeChoiceResult(olderCodegenJson).valueOr(fail(_))
+              ) shouldBe transcoded
+            }
+            clue("The readers decode it to the same result") {
+              DsoRules_CloseVoteRequestResult.fromJson(transcoded.noSpaces) shouldBe result
+              templateJsonDecoder.decodeValue(
+                DsoRules_CloseVoteRequestResult.valueDecoder(),
+                DsoRules_CloseVoteRequestResult._packageId,
+                "Splice.DsoRules",
+                "DsoRules_CloseVoteRequestResult",
+              )(transcoded) shouldBe result
+            }
           }
+          // The numerics are written like the Ledger API writes them
+          val numericsJson = stored.map(_.noSpaces).mkString
+          numericsJson should include("\"amount\":\"0.0000000000\"")
+          numericsJson should include("\"amount\":\"0.0000001000\"")
+          numericsJson should not include "E-"
+          // Trailing optional fields without a value are omitted
+          numericsJson should not include "\"targetEffectiveAt\":null"
+          numericsJson should not include "\"optCastAt\":null"
         }
       }
     }
@@ -356,7 +422,7 @@ class DbVotesStoreTest
     }
 
     "undecodable vote results" should {
-      "be ingested as placeholders that are listed like other votes" in {
+      "be stored as Ledger API values, and listed like other votes" in {
         val good = voteFixtures.head
         val goodVotes = good.votes
         // The result of this vote can't be decoded
@@ -376,7 +442,7 @@ class DbVotesStoreTest
             recordTime = good.recordTime,
           )
           // Ingests through the raw sink: the `testIngestionSink` used by `ingestMulti` fails on any error log.
-          // Decoding the result logs an internal error before the store logs that it ingests a placeholder.
+          // Decoding the result logs an internal error before the store logs that it stores the value as it is.
           // The txlog parser fails on the same result. Like `testIngestionSink`, tolerate the warning
           // that the ingestion of the transaction was repeated, which is how the tests check idempotency.
           _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
@@ -387,17 +453,33 @@ class DbVotesStoreTest
                 entries.partition(_.message.contains(RepeatedIngestionWarningMessage))
               repeatedIngestion.size should be <= 1
               forExactly(1, others)(
-                _.errorMessage should include("Ingesting a placeholder instead")
+                _.errorMessage should include("Storing it as a Ledger API value instead")
               )
             },
           )
           count <- stores.votesStore.countVoteRequestResults(VoteResultsFilters())
           results <- listAllPages(stores.votesStore, VoteResultsFilters(), pageSize = 10)
+          page <- stores.votesStore.listVoteResults(DbVotesStore.Filters(), PageLimit.Max, None)
+          failedConversions <- countFailedConversions(stores.votesStore)
         } yield {
+          failedConversionsMetric(stores.metricsFactory) shouldBe 1L
           // The other votes of the transaction are ingested, and the undecodable one is a placeholder
           count shouldBe goodVotes.size + 1L
           results.flatten should contain allElementsOf goodVotes
           results.flatten.map(_.request.requester) should contain(DbVotesStore.FailedToParseVote)
+          // The result is kept as the ledger served it, with the reason
+          val stored = page.resultsInPage
+            // The other votes of the transaction have the same update id
+            .find(row =>
+              row.updateId == tx.getUpdateId &&
+                row.choiceResultFormat == DbVotesStore.ChoiceResultFormat.LedgerApiValue
+            )
+            .getOrElse(fail("The undecodable vote result is not stored as a Ledger API value"))
+          stored.error should not be empty
+          DbVotesStore.decodeLedgerApiValue(stored.choiceResult) shouldBe Right(
+            bad.getExerciseResult
+          )
+          failedConversions shouldBe 1L
         }
       }
     }
@@ -650,6 +732,135 @@ class DbVotesStoreTest
       }
     }
 
+    "VotesStoreTranscodeTrigger" should {
+      "convert the rows in the JSON of the codegen, and not look for them again once done" in {
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, txLogVoteFixtures)
+          expected <- listAllRows(stores.votesStore)
+          // The migration from the txlog copies the JSON of the codegen
+          _ <- clearVotesStore(stores)
+          _ <- markHistoriesComplete(stores)
+          _ <- runTxLogMigration()
+          copied <- listAllRows(stores.votesStore)
+          broken = copied.headOption.getOrElse(fail("No rows"))
+          _ <- setChoiceResult(stores.votesStore, broken, "{}")
+          trigger = transcodeTrigger(stores.votesStore)
+          rounds <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            runUntilDone(trigger),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("keeping it as it is")
+              ),
+          )
+          actual <- listAllRows(stores.votesStore)
+          complete <- stores.votesStore.isTranscodingComplete()
+          failedConversions <- countFailedConversions(stores.votesStore)
+          failedConversionsBeforeRestart = failedConversionsMetric(stores.metricsFactory)
+          // A restarted trigger relies on the flag and does not look for rows to convert again.
+          // Nothing writes the old format anymore, so a row is set back to it to check this.
+          _ <- setFormat(stores.votesStore, actual.lastOption.getOrElse(fail("No rows")), 0)
+          restarted = transcodeTrigger(stores.votesStore)
+          // It only converts the row that failed again, which fails again
+          retried <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            restarted.performWorkIfAvailable(),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("keeping it as it is")
+              ),
+          )
+          afterRestart <- restarted.performWorkIfAvailable()
+        } yield {
+          all(
+            copied.map(_.choiceResultFormat)
+          ) shouldBe DbVotesStore.ChoiceResultFormat.Codegen.dbValue
+          // Retrying the failed conversions (none), then in batches of 2,
+          // followed by marking the conversion as complete
+          rounds shouldBe 1 + (copied.size + 1) / 2 + 1
+          complete shouldBe true
+          failedConversions shouldBe 1L
+          failedConversionsBeforeRestart shouldBe 1L
+          // Counted again when it fails again after the restart
+          failedConversionsMetric(stores.metricsFactory) shouldBe 2L
+          // The row that cannot be converted keeps its JSON, with the reason
+          val failed = actual.find(_.updateId == broken.updateId).getOrElse(fail("Missing row"))
+          failed.error.getOrElse("") should include("Failed to decode")
+          failed.copy(error = None) shouldBe broken.copy(choiceResult = "{}")
+          retried shouldBe true
+          // All others are now exactly as the ingestion of this app version writes them
+          actual.filterNot(_.updateId == broken.updateId).map(_.normalized) shouldBe
+            expected.filterNot(_.updateId == broken.updateId).map(_.normalized)
+          afterRestart shouldBe false
+        }
+      }
+
+      "convert the rows that failed to convert again after a restart" in {
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, txLogVoteFixtures)
+          expected <- listAllRows(stores.votesStore)
+          (codegenRow, ledgerApiRow, placeholderRow) = expected match {
+            case first +: second +: third +: _ => (first, second, third)
+            case _ => fail("Not enough rows")
+          }
+          // As if converting the JSON of the codegen had failed before
+          _ <- simulateFailedConversion(
+            stores.votesStore,
+            codegenRow,
+            DsoRules_CloseVoteRequestResult.fromJson(codegenRow.choiceResult).toJson,
+            DbVotesStore.ChoiceResultFormat.Codegen,
+          )
+          // As if an app version before the format column had stored a placeholder for a result that it could
+          // not decode: the result is lost, so it must stay marked as failed
+          placeholderJson = parse(
+            DsoRules_CloseVoteRequestResult.fromJson(placeholderRow.choiceResult).toJson
+          ).hcursor
+            .downField("request")
+            .downField("requester")
+            .set(io.circe.Json.fromString(DbVotesStore.FailedToParseVote))
+            .top
+            .getOrElse(fail("Missing request.requester"))
+            .noSpaces
+          _ <- simulateFailedConversion(
+            stores.votesStore,
+            placeholderRow,
+            placeholderJson,
+            DbVotesStore.ChoiceResultFormat.Codegen,
+          )
+          // As if decoding the result had failed at ingestion
+          _ <- simulateFailedConversion(
+            stores.votesStore,
+            ledgerApiRow,
+            ValueJsonCodecProtobuf.serializeValue(
+              DsoRules_CloseVoteRequestResult.fromJson(ledgerApiRow.choiceResult).toValue
+            ),
+            DbVotesStore.ChoiceResultFormat.LedgerApiValue,
+          )
+          failedBefore <- countFailedConversions(stores.votesStore)
+          _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            runUntilDone(transcodeTrigger(stores.votesStore)),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("only stored a placeholder")
+              ),
+          )
+          actual <- listAllRows(stores.votesStore)
+          failedAfter <- countFailedConversions(stores.votesStore)
+        } yield {
+          failedBefore shouldBe 3L
+          failedAfter shouldBe 1L
+          failedConversionsMetric(stores.metricsFactory) shouldBe 1L
+          // Including the columns derived from the result, which were placeholders
+          actual.filterNot(_.updateId == placeholderRow.updateId).map(_.normalized) shouldBe
+            expected.filterNot(_.updateId == placeholderRow.updateId).map(_.normalized)
+          val placeholder =
+            actual.find(_.updateId == placeholderRow.updateId).getOrElse(fail("Missing row"))
+          placeholder.choiceResultFormat shouldBe DbVotesStore.ChoiceResultFormat.Codegen.dbValue
+          placeholder.error.getOrElse("") should include("only stored a placeholder")
+        }
+      }
+    }
+
     "the migration from the txlog" should {
       "copy the vote results exactly as the ingestion inserted them" in {
         for {
@@ -669,7 +880,11 @@ class DbVotesStoreTest
           expected should have size txLogVoteFixtures.flatMap(_.votes).size.toLong
           // The contract ids, which are not in the txlog, are found in the update history
           all(expected.map(_.contractId)) shouldBe Some(dsoRulesCid)
-          actual shouldBe expected
+          // The migration copies the JSON of the txlog, which VotesStoreTranscodeTrigger converts later
+          all(
+            actual.map(_.choiceResultFormat)
+          ) shouldBe DbVotesStore.ChoiceResultFormat.Codegen.dbValue
+          actual.map(_.transcoded) shouldBe expected.map(_.normalized)
           expectedFirstIngested should not be empty
           // Where live ingestion started is not up to the migration
           firstIngested shouldBe expectedFirstIngested
@@ -859,7 +1074,7 @@ class DbVotesStoreTest
           all.map(_.votesStore.storeId).distinct should have size 3
           expectedRows.map(_.size) shouldBe Seq(2, txLogVoteFixtures.size - 2, 1)
           // Each store gets exactly its own votes, and the txlog of the reset ACS store is not affected
-          actualRows shouldBe expectedRows
+          actualRows.map(_.map(_.transcoded)) shouldBe expectedRows.map(_.map(_.normalized))
           completes shouldBe Seq(true, true, true)
           // The keys are in the key value store of the participant of the txlog store, once per txlog store
           completeKeys.toSet shouldBe Set(
@@ -914,6 +1129,36 @@ class DbVotesStoreTest
     }
 
     "backfilling from peers" should {
+      "store the results of peers that have not been upgraded yet in the JSON of the JSON Ledger API" in {
+        val cursor = DbVotesStore.VotesBackfillCursor(CantonTimestamp.MinValue, 0)
+        for {
+          stores <- mkStores()
+          _ <- ingestAll(stores, voteFixtures)
+          expected <- listAllRows(stores.votesStore)
+          served <- stores.votesStore.listBackfillPage(
+            DbVotesStore.VotesBackfillCursor(CantonTimestamp.MaxValue, 0),
+            PageLimit.Max,
+          )
+          // As served by a peer whose rows are still in the JSON of the codegen
+          legacy = served.map(row =>
+            DbVotesStore.EncodedPeerVoteResult(
+              row.recordTime,
+              row.synchronizerId,
+              row.updateId,
+              row.eventNumber,
+              row.contractId.getOrElse(fail(s"No contract id for ${row.updateId}")),
+              DsoRules_CloseVoteRequestResult.fromJson(row.choiceResult).toJson,
+            )
+          )
+          fresh <- mkFreshVotesStore()
+          _ <- fresh.insertPeerVoteResults(legacy.map(_.decode), cursor)
+          actual <- listAllRows(fresh)
+        } yield {
+          legacy.map(_.choiceResult) should not be served.map(_.choiceResult)
+          actual.map(_.normalized) shouldBe expected.map(_.normalized)
+        }
+      }
+
       "page backwards by (record_time, event_number) and insert the same results" in {
         val cursor = DbVotesStore.VotesBackfillCursor(CantonTimestamp.MinValue, 0)
         for {
@@ -1013,6 +1258,26 @@ class DbVotesStoreTest
       new DsoRules_UpdateSvRewardWeight(sv.toProtoPrimitive, weight)
     )
   )
+
+  private def unclaimedActivityRecordAction(amount: java.math.BigDecimal) = new ARC_DsoRules(
+    new SRARC_CreateUnallocatedUnclaimedActivityRecord(
+      new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
+        sv.toProtoPrimitive,
+        amount,
+        "reason",
+        base.plusSeconds(3600),
+      )
+    )
+  )
+
+  private def parse(json: String): io.circe.Json =
+    io.circe.parser.parse(json).valueOr(e => fail(e.getMessage))
+
+  private lazy val templateJsonDecoder: TemplateJsonDecoder =
+    new ResourceTemplateDecoder(
+      ResourceTemplateDecoder.loadPackageSignaturesFromResources(DarResources.dsoGovernance.all),
+      loggerFactory,
+    )
 
   private lazy val archiveRoundAction = new ARC_AmuletRules(
     new CRARC_MiningRound_Archive(
@@ -1166,8 +1431,23 @@ class DbVotesStoreTest
       voteCompletedAt: Option[Long],
       voteEffectiveAt: Option[Long],
       choiceResult: String,
+      choiceResultFormat: Int,
       error: Option[String],
-  )
+  ) {
+
+    /** The row with its JSON parsed and printed in a canonical way, to compare it regardless of the formatting. */
+    def normalized: VoteRow =
+      copy(choiceResult =
+        io.circe.parser.parse(choiceResult).valueOr(e => fail(e.getMessage)).noSpacesSortKeys
+      )
+
+    /** The row as VotesStoreTranscodeTrigger rewrites it. */
+    def transcoded: VoteRow =
+      copy(
+        choiceResult = DbVotesStore.transcodeChoiceResult(choiceResult).valueOr(fail(_)),
+        choiceResultFormat = DbVotesStore.ChoiceResultFormat.Transcode.dbValue,
+      ).normalized
+  }
 
   implicit private val getResultVoteRow: GetResult[VoteRow] = GetResult { r =>
     VoteRow(
@@ -1183,6 +1463,7 @@ class DbVotesStoreTest
       r.<<?[Long],
       r.<<?[Long],
       r.<<[String],
+      r.<<[Int],
       r.<<?[String],
     )
   }
@@ -1193,7 +1474,7 @@ class DbVotesStoreTest
       storage.query(
         sql"""select record_time, synchronizer_id, update_id, event_number, contract_id, vote_action_name,
                      vote_requester_name, vote_accepted, vote_tracking_cid, vote_completed_at,
-                     vote_effective_at, choice_result, error
+                     vote_effective_at, choice_result, choice_result_format, error
               from votes_store_results
               where store_id = ${votesStore.storeId}
               order by record_time, event_number""".as[VoteRow],
@@ -1327,6 +1608,74 @@ class DbVotesStoreTest
                set value = to_jsonb(${recordTime.toMicros})
                where key = ${DbVotesStore.firstIngestedRecordTimeKey(stores.votesStore.storeId)}""",
         "test.setFirstIngestedRecordTime",
+      )
+    ).map(_ => ())
+
+  private def transcodeTrigger(votesStore: DbVotesStore) = new VotesStoreTranscodeTrigger(
+    votesStore,
+    batchSize = 2,
+    TriggerContext(
+      AutomationConfig(),
+      clock,
+      clock,
+      TriggerEnabledSynchronization.Noop,
+      RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+      loggerFactory,
+      NoOpMetricsFactory,
+    ),
+  )
+
+  /** Runs the trigger until it has no more work, returns how often it did some. */
+  private def runUntilDone(trigger: VotesStoreTranscodeTrigger): Future[Int] = {
+    def go(rounds: Int): Future[Int] =
+      if (rounds > 100) fail("The trigger does not finish")
+      else
+        trigger.performWorkIfAvailable().flatMap {
+          case true => go(rounds + 1)
+          case false => Future.successful(rounds)
+        }
+    go(0)
+  }
+
+  private def setChoiceResult(votesStore: DbVotesStore, row: VoteRow, json: String): Future[Unit] =
+    futureUnlessShutdownToFuture(
+      storage.update(
+        sqlu"""update votes_store_results set choice_result = $json::jsonb
+                 where store_id = ${votesStore.storeId} and record_time = ${row.recordTime}
+                   and event_number = ${row.eventNumber}""",
+        "test.setChoiceResult",
+      )
+    ).map(_ => ())
+
+  private def simulateFailedConversion(
+      votesStore: DbVotesStore,
+      row: VoteRow,
+      json: String,
+      format: DbVotesStore.ChoiceResultFormat,
+  ): Future[Unit] = {
+    // Only results that could not be decoded at ingestion have placeholders in the columns derived from them
+    val actionName =
+      if (format == DbVotesStore.ChoiceResultFormat.LedgerApiValue) DbVotesStore.FailedToParseVote
+      else row.voteActionName
+    futureUnlessShutdownToFuture(
+      storage.update(
+        sqlu"""update votes_store_results
+               set choice_result = $json::jsonb, choice_result_format = ${format.dbValue},
+                   error = 'failed before', vote_action_name = $actionName
+               where store_id = ${votesStore.storeId} and record_time = ${row.recordTime}
+                 and event_number = ${row.eventNumber}""",
+        "test.simulateFailedConversion",
+      )
+    ).map(_ => ())
+  }
+
+  private def setFormat(votesStore: DbVotesStore, row: VoteRow, format: Int): Future[Unit] =
+    futureUnlessShutdownToFuture(
+      storage.update(
+        sqlu"""update votes_store_results set choice_result_format = $format
+                 where store_id = ${votesStore.storeId} and record_time = ${row.recordTime}
+                   and event_number = ${row.eventNumber}""",
+        "test.setFormat",
       )
     ).map(_ => ())
 
@@ -1528,7 +1877,23 @@ class DbVotesStoreTest
   private case class Stores(
       scanStore: ScanStore,
       votesStore: DbVotesStore,
+      // Of the metrics of the votes store and its ingestion
+      metricsFactory: InMemoryMetricsFactory,
   )
+
+  /** The value of [[VotesStoreConversionMetrics.failedConversions]]. */
+  private def failedConversionsMetric(metricsFactory: InMemoryMetricsFactory): Long =
+    metricsFactory.metrics.counters
+      .get(SpliceMetrics.MetricsPrefix :+ "scan" :+ "votes_store" :+ "failed_conversions")
+      .flatMap(_.get(MetricsContext.Empty))
+      .flatMap(_.markers.get(MetricsContext.Empty))
+      .fold(0L)(_.get())
+
+  /** The number of rows whose result could not be converted. */
+  private def countFailedConversions(votesStore: DbVotesStore): Future[Long] =
+    votesStore
+      .listUnconvertedResults(failed = true, Limit.DefaultMaxPageSize)
+      .map(_.size.toLong)
 
   private def ingestAll(stores: Stores, fixtures: Seq[VoteFixture]): Future[Unit] =
     MonadUtil
@@ -1633,6 +1998,8 @@ class DbVotesStoreTest
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
     val participantId = mkParticipantId(participantName)
+    val metricsFactory = new InMemoryMetricsFactory
+    val conversionMetrics = new VotesStoreConversionMetrics(metricsFactory)(MetricsContext.Empty)
     for {
       scanStore <- DbScanStore.create(
         key = ScanStore.Key(dsoParty),
@@ -1647,12 +2014,15 @@ class DbVotesStoreTest
         defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
         acsStoreDescriptorUserVersion,
         txLogStoreDescriptorUserVersion,
-        additionalIngestionSinks = Seq(new DbVotesStore.IngestionSink(kvStore, loggerFactory)),
+        additionalIngestionSinks = Seq(
+          new DbVotesStore.IngestionSink(kvStore, conversionMetrics, loggerFactory)
+        ),
       )(parallelExecutionContext, implicitly, implicitly, implicitly)
       votesStore = DbVotesStore(
         TxLogStoreId.unwrap(scanStore.txLogStoreId),
         storage,
         kvStore,
+        conversionMetrics,
         loggerFactory,
       )
       initializeResult <- scanStore.multiDomainAcsStore.testIngestionSink.initialize(
@@ -1669,7 +2039,7 @@ class DbVotesStoreTest
       _ <- scanStore.domains.ingestionSink.ingestConnectedDomains(
         Map(SynchronizerAlias.tryCreate(dummyDomain.toProtoPrimitive) -> dummyDomain)
       )
-    } yield Stores(scanStore, votesStore)
+    } yield Stores(scanStore, votesStore, metricsFactory)
   }
 
   override protected def cleanDb(

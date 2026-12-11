@@ -342,12 +342,20 @@ class ScanIntegrationTest
     import env.{actorSystem, executionContext}
     registerHttpConnectionPoolsCleanup(env)
 
+    clue("Wait for the votes store, as the v1 vote results endpoint is unavailable until then") {
+      eventually() {
+        sv1ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+        sv1ScanBackend.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
+      }
+    }
+
     val tooMany = Limit.DefaultMaxPageSize + 1
     val before = "2024-01-01T00:00:00Z"
     val cases: Seq[(String, String)] = Seq(
       "/api/scan/v2/updates" -> s"""{"page_size":$tooMany}""",
       "/api/scan/v0/events" -> s"""{"page_size":$tooMany}""",
       "/api/scan/v0/admin/sv/voteresults" -> s"""{"limit":$tooMany}""",
+      "/api/scan/v1/vote-results" -> s"""{"page_size":$tooMany}""",
       "/api/scan/v0/backfilling/updates-before" ->
         s"""{"migration_id":0,"synchronizer_id":"${decentralizedSynchronizerId.toProtoPrimitive}","before":"$before","count":$tooMany}""",
       "/api/scan/v0/backfilling/import-updates" ->

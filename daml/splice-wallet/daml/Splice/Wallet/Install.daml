@@ -22,6 +22,7 @@ import qualified Splice.TokenStandard.Utils as TokenStandard.Utils
 
 import Splice.Amulet
 import Splice.Amulet.TokenApiUtils
+import Splice.TextLimits
 import Splice.Types
 import Splice.AmuletRules
 import Splice.DecentralizedSynchronizer
@@ -203,6 +204,7 @@ executeAmuletOperationRec executionContext inputs prevResults (operation::remain
         migrationId
         trafficAmount
         expectedDso = Some executionContext.dso
+        optPaymasterTrafficPurchase = None
       pure (result.purchasedTraffic, result.senderChangeAmulet)
 
     handleCreateExternalPartySetupProposal : ExecutionContext -> Party -> Time -> Update (ContractId ExternalPartySetupProposal, [TransferInput])
@@ -582,6 +584,7 @@ template WalletAppInstall
         trackingId : Text
       controller validatorParty
       do
+        requireMaxLength "trackingId" maxTrackingIdLength trackingId
         buyTrafficRequest <- create BuyTrafficRequest with
           dso = dsoParty
           ..

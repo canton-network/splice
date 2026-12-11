@@ -5,6 +5,9 @@ import com.digitalasset.canton.config.CantonConfig
 import com.typesafe.config.ConfigFactory
 import org.scalatest.wordspec.AsyncWordSpec
 
+import com.digitalasset.canton.crypto.{SignatureFormat, SigningAlgorithmSpec, SigningKeySpec}
+import com.digitalasset.nonempty.NonEmpty
+import org.lfdecentralizedtrust.splice.sv.config.StaticSynchronizerParametersOverrides
 import org.lfdecentralizedtrust.splice.wallet.config.{
   AppRewardBeneficiaryConfig,
   RewardSharingConfig,
@@ -31,58 +34,61 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       "topup interval 1 second must not be smaller than the polling interval 30 seconds"
     )
   }
-  "disableSvValidatorBftSequencerConnection" should {
-    "be rejected if svValidator is not true" in {
+  "Scan update history pruning is rejected until it can be enabled" in {
+    val overwrite = ConfigFactory.parseString(
+      """
+      |canton.scan-apps.sv1Scan.pruning.update-history.enabled = true
+     """.stripMargin
+    )
+    val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
+    SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
+      "pruning.update-history.enabled cannot be set yet"
+    )
+  }
+
+  "loading update history from bulk storage" should {
+    "be rejected without bulk storage buckets" in {
       val overwrite = ConfigFactory.parseString(
         """
-      |canton.validator-apps.aliceValidator.disable-sv-validator-bft-sequencer-connection = true
+      |canton.scan-apps.sv1Scan.bulk-storage.update-history-load.enabled = true
      """.stripMargin
       )
       val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
       SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "disableSvValidatorBftSequencerConnection must not be set for non-sv validators"
+        "update-history-load.enabled needs both the staging and the committed bucket"
       )
     }
-    "be rejected if sequencer url is not set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
+
+    def withBuckets(backfilling: Boolean) = ConfigFactory.parseString(
+      s"""
+      |canton.scan-apps.sv1Scan.bulk-storage {
+      |  staging = ${bucket("staging")}
+      |  committed = ${bucket("committed")}
+      |  backfilling.enabled = $backfilling
+      |  update-history-load.enabled = true
+      |}
      """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
+    )
+
+    def bucket(name: String) =
+      s"""{
+      |    endpoint = "http://example.com"
+      |    region = "us-east-1"
+      |    bucket-name = "$name"
+      |    access-key-id = "key"
+      |    secret-access-key = "secret"
+      |  }""".stripMargin
+
+    "be rejected without bulk storage backfilling" in {
+      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = false)))
       SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "disableSvValidatorBftSequencerConnection must be set together with domains.global.url"
+        "update-history-load.enabled needs backfilling.enabled"
       )
     }
-    "be rejected if set to false and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "domains.global.url must not be set for an SV unless disableSvValidatorBftSequencerConnection is also set"
-      )
-    }
-    "be accepted if set to false for non-sv validator and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.aliceValidator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig) shouldBe a[Right[?, ?]]
-    }
-    "be accepted if set to true for sv validator and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig) shouldBe a[Right[?, ?]]
+
+    "be accepted with both buckets and bulk storage backfilling" in {
+      val goodConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = true)))
+      SpliceConfig.loadAndValidate(goodConfig) shouldBe a[Right[?, ?]]
     }
   }
 
@@ -432,6 +438,106 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       val loaded =
         SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
       sharingConfigOf(loaded) shouldBe a[RewardSharingConfig.BuiltIn]
+    }
+  }
+
+  "additionalUnavailablePartiesErrorIds" should {
+    def errorIdsOf(cfg: SpliceConfig) =
+      cfg.svApps.values.headOption.value.additionalUnavailablePartiesErrorIds
+
+    "default to empty" in {
+      errorIdsOf(SpliceConfig.loadAndValidate(config).value) shouldBe empty
+    }
+
+    "be parsed from the sv app config" in {
+      val overwrite = ConfigFactory.parseString(
+        """
+          |canton.sv-apps.sv1.additional-unavailable-parties-error-ids = ["INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR"]
+          """.stripMargin
+      )
+      val loaded =
+        SpliceConfig.loadAndValidate(CantonConfig.mergeConfigs(config, Seq(overwrite))).value
+      errorIdsOf(loaded) shouldBe Set("INVALID_PRESCRIBED_SYNCHRONIZER_ID", "OTHER_ERROR")
+    }
+  }
+
+  "static-parameters-overrides" should {
+    def withOverrides(overrides: String) =
+      SpliceConfig.loadAndValidate(
+        CantonConfig.mergeConfigs(
+          config,
+          Seq(
+            ConfigFactory.parseString(
+              s"canton.sv-apps.sv1.local-synchronizer-nodes.current.static-parameters-overrides { $overrides }"
+            )
+          ),
+        )
+      )
+
+    "default to no overrides" in {
+      SpliceConfig
+        .loadAndValidate(config)
+        .value
+        .svApps
+        .values
+        .headOption
+        .value
+        .localSynchronizerNodes
+        .current
+        .staticParametersOverrides shouldBe StaticSynchronizerParametersOverrides()
+    }
+
+    "be parsed" in {
+      withOverrides(
+        """
+          |required-signing-algorithm-specs = [ed-25519, ec-dsa-sha-256]
+          |required-signing-key-specs = [ec-curve-25519, ec-p-256]
+          |required-signature-formats = [der, concat]
+          |enable-transparency-checks = true
+          |""".stripMargin
+      ).value.svApps.values.headOption.value.localSynchronizerNodes.current.staticParametersOverrides shouldBe
+        StaticSynchronizerParametersOverrides(
+          requiredSigningAlgorithmSpecs = Some(
+            NonEmpty(
+              Set,
+              SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
+              SigningAlgorithmSpec.EcDsaSha256,
+            )
+          ),
+          requiredSigningKeySpecs =
+            Some(NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec, SigningKeySpec.EcP256)),
+          requiredSignatureFormats =
+            Some(NonEmpty(Set, SignatureFormat.Der: SignatureFormat, SignatureFormat.Concat)),
+          enableTransparencyChecks = Some(true),
+        )
+    }
+
+    "reject schemes the crypto provider does not allow" in {
+      withOverrides("required-crypto-key-formats = [symbolic]").left.value.toString should include(
+        "required-crypto-key-formats contains Symbolic"
+      )
+    }
+
+    "reject unknown keys" in {
+      withOverrides("required-signing-key-spec = [ec-curve-25519]") shouldBe a[Left[?, ?]]
+    }
+
+    "reject empty lists" in {
+      withOverrides("required-hash-algorithms = []") shouldBe a[Left[?, ?]]
+    }
+
+    "be written" in {
+      val writers = new SpliceConfig.ConfigWriters(confidential = false)
+      import writers.*
+      pureconfig
+        .ConfigWriter[StaticSynchronizerParametersOverrides]
+        .to(
+          StaticSynchronizerParametersOverrides(
+            requiredSigningKeySpecs =
+              Some(NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec))
+          )
+        )
+        .render() should include("ec-curve-25519")
     }
   }
 }

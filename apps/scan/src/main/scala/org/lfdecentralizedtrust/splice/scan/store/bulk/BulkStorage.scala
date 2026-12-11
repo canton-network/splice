@@ -62,6 +62,7 @@ class BulkStorage(
     kvProvider: ScanKeyValueProvider,
     historyStart: ScanHistoryStart,
     historyReadiness: HistoryReadiness,
+    updateHistoryLoadProgressReader: UpdateHistoryLoadFromBulkStorage.ProgressReader,
     metricsFactory: LabeledMetricsFactory,
     automationConfig: AutomationConfig,
     backoffClock: Clock,
@@ -256,9 +257,41 @@ class BulkStorage(
     loggerFactory,
   )
 
+  val updateHistoryLoadProgress =
+    new UpdateHistoryLoadFromBulkStorage.Progress(
+      updateHistoryLoadProgressReader,
+      historyMetrics.BulkStorage.updateHistoryLoadedUpTo,
+      loggerFactory,
+    )
+  private val updateHistoryLoadOffBecause =
+    UpdateHistoryLoadFromBulkStorage.offBecause(
+      hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined
+    )
+  if (appConfig.updateHistoryLoad.enabled)
+    updateHistoryLoadOffBecause.foreach(reason =>
+      logger.info(s"Update history load from bulk storage is off: $reason")
+    )
+  val updateHistoryLoad: Option[UpdateHistoryLoadFromBulkStorage] =
+    Option.when(updateHistoryLoadProgressReader.loadRuns)(
+      new UpdateHistoryLoadFromBulkStorage(
+        appConfig.updateHistoryLoad,
+        storageConfig,
+        updateHistory,
+        new UpdateHistoryLoadFromBulkStorage.BucketCommittedSegments(
+          reader,
+          committedConnection,
+          appConfig.updateHistoryLoad,
+        ),
+        historyReadiness,
+        updateHistoryLoadProgress,
+        historyMetrics.BulkStorage.updateHistoryLoadedUpdates,
+        loggerFactory,
+      )
+    )
+
   // Services are only started once initialization has completed.
   private lazy val services =
-    (backfilling.toList ++ Seq[PekkoRetryableService[?]](
+    (backfilling.toList ++ updateHistoryLoad.toList ++ Seq[PekkoRetryableService[?]](
       acsStaging,
       acsCommitted,
       updatesStaging,
@@ -321,6 +354,7 @@ object BulkStorage {
       kvProvider: ScanKeyValueProvider,
       historyStart: ScanHistoryStart,
       historyReadiness: HistoryReadiness,
+      updateHistoryLoadProgressReader: UpdateHistoryLoadFromBulkStorage.ProgressReader,
       metricsFactory: LabeledMetricsFactory,
       automationConfig: AutomationConfig,
       backoffClock: Clock,
@@ -357,6 +391,7 @@ object BulkStorage {
         kvProvider,
         historyStart,
         historyReadiness,
+        updateHistoryLoadProgressReader,
         metricsFactory,
         automationConfig,
         backoffClock,

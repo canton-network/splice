@@ -117,6 +117,62 @@ groups:
         labels:
           "": ""
         isPaused: false
+      - uid: sq7unprunedsp4n
+        title: Sequencer Unpruned Span
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              disableTextWrap: false
+              editorMode: builder
+              expr: splice_sequencer_pruning_unpruned_span_hours - splice_sequencer_pruning_retention_hours
+              fullMetaSearch: false
+              includeNullMetadata: true
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              maxDataPoints: 43200
+              range: false
+              refId: A
+              useBackend: false
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 24
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Alerting
+        for: 1h
+        annotations:
+          description: The sequencer in {{ $labels.namespace }} holds more than a day of history beyond its pruning retention period, so sequencer pruning is not running or is failing.
+          summary: Sequencer holds history beyond its retention period.
+        labels:
+          "": ""
+        isPaused: false
       - uid: ef3sfj563dq0we
         title: Mediator Pruning
         condition: C

@@ -68,6 +68,8 @@ Skipped.*faucet coupons from last claimed round.*to current round
 
 # Sometimes CI the executor seems to take a break, which leads to spurious failed DB activeness checks, see #9388
 DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*Connection is not available, request timed out
+# Workaround: the same stall, seen as a closed connection instead of a timeout (DACH-NY/cn-test-failures/11888)
+DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*This connection has been closed
 
 # The prometheus export server does not wait for any ongoing requests when shutting down https://github.com/prometheus/client_java/issues/938
 The Prometheus metrics HTTPServer caught an Exception while trying to send the metrics response
@@ -182,3 +184,6 @@ signalWhenIngested.* has not completed after .* milliseconds
 # The BFT bootstrap test adds a dummy 5th SV with an unreachable scan URL (http://localhost:1)
 # to raise f from 0 to 1. All BFT peers attempt to connect to this URL and log warnings.
 Failed to connect to scan of.*NonZeroRoundBootstrapBftTimeBasedIntegrationTest
+
+# TODO(#8730) remove again; Tests using withSequencerConnectionsFromScanDisabled set the deprecated static sequencer URL on non-SV validators
+domains.global.url .* is deprecated and will be removed in a future version

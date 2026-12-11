@@ -13,10 +13,6 @@
       "value": {
         "additionalEnvVars": [
           {
-            "name": "ADDITIONAL_CONFIG_NO_BFT_SEQUENCER_CONNECTION",
-            "value": "canton.validator-apps.validator_backend.disable-sv-validator-bft-sequencer-connection = true"
-          },
-          {
             "name": "ADDITIONAL_CONFIG_PARTICIPANT_PRUNING",
             "value": "canton.validator-apps.validator_backend.participant-pruning-schedule {\n                    cron = \"0 /10 * * * ?\"\n                    max-duration = \"5m\"\n                    retention = \"30d\"\n                  }"
           }
@@ -59,11 +55,6 @@
         },
         "nodeIdentifier": "DA-Helm-Test-Node",
         "participantAddress": "participant",
-        "participantClient": {
-          "adminApi": {
-            "disableAuth": false
-          }
-        },
         "participantIdentitiesDumpPeriodicBackup": {
           "backupInterval": "10m",
           "location": {
@@ -106,10 +97,6 @@
           "networkName": "Splice"
         },
         "svValidator": true,
-        "synchronizer": {
-          "connectionType": "trust-single",
-          "url": "https://sequencer-9.sv-2.mock.global.canton.network.digitalasset.com"
-        },
         "tolerations": [
           {
             "effect": "NoSchedule",

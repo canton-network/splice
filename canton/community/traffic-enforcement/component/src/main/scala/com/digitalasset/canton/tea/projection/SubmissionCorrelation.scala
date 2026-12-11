@@ -4,9 +4,15 @@
 package com.digitalasset.canton.tea.projection
 
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.logging.ErrorLoggingContext
 import com.digitalasset.canton.protocol.LfHash
+import com.digitalasset.canton.tea.TrafficEnforcementErrors.TrafficEnforcementError
+import com.digitalasset.canton.tea.{AccountId, TrafficEnforcementErrors}
 
-final case class CorrelationKey(changeIdHash: LfHash, submissionId: String)
+final case class CorrelationKey(changeIdHash: LfHash, submissionId: String) {
+  def conflictError(implicit loggingContext: ErrorLoggingContext): TrafficEnforcementError =
+    TrafficEnforcementErrors.CorrelationConflict.Reject(changeIdHash.toHexString, submissionId)
+}
 
 sealed trait CorrelationAccount {
   def toOption: Option[AccountId]

@@ -17,10 +17,6 @@
             "value": "CUSTOM_MOCK_ENV_VAR_VALUE"
           },
           {
-            "name": "ADDITIONAL_CONFIG_NO_BFT_SEQUENCER_CONNECTION",
-            "value": "canton.sv-apps.sv.bft-sequencer-connection = false"
-          },
-          {
             "name": "ADDITIONAL_CONFIG_MEDIATOR_PRUNING",
             "value": "canton.sv-apps.sv.local-synchronizer-nodes.current.mediator.pruning {\n                    cron = \"0 0 * * *\"\n                    max-duration = \"30m\"\n                    retention = \"7d\"\n                  }"
           },
@@ -90,7 +86,7 @@
           }
         ],
         "auth": {
-          "audience": "https://canton.network.global",
+          "audience": "https://sv.sv-da-1.mock.canton.network/api",
           "jwksUrl": "https://canton-network-dev.us.auth0.com/.well-known/jwks.json"
         },
         "cluster": {
@@ -134,11 +130,6 @@
         "onboardingName": "Digital-Asset-1",
         "onboardingType": "join-with-key",
         "participantAddress": "participant",
-        "participantClient": {
-          "adminApi": {
-            "disableAuth": false
-          }
-        },
         "permissionedSynchronizer": false,
         "persistence": {
           "databaseName": "sv_sv_da_1",

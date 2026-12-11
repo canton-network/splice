@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.config
 
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.*
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import org.apache.pekko.http.scaladsl.model.Uri
 import org.lfdecentralizedtrust.splice.config.{
@@ -18,7 +19,6 @@ import org.lfdecentralizedtrust.splice.config.{
   SpliceParametersConfig,
   SplicePostgresConfig,
 }
-
 import org.lfdecentralizedtrust.splice.store.Limit
 
 import java.time.Instant
@@ -45,6 +45,26 @@ final case class BulkStorageBackfillingConfig(
     pageSize: Int = Limit.DefaultMaxPageSize,
 )
 
+/** Loading update history from this Scan's own bulk storage into the database,
+  * for the times before its history start.
+  *
+  * @param pollingInterval how long to wait when the next segment is not
+  *   committed in bulk storage yet
+  * @param batchSize number of updates inserted per database transaction
+  * @param maxLineBytes the longest encoded update that can be read from bulk
+  *   storage
+  */
+final case class UpdateHistoryLoadConfig(
+    enabled: Boolean = false,
+    pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
+    batchSize: Int = ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
+    maxLineBytes: Int = 64 * 1024 * 1024,
+) {
+  require(pollingInterval.underlying.toMillis > 0, "pollingInterval must be positive")
+  require(batchSize > 0, "batchSize must be positive")
+  require(maxLineBytes > 0, "maxLineBytes must be positive")
+}
+
 final case class BulkStorageConfig(
     /** When new snapshot is not yet available, how long to wait for a new one. */
     snapshotPollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
@@ -54,6 +74,8 @@ final case class BulkStorageConfig(
     bftRetryInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     // The maximum parallelization for uploading multiple parts of the same object
     maxParallelPartUploads: Int = 4,
+    maxParallelObjectCopy: PositiveInt = PositiveInt.tryCreate(5),
+    maxParallelObjectDelete: PositiveInt = PositiveInt.tryCreate(5),
     staging: Option[S3Config] = None,
     committed: Option[S3Config] = None,
     bftCheckEnabled: Boolean = true,
@@ -84,7 +106,18 @@ final case class BulkStorageConfig(
       */
     debugObjectsToNotCommit: Seq[String] = Seq.empty,
     backfilling: BulkStorageBackfillingConfig = BulkStorageBackfillingConfig(),
-)
+    updateHistoryLoad: UpdateHistoryLoadConfig = UpdateHistoryLoadConfig(),
+) {
+
+  /** Whether this Scan has bulk storage: both buckets are configured. */
+  private[this] def isConfigured: Boolean = staging.isDefined && committed.isDefined
+
+  /** Whether this Scan loads its update history from bulk storage, which
+    * needs bulk storage. A Scan without it backfills its update history from
+    * peers as configured.
+    */
+  def loadsUpdateHistory: Boolean = updateHistoryLoad.enabled && isConfigured
+}
 
 /** @param miningRoundsCacheTimeToLiveOverride Intended only for testing!
   *                                            By default depends on the `tickDuration` of rounds. This setting overrides that.
@@ -120,7 +153,8 @@ case class ScanAppBackendConfig(
     parameters: SpliceParametersConfig = SpliceParametersConfig(),
     spliceInstanceNames: SpliceInstanceNamesConfig,
     updateHistoryBackfillEnabled: Boolean = true,
-    updateHistoryBackfillBatchSize: Int = 100,
+    updateHistoryBackfillBatchSize: Int =
+      ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     updateHistoryBackfillImportUpdatesEnabled: Boolean = true,
     updateHistoryMaxPageSize: Int = Limit.DefaultMaxPageSize,
     updateHistoryPartitionRunwayDays: Int = 7,
@@ -130,8 +164,8 @@ case class ScanAppBackendConfig(
     votesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
     votesStoreBackfillingPageSize: Int = 100,
-    // A scan whose update history starts with the founding transaction of the network copies the votes
-    // from there instead of from its peers, if that is at most this much history to read.
+    // The scan of the founding SV copies the votes from its update history instead of from its peers,
+    // if that starts with the founding transaction of the network and is at most this much history to read.
     votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
     cache: ScanCacheConfig = ScanCacheConfig(),
@@ -188,10 +222,15 @@ object AnalyzableTimeWindowConfig {
 }
 
 final case class ScanPruningConfig(
-    snapshots: ScanSnapshotPruningConfig = ScanSnapshotPruningConfig()
+    snapshots: ScanSnapshotPruningConfig = ScanSnapshotPruningConfig(),
+    updateHistory: ScanUpdateHistoryPruningConfig = ScanUpdateHistoryPruningConfig(),
 )
 
 final case class ScanSnapshotPruningConfig(
+    enabled: Boolean = false
+)
+
+final case class ScanUpdateHistoryPruningConfig(
     enabled: Boolean = false
 )
 
@@ -202,6 +241,12 @@ final case class ScanRollForwardLsuConfig(
 )
 
 object ScanAppBackendConfig {
+
+  /** Updates inserted per database transaction when filling in update
+    * history, from peers or from bulk storage.
+    */
+  val DefaultUpdateHistoryBackfillBatchSize: Int = 100
+
   val DefaultExternalTransactionHashThresholdTime: Option[Instant] =
     Some(java.time.Instant.parse("2030-01-01T00:00:00Z"))
 }

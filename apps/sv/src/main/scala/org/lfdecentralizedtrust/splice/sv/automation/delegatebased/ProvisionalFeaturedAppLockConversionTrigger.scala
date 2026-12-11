@@ -64,6 +64,7 @@ class ProvisionalFeaturedAppLockConversionTrigger(
       task.work.vettedVersion.toString,
       task.work.stakeholders,
       ignoreUnresponsiveParties = true,
+      unprocessed = task.work.expiredContracts.size,
     )(convertLocks(task, controller))
 
   /** The query only returns locks whose provider has a live `FeaturedAppRight`, so a missing one

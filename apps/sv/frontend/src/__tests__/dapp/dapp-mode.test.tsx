@@ -13,24 +13,23 @@ describe('SV UI in dApp mode', () => {
     expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
     expect(screen.queryByText('Log In')).not.toBeInTheDocument();
   });
-  test('navigation shows only Governance and no logout', async () => {
+  test('navigation shows no Validators page and no logout', async () => {
     renderDappApp('/');
     await screen.findByTestId('governance-page-header-title');
     const nav = screen.getByRole('navigation');
-    expect(within(nav).getByText('Governance')).toBeInTheDocument();
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map(link => link.textContent)
+    ).toEqual(['Governance', 'Global Synchronizer Information', 'Teluma Price']);
     expect(within(nav).queryByText('Validators')).not.toBeInTheDocument();
-    expect(within(nav).queryByText('Global Synchronizer Information')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /log ?out/i })).not.toBeInTheDocument();
   });
-  test('redirects operator pages to governance', async () => {
+  test('redirects the validator onboarding page to governance', async () => {
     renderDappApp('/validator-onboarding');
     expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/governance/proposals');
-  });
-  test('hides Initiate Proposal', async () => {
-    renderDappApp('/');
-    await screen.findByTestId('governance-page-header-title');
-    expect(screen.queryByText('Initiate Proposal')).not.toBeInTheDocument();
+    expect(screen.queryByText('Validator Onboarding Secrets')).not.toBeInTheDocument();
   });
   test('never calls the SV app', async () => {
     const svCalls: string[] = [];
@@ -82,8 +81,8 @@ describe('SV UI in dApp mode', () => {
       },
     };
     server.use(
-      http.get(`${scanUrl}/v0/voterequests/:id`, () =>
-        HttpResponse.json({ dso_rules_vote_request: withSvVote })
+      http.get(`${scanUrl}/v1/vote-requests/:trackingCid`, () =>
+        HttpResponse.json({ vote_request: withSvVote })
       )
     );
     renderDappApp(`/governance/proposals/${activeProposalCid}`);
@@ -96,11 +95,6 @@ describe('SV UI in dApp mode', () => {
     expect(screen.queryByTestId('your-vote-edit-button')).not.toBeInTheDocument();
     expect(screen.queryByTestId('your-vote-form')).not.toBeInTheDocument();
     expect(screen.getByText('Voting is read-only in this view.')).toBeInTheDocument();
-  });
-  test('redirects the create-proposal page to governance', async () => {
-    renderDappApp('/governance/proposals/create');
-    expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/governance/proposals');
   });
   test('shows an error instead of a spinner when Scan is unreachable', async () => {
     server.use(http.get(`${scanUrl}/v0/feature-support`, () => HttpResponse.error()));

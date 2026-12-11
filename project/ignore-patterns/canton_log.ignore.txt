@@ -160,6 +160,8 @@ SEQUENCER_SUBMISSION_REQUEST_REFUSED.* The estimated sequencing time .* is alrea
 
 # Sometimes the CI executor seems to take a break, which leads to spurious failed DB activeness checks
 DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*Connection is not available, request timed out
+# Workaround: the same stall, seen as a closed connection instead of a timeout (DACH-NY/cn-test-failures/11888)
+DB_CONNECTION_LOST.*Database health check failed to establish a valid connection.*This connection has been closed
 Sequencer is unhealthy, so disconnecting all members. (Can't|BFT orderer can't) connect to database
 
 # Likely a race in the shutdown of the actor system vs us scheduling something else on it
@@ -167,6 +169,7 @@ java.lang.IllegalStateException: cannot enqueue after timer shutdown
 
 # Sometimes we deliberately break sequencer connections in tests
 Connection has failed validation
+Notification of GrpcInternalSequencerConnection-.* failed.*pool=temp/connection=.*java\.lang\.IllegalStateException: call was cancelled
 
 # During the LSU at upgrade time submissions time-out
 Submission timed out at
@@ -199,7 +202,7 @@ Mempool received client request but this node is currently blacklisted, rejectin
 # This should go away with latest Canton bump
 Flyway upgrade recommended: PostgreSQL 18.4 is newer than this version of Flyway and support has not been tested. The latest supported version of PostgreSQL is 17
 
-# TODO(DACH-NY/cn-test-failures#9055) can be removed when it's no longer a warn.
+# can be removed when we consume canton 3.9
 LOCAL_VERDICT_FAILED_MODEL_CONFORMANCE_CHECK.*Rejected transaction due to a failed model conformance check: UnvettedPackages.*
 
 # Make sure to have a trailing newline
@@ -209,6 +212,10 @@ INTERNAL/Missing package-id.*in package metadata view
 
 # We can get temporarily blacklisted during onboarding triggering a retry for this.
 Now retrying operation 'request current time'
+
+# TODO(canton-network/splice#8979) remove once Canton logs the indexer's wait for the synchronizer
+# processing to drain on reconnect below WARN (retryLogLevel INFO on that retry).
+operation 'Ensure no processing for synchronizer
 
 # TODO(DACH-NY/cn-test-failures#9445) remove once Canton stops failing the whole
 # GetConnectedSynchronizers call for one synchronizer that is mid-reconnect.
@@ -220,3 +227,6 @@ SERVER_OVERLOADED.*Reached the limit of concurrent requests for.*DownloadTopolog
 
 Not accepting submission as aggregation ID.*is already marked as delivered
 SEQUENCER_AGGREGATE_SUBMISSION_ALREADY_SENT
+
+# Silence warning for stuck ordering layer in tests. Likely comes from onboarding new SVs while we don't have enough SVs to reach thresholds without the new one.
+Waiting for new membership after epoch completion for.*seconds without receiving it from the output module

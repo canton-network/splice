@@ -231,6 +231,7 @@ class WalletTimeBasedIntegrationTest
 
         advanceTimeAndUpdateExternalPartyConfigStates
         advanceTimeAndUpdateExternalPartyConfigStates
+        waitForUpdateExternalPartyConfigStatesAutomation
 
         setTriggersWithin(
           Seq.empty,

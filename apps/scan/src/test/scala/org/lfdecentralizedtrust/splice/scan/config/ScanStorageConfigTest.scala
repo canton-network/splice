@@ -41,6 +41,28 @@ class ScanStorageConfigTest
       }
     }
 
+    "computeBulkSnapshotTimeAtOrBefore" should {
+      val config = ScanStorageConfig(
+        dbAcsSnapshotPeriodHours = 1,
+        bulkAcsSnapshotPeriodHours = 4,
+        bulkZstdBlockSize = 0L,
+        bulkZstdFrameSize = 0L,
+        bulkMaxFileSize = 0L,
+        zstdCompressionLevel = 0,
+      )
+
+      "return the latest snapshot time of the day at or before the given time" in {
+        config.computeBulkSnapshotTimeAtOrBefore(
+          cantonTimestamp("2007-12-03T10:30:00.00Z")
+        ) shouldBe cantonTimestamp("2007-12-03T08:00:00.00Z")
+      }
+      "return the given time if it is a snapshot time" in {
+        config.computeBulkSnapshotTimeAtOrBefore(
+          cantonTimestamp("2007-12-03T08:00:00.00Z")
+        ) shouldBe cantonTimestamp("2007-12-03T08:00:00.00Z")
+      }
+    }
+
     "find the segment folder of an object key and parse it back to the segment" in {
       val config = ScanStorageConfigs.scanStorageConfigV1
       val from = cantonTimestamp("2007-12-03T00:00:00.00Z")

@@ -26,7 +26,7 @@ import com.daml.scalautil.Statement.discard
 import com.digitalasset.canton.LfPackageId
 import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
-import com.digitalasset.canton.config.NonNegativeDuration
+import com.digitalasset.canton.config.{Confidential, NonNegativeDuration}
 import com.digitalasset.canton.console.commands.{
   KeyAdministrationGroup,
   PartiesAdministrationGroup,
@@ -271,8 +271,8 @@ trait AppBackendReference extends AppReference with LocalInstanceReference {
     RemoteParticipantConfig(
       participantClientConfig.adminApi.clientConfig,
       participantClientConfig.ledgerApi.clientConfig,
-      token = maybeLedgerApiToken,
-      adminApiToken = maybeAdminApiToken,
+      token = maybeLedgerApiToken.map(Confidential(_)),
+      adminApiToken = maybeAdminApiToken.map(Confidential(_)),
     )
   }
 
@@ -299,8 +299,7 @@ class ParticipantClientReference(
     override val config: RemoteParticipantConfig,
 ) extends RemoteParticipantReference(consoleEnvironment, name) {
 
-  // TODO(DACH-NY/canton-network-node#5141) Consider removing this once Canton no longer explodes
-  // when uploading the same DAR twice.
+  // Canton fails when uploading the same DAR twice.
   def upload_dar_unless_exists(
       path: String
   ): String = {

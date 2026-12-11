@@ -11,6 +11,10 @@
     "values": {
       "additionalEnvVars": [
         {
+          "name": "ADDITIONAL_CONFIG_USE_ML_DSA",
+          "value": "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
+        },
+        {
           "name": "CUSTOM_MOCK_ENV_VAR_NAME",
           "value": "CUSTOM_MOCK_ENV_VAR_VALUE"
         }
@@ -24,8 +28,7 @@
           "jwksUrl": "https://canton-network-sv-test.us.auth0.com/.well-known/jwks.json",
           "targetAudience": "https://participant_admin_api.example.com",
           "user": "validator-client-id@clients"
-        },
-        "disableAuth": false
+        }
       },
       "affinity": {
         "nodeAffinity": {

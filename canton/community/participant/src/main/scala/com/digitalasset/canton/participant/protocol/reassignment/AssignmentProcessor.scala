@@ -5,6 +5,7 @@ package com.digitalasset.canton.participant.protocol.reassignment
 
 import cats.data.EitherT
 import com.daml.metrics.api.MetricsContext
+import com.digitalasset.base.error.RpcError
 import com.digitalasset.canton.ReassignmentCounter
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.{ProcessingTimeout, TestingConfigInternal}
@@ -14,7 +15,6 @@ import com.digitalasset.canton.data.{
   CantonTimestamp,
   ContractReassignment,
   ContractsReassignmentBatch,
-  ReassignmentSubmitterMetadata,
 }
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, PromiseUnlessShutdownFactory}
@@ -28,6 +28,8 @@ import com.digitalasset.canton.participant.protocol.submission.{
   SeedGenerator,
 }
 import com.digitalasset.canton.participant.sync.SyncEphemeralState
+import com.digitalasset.canton.platform.apiserver.services.command.TrafficEnforcementBackend
+import com.digitalasset.canton.platform.apiserver.services.command.TrafficEnforcementBackend.TrafficRegistration
 import com.digitalasset.canton.protocol.messages.DefaultOpenEnvelope
 import com.digitalasset.canton.protocol.{
   ContractInstance,
@@ -59,6 +61,7 @@ class AssignmentProcessor private (
     futureSupervisor: FutureSupervisor,
     override val testingConfig: TestingConfigInternal,
     promiseFactory: PromiseUnlessShutdownFactory,
+    trafficEnforcementBackendO: Option[TrafficEnforcementBackend],
 )(implicit ec: ExecutionContext)
     extends ProtocolProcessor[
       AssignmentProcessingSteps.SubmissionParam,
@@ -96,6 +99,7 @@ class AssignmentProcessor private (
       futureSupervisor: FutureSupervisor,
       testingConfig: TestingConfigInternal,
       promiseFactory: PromiseUnlessShutdownFactory,
+      trafficEnforcementBackendO: Option[TrafficEnforcementBackend],
   )(implicit ec: ExecutionContext) = this(
     new AssignmentProcessingSteps(
       synchronizerId,
@@ -122,14 +126,40 @@ class AssignmentProcessor private (
     futureSupervisor,
     testingConfig,
     promiseFactory,
+    trafficEnforcementBackendO,
   )
 
   override protected def metricsContextForSubmissionParam(
       submissionParam: AssignmentProcessingSteps.SubmissionParam
   ): MetricsContext =
     MetricsContext(
-      "user-id" -> submissionParam.submitterMetadata.userId,
+      "user-id" -> submissionParam.submissionInfo.userId,
       "type" -> "assignment",
+    )
+
+  override protected def registerTrafficCost(
+      submissionParam: AssignmentProcessingSteps.SubmissionParam,
+      trafficCost: Long,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, RpcError, Option[TrafficRegistration]] =
+    ReassignmentProcessingSteps.registerWithTrafficEnforcement(
+      trafficEnforcementBackendO,
+      submissionParam.submissionInfo,
+      submissionParam.accounting,
+      trafficCost,
+      logger,
+    )
+
+  override protected def releaseTrafficRegistration(registration: TrafficRegistration)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Unit] =
+    trafficEnforcementBackendO.fold(FutureUnlessShutdown.unit)(
+      _.releaseSubmission(
+        registration.changeId,
+        registration.submissionId,
+        registration.registeredAt,
+      )
     )
 
   /** Builds a submission batch for cost estimation.
@@ -140,7 +170,7 @@ class AssignmentProcessor private (
     *   A collection of contracts with common stakeholders.
     */
   def buildSubmissionBatchForCostEstimation(
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       contracts: Seq[ContractInstance],
       sourceSynchronizer: Source[PhysicalSynchronizerId],
       sourceSnapshot: Source[TopologySnapshot],
@@ -181,7 +211,7 @@ class AssignmentProcessor private (
 
       data <- assignmentSteps.buildSubmissionData(
         reassignmentId,
-        submitterMetadata,
+        submissionInfo,
         batch,
         sourceSynchronizer,
         mediator,

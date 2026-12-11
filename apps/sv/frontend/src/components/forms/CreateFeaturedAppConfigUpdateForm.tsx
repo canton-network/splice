@@ -7,7 +7,7 @@ import { useStore } from '@tanstack/react-form';
 import { ActionRequiringConfirmation } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import { FeaturedAppConfig } from '@daml.js/splice-amulet/lib/Splice/Amulet';
 import { dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
-import { useSvAdminClient } from '../../contexts/SvAdminServiceContext';
+import { useGovernanceReadClient } from '../../contexts/GovernanceReadClientContext';
 import { useDsoInfos } from '../../contexts/SvContext';
 import { useFeaturedAppRightPicker } from '../../hooks/useFeaturedAppRightPicker';
 import { useProposalMutation } from '../../hooks/useProposalMutation';
@@ -47,11 +47,11 @@ import { Alert } from '@mui/material';
 import { useInFlightOpsPartiesOverlap } from '../../hooks/useFeaturedAppGrantWarnings';
 
 export const CreateFeaturedAppConfigUpdateForm: React.FC = () => {
-  const svAdminClient = useSvAdminClient();
+  const readClient = useGovernanceReadClient();
   const dsoInfosQuery = useDsoInfos();
   const initialExpiration = getInitialExpiration(dsoInfosQuery.data);
   const initialEffectiveDate = dayjs(initialExpiration).add(1, 'day');
-  const picker = useFeaturedAppRightPicker(svAdminClient);
+  const picker = useFeaturedAppRightPicker(readClient);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const mutation = useProposalMutation();
   const idPrefix = 'amend-featured-app';

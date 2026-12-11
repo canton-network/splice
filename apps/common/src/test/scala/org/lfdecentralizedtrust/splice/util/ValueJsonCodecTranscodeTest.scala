@@ -398,6 +398,15 @@ class ValueJsonCodecTranscodeTest extends StoreTestBase with EitherValues {
       )
       ValueJsonCodecTranscode.serializeChoiceArgument(event2).value shouldBe argJson
       ValueJsonCodecTranscode.serializeChoiceResult(event2).value shouldBe resultJson
+      // The same without an event
+      ValueJsonCodecTranscode
+        .serializeChoiceResult(
+          event.getTemplateId,
+          Some(interfaceId),
+          event.getChoice,
+          decodedResult,
+        )
+        .value shouldBe resultJson
     }
 
     "serialize choices of interfaces from packages that are only bundled as dependencies" in {

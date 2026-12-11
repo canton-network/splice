@@ -67,26 +67,25 @@ class RateLimitPreflightIntegrationTest extends IntegrationTest {
   ): Assertion = {
     val results = loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.ERROR))(
       collectResponses(limit, call),
-      forAll(_)(entry =>
-        forAtLeast(
-          1,
-          Seq(
-            // This hits the Canton limit on concurrent requests
-            "Reached the limit of concurrent requests for com.digitalasset.canton.admin.participant.v30.ParticipantRepairService/ExportAcs",
-            // This hits the app's own rate limiter
-            "Too Many Requests",
-          ),
-        )(entry.message should include(_))
-      ),
+      entries => {
+        forAll(entries)(entry =>
+          forAtLeast(
+            1,
+            Seq(
+              // This hits the Canton limit on concurrent requests
+              "Reached the limit of concurrent requests for com.digitalasset.canton.admin.participant.v30.ParticipantRepairService/ExportAcs",
+              // This hits the app's own rate limiter
+              "Too Many Requests",
+            ),
+          )(entry.message should include(_))
+        )
+        forAtLeast(1, entries)(_.message should include("Too Many Requests"))
+      },
     )
     // Note: failures are expected due to the Canton rate limiter.
     forAtLeast(1, results) {
       _ shouldBe a[scala.util.Success[?]]
     }
-    assertThrowsAndLogsCommandFailures(
-      call,
-      entry => entry.message should include("Too Many Requests"),
-    )
   }
 
   private def allWereSuccessfull(results: Seq[Try[Unit]]) = {

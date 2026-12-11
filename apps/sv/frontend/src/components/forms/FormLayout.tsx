@@ -1,7 +1,7 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Box, Paper } from '@mui/material';
+import { Alert, Box, Paper } from '@mui/material';
 import { InitiateProposalHeader } from '../governance/InitiateProposalHeader';
 import {
   CREATE_PROPOSAL_CARD_BG,
@@ -10,6 +10,7 @@ import {
   CREATE_PROPOSAL_FIELD_MAX_WIDTH,
   CREATE_PROPOSAL_SECTION_GAP,
 } from '../../constants/createProposalLayout';
+import { useCanSubmitProposal } from '../../hooks/useProposalMutation';
 
 export interface FormLayoutProps {
   children: React.ReactNode;
@@ -22,6 +23,7 @@ export interface FormLayoutProps {
 
 export const FormLayout: React.FC<FormLayoutProps> = props => {
   const { children, form, id, actionName, isReviewStep = false } = props;
+  const canSubmitProposal = useCanSubmitProposal();
 
   return (
     <Box data-testid={id} id={id}>
@@ -55,6 +57,16 @@ export const FormLayout: React.FC<FormLayoutProps> = props => {
                 minWidth: 0,
               }}
             >
+              {!canSubmitProposal && (
+                <Alert
+                  severity="info"
+                  variant="outlined"
+                  data-testid="proposal-submission-unavailable-info"
+                >
+                  Proposals cannot be submitted from the dApp yet. You can fill in and review this
+                  form, but not submit it.
+                </Alert>
+              )}
               {children}
             </Box>
           </form>

@@ -1,4 +1,12 @@
 # Reference configuration options
+auth0:
+  audiences:
+    ledgerApi:
+      type: 'namespaced-managed'
+    validatorApi:
+      type: 'namespaced-managed'
+    svAppApi:
+      type: 'namespaced-managed'
 cluster:
   nodePools:
     apps:
@@ -313,6 +321,19 @@ sv:
     sequencer:
       externalRateLimits:
         !include(./rate-limits/sequencer-public-api.yaml)
+svs:
+  sv:
+    participant:
+      # ensure some testing for ML-DSA
+      additionalEnvVars:
+        - name: ADDITIONAL_CONFIG_USE_ML_DSA
+          value: |
+            canton.participants.participant.crypto {
+              signing {
+                algorithms.default = ml-dsa-65
+                keys.default = ml-dsa-65
+              }
+            }
 validators:
   validator-runbook:
     namespace: validator
@@ -320,3 +341,14 @@ validators:
     partyHint: 'digitalasset-testValidator-1'
     onboardingSecret: 'validatorsecret'
     walletGateway: !include(./wallet_gateway.yaml) { }
+    participant:
+      # ensure some testing for ML-DSA
+      additionalEnvVars:
+        - name: ADDITIONAL_CONFIG_USE_ML_DSA
+          value: |
+            canton.participants.participant.crypto {
+              signing {
+                algorithms.default = ml-dsa-65
+                keys.default = ml-dsa-65
+              }
+            }

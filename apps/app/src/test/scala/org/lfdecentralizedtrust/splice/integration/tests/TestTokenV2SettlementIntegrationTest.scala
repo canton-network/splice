@@ -815,7 +815,8 @@ class TestTokenV2SettlementIntegrationTest
               8676,
             ),
             aliceAllocateTx.getUpdateId -> ExpectedTrafficCost("Alice Allocations", 14795),
-            bobAllocateTx.getUpdateId -> ExpectedTrafficCost("Bob Allocations", 17333),
+            // Bob's participant signs with ML-DSA, whose signatures are much larger
+            bobAllocateTx.getUpdateId -> ExpectedTrafficCost("Bob Allocations", 23852),
             settleTradeTx.getUpdateId -> ExpectedTrafficCost("Settle Trade", 22460),
           )
         )

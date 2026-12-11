@@ -142,6 +142,12 @@ test_transferFactory_TransferV2_extraObservers = do
   checkEq "transferFactory.trafficPurchaseExtraObservers" [alice] $
     V2.transferFactory_transferExtraObservers transferFactory transferArgV2 with
       transfer = transferV2 with receiver = TSU.basicAccount trafficPurchaseReceiver
+  checkEq "transferFactory.burnExtraObservers" [alice, instrId.admin] $
+    V2.transferFactory_transferExtraObservers transferFactory transferArgV2 with
+      transfer = transferV2 with receiver = TSU.burnAccount
+  checkEq "transferFactory.burnMemoExtraObservers" [alice] $
+    V2.transferFactory_transferExtraObservers transferFactory transferArgV2 with
+      transfer = transferV2 with receiver = TSU.basicAccount cip112NoOwnerParty
 
 
 -- Traffic purchase
@@ -197,6 +203,59 @@ test_transferFactory_TransferV2_trafficPurchase = do
   [(_, coupon)] <- query @ValidatorRewardCoupon dso
   coupon.user === alice
   coupon.amount === amount
+
+
+-- CIP-112 burns
+------------------------------------------------------------
+
+burnViaTransferV2 : V2.Account -> Text -> Script ()
+burnViaTransferV2 receiver reason = do
+  env <- TestRegistries.initialize TestRegistries.defaultConfig
+  let dso = env.amuletV2.dso
+  let instrId = env.amuletV2.instrumentId
+  registryV2 <- MultiRegistry.getRegistryApiV2 env.registries instrId.admin
+  alice <- allocatePartyExact "alice"
+  WalletClientV2.createBatchingUtility alice
+  AmuletRegistryV2.tapFaucet env.amuletV2 alice 50.0
+  inputHoldingCids <- WalletClientV2.listHoldingCids alice instrId
+
+  now <- getTime
+  let amount = 10.0
+  let burnArg = V2.TransferFactory_Transfer with
+        transfer = V2.Transfer with
+          sender = TSU.basicAccount alice
+          receiver
+          inputHoldingCids
+          amount
+          instrumentId = instrId
+          requestedAt = now
+          executeBefore = now `addRelTime` days 1
+          meta = Metadata with values = TextMap.fromList [(reasonMetaKey, reason)]
+        actors = [alice]
+        extraArgs = emptyExtraArgs
+
+  enrichedChoice <- V2.getTransferFactory registryV2 burnArg
+  (result, changes) <- WalletClientV2.extractAndCheckTxHistory [dso] $
+    submitResultAndTree (actAs alice <> discloseMany' enrichedChoice.disclosures) $
+      exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg
+  result.output === V2.TransferInstructionResult_Completed []
+  -- the V2 adapter replaces the V1 tx-kind "burn" and adds the sender for V1 tx history parsing
+  result.meta === Metadata with
+    values = TextMap.fromList
+      [(txKindMetaKey, "transfer"), (senderMetaKey, partyToText alice), (reasonMetaKey, reason), (burnedMetaKey, show amount)]
+  WalletClientV2.expectTxHistoryReasons changes
+    [(TSU.basicAccount alice, ["split for " <> reason, reason], "")]
+  WalletClientV2.checkBalance alice instrId (50.0 - amount)
+  coupons <- query @ValidatorRewardCoupon dso
+  coupons === []
+
+test_transferFactory_TransferV2_burn : Script ()
+test_transferFactory_TransferV2_burn =
+  burnViaTransferV2 TSU.burnAccount "burn excess app rewards"
+
+test_transferFactory_TransferV2_burnMemo : Script ()
+test_transferFactory_TransferV2_burnMemo =
+  burnViaTransferV2 (TSU.basicAccount cip112NoOwnerParty) cip112BurnMemoTag
 
 test_transferFactory_PublicFetchV2 : Script ()
 test_transferFactory_PublicFetchV2  = do
@@ -346,6 +405,23 @@ test_transfer_receiver_extraMeta = test_transfer_negative_generic $ \TestEnv {..
           meta = TSU.accountToMeta "receiver" receiverAccount emptyMetadata
   pure $ (,) choiceArg $ expectMessageContains
     "Unexpected account information in metadata of 'transfer' in metadata key 'cip-112/receiver.id': \"BAD_ACCOUNT_ID\""
+
+test_transfer_receiver_burnAccountWithProvider : Script ()
+test_transfer_receiver_burnAccountWithProvider = test_transfer_negative_generic $ \TestEnv {..} -> do
+  let choiceArg = transferArgV2 with
+        transfer = transferV2 with
+          receiver = TSU.burnAccount with provider = Some bob
+  pure $ (,) choiceArg $ expectMessageContains $
+    "A burn must not specify a receiver provider, but cip-112/receiver.provider is " <> show (partyToText bob)
+
+test_transfer_receiver_otherSpecialAccountWithBurnMemo : Script ()
+test_transfer_receiver_otherSpecialAccountWithBurnMemo = test_transfer_negative_generic $ \TestEnv {..} -> do
+  let choiceArg = transferArgV2 with
+        transfer = transferV2 with
+          receiver = TSU.burnAccount with id = "cip-112/mint"
+          meta = Metadata with values = TextMap.fromList [(reasonMetaKey, cip112BurnMemoTag)]
+  pure $ (,) choiceArg $ expectMessageContains
+    "Expected cip-112/receiver.id to be \"cip-112/burn\", but got: \"cip-112/mint\""
 
 test_transfer_amount_negative : Script ()
 test_transfer_amount_negative = test_transfer_negative_generic $ \TestEnv {..} -> do

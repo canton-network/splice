@@ -46,7 +46,25 @@
                 "-c",
                 "max_connections=300",
                 "-c",
-                "max_wal_size=2GB"
+                "max_wal_size=2GB",
+                "-c",
+                "shared_buffers=3072MB",
+                "-c",
+                "effective_cache_size=8192MB",
+                "-c",
+                "work_mem=30MB",
+                "-c",
+                "maintenance_work_mem=512MB",
+                "-c",
+                "wal_buffers=64MB",
+                "-c",
+                "random_page_cost=1.1",
+                "-c",
+                "effective_io_concurrency=200",
+                "-c",
+                "checkpoint_completion_target=0.9",
+                "-c",
+                "wal_compression=on"
               ],
               "env": [
                 {
@@ -118,6 +136,10 @@
                 {
                   "mountPath": "/var/lib/postgresql/data",
                   "name": "pg-data-hd"
+                },
+                {
+                  "mountPath": "/dev/shm",
+                  "name": "dshm"
                 }
               ]
             }
@@ -135,6 +157,15 @@
               "effect": "NoSchedule",
               "key": "cn_infra",
               "operator": "Exists"
+            }
+          ],
+          "volumes": [
+            {
+              "emptyDir": {
+                "medium": "Memory",
+                "sizeLimit": "1Gi"
+              },
+              "name": "dshm"
             }
           ]
         }

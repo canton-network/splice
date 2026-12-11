@@ -126,10 +126,11 @@ class BuildTest(unittest.TestCase):
 
     def test_npm_lint_root_json_runs_all(self) -> None:
         out = select("build", modified("package.json"), no_file)
-        self.assertEqual(
-            out["npm_lint"],
-            " apps-frontends/npmLint pulumi/npmLint load-tester/npmLint party-allocator/npmLint",
-        )
+        self.assertEqual(out["npm_lint"], ALL_LINTS)
+
+    def test_npm_lint_token_standard(self) -> None:
+        out = select("build", modified("token-standard/cli/.eslintrc.json"), no_file)
+        self.assertEqual(out["npm_lint"], " apps-frontends/npmLint token-standard-cli/npmLint")
 
 
 class TestDefinitionTest(unittest.TestCase):
@@ -157,7 +158,10 @@ class TestDefinitionTest(unittest.TestCase):
         self.assertEqual(self.build(None), "true")
 
 
-ALL_LINTS = " apps-frontends/npmLint pulumi/npmLint load-tester/npmLint party-allocator/npmLint"
+ALL_LINTS = (
+    " apps-frontends/npmLint pulumi/npmLint load-tester/npmLint party-allocator/npmLint"
+    " token-standard-cli/npmLint"
+)
 
 
 class UnknownAndDirectoryTest(unittest.TestCase):

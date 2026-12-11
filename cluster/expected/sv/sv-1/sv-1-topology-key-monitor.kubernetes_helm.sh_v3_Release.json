@@ -48,8 +48,7 @@
       ],
       "missingSynchronizerGracePeriodSeconds": 600,
       "participant": {
-        "address": "participant",
-        "disableAdminApiAuth": false
+        "address": "participant"
       },
       "pollIntervalSeconds": 1,
       "serviceAccountName": "sv",

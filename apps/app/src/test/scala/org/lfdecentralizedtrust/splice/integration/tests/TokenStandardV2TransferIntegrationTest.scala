@@ -654,6 +654,123 @@ class TokenStandardV2TransferIntegrationTest
         ),
       )
     }
+
+    "burn through a V2 transfer with the CIP-112 burn memo" taggedAs Tag(
+      "org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_26"
+    ) in { implicit env =>
+      onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      aliceWalletClient.tap(100)
+      val burnedAmount = BigDecimal(10)
+      val memo = "cip-112/memo:receiver.id=cip-112/burn"
+      val balanceBefore = aliceWalletClient.balance().unlockedQty
+
+      // No participant hosts the receiver, so the burn only goes through if it is not an informee.
+      val (result, _) = actAndCheck(
+        "Alice burns via a V2 transfer with the CIP-112 burn memo",
+        aliceWalletClient.createTokenStandardTransferV2(
+          PartyId.tryFromProtoPrimitive(TokenStandardMetadata.specialAccountOwnerStubV1),
+          burnedAmount,
+          memo,
+          CantonTimestamp.now().plusSeconds(3600L),
+          UUID.randomUUID().toString,
+        ),
+      )(
+        "Alice's balance drops by the burned amount",
+        _ => aliceWalletClient.balance().unlockedQty shouldBe balanceBefore - burnedAmount,
+      )
+      inside(result.output) { case members.TransferInstructionCompleted(value) =>
+        value.receiverHoldingCids shouldBe empty
+      }
+
+      checkTxHistory(
+        aliceWalletClient,
+        Seq(
+          { case logEntry: TransferTxLogEntry =>
+            logEntry.subtype.value shouldBe TxLogEntry.TransferTransactionSubtype.Transfer.toProto
+            logEntry.description shouldBe memo
+            logEntry.receivers shouldBe empty
+            logEntry.sender.value.amount shouldBe -burnedAmount
+          },
+          { case logEntry: BalanceChangeTxLogEntry =>
+            logEntry.subtype.value shouldBe TxLogEntry.BalanceChangeTransactionSubtype.Tap.toProto
+          },
+        ),
+      )
+    }
+
+    "burn through a transfer to the CIP-112 burn account without a reason" taggedAs Tag(
+      "org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_26"
+    ) in { implicit env =>
+      val aliceUserParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      aliceWalletClient.tap(100)
+      val burnedAmount = BigDecimal(10)
+      val balanceBefore = aliceWalletClient.balance().unlockedQty
+      val aliceAmuletHoldings = aliceWalletClient
+        .list()
+        .amulets
+        .map(_.contract.contractId.toInterface(holdingv2.Holding.INTERFACE))
+
+      val (context, _) =
+        sv1ScanBackend.getTransferFactoryV2(
+          new transferinstructionv2.TransferFactory_Transfer(
+            new transferinstructionv2.Transfer(
+              basicAccount(aliceUserParty),
+              new holdingv2.Account(
+                java.util.Optional.empty(),
+                java.util.Optional.empty(),
+                "cip-112/burn",
+              ),
+              burnedAmount.bigDecimal,
+              new holdingv2.InstrumentId(dsoParty.toProtoPrimitive, amuletInstrumentIdName),
+              Instant.now(),
+              Instant.now().plusSeconds(3600L),
+              aliceAmuletHoldings.asJava,
+              new metadatav1.Metadata(java.util.Map.of()),
+            ),
+            /* actors */ Seq(aliceUserParty.toProtoPrimitive).asJava,
+            emptyExtraArgs,
+          )
+        )
+
+      actAndCheck(
+        "Alice burns via a V2 transfer to the CIP-112 burn account", {
+          aliceValidatorBackend.participantClientWithAdminToken.ledger_api_extensions.commands
+            .submitWithResult(
+              userId = aliceWalletClient.config.ledgerApiUser,
+              actAs = Seq(aliceUserParty),
+              readAs = Seq(aliceUserParty),
+              update = context.factoryId.exerciseTransferFactory_Transfer(context.args),
+              disclosedContracts = context.disclosedContracts,
+            )
+        },
+      )(
+        "The burn completes and Alice's balance drops by the burned amount",
+        result => {
+          result.exerciseResult.output match {
+            case completed: TransferInstructionResult_Completed =>
+              completed.receiverHoldingCids.asScala shouldBe empty
+            case other =>
+              fail(s"Expected the burn to complete, but got: $other")
+          }
+          aliceWalletClient.balance().unlockedQty shouldBe balanceBefore - burnedAmount
+        },
+      )
+
+      checkTxHistory(
+        aliceWalletClient,
+        Seq(
+          { case logEntry: TransferTxLogEntry =>
+            logEntry.subtype.value shouldBe TxLogEntry.TransferTransactionSubtype.Transfer.toProto
+            logEntry.description shouldBe "cip-112/memo:receiver.id=cip-112/burn"
+            logEntry.receivers shouldBe empty
+            logEntry.sender.value.amount shouldBe -burnedAmount
+          },
+          { case logEntry: BalanceChangeTxLogEntry =>
+            logEntry.subtype.value shouldBe TxLogEntry.BalanceChangeTransactionSubtype.Tap.toProto
+          },
+        ),
+      )
+    }
   }
 
 }

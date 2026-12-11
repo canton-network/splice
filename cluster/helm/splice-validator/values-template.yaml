@@ -50,6 +50,7 @@ pvc:
   volumeName: domain-migration-validator-pvc
   volumeStorageClass: standard-rwo
 
+# TODO(#8730) remove for 0.12.0
 useSequencerConnectionsFromScan: true
 
 failOnAppVersionMismatch: true
@@ -159,7 +160,7 @@ securityContexts:
 
 # TODO(DACH-NY/canton-network-internal#5946) add static guards so that new charts don't forget to add security contexts.
 
-# TODO(DACH-NY/canton-network-internal#8256): remove this when we're ready to enable admin API auth by default
 participantClient:
   adminApi:
-    disableAuth: true
+    # set to true if participant admin API auth is disabled
+    disableAuth: false

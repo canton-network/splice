@@ -1,4 +1,15 @@
 # This file is generated automatically. Do not edit directly.
+auth0:
+  audiences:
+    ledgerApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
+    svAppApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
+    validatorApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
 cloudArmor:
   allRulesPreviewOnly: true
   enabled: false
@@ -232,9 +243,9 @@ pulumiStacks:
         memory: '6Gi'
 splitwell:
   walletGateway:
-    enabled: false
-    portfolioVersion: '1.14.0'
-    version: '1.13.0'
+    enabled: true
+    portfolioVersion: '1.17.0'
+    version: '1.17.0'
 sv:
   scan:
     externalRateLimits:
@@ -276,7 +287,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       resources:
         limits:
           memory: '18Gi'
@@ -344,7 +357,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -415,7 +427,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -483,7 +494,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -551,7 +561,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -619,7 +628,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -687,7 +695,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -755,7 +762,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -823,7 +829,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -891,7 +896,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -959,7 +963,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1027,7 +1030,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1095,7 +1097,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1163,7 +1164,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1231,7 +1231,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1299,7 +1298,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1367,7 +1365,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1435,7 +1432,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1516,17 +1512,20 @@ validator1:
     retention: '1h'
   walletGateway:
     enabled: true
-    portfolioVersion: '1.14.0'
-    version: '1.13.0'
+    portfolioVersion: '1.17.0'
+    version: '1.17.0'
 validators:
   validator-runbook:
     namespace: 'validator'
     nodeIdentifier: 'validator-runbook'
     onboardingSecret: 'validatorsecret'
     participant:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       enableKeyDownload: true
     partyHint: 'digitalasset-testValidator-1'
     walletGateway:
       enabled: true
-      portfolioVersion: '1.14.0'
-      version: '1.13.0'
+      portfolioVersion: '1.17.0'
+      version: '1.17.0'

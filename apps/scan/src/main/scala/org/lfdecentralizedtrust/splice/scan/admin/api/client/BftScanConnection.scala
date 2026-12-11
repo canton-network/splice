@@ -78,7 +78,7 @@ import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory,
 import com.digitalasset.canton.time.{Clock, PeriodicAction}
 import com.digitalasset.canton.topology.{ParticipantId, PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.MonadUtil
+import com.digitalasset.canton.util.{FutureUtil, MonadUtil}
 import io.grpc.Status
 import org.apache.pekko.http.scaladsl.model.*
 import org.apache.pekko.stream.Materializer
@@ -510,6 +510,7 @@ class BftScanConnection(
         getData = _.getVotesBefore(before, count),
         endpoint = "getVotesBefore",
         callConfig = BftCallConfig.default(scanList.scanConnections),
+        consensusFailureLogLevel = Level.INFO,
         notEnoughScansLogLevel = Level.DEBUG,
       )
       .flatMap(_.toFuture)
@@ -1423,7 +1424,10 @@ object BftScanConnection {
           (scan.svName, scan.publicUrl.toString)
         )
 
-        _ = scanUrlsChangedCallback(dsoScanSeq)
+        _ = FutureUtil.doNotAwait(
+          scanUrlsChangedCallback(dsoScanSeq),
+          "Failed to notify about changed scan URLs",
+        )
 
         newState <- computeNewState(retriedCurrentState, filteredScans)
       } yield {

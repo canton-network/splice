@@ -36,13 +36,13 @@ import {
   ansDomainPrefix,
   failOnAppVersionMismatch,
   networkWideConfig,
-  getValidatorAppApiAudience,
   getNamespaceConfig,
   persistentHeapDumpsPvc,
   standardStorageClassName,
   pvcSuffix,
   CnChartVersion,
   defaultPostgresImage,
+  getApiAudience,
 } from '@canton-network/splice-pulumi-common';
 import { installLoopback } from '@canton-network/splice-pulumi-common-sv';
 import {
@@ -301,12 +301,6 @@ async function installValidator(
     additionalEnvVars: validatorConfig.validatorApp?.additionalEnvVars,
     additionalJvmOptions: validatorConfig.validatorApp?.additionalJvmOptions,
     resources: validatorConfig.validatorApp?.resources,
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: validatorConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const validatorValuesWithOnboardingOverride = onboardingSecret
@@ -322,7 +316,7 @@ async function installValidator(
     ...validatorValuesWithOnboardingOverride,
     auth: {
       ...validatorValuesWithOnboardingOverride.auth,
-      audience: getValidatorAppApiAudience(auth0Client.getCfg(), xns.logicalName),
+      audience: getApiAudience('validatorApi', xns.logicalName),
     },
   };
 
@@ -368,6 +362,7 @@ async function installValidator(
       participantAddress,
       postgres,
       validatorConfig.logging.level,
+      false,
       [validatorChart]
     );
   }

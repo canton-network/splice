@@ -30,9 +30,9 @@
     }
   },
   "UpdateHistoryIngestionPerformanceTest": {
-    "_comment_avg_item_time_ns": "median*(1+ noise_margin + safety_margin) of last 30d. noise_margin=(p95-median)/median, safety_margin=10%. calculated on 2026-Oct-20",
+    "_comment_avg_item_time_ns": "raised to 40ms on 2026-Nov-30: runner environment slowed ingestion ~4x since 2026-Nov-24 (11-23 code also measures ~35ms), see DACH-NY/cn-test-failures#11784",
     "splice_perf_ingestion_avg_item_time_ns": {
-      "max": 33100000
+      "max": 40000000
     },
     "_comment_total_time_ns": "our hard max is 1h, but we set it to 20m based on the past data collected on 2026-June-25 to detect the trends earlier",
     "splice_perf_ingestion_total_time_ns": {

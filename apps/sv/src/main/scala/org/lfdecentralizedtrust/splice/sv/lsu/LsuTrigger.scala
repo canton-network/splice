@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.sv.lsu
 import cats.implicits.showInterpolator
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.topology.transaction.{LsuAnnouncement, TopologyChangeOp}
 import com.digitalasset.canton.topology.PhysicalSynchronizerId
@@ -39,7 +40,6 @@ class LsuTrigger(
     successorSynchronizerNode: LocalSynchronizerNode,
     participantAdminConnection: ParticipantAdminConnection,
     dumpPath: Path,
-    hasBftSequencerConnections: Boolean,
 )(implicit
     ec: ExecutionContext,
     mat: Materializer,
@@ -139,7 +139,7 @@ class LsuTrigger(
       _ <-
         if (needsManualLsu) {
           logger.info(
-            s"Participant is on physical synchronizer id $participantPsid, past upgrade time with no sequencer successor and BFT disabled, initiating manual LSU"
+            s"Participant is on physical synchronizer id $participantPsid, past upgrade time with no sequencer successor, initiating manual LSU"
           )
           for {
             successorSequencerId <-
@@ -152,6 +152,10 @@ class LsuTrigger(
                 Map(
                   successorSequencerId -> initializer.successorConnection
                 ),
+                // The successor comes from the DSO-authorized LsuAnnouncement on the current synchronizer and
+                // has a higher serial than it. Serials can skip a value when an earlier announcement was
+                // cancelled, as the cancelled serial is never reused.
+                forceFlags = Set(LsuForceFlag.AllowNonConsecutiveSerial),
               )
           } yield {
             logger.info("Manual LSU completed")
@@ -193,28 +197,25 @@ class LsuTrigger(
       currentPsid: PhysicalSynchronizerId,
       announcements: Seq[LsuAnnouncement],
   )(implicit tc: TraceContext): Future[Boolean] = {
-    if (hasBftSequencerConnections) {
-      Future.successful(false)
-    } else
-      announcements.find(a => now.isAfter(a.upgradeTime)) match {
-        case Some(announcement) =>
-          for {
-            sequencerId <- currentSynchronizerNode.sequencerAdminConnection.getSequencerId
-            hasNoSuccessor <- currentSynchronizerNode.sequencerAdminConnection
-              .lookupSequencerSuccessors(
-                announcement.successorSynchronizerId.logical,
-                sequencerId,
-                Some(announcement.successorSynchronizerId.tryAsPhysical),
-                Some(TopologyChangeOp.Replace),
-              )
-              .map(_.isEmpty)
-            participantPsid <- participantAdminConnection
-              .getPhysicalSynchronizerId(currentPsid.logical)
-          } yield {
-            hasNoSuccessor && !hasBftSequencerConnections && participantPsid.opaque != announcement.successorSynchronizerId
-          }
-        case None => Future.successful(false)
-      }
+    announcements.find(a => now.isAfter(a.upgradeTime)) match {
+      case Some(announcement) =>
+        for {
+          sequencerId <- currentSynchronizerNode.sequencerAdminConnection.getSequencerId
+          hasNoSuccessor <- currentSynchronizerNode.sequencerAdminConnection
+            .lookupSequencerSuccessors(
+              announcement.successorSynchronizerId.logical,
+              sequencerId,
+              Some(announcement.successorSynchronizerId.tryAsPhysical),
+              Some(TopologyChangeOp.Replace),
+            )
+            .map(_.isEmpty)
+          participantPsid <- participantAdminConnection
+            .getPhysicalSynchronizerId(currentPsid.logical)
+        } yield {
+          hasNoSuccessor && participantPsid.opaque != announcement.successorSynchronizerId
+        }
+      case None => Future.successful(false)
+    }
   }
 }
 

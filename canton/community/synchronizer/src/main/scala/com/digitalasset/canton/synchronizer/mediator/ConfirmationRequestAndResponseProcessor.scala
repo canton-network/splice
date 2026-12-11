@@ -44,7 +44,7 @@ import io.opentelemetry.api.trace.Tracer
 import org.slf4j.event.Level
 
 import scala.collection.mutable
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.ExecutionContext
 import scala.jdk.DurationConverters.JavaDurationOps
 
 /** Scalable service to validate the received MediatorConfirmationRequests and
@@ -408,6 +408,20 @@ private[mediator] class ConfirmationRequestAndResponseProcessor(
         )
       ).leftMap(Option.apply)
 
+      // This check is here because per-view checks cannot reject requests with no views.
+      _ <- EitherTUtil
+        .condUnitET[FutureUnlessShutdown](
+          request.informeesAndConfirmationParamsByViewPosition.nonEmpty, {
+            val rejection = MediatorError.MalformedMessage
+              .Reject(
+                s"Received a mediator confirmation request with id $requestId with no views. Rejecting request."
+              )
+              .reported()
+            MediatorVerdict.MediatorReject(rejection)
+          },
+        )
+        .leftMap(Option.apply)
+
       // Validate activeness of informee participants
       _ <- checkAndReportMaliciousParticipant(snapshot, submissionTimeTopologySnapshotO)(
         _.ipsSnapshot
@@ -672,21 +686,15 @@ private[mediator] class ConfirmationRequestAndResponseProcessor(
         MonadUtil.parTraverseWithLimit_(batchingConfig.parallelism)(
           request.informeesAndConfirmationParamsByViewPosition.toList
         ) { case (viewPosition, viewConfirmationParameters) =>
-          // sorting parties to get deterministic error messages
-          val declaredConfirmingParties =
-            viewConfirmationParameters.confirmers.toSeq.sortBy(pId => pId)
+          val declaredConfirmingParties = viewConfirmationParameters.confirmers
 
           for {
             hostedConfirmingParties <- EitherT.right[MediatorError](
               snapshot.ipsSnapshot
                 .isHostedByAtLeastOneParticipantF(
-                  declaredConfirmingParties.toSet,
+                  declaredConfirmingParties,
                   (_, attr) => attr.canConfirm,
                 )
-            )
-
-            (authorized, unauthorized) = declaredConfirmingParties.partition(
-              hostedConfirmingParties.contains
             )
 
             // TODO(#30923): Remove unnecessary confirmer weight and quorum threshold parameters and simplify/correct check
@@ -694,7 +702,7 @@ private[mediator] class ConfirmationRequestAndResponseProcessor(
               // For the authorized informees that belong to each quorum, verify if their combined weight is enough
               // to meet the quorum's threshold.
               quorum.confirmers
-                .filter { case (partyId, _) => authorized.contains(partyId) }
+                .filter { case (partyId, _) => hostedConfirmingParties.contains(partyId) }
                 .values
                 .map(_.unwrap)
                 .sum >= quorum.threshold.unwrap
@@ -702,6 +710,11 @@ private[mediator] class ConfirmationRequestAndResponseProcessor(
 
             _ <- EitherTUtil.condUnitET[FutureUnlessShutdown][MediatorError](
               confirmed, {
+                // sorting parties to get deterministic error messages
+                val (authorized, unauthorized) = declaredConfirmingParties.toSeq
+                  .sortBy(identity)
+                  .partition(hostedConfirmingParties.contains)
+
                 val insufficientPermissionHint =
                   if (unauthorized.nonEmpty)
                     show"\nParties without participant having permission to confirm: $unauthorized"
@@ -857,13 +870,11 @@ private[mediator] class ConfirmationRequestAndResponseProcessor(
               .replace(responseAggregation, nextResponseAggregation)
               .map(Option.when(_)(()))
           )
-          _ <- OptionT.some[FutureUnlessShutdown](
-            // we can send the result asynchronously, as there is no need to reply in
-            // order and there is no need to guarantee delivery of verdicts
-            doNotAwait(
-              responses.requestId,
-              sendResultIfDone(nextResponseAggregation, decisionTime),
-            )
+          // we can send the result asynchronously, as there is no need to reply in
+          // order and there is no need to guarantee delivery of verdicts
+          _ = doNotAwait(
+            responses.requestId,
+            sendResultIfDone(nextResponseAggregation, decisionTime),
           )
         } yield ()).value.map(_ => ())
     }
@@ -872,14 +883,12 @@ private[mediator] class ConfirmationRequestAndResponseProcessor(
     */
   protected def doNotAwait(requestId: RequestId, f: => FutureUnlessShutdown[Any])(implicit
       tc: TraceContext
-  ): Future[Unit] = {
+  ): Unit =
     FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
       synchronizeWithClosing("send-result-if-done")(f),
       s"send-result-if-done failed for request $requestId",
       level = Level.WARN,
     )
-    Future.unit
-  }
 
   private def sendResultIfDone(
       responseAggregation: ResponseAggregation[?],

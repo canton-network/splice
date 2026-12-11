@@ -227,7 +227,7 @@ object BuildCommon {
         ) ++
         addCommandAlias(
           "formatFix",
-          s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; headerCreate",
+          s"; format ; scalafixAll ; apps-frontends/npmFix ; pulumi/npmFix ; load-tester/npmFix ; token-standard-cli/npmFix ; headerCreate",
         ) ++
         addCommandAlias(
           "lintStaticFormat",
@@ -243,7 +243,7 @@ object BuildCommon {
         ) ++
         addCommandAlias(
           "lintCompiled",
-          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint",
+          "; lintCompiledJvm ; apps-frontends/npmLint ; pulumi/npmLint ; load-tester/npmLint ; party-allocator/npmLint ; token-standard-cli/npmLint",
         ) ++
         addCommandAlias(
           "lint",
@@ -556,7 +556,7 @@ object BuildCommon {
           // We don't actually care about the damlLibrariesVersion but some of the Canton code needs it to compile.
           // We just set it to the canton version which isn't right but seems less annoying than having to maintain the actual version.
           BuildInfoKey("damlLibrariesVersion" -> CantonDependencies.canton_library_version),
-          BuildInfoKey("stableProtocolVersions" -> List("36", "37")),
+          BuildInfoKey("stableProtocolVersions" -> List("36", "37", "38")),
           BuildInfoKey("betaProtocolVersions" -> List()),
         ),
         buildInfoPackage := "com.digitalasset.canton.buildinfo",
@@ -634,7 +634,6 @@ object BuildCommon {
       .dependsOn(
         `canton-community-app-base`,
         `canton-community-testing`,
-        `canton-community-reference-driver`,
       )
       .settings(
         Compile / unmanagedSources / excludeFilter :=
@@ -666,9 +665,7 @@ object BuildCommon {
     sbt.Project
       .apply("canton-community-synchronizer", file("canton/community/synchronizer"))
       .dependsOn(
-        `canton-community-base`,
-        `canton-sequencer-driver-api`,
-        `canton-community-reference-driver`,
+        `canton-community-base`
       )
       .settings(
         removeTestSources,
@@ -761,8 +758,6 @@ object BuildCommon {
           "daml/canton-builtin-admin-workflow-ping/daml.yaml",
           "daml/canton-builtin-admin-workflow-acs-replication-alpha/daml.yaml",
         ),
-        // TODO(DACH-NY/canton-network-node#16168) Before creating the first stable release with backwards compatibility guarantees,
-        //  make "AdminWorkflows.dar" stable again
         damlFixedDars := Seq(),
         // commented out from Canton OS repo as settings don't apply to us (yet)
         //      addProtobufFilesToHeaderCheck(Compile),
@@ -972,37 +967,6 @@ object BuildCommon {
       ),
     )
 
-  lazy val `canton-sequencer-driver-api` = {
-    import CantonDependencies._
-    sbt.Project
-      .apply("canton-sequencer-driver-api", file("canton/community/sequencer-driver"))
-      .settings(
-        sharedCantonSettings,
-        removeTestSources,
-        libraryDependencies ++= Seq(
-          canton_util_external,
-          canton_util_observability,
-          logback_classic,
-          logback_core,
-          scala_logging,
-          scala_collection_contrib,
-          scalatest % Test,
-          mockito_scala % Test,
-          scalatestMockito % Test,
-          better_files,
-          cats,
-          jul_to_slf4j % Test,
-          log4j_core,
-          log4j_api,
-          monocle_macro, // Include it here, even if unused, so that it can be used everywhere
-          pureconfig,
-        ),
-        dependencyOverrides ++= Seq(log4j_core, log4j_api),
-        // commented out from Canton OS repo as settings don't apply to us (yet)
-        // JvmRulesPlugin.damlRepoHeaderSettings,
-      )
-  }
-
   lazy val `canton-traffic-enforcement-component` =
     sbt
       .Project(
@@ -1020,6 +984,19 @@ object BuildCommon {
         Compile / PB.targets := Seq(
           scalapb.gen(flatPackage = false) -> (Compile / sourceManaged).value / "protobuf"
         ),
+        Compile / damlSourceDirectory := (Compile / sourceDirectory).value,
+        // TeaCreditIngestionService loads the DAR from the classpath as `dar/<name>-<version>.dar`
+        Compile / damlDarOutput := (Compile / resourceManaged).value / "dar",
+        Compile / damlCodeGeneration := Seq(
+          (
+            (Compile / sourceDirectory).value / "daml" / "canton-api-traffic-credit-v1",
+            (Compile / damlDarOutput).value / "canton-api-traffic-credit-v1-1.0.0.dar",
+            "com.digitalasset.canton.tea.daml",
+          )
+        ),
+        Compile / damlEnableJavaCodegen := true,
+        Compile / damlCodegenUseProject := false,
+        Test / damlTest := Seq(),
         libraryDependencies ++= {
           import CantonDependencies._
           Seq(
@@ -1051,29 +1028,6 @@ object BuildCommon {
         },
       )
 
-  lazy val `canton-community-reference-driver` = {
-    import CantonDependencies._
-    sbt.Project
-      .apply(
-        "canton-community-reference-driver",
-        file("canton/community/reference-sequencer-driver/"),
-      )
-      .dependsOn(
-        `canton-community-base`,
-        `canton-sequencer-driver-api`,
-        `canton-community-testing` % Test,
-      )
-      .settings(
-        sharedCantonSettings,
-        removeTestSources,
-        dependencyOverrides ++= Seq(log4j_core, log4j_api),
-        libraryDependencies ++= Seq(canton_community_common, canton_util_external),
-        Compile / PB.targets := Seq(
-          scalapb.gen(flatPackage = true) -> (Compile / sourceManaged).value / "protobuf"
-        ),
-      )
-  }
-
   import defs._
 
   /** Typescript code generation from daml models.
@@ -1085,8 +1039,9 @@ object BuildCommon {
     val args: Seq[String] =
       dars.map(_.toString) ++ Seq[String]("-o", damlTsCodegenDir.value.toString)
     val cacheDir = streams.value.cacheDirectory
+    val buildRoot = (ThisBuild / baseDirectory).value
     val cache =
-      FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+      PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
         damlTsCodegenDir.value.delete()
         BuildUtil.runCommand("dpm" +: "codegen-js" +: args, log)
         (baseDirectory.value / "daml.js" ** "*").get.toSet
@@ -1108,7 +1063,7 @@ object BuildCommon {
     val npmInstallScript = buildDir / "build-tools" / "npm-install.sh"
     val cacheDir = streams.value.cacheDirectory / "npmInstall"
     val cache =
-      FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+      PortableFileFunction.cached(cacheDir, buildDir) { _ =>
         val i = id.getAndIncrement()
         println(s"Npm install called for ${npmRootDir.value}. Id: $i")
         BuildUtil.runCommandWithRetries(
@@ -1142,6 +1097,7 @@ object BuildCommon {
       baseDirectory.value / "../../",
       baseDirectory.value,
       cacheDir,
+      (ThisBuild / baseDirectory).value,
       frontendWorkspace.value,
       log,
     )
@@ -1153,6 +1109,7 @@ object BuildCommon {
         workingDir: File,
         baseDir: File,
         cacheDir: File,
+        buildRoot: File,
         workspace: String,
         log: ManagedLogger,
     ): (File, Set[File]) = {
@@ -1161,7 +1118,7 @@ object BuildCommon {
       val cache =
         // We use hashes to detect changes in input files, thus avoid having to deal with file timestamps,
         // and also support cases where we don't cache the entire build pipeline
-        FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+        PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
           runWorkspaceCommand(workingDir, "build", workspace, log)
 
           // TODO(#985) - we have to run the type check here because it depends on other things to be built first (e.g. common-frontend, openapi-ts-client, etc). Ideally we run this as part of our static checks instead (npmLint)
@@ -1230,12 +1187,13 @@ object BuildCommon {
     ): Def.Initialize[Task[Seq[File]]] = Def.task {
       val log = streams.value.log
       val cacheDir = streams.value.cacheDirectory / directory
+      val buildRoot = (ThisBuild / baseDirectory).value
 
       val npmName = s"@canton-network/$unscopedNpmName"
       val openApiSpecFile = baseDirectory.value / subPath / openApiSpec
       val template = templateDirectory.value
       val outputDir = outputPrefix.fold(baseDirectory.value)(new java.io.File(_)) / directory
-      val cache = FileFunction.cached(cacheDir, FileInfo.hash) { _ =>
+      val cache = PortableFileFunction.cached(cacheDir, buildRoot) { _ =>
         runCommand(
           Seq(
             "openapi-generator-cli",

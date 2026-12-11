@@ -263,6 +263,20 @@ dso_acs_store
   constraint dso_acs_store_pkey PRIMARY KEY (event_number)
   constraint dso_acs_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
 
+dso_rules_store
+  store_id integer not null
+  record_time bigint not null
+  synchronizer_id text not null
+  update_id text not null
+  event_number integer not null
+  contract_id text not null
+  package_id text not null
+  payload jsonb not null
+  payload_format smallint not null
+  error text
+  constraint dso_rules_store_pkey PRIMARY KEY (store_id, contract_id)
+  constraint dso_rules_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
 dso_txlog_store
   store_id integer not null
   migration_id integer not null
@@ -326,6 +340,26 @@ key_value_store
   store_id integer not null
   constraint fk_store_id FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
   constraint uc_key_value_store PRIMARY KEY (store_id, key)
+
+party_to_participant_participant_counts
+  store_id integer not null
+  participant text not null
+  num_parties bigint not null
+  constraint party_to_participant_participant_counts_pkey PRIMARY KEY (store_id, participant)
+  constraint party_to_participant_participant_counts_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
+party_to_participant_party_counts
+  store_id integer not null
+  num_parties bigint not null
+  constraint party_to_participant_party_counts_pkey PRIMARY KEY (store_id)
+  constraint party_to_participant_party_counts_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
+party_to_participant_store
+  store_id integer not null
+  party text not null
+  participants text[] not null
+  constraint party_to_participant_store_pkey PRIMARY KEY (store_id, party)
+  constraint party_to_participant_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
 
 round_party_totals
   store_id integer not null
@@ -398,6 +432,7 @@ scan_acs_store
   package_name text not null
   governance_lock_type text
   governance_lock_subject text
+  registered_synchronizer_id text
   constraint scan_acs_store_pkey PRIMARY KEY (event_number)
   constraint scan_acs_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
 
@@ -486,7 +521,6 @@ scan_verdict_store
   history_id bigint not null
   total_traffic_cost bigint
   envelope_traffic_costs jsonb
-  round_number bigint
   constraint scan_verdict_store_pkey PRIMARY KEY (row_id)
 
 scan_verdict_transaction_view_store
@@ -917,5 +951,6 @@ votes_store_results
   choice_result jsonb not null
   error text
   contract_id text
+  choice_result_format smallint not null default 0
   constraint votes_store_results_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
   constraint votes_store_results_id_pkey PRIMARY KEY (store_id, record_time, event_number)

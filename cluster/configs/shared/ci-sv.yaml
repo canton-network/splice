@@ -9,3 +9,38 @@ svApp:
           }
           how-many-can-we-blacklist=num-faults-tolerated
         }
+  resources:
+    limits:
+      cpu: "3"
+      memory: 4Gi
+    requests:
+      cpu: "1"
+      memory: 2Gi
+scanApp:
+  resources:
+    limits:
+      memory: 4Gi
+    requests:
+      cpu: "2"
+      memory: 2Gi
+participant:
+  resources:
+    requests:
+      cpu: "1"
+sequencer:
+  enableAntiAffinity: false
+  # formerly the effect of `SEQUENCER_LOW_RESOURCES=true`
+  resources:
+    limits:
+      cpu: "3"
+      memory: 4Gi
+    requests:
+      cpu: "1"
+      memory: 2Gi
+mediator:
+  resources:
+    limits:
+      memory: 4Gi
+    requests:
+      cpu: "1"
+      memory: 2Gi

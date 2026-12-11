@@ -85,6 +85,14 @@ logLevel: DEBUG
 #     region: # please provide a value as provided in the docs
 #     endpoint: # please provide a value as provided in the docs
 #     secretName: splice-app-bulk-storage-committed-credentials
+#   # copy the bulk storage objects before this Scan's history start from other SVs
+#   backfilling:
+#     enabled: true
+#   # load the update history before this Scan's history start from bulk
+#   # storage; needs backfilling
+#   updateHistoryLoad:
+#     enabled: true
+# # public URL of this Scan, used in the download links of the bulk storage listings
 # publicUrl:
 
 # ACS snapshot pruning (needs a finite analyzable time window)
@@ -121,7 +129,7 @@ securityContexts:
       runAsUser: 101
       runAsGroup: 101
 
-# TODO(DACH-NY/canton-network-internal#8256): remove this when we're ready to enable admin API auth by default
 participantClient:
   adminApi:
-    disableAuth: true
+    # set to true if participant admin API auth is disabled
+    disableAuth: false

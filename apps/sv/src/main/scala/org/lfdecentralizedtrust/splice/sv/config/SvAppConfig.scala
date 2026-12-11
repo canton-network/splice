@@ -12,10 +12,7 @@ import com.digitalasset.canton.admin.api.client.data.{
   SequencerConnectionPoolDelays,
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
-  AcsCommitmentLimits,
   SynchronizerLimits,
-  TopologyLimits,
-  TransactionProtocolLimits,
 }
 import com.digitalasset.canton.config.*
 import com.digitalasset.canton.config.RequireTypes.{
@@ -39,13 +36,14 @@ import org.lfdecentralizedtrust.splice.config.{
   AutomationConfig,
   BackupDumpConfig,
   BaseParticipantClientConfig,
-  GcpBucketConfig,
   ClientConfigWithAuth,
+  GcpBucketConfig,
   ParticipantBootstrapDumpConfig,
   PeriodicBackupDumpConfig,
   PruningConfig,
   SpliceBackendConfig,
   SpliceInstanceNamesConfig,
+  SpliceNodeBatchingConfig,
   SpliceParametersConfig,
   SplicePostgresConfig,
 }
@@ -461,7 +459,8 @@ case class SvAppBackendConfig(
     onLedgerStatusReportInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(2),
     lsuSequencingTestInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
-    parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
+    parameters: SpliceParametersConfig =
+      SpliceParametersConfig(batching = SpliceNodeBatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
     enableOnboardingParticipantPromotionDelay: Boolean = true,
     onboardingPollingInterval: Option[NonNegativeFiniteDuration],
@@ -513,7 +512,6 @@ case class SvAppBackendConfig(
     delegatelessAutomationProvisionalFeaturedAppLockConversionBatchSize: Int = 50,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
-    bftSequencerConnection: Boolean = true,
     // Skip synchronizer initialization and synchronizer config reconciliation.
     // Can be safely set to true for an SV that has completed onboarding unless you
     // 1. try to reset one of your sequencers or mediators
@@ -560,6 +558,8 @@ case class SvAppBackendConfig(
     ignoredAmuletVersions: Set[String] = Set.empty,
     // Safety list of parties that must never be marked as unavailable by the automation
     protectedPartyIds: Set[PartyId] = Set.empty,
+    // Extra error code ids (e.g. INVALID_PRESCRIBED_SYNCHRONIZER_ID) treated like vetting failures by the unavailable parties batch splitting
+    additionalUnavailablePartiesErrorIds: Set[String] = Set.empty,
     // Capped exponential backoff used by the persisted unavailable parties store
     // (used when `enablePersistedUnavailableParties` is set)
     unavailablePartiesBackoffParameters: UnavailablePartiesBackoffParameters =
@@ -644,8 +644,6 @@ final case class SvSequencerConfig(
     // TODO (#845): consider reading config value from participant instead of configuring here
     sequencerAvailabilityDelay: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(60),
     pruning: Option[SequencerPruningConfig] = None,
-    // TODO (#8263): remove once DA BFT is the only supported sequencer
-    isCantonBftSequencer: Boolean = true,
     cantonBftPruning: Option[PruningConfig] = Some(
       PruningConfig(
         cron = "0 /10 * * * ?", // Run every 10min,
@@ -697,31 +695,15 @@ final case class SvSynchronizerNodeConfig(
     topologyChangeDelayDuration: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMillis(250),
     synchronizerLimits: Option[SynchronizerLimits] = Some(
-      SvSynchronizerNodeConfig.defaultSynchronizerLimits
+      SynchronizerLimits.default
     ),
+    staticParametersOverrides: StaticSynchronizerParametersOverrides =
+      StaticSynchronizerParametersOverrides(),
 )
 
 object SvSynchronizerNodeConfig {
-  // Default values as recommended by Canton. Check with the Canton team before changing them.
-  val defaultSynchronizerLimits = SynchronizerLimits(
-    transactionProtocolLimits = TransactionProtocolLimits(
-      maxActAs = PositiveInt.tryCreate(1000),
-      maxEnvelopes = PositiveInt.tryCreate(10_000),
-      maxRecipientsPerBatch = PositiveInt.tryCreate(10_000),
-      maxRecipientsTrees = PositiveInt.tryCreate(10_000),
-      maxRecipientsPerRecipientsTreeLevel = PositiveInt.tryCreate(10_000),
-      maxChildrenPerRecipientsTreeLevel = PositiveInt.tryCreate(10_000),
-      maxRecipientsPerEnvelope = PositiveInt.tryCreate(10_000),
-      maxRecipientsTreeDepth = PositiveInt.tryCreate(100),
-      maxTransactionRootViews = PositiveInt.tryCreate(1_000_000),
-      maxTransactionSubViews = PositiveInt.tryCreate(10_000_000),
-      maxTransactionTreeDepth = PositiveInt.MaxValue,
-      maxSignaturesPerEnvelope = TransactionProtocolLimits.default.maxSignaturesPerEnvelope,
-      maxQuorumSize = TransactionProtocolLimits.default.maxQuorumSize,
-    ),
-    topologyLimits = TopologyLimits.default,
-    acsCommitmentLimits = AcsCommitmentLimits.default,
-  )
+  // Used both to derive the static synchronizer parameters and to validate their overrides.
+  val staticParametersCryptoConfig: CryptoConfig = CryptoConfig(provider = CryptoProvider.Jce)
 }
 
 final case class SvSynchronizerNodesConfig(

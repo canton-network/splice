@@ -6,6 +6,7 @@ import better.files.File.apply
 import cats.implicits.catsSyntaxOptionId
 import com.digitalasset.canton.{HasExecutionContext, SynchronizerAlias}
 import com.digitalasset.canton.admin.api.client.data
+import com.digitalasset.canton.admin.api.client.data.SynchronizerLimits
 import com.digitalasset.canton.concurrent.Threading
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
@@ -16,6 +17,7 @@ import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId.Synchronizer
 import com.digitalasset.canton.topology.store.TimeQuery
 import com.digitalasset.canton.topology.transaction.TopologyChangeOp
 import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
 import monocle.macros.syntax.lens.*
 import org.lfdecentralizedtrust.splice.config.{
   CircuitBreakersConfig,
@@ -35,11 +37,13 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
 }
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.DomainSequencers
 import org.lfdecentralizedtrust.splice.sv.config.{
+  StaticSynchronizerParametersOverrides,
   SvSynchronizerNodeConfig,
   SvSynchronizerNodesConfig,
 }
 import org.lfdecentralizedtrust.splice.sv.lsu.{LsuTransferTrafficTrigger, LsuTrigger}
 import org.lfdecentralizedtrust.splice.util.*
+import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponTrigger
 import org.lfdecentralizedtrust.splice.wallet.config.WalletAppClientConfig
 import org.lfdecentralizedtrust.splice.wallet.store.TxLogEntry.Http.BuyTrafficRequestStatus
 import org.scalatest.time.{Minutes, Span}
@@ -84,7 +88,26 @@ class LsuIntegrationTest
     SynchronizerUpgradeUtil.migrationDumpDir.delete(swallowIOExceptions = true)
   }
 
-  private val successorPv = ProtocolVersion.v37
+  private val successorPv = ProtocolVersion.v38
+
+  // Narrower than the defaults (e.g., we remove EcSecp256k1)
+  // but covers all keys used in this test (sv-4 uses MlDsa65)
+  private val successorSigningSpecs = RequiredSigningSpecs(
+    algorithms = NonEmpty(
+      Set,
+      SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
+      SigningAlgorithmSpec.EcDsaSha256,
+      SigningAlgorithmSpec.EcDsaSha384,
+      SigningAlgorithmSpec.MlDsa65,
+    ),
+    keys = NonEmpty(
+      Set,
+      SigningKeySpec.EcCurve25519: SigningKeySpec,
+      SigningKeySpec.EcP256,
+      SigningKeySpec.EcP384,
+      SigningKeySpec.MlDsa65,
+    ),
+  )
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -95,7 +118,16 @@ class LsuIntegrationTest
           .updateAllSvAppConfigs { (name, config) =>
             config.copy(
               localSynchronizerNodes = config.localSynchronizerNodes
-                .copy(successor = config.localSynchronizerNodes.current.some),
+                .copy(successor =
+                  config.localSynchronizerNodes.current
+                    .copy(staticParametersOverrides =
+                      StaticSynchronizerParametersOverrides(
+                        requiredSigningAlgorithmSpecs = Some(successorSigningSpecs.algorithms),
+                        requiredSigningKeySpecs = Some(successorSigningSpecs.keys),
+                      )
+                    )
+                    .some
+                ),
               domainMigrationDumpPath = Some(
                 (SynchronizerUpgradeUtil.migrationTestDumpDir(
                   name
@@ -138,17 +170,17 @@ class LsuIntegrationTest
           .andThen(
             ConfigTransforms
               .updateAllValidatorAppConfigs { (name, config) =>
-                config.copy(
-                  parameters = config.parameters.copy(
-                    circuitBreakers =
-                      if (name == "sv4Validator") CircuitBreakersConfig.never
-                      else config.parameters.circuitBreakers
+                if (name == "sv4Validator")
+                  config.copy(
+                    parameters = config.parameters.copy(
+                      circuitBreakers = CircuitBreakersConfig.never
+                    ),
+                    automation = config.automation.withPausedTrigger[ReceiveFaucetCouponTrigger],
                   )
-                )
+                else config
               }
           )(config)
       })
-      .withBftSequencersSuccessor
       .addConfigTransform((_, config) =>
         ConfigTransforms.useDecentralizedSynchronizerSplitwell()(config)
       )
@@ -213,7 +245,6 @@ class LsuIntegrationTest
           updatedConfig
         )
       })
-      .withSvBftSequencerConnectionDisabled()
       .withAmuletPrice(walletAmuletPrice)
       .withManualStart
 
@@ -401,10 +432,6 @@ class LsuIntegrationTest
         },
       )
 
-      // The serial 1 sequencers are still registered at this point as we only unregister them when the successors give us back a response
-      // and they are still uninitialized here.
-      checkSerial1Sequencers()
-
       def onboardUserAndTapAmulet(
           validatorBackend: ValidatorAppBackendReference,
           walletClient: WalletAppClientReference,
@@ -557,9 +584,9 @@ class LsuIntegrationTest
           clue(s"check ${backend.name} initialized sequencer from synchronizer predecessor") {
             eventuallySucceeds(3.minutes) {
               upgradeSequencerClient.physical_synchronizer_id shouldBe successorPsid
-              upgradeSequencerClient.synchronizer_parameters.static
-                .get()
-                .synchronizerLimits shouldBe SvSynchronizerNodeConfig.defaultSynchronizerLimits
+              val staticParameters = upgradeSequencerClient.synchronizer_parameters.static.get()
+              staticParameters.synchronizerLimits shouldBe SynchronizerLimits.default
+              staticParameters.toInternal.value.requiredSigningSpecs shouldBe successorSigningSpecs
             }
           }
 
@@ -682,20 +709,14 @@ class LsuIntegrationTest
           inside(sv1ScanBackend.listDsoSequencers()) {
             case Seq(DomainSequencers(synchronizerId, sequencers)) =>
               synchronizerId shouldBe decentralizedSynchronizerId
-              sequencers should have size 8
               sequencers.groupBy(_.svName).foreach { case (sv, sequencers) =>
                 clue(s"check sequencers for $sv") {
                   forExactly(1, sequencers) { sequencer =>
                     sequencer.serial shouldBe 0
                   }
-                  if (sv != sv4Backend.config.onboarding.value.name)
+                  if (sv != sv4Backend.config.onboarding.value.name) {
                     forExactly(1, sequencers) { sequencer =>
                       sequencer.serial shouldBe newSynchronizerSerial.value.toLong
-                    }
-                  else {
-                    // sv4 still reports the old serial until it upgrades
-                    forExactly(1, sequencers) { sequencer =>
-                      sequencer.serial shouldBe 1
                     }
                   }
                 }
@@ -807,6 +828,15 @@ class LsuIntegrationTest
                 isSv4Connected = true,
                 Some(sv4Backend),
               )
+            }
+          }
+          sv4ValidatorBackend.validatorAutomation.trigger[ReceiveFaucetCouponTrigger].resume()
+          clue("Scan lists the sv-4 sequencer of the new synchronizer") {
+            eventually(3.minutes) {
+              forExactly(1, sv1ScanBackend.listDsoSequencers().loneElement.sequencers) { s =>
+                s.svName shouldBe sv4Backend.config.onboarding.value.name
+                s.serial shouldBe newSynchronizerSerial.value.toLong
+              }
             }
           }
           clue("Validator also connects to the sv-4 sequencer") {

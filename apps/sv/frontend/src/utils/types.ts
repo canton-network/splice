@@ -9,12 +9,17 @@ import type {
   VoteRequest,
 } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import type { ConfigFieldState } from '../components/form-components/ConfigField';
+import type { CreateUnclaimedRewardsBurnFormData } from '../components/forms/CreateUnclaimedRewardsBurnForm';
 import type { CreateUnallocatedUnclaimedActivityRecordFormData } from '../components/forms/CreateUnallocatedUnclaimedActivityRecordForm';
 import type { GrantRevokeFeaturedAppFormData } from '../components/forms/GrantRevokeFeaturedAppForm';
 import type { OffboardSvFormData } from '../components/forms/OffboardSvForm';
 import type { SetAmuletConfigCompleteFormData } from '../components/forms/SetAmuletConfigRulesForm';
 import type { SetDsoConfigCompleteFormData } from '../components/forms/SetDsoConfigRulesForm';
 import type { UpdateSvRewardWeightFormData } from '../components/forms/UpdateSvRewardWeightForm';
+import type { RegisterSynchronizerFormData } from '../components/forms/RegisterSynchronizerForm';
+import type { ArchiveSynchronizerRegistrationFormData } from '../components/forms/ArchiveSynchronizerRegistrationForm';
+import type { UpdateSynchronizerRegistrationFormData } from '../components/forms/UpdateSynchronizerRegistrationForm';
+import type { RegistrationFields } from '../components/forms/registrationFields';
 
 export interface OffBoardMemberProposal {
   memberToOffboard: string;
@@ -51,6 +56,10 @@ export interface FeatureAppConfigUpdateEntry {
 
 export interface FeatureAppConfigUpdateProposal {
   updates: FeatureAppConfigUpdateEntry[];
+}
+
+export interface UnclaimedRewardsBurnProposal {
+  amount: string;
 }
 
 export interface UnclaimedActivityRecordProposal {
@@ -92,6 +101,20 @@ export interface ConfigChange {
   description?: string;
 }
 
+export interface RegisterSynchronizerProposal extends RegistrationFields {
+  synchronizerId: string;
+}
+
+/** The vote pins a registration contract, not a synchronizer id. */
+export interface ArchiveSynchronizerRegistrationProposal {
+  dedicatedSynchronizerCid: string;
+}
+
+export interface UpdateSynchronizerRegistrationProposal {
+  dedicatedSynchronizerCid: string;
+  newFields: RegistrationFields;
+}
+
 export interface UpdateSvRewardWeightProposal {
   svToUpdate: string;
   currentWeight: string;
@@ -115,7 +138,11 @@ export type Proposal =
   | FeatureAppProposal
   | UnfeatureAppProposal
   | UpdateSvRewardWeightProposal
+  | RegisterSynchronizerProposal
+  | ArchiveSynchronizerRegistrationProposal
+  | UpdateSynchronizerRegistrationProposal
   | UnclaimedActivityRecordProposal
+  | UnclaimedRewardsBurnProposal
   | AmuletRulesConfigProposal
   | DsoRulesConfigProposal
   | UpdateFeatureAppProposal
@@ -127,7 +154,11 @@ export type ProposalActionMap = {
   SRARC_GrantFeaturedAppRight: FeatureAppProposal;
   SRARC_RevokeFeaturedAppRight: UnfeatureAppProposal;
   SRARC_UpdateSvRewardWeight: UpdateSvRewardWeightProposal;
+  SRARC_RegisterSynchronizer: RegisterSynchronizerProposal;
+  SRARC_ArchiveSynchronizerRegistration: ArchiveSynchronizerRegistrationProposal;
+  SRARC_UpdateSynchronizerRegistration: UpdateSynchronizerRegistrationProposal;
   SRARC_CreateUnallocatedUnclaimedActivityRecord: UnclaimedActivityRecordProposal;
+  SRARC_CreateUnclaimedRewardsBurnInstruction: UnclaimedRewardsBurnProposal;
   CRARC_SetConfig: AmuletRulesConfigProposal;
   SRARC_SetConfig: DsoRulesConfigProposal;
   SRARC_UpdateFeaturedAppRight: UpdateFeatureAppProposal;
@@ -170,9 +201,13 @@ export type SupportedActionTag =
   | 'SRARC_RevokeFeaturedAppRight'
   | 'SRARC_SetConfig'
   | 'SRARC_UpdateSvRewardWeight'
+  | 'SRARC_RegisterSynchronizer'
+  | 'SRARC_ArchiveSynchronizerRegistration'
+  | 'SRARC_UpdateSynchronizerRegistration'
   | 'SRARC_CreateUnallocatedUnclaimedActivityRecord'
   | 'SRARC_UpdateFeaturedAppRight'
-  | 'SRARC_CreateFeaturedAppConfigUpdateInstruction';
+  | 'SRARC_CreateFeaturedAppConfigUpdateInstruction'
+  | 'SRARC_CreateUnclaimedRewardsBurnInstruction';
 
 export type ProposalListingStatus =
   'Accepted' | 'In Progress' | 'Implemented' | 'Rejected' | 'Expired' | 'Unknown';
@@ -243,10 +278,14 @@ export interface CreateFeaturedAppConfigUpdateFormData extends CommonProposalFor
 
 export type NonConfigProposalFormData =
   | UpdateSvRewardWeightFormData
+  | RegisterSynchronizerFormData
+  | ArchiveSynchronizerRegistrationFormData
+  | UpdateSynchronizerRegistrationFormData
   | OffboardSvFormData
   | GrantRevokeFeaturedAppFormData
   | CreateUnallocatedUnclaimedActivityRecordFormData
-  | CreateFeaturedAppConfigUpdateFormData;
+  | CreateFeaturedAppConfigUpdateFormData
+  | CreateUnclaimedRewardsBurnFormData;
 
 export type ConfigProposalFormData = SetDsoConfigCompleteFormData | SetAmuletConfigCompleteFormData;
 

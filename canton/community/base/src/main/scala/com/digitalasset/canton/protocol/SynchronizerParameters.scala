@@ -162,6 +162,21 @@ final case class StaticSynchronizerParameters private (
       synchronizerLimits = Some(synchronizerLimits.toProtoV32),
     )
 
+  def toProtoV33: v33.StaticSynchronizerParameters =
+    v33.StaticSynchronizerParameters(
+      requiredSigningSpecs = Some(requiredSigningSpecs.toProtoV30),
+      requiredEncryptionSpecs = Some(requiredEncryptionSpecs.toProtoV30),
+      requiredSymmetricKeySchemes = requiredSymmetricKeySchemes.toSeq.map(_.toProtoEnum),
+      requiredHashAlgorithms = requiredHashAlgorithms.toSeq.map(_.toProtoEnum),
+      requiredCryptoKeyFormats = requiredCryptoKeyFormats.toSeq.map(_.toProtoEnum),
+      requiredSignatureFormats = requiredSignatureFormats.toSeq.map(_.toProtoEnum),
+      topologyChangeDelay = Some(topologyChangeDelay.toProtoPrimitive),
+      enableTransparencyChecks = enableTransparencyChecks,
+      protocolVersion = protocolVersion.toProtoPrimitive,
+      serial = serial.value,
+      synchronizerLimits = Some(synchronizerLimits.toProtoV33),
+    )
+
   override def prettyCompanion: PrettyPrintingCompanion[StaticSynchronizerParameters] =
     StaticSynchronizerParameters
 }
@@ -212,14 +227,27 @@ object StaticSynchronizerParameters
       supportedProtoVersion(_)(fromProtoV32),
       _.toProtoV32,
     ),
+    ProtoVersion(33) -> VersionedProtoCodec(ProtocolVersion.v38)(
+      v33.StaticSynchronizerParameters
+    )(
+      supportedProtoVersion(_)(fromProtoV33),
+      _.toProtoV33,
+    ),
   )
 
   private lazy val rpvForPv36: RepresentativeProtocolVersion[StaticSynchronizerParameters.type] =
     protocolVersionRepresentativeFor(ProtocolVersion.v36)
 
+  // v32 of the proto (used from PV37 onwards, see versioningTable above) introduced
+  // topology_limits, acs_commitment_limits, max_signatures_per_envelope and max_quorum_size; v33
+  // carries them too, so PV37 is the boundary from which these fields can be configured.
   private lazy val rpvForNewBoundsOnPV37
       : RepresentativeProtocolVersion[StaticSynchronizerParameters.type] =
-    protocolVersionRepresentativeFor(ProtocolVersion.newBoundsOnPV37)
+    protocolVersionRepresentativeFor(ProtocolVersion.v37)
+
+  private lazy val rpvForNextValidationBoundPV
+      : RepresentativeProtocolVersion[StaticSynchronizerParameters.type] =
+    protocolVersionRepresentativeFor(ProtocolVersion.v38)
 
   // Proto v30 carries no limits: before PV36 they are the default that fromProtoV30 fills in,
   // so a configured value cannot be silently dropped.
@@ -229,7 +257,7 @@ object StaticSynchronizerParameters
     SynchronizerLimits,
   ](_.synchronizerLimits, "synchronizerLimits", rpvForPv36, SynchronizerLimits.default)
 
-  // Only v32 of the proto carries topology_limits and acs_commitment_limits, so before they cannot be configured. Pinning
+  // Only v32 (and later) of the proto carries topology_limits and acs_commitment_limits, so before they cannot be configured. Pinning
   // them to the default keeps a configured value from being silently dropped on the way to the wire.
   private[protocol] val defaultTopologyLimitsUntil = DefaultValueUntilExclusive[
     StaticSynchronizerParameters,
@@ -253,7 +281,7 @@ object StaticSynchronizerParameters
     AcsCommitmentLimits.default,
   )
 
-  // Only v32 of the proto carries max_signatures_per_envelope
+  // Only v32 (and later) of the proto carries max_signatures_per_envelope
   private[protocol] val defaultMaxSignaturesPerEnvelopeLimitUntil = DefaultValueUntilExclusive[
     StaticSynchronizerParameters,
     StaticSynchronizerParameters.type,
@@ -265,7 +293,7 @@ object StaticSynchronizerParameters
     TransactionProtocolLimits.default.maxSignaturesPerEnvelope,
   )
 
-  // Only v32 of the proto carries max_quorum_size
+  // Only v32 (and later) of the proto carries max_quorum_size
   private[protocol] val defaultMaxQuorumSizeUntil = DefaultValueUntilExclusive[
     StaticSynchronizerParameters,
     StaticSynchronizerParameters.type,
@@ -277,12 +305,157 @@ object StaticSynchronizerParameters
     TransactionProtocolLimits.default.maxQuorumSize,
   )
 
+  // Only v33 (and later) of the proto carries bft_orderer_limits
+  private[protocol] val defaultBftOrdererLimitsUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    BftOrdererLimits,
+  ](
+    _.synchronizerLimits.bftOrdererLimits,
+    "synchronizerLimits.bftOrdererLimits",
+    rpvForNextValidationBoundPV,
+    BftOrdererLimits.default,
+  )
+
+  // Only v33 (and later) of the proto carries max_sequencers_per_synchronizer
+  private[protocol] val defaultMaxSequencersPerSynchronizerUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.maxSequencersPerSynchronizer,
+    "synchronizerLimits.maxSequencersPerSynchronizer",
+    rpvForNextValidationBoundPV,
+    SynchronizerLimits.DefaultMaxSequencersPerSynchronizer,
+  )
+
+  // Only v33 (and later) of the proto carries max_vetted_packages_per_participant
+  private[protocol] val defaultMaxVettedPackagesPerParticipantUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.topologyLimits.maxVettedPackagesPerParticipant,
+    "synchronizerLimits.topologyLimits.maxVettedPackagesPerParticipant",
+    rpvForNextValidationBoundPV,
+    TopologyLimits.default.maxVettedPackagesPerParticipant,
+  )
+
+  // Only v33 (and later) of the proto carries max_mediators_per_group
+  private[protocol] val defaultMaxMediatorsPerGroupUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.topologyLimits.maxMediatorsPerGroup,
+    "synchronizerLimits.topologyLimits.maxMediatorsPerGroup",
+    rpvForNextValidationBoundPV,
+    TopologyLimits.default.maxMediatorsPerGroup,
+  )
+
+  // Only v33 (and later) of the proto carries max_signatures_per_transaction
+  private[protocol] val defaultMaxSignaturesPerTransactionUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.topologyLimits.maxSignaturesPerTransaction,
+    "synchronizerLimits.topologyLimits.maxSignaturesPerTransaction",
+    rpvForNextValidationBoundPV,
+    TopologyLimits.default.maxSignaturesPerTransaction,
+  )
+
+  // Only v33 (and later) of the proto carries max_transaction_hashes_per_multi_signature
+  private[protocol] val defaultMaxTransactionHashesPerMultiSignatureUntil =
+    DefaultValueUntilExclusive[
+      StaticSynchronizerParameters,
+      StaticSynchronizerParameters.type,
+      PositiveInt,
+    ](
+      _.synchronizerLimits.topologyLimits.maxTransactionHashesPerMultiSignature,
+      "synchronizerLimits.topologyLimits.maxTransactionHashesPerMultiSignature",
+      rpvForNextValidationBoundPV,
+      TopologyLimits.default.maxTransactionHashesPerMultiSignature,
+    )
+
+  // Only v33 (and later) of the proto carries max_transactions_per_broadcast
+  private[protocol] val defaultMaxTransactionsPerBroadcastUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.topologyLimits.maxTransactionsPerBroadcast,
+    "synchronizerLimits.topologyLimits.maxTransactionsPerBroadcast",
+    rpvForNextValidationBoundPV,
+    TopologyLimits.default.maxTransactionsPerBroadcast,
+  )
+
+  // Only v33 (and later) of the proto carries max_endpoints_per_sequencer_connection
+  private[protocol] val defaultMaxEndpointsPerSequencerConnectionUntil =
+    DefaultValueUntilExclusive[
+      StaticSynchronizerParameters,
+      StaticSynchronizerParameters.type,
+      PositiveInt,
+    ](
+      _.synchronizerLimits.topologyLimits.maxEndpointsPerSequencerConnection,
+      "synchronizerLimits.topologyLimits.maxEndpointsPerSequencerConnection",
+      rpvForNextValidationBoundPV,
+      TopologyLimits.default.maxEndpointsPerSequencerConnection,
+    )
+
+  // Only v33 (and later) of the proto carries max_views_per_message
+  private[protocol] val defaultMaxViewsPerMessageUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.transactionProtocolLimits.maxViewsPerMessage,
+    "synchronizerLimits.transactionProtocolLimits.maxViewsPerMessage",
+    rpvForNextValidationBoundPV,
+    TransactionProtocolLimits.default.maxViewsPerMessage,
+  )
+
+  // Only v33 (and later) of the proto carries max_contracts_per_view
+  private[protocol] val defaultMaxContractsPerViewUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.transactionProtocolLimits.maxContractsPerView,
+    "synchronizerLimits.transactionProtocolLimits.maxContractsPerView",
+    rpvForNextValidationBoundPV,
+    TransactionProtocolLimits.default.maxContractsPerView,
+  )
+
+  // Only v33 (and later) of the proto carries max_external_call_results_per_view
+  private[protocol] val defaultMaxExternalCallResultsPerViewUntil = DefaultValueUntilExclusive[
+    StaticSynchronizerParameters,
+    StaticSynchronizerParameters.type,
+    PositiveInt,
+  ](
+    _.synchronizerLimits.transactionProtocolLimits.maxExternalCallResultsPerView,
+    "synchronizerLimits.transactionProtocolLimits.maxExternalCallResultsPerView",
+    rpvForNextValidationBoundPV,
+    TransactionProtocolLimits.default.maxExternalCallResultsPerView,
+  )
+
   override val invariants = Seq(
     defaultSynchronizerLimitsUntil,
     defaultTopologyLimitsUntil,
     defaultAcsCommitmentLimitsUntil,
     defaultMaxSignaturesPerEnvelopeLimitUntil,
     defaultMaxQuorumSizeUntil,
+    defaultBftOrdererLimitsUntil,
+    defaultMaxSequencersPerSynchronizerUntil,
+    defaultMaxVettedPackagesPerParticipantUntil,
+    defaultMaxMediatorsPerGroupUntil,
+    defaultMaxSignaturesPerTransactionUntil,
+    defaultMaxTransactionHashesPerMultiSignatureUntil,
+    defaultMaxTransactionsPerBroadcastUntil,
+    defaultMaxEndpointsPerSequencerConnectionUntil,
+    defaultMaxViewsPerMessageUntil,
+    defaultMaxContractsPerViewUntil,
+    defaultMaxExternalCallResultsPerViewUntil,
   )
 
   override def name: String = "static synchronizer parameters"
@@ -469,6 +642,28 @@ object StaticSynchronizerParameters
       synchronizerParametersP.topologyChangeDelay,
       parseRequired(
         SynchronizerLimits.fromProtoV32,
+        "synchronizer_limits",
+        synchronizerParametersP.synchronizerLimits,
+      ),
+    )
+
+  def fromProtoV33(
+      synchronizerParametersP: v33.StaticSynchronizerParameters
+  ): ParsingResult[StaticSynchronizerParameters] =
+    fromProtoCommon(
+      ProtoVersion(33),
+      synchronizerParametersP.requiredSigningSpecs,
+      synchronizerParametersP.requiredEncryptionSpecs,
+      synchronizerParametersP.requiredSymmetricKeySchemes,
+      synchronizerParametersP.requiredHashAlgorithms,
+      synchronizerParametersP.requiredCryptoKeyFormats,
+      synchronizerParametersP.requiredSignatureFormats,
+      synchronizerParametersP.protocolVersion,
+      synchronizerParametersP.serial,
+      synchronizerParametersP.enableTransparencyChecks,
+      synchronizerParametersP.topologyChangeDelay,
+      parseRequired(
+        SynchronizerLimits.fromProtoV33,
         "synchronizer_limits",
         synchronizerParametersP.synchronizerLimits,
       ),
@@ -820,7 +1015,7 @@ object DynamicSynchronizerParameters
     )
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v36)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(
       v30.DynamicSynchronizerParameters
     )(
       supportedProtoVersion(_)(fromProtoV30),

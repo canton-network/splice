@@ -2,49 +2,24 @@
 
 {/* Add all release notes in this section */}
 
-  - Participant
+  - SV, Scan and Validator Apps
 
-    - **Breaking** The participant's repair service (`canton.features.enable-repair-commands`) is now disabled by default.
-      This was originally announced for 0.10.0, but the default change was blocked by a bug.
-      **SVs must enable the repair service**, as Scan's `/v0/acs/{party}` endpoint, which validators use to restore from an identities dump,
-      exports the ACS through it. To enable it, set `enableRepairCommands: true` in the `splice-participant` Helm chart
-      (see updated example `participant-values.yaml` for SVs).
-      Validators only need the repair service while restoring from an identities dump (`migrateValidatorParty`) or while running
-      repair commands such as `participant.repair.import_acs`.
-      The Docker Compose validator's `start.sh -i` enables the repair service automatically for the restore.
-
-  - Scan App
-
-    - SVs can enable bulk storage: Scan exports its update history and daily ACS snapshots to S3-compatible object
-      storage. It is optional for now. See [SV Bulk Storage](https://docs.canton.network/global-synchronizer/production-operations/sv-bulk-storage)
-      for the buckets, credentials and Helm values, and the commented `bulkStorage` section in the example `scan-values.yaml`.
+    - The validator app no longer stores any update history.
+      A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
 
   - SV App
 
-    - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
-      Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
+    - SV participants are always connected only to their own sequencer now after onboarding,
+      mirroring the established practice.
+      SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true`
+      and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
+      Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
 
   - Validator
 
-    - Fix bug causing the validator app to retry renewing transfer preapprovals that have already expired.
-      Such renewals always fail and retrying them can in some cases prevent the renewal of other preapprovals.
-      Also skip renewals for preapprovals expiring within the configured automation clock skew.
+    - Skip transfer preapproval renewals when the preapproval expires within the configured automation clock skew.
 
 ## Upcoming for next minor release (template):
-
-  - Helm charts and Docker images
-
-    - **Breaking** The deprecated `splice-postgres` Helm chart has been removed. Run Splice against a PostgreSQL
-      instance that you provision yourself; see the [migration guide](https://docs.canton.network/global-synchronizer/production-operations/validator-postgres-migration).
-
-    - `splice-participant`: new required value `nodeIdentifier`. Canton now initializes the
-      participant's identity itself, so the chart must be given the same node identifier that
-      the controlling SV or validator app expects, i.e. the previous `nodeIdentifier` of `splice-sv-node`
-      or `splice-validator`. Set it in `participant-values.yaml`.
-
-    - `splice-participant`: new value `enableAutoInit`, default `true`. Set it to `false` when the
-      participant's identity comes from elsewhere, e.g. while restoring from an identities dump or
-      when using an offline root namespace key.
 
 {/* If you introduce any breaking changes in the next minor release,
     then in addition to the release notes as above,
@@ -55,7 +30,7 @@
 
     | Breaking API Changes | Protocol Changes  | Daml Model Changes |
     | :------------------- | :---------------- | :----------------- |
-    | no                   | no                | yes                |
+    | no                   | no                | no                 |
 
     Details:
 
@@ -63,72 +38,6 @@
 
     - Breaking Deployment Changes:
 
-      - the `splice-participant` helm chart now requires `nodeIdentifier`. copy the value that you previously set on the sv app or validator app helm charts.
-
     - Protocol Changes:
 
     - Daml Model Changes:
-
-      - Token standard V2, iterated settlement: fixed `settlementFactoryV2_settleBatchDefaultImpl` in
-        `splice-token-standard-utils` so that it validates the `nextIterationFunding` that the executors
-        pass in `FinalizedAllocation`, instead of the `nextIterationFunding` stored in the allocation.
-        This fixes two bugs and changes the behavior of registries that use this default implementation:
-
-        - Allocations with a zero next iteration funding amount, e.g., `{"X": 0.0}`, could not be settled
-          via the settlement factory, although they can be created. They can be settled now.
-          Zero amounts are valid, e.g., for an authorizer that expects net incoming transfers
-          in the next iteration and thus does not need to reserve any funding.
-        - The executors' next iteration funding was not validated by the factory at all. It now rejects
-          negative amounts, and any next iteration funding for allocations that do not enable iterated settlement,
-          i.e., that have `nextIterationFunding = None`. Canton Coin already rejected both in its `Allocation_Settle`
-          choice. Other registries relying on the default implementation now reject them as well.
-
-        **Registries** that call `settlementFactoryV2_settleBatchDefaultImpl` or `fetchAndValidateAllocations`
-        from `splice-token-standard-utils`: we recommend that you upgrade to version 2.0.2 or later,
-        and make sure that your allocation implementation itself rejects negative next iteration funding amounts.
-        Without the upgrade, your registry cannot settle zero-funded allocations, and it does not validate the
-        funding passed by the executors.
-
-        The documentation of `AllocationSpecification.nextIterationFunding` now states that amounts MUST be
-        non-negative, and the documentation of the token standard V2 allocation API now states that wallets MUST
-        copy `SettlementInfo` and the transfer leg sides verbatim from the settlement request.
-        Registries MAY require an exact match.
-
-      - `DsoRules_SetSynchronizerNodeConfig` now takes the node states of all other SVs and rejects a config
-        that newly claims a sequencer or mediator id that another SV already claims for the same synchronizer.
-        SV apps pass the node states once this version is vetted.
-
-      - Security hardening: add extra assertions to the `WalletAppInstall` choices.
-
-      - `splice-wallet` now depends on `splice-util-batched-markers` and `splice-util-token-standard-wallet`.
-        The versions of these packages that validators vet now follow the voted `splice-wallet` version.
-
-      - All Canton Coin transactions now emit token standard V2 transaction-history events, i.e.,
-        `EventLog_HoldingsChange` events reported by the DSO party. Clients can rely on these events
-        to parse the history of all Canton Coin holdings.
-
-      - To guarantee this, the minimum supported Daml package versions are raised to the ones introduced
-        in Splice 0.6.11, which are the first to implement the token standard V2:
-
-          | name | version |
-          | :--- | :--- |
-          | amulet | 0.1.21 |
-          | amuletNameService | 0.1.22 |
-          | dsoGovernance | 0.1.27 |
-          | validatorLifecycle | 0.1.8 |
-          | wallet | 0.1.22 |
-          | walletPayments | 0.1.21 |
-
-        Nodes no longer upload or vet older versions of these packages, and downgrading the Daml models
-        below these versions is no longer supported.
-
-      - Added a new template `ActivityRecorder` in `splice-amulet` to support extra activity reporting
-        by dedicated synchronizers, as specified by the
-        [CIP-0104 App Activity Recording Extension Hook](https://github.com/canton-foundation/cips/blob/main/cip-0104/cip-0104.md#app-activity-recording-extension-hook).
-        Unlike the nonconsuming choice in the CIP's sketch, `ActivityRecorder_DsoRecordActivity` is consuming:
-        activity is recorded by creating a fresh `ActivityRecorder` and immediately exercising the choice on it.
-        Thereby any DSO-controlled code can record activity without first having to fetch
-        a shared, long-lived `ActivityRecorder` contract.
-
-    - The deprecated `splice-postgres` Helm chart has been removed. Run Splice against a PostgreSQL
-      instance that you provision yourself; see the [migration guide](https://docs.canton.network/global-synchronizer/production-operations/validator-postgres-migration).

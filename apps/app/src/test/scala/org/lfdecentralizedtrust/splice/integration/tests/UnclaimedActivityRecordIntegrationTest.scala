@@ -21,6 +21,8 @@ import org.lfdecentralizedtrust.splice.util.TriggerTestUtil
 import org.lfdecentralizedtrust.splice.util.WalletTestUtil
 import org.lfdecentralizedtrust.splice.wallet.automation.CollectRewardsAndMergeAmuletsTrigger
 import com.daml.ledger.javaapi.data.Identifier
+import com.digitalasset.canton.logging.SuppressionRule
+import org.slf4j.event.Level
 
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -33,11 +35,6 @@ class UnclaimedActivityRecordIntegrationTest
     extends SvIntegrationTestBase
     with TriggerTestUtil
     with WalletTestUtil {
-
-  // TODO(#3549): scan_txlog does not handle unclaimed activity records correctly, so this is currently disabled.
-  //  We should decide whether we want to fix scan_txlog for UnclaimedActivityRecords, or narrow its scope enough that we won't care
-  //  (i.e. don't try to be complete, don't use it to assert on scan's aggregates, etc)
-  override protected def runUpdateHistorySanityCheck: Boolean = false
 
   override def environmentDefinition
       : org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition =
@@ -76,54 +73,63 @@ class UnclaimedActivityRecordIntegrationTest
     val aliceParty = aliceValidatorBackend.onboardUser(aliceUserName)
     val amountToMint = 15.0
 
-    setTriggersWithin(
-      triggersToPauseAtStart = allocateTriggers
-    ) {
+    loggerFactory.assertEventuallyLogsSeq(
+      SuppressionRule.forLogger[ExpiredUnallocatedUnclaimedActivityRecordTrigger] &&
+        SuppressionRule.LevelAndAbove(Level.WARN)
+    )(
       setTriggersWithin(
-        triggersToPauseAtStart = expiredUnallocatedTriggers,
-        triggersToResumeAtStart = Seq.empty,
+        triggersToPauseAtStart = allocateTriggers
       ) {
-        actAndCheck(
-          "Creating vote request", {
-            val action = new ARC_DsoRules(
-              new SRARC_CreateUnallocatedUnclaimedActivityRecord(
-                new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
-                  aliceParty.toProtoPrimitive,
-                  BigDecimal(amountToMint).bigDecimal,
-                  "alice is doing great - vote",
-                  Instant.now().plus(10, ChronoUnit.SECONDS),
+        setTriggersWithin(
+          triggersToPauseAtStart = expiredUnallocatedTriggers,
+          triggersToResumeAtStart = Seq.empty,
+        ) {
+          actAndCheck(
+            "Creating vote request", {
+              val action = new ARC_DsoRules(
+                new SRARC_CreateUnallocatedUnclaimedActivityRecord(
+                  new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
+                    aliceParty.toProtoPrimitive,
+                    BigDecimal(amountToMint).bigDecimal,
+                    "alice is doing great - vote",
+                    Instant.now().plus(10, ChronoUnit.SECONDS),
+                  )
                 )
               )
-            )
-            sv1Backend.createVoteRequest(
-              sv1Party.toProtoPrimitive,
-              action,
-              "url",
-              "alice is doing great",
-              sv1Backend.getDsoInfo().dsoRules.payload.config.voteRequestTimeout,
-              None,
-            )
-          },
-        )(
-          "vote request and UnallocatedUnclaimedActivityRecord have been created",
-          _ => {
+              sv1Backend.createVoteRequest(
+                sv1Party.toProtoPrimitive,
+                action,
+                "url",
+                "alice is doing great",
+                sv1Backend.getDsoInfo().dsoRules.payload.config.voteRequestTimeout,
+                None,
+              )
+            },
+          )(
+            "vote request and UnallocatedUnclaimedActivityRecord have been created",
+            _ => {
+              sv1Backend.participantClient.ledger_api_extensions.acs
+                .filterJava(UnallocatedUnclaimedActivityRecord.COMPANION)(
+                  dsoParty
+                ) should not be empty withClue "UnallocatedUnclaimedActivityRecord"
+            },
+          )
+        }
+
+        clue("UnallocatedUnclaimedActivityRecord gets archived") {
+          eventually(60.seconds) {
             sv1Backend.participantClient.ledger_api_extensions.acs
               .filterJava(UnallocatedUnclaimedActivityRecord.COMPANION)(
                 dsoParty
-              ) should not be empty withClue "UnallocatedUnclaimedActivityRecord"
-          },
-        )
-      }
-
-      clue("UnallocatedUnclaimedActivityRecord gets archived") {
-        eventually(60.seconds) {
-          sv1Backend.participantClient.ledger_api_extensions.acs
-            .filterJava(UnallocatedUnclaimedActivityRecord.COMPANION)(
-              dsoParty
-            ) shouldBe empty withClue "UnallocatedUnclaimedActivityRecord"
+              ) shouldBe empty withClue "UnallocatedUnclaimedActivityRecord"
+          }
         }
-      }
-    }
+      },
+      logs => {
+        logs should not be empty
+        forAll(logs)(_.message should include("expired without being allocated"))
+      },
+    )
   }
 
   "An UnclaimedActivityRecord gets expired" in { implicit env =>

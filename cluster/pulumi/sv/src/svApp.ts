@@ -9,7 +9,7 @@ import {
   ExactNamespace,
   failOnAppVersionMismatch,
   getAdditionalJvmOptions,
-  getSvAppApiAudience,
+  getApiAudience,
   initialPackageConfigJson,
   initialSynchronizerFeesConfig,
   InstalledHelmChart,
@@ -117,7 +117,7 @@ export function installSvApp(
     onboardingPollingInterval: config.onboardingPollingInterval,
     enablePostgresMetrics: true,
     auth: {
-      audience: getSvAppApiAudience(config.auth0Client.getCfg(), xns.logicalName),
+      audience: getApiAudience('svAppApi', xns.logicalName),
       jwksUrl: `https://${config.auth0Client.getCfg().auth0Domain}/.well-known/jwks.json`,
     },
     contactPoint: daContactPoint,
@@ -135,12 +135,6 @@ export function installSvApp(
     resources: config.svApp?.resources,
     periodicTopologySnapshotConfig: config.periodicTopologySnapshotConfig,
     persistentDataPvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: config.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   } as ChartValues;
 
   if (config.onboarding.type == 'join-with-key') {

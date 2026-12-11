@@ -14,6 +14,7 @@ import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
 import com.digitalasset.canton.sequencing.{
   GrpcSequencerConnection,
+  SequencerConnectionPenaltyConfig,
   SequencerConnections,
   SubmissionRequestAmplification,
 }
@@ -125,6 +126,7 @@ class SynchronizerConnector(
               ),
               sequencerConnectionPoolDelays = config.sequencerConnectionPoolDelays.toInternal,
               subscriptionLivenessLimits = config.subscriptionLivenessLimits.toInternal,
+              sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
             ),
         )
     }
@@ -250,6 +252,7 @@ class SynchronizerConnector(
                     Thresholds.sequencerConnectionsLivenessMargin(nonEmptyConnections.size),
                   sequencerConnectionPoolDelays = config.sequencerConnectionPoolDelays.toInternal,
                   subscriptionLivenessLimits = config.subscriptionLivenessLimits.toInternal,
+                  sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
                 )
             }
           }

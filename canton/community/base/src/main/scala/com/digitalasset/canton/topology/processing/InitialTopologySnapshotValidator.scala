@@ -27,8 +27,8 @@ import com.digitalasset.canton.topology.transaction.{
   TopologyMapping,
 }
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.PekkoUtil
 import com.digitalasset.canton.util.PekkoUtil.syntax.*
-import com.digitalasset.canton.util.{ErrorUtil, PekkoUtil}
 import com.digitalasset.nonempty.NonEmpty
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.Materializer
@@ -135,16 +135,44 @@ class InitialTopologySnapshotValidator(
       }
     }
 
+    val sourceWithCheckedTimestamps = initialSnapshotSource
+      // ensure that the stream is ordered with monotonically increasing sequenced times, otherwise the
+      // groupAdjacentBy yields unexpected batches of topology transactions
+      .statefulMap(() => (SequencedTime.MinValue, EffectiveTime.MinValue))(
+        { case ((prevTimestamp, prevValidFrom), current) =>
+          if (current.sequenced < prevTimestamp)
+            throw new IllegalArgumentException(
+              s"Received non-monotonic sequenced times. previous=$prevTimestamp, current: ${current.sequenced} from event $current"
+            )
+          if (current.validFrom < prevValidFrom)
+            throw new IllegalArgumentException(
+              s"Received non-monotonic effective times. previous=$prevValidFrom, current: ${current.validFrom} from event $current"
+            )
+          if (prevValidFrom != current.validFrom && prevTimestamp == current.sequenced)
+            throw new IllegalArgumentException(
+              s"Received different effective times for the same sequenced time: previous=$prevValidFrom, current: ${current.validFrom} from event $current"
+            )
+
+          if (prevValidFrom == current.validFrom && prevTimestamp != current.sequenced)
+            throw new IllegalArgumentException(
+              s"Received different sequenced times for the same effective time: previous=$prevTimestamp, current: ${current.sequenced} from event $current"
+            )
+
+          ((current.sequenced, current.validFrom), current)
+        },
+        onComplete = _ => None,
+      )
+
     if (!topologyConfig.validateInitialTopologySnapshot) {
       logger.info("Skipping initial topology snapshot validation")
 
       val directInsertGraph =
-        initialSnapshotSource
+        sourceWithCheckedTimestamps
           // TODO(#34655): pass a close context to this method and add a killswitch here that gets pulled on close
           //               (be careful to cleanup the "scheduling" of pulling the killswitch in via OnShutdownRunner, ...)
           // NOTE: bulkInsert numbers the transactions with the same validFrom from 0 in every call,
           // so never split them across calls
-          .groupedAdjacentBy(_.validFrom)
+          .groupedAdjacentBy(_.sequenced)
           .groupedWeighted(batchingConfig.maxTopologyUpdateBatchSize.value.toLong)(_.size.toLong)
           .map(_.flatten)
           .mapAsyncUS(1) { txs =>
@@ -163,28 +191,10 @@ class InitialTopologySnapshotValidator(
       )
 
       val validatingGraph =
-        initialSnapshotSource
+        sourceWithCheckedTimestamps
           // TODO(#34655): pass a close context to this method and add a killswitch here that gets pulled on close
           //               (be careful to cleanup the "scheduling" of pulling the killswitch in via OnShutdownRunner, ...)
-
-          // ensure that the stream is ordered with monotonically increasing sequenced times, otherwise the
-          // groupAdjacentBy yields unexpected batches of topology transactions
-          .statefulMap(() => (SequencedTime.MinValue, EffectiveTime.MinValue))(
-            { case ((prevTimestamp, prevValidFrom), current) =>
-              ErrorUtil.requireArgument(
-                prevTimestamp <= current.sequenced,
-                s"Received non-monotonic sequenced times. previous=$prevTimestamp, current: ${current.sequenced} from event $current",
-              )
-              ErrorUtil.requireArgument(
-                prevValidFrom <= current.validFrom,
-                s"Received non-monotonic `validFrom` times. previous=$prevValidFrom, current: ${current.validFrom} from event $current",
-              )
-
-              ((current.sequenced, current.validFrom), current)
-            },
-            onComplete = _ => None,
-          )
-          .groupedAdjacentBy(tx => (tx.sequenced, tx.validFrom))
+          .groupedAdjacentBy(_.sequenced)
           .async
           .mapAsync(1) { txs =>
             val txsNonEmpty = NonEmpty

@@ -26,8 +26,6 @@ lazy val `canton-community-testing` = BuildCommon.`canton-community-testing`
 lazy val `canton-wartremover-extension` = BuildCommon.`canton-wartremover-extension`
 lazy val `canton-ledger-api-value` = BuildCommon.`canton-ledger-api-value`
 lazy val `canton-ledger-json-api` = BuildCommon.`canton-ledger-json-api`
-lazy val `canton-sequencer-driver-api` = BuildCommon.`canton-sequencer-driver-api`
-lazy val `canton-community-reference-driver` = BuildCommon.`canton-community-reference-driver`
 lazy val `canton-traffic-enforcement-component` = BuildCommon.`canton-traffic-enforcement-component`
 lazy val `daml-lf-transaction-test-lib` = BuildCommon.`daml-lf-transaction-test-lib`
 lazy val `daml-lf-data-scalacheck` = BuildCommon.`daml-lf-data-scalacheck`
@@ -48,15 +46,6 @@ inThisBuild(
     resolvers += ("Canton snapshots" at "artifactregistry://europe-maven.pkg.dev/da-images/public-maven-unstable"),
   )
 )
-
-// relativize semantic DB target root which is part of the scalac options
-// https://github.com/sbt/sbt/issues/6027#issuecomment-717064450
-Seq(Compile, Test).flatMap { c =>
-  (c / semanticdbTargetRoot) := {
-    val old = (c / semanticdbTargetRoot).value.toPath
-    (LocalRootProject / baseDirectory).value.toPath.relativize(old).toFile
-  }
-}
 
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
@@ -371,7 +360,9 @@ lazy val `splice-api-token-metadata-v1-daml`: Project =
         baseDirectory.value / "openapi-ts-client" / "package.json"
       ),
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value / "openapi-ts-client",
+      // The client is not an npm workspace: token-standard/generated-packages.json lists it and
+      // the install in token-standard compiles and links it.
+      npmRootDir := baseDirectory.value / "..",
     )
 
 lazy val `splice-api-token-holding-v1-daml` =
@@ -740,10 +731,15 @@ lazy val `token-standard-cli` =
         ),
       ),
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / ".." / "package.json",
+        baseDirectory.value / ".." / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ damlTsCodegen.value ++ (`splice-api-token-metadata-v1-daml` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value,
+      // Install from the workspace root: an install started in the cli workspace skips the
+      // root's own dependencies, which the generated OpenAPI clients need.
+      npmRootDir := baseDirectory.value / "..",
       npmTest := {
         val log = streams.value.log
         (Test / compile).value
@@ -752,7 +748,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "test:sbt"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmFix := {
@@ -762,7 +758,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "fix"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmLint := {
@@ -772,7 +768,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "check"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       Compile / compile := {
@@ -802,8 +798,12 @@ lazy val `party-allocator` =
           false,
         ),
       ),
+      // The generated OpenAPI client is not an npm dependency: generated-packages.json lists it and
+      // the install links it. The token-standard install compiles it and provides its dependencies.
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ (`token-standard-cli` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
       npmRootDir := baseDirectory.value,
@@ -1975,7 +1975,7 @@ lazy val pulumi =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2016,7 +2016,7 @@ lazy val `load-tester` =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2330,12 +2330,10 @@ checkErrors := {
     import better.files.File
     val logSpecificIgnores =
       if (File(ignorePatternsFilename(logName)).exists()) Seq(logName) else Seq.empty
-    // TODO (#8263): merge canton_log_bft into canton_log, DA BFT is always enabled now
-    val bftIgnore = Seq("canton_log_bft")
 
     val simtimeIgnorePatterns = if (usesSimtime) Seq("canton_log_simtime_extra") else Seq.empty
     val beforeIgnorePatterns =
-      Seq("canton_log") ++ simtimeIgnorePatterns ++ logSpecificIgnores ++ bftIgnore
+      Seq("canton_log") ++ simtimeIgnorePatterns ++ logSpecificIgnores
     val afterIgnorePatterns =
       beforeIgnorePatterns ++ Seq("canton_log_shutdown_extra") ++ logSpecificIgnores
 
@@ -2557,8 +2555,17 @@ updateTestConfigForParallelRuns := {
     ).exists(name.contains)
   def isDockerComposeBasedTest(name: String): Boolean =
     name contains "DockerCompose"
+  // Bulk storage tests that need neither S3 nor Canton
+  val bulkStorageTestsWithoutS3 = Seq(
+    "BulkStorageBackfillingTest",
+    "BulkStorageUpdateDecoderTest",
+    "BulkStorageWritersGateTest",
+    "UpdateHistoryLoadFromBulkStorageTest",
+  )
+  def isBulkStorageTestWithS3(name: String): Boolean =
+    name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))
   def isWithDockerWithoutCantonTest(name: String): Boolean =
-    name.contains("LocalNet") || name.contains("BulkStorage") || name.contains("S3Upload")
+    name.contains("LocalNet") || isBulkStorageTestWithS3(name) || name.contains("S3Upload")
   def isWithDockerWithSimtimeCantonTest(name: String): Boolean =
     Seq("ScanTimeBasedIntegrationTest", "ScanNewNetworkBackfillingTimeBasedIntegrationTest")
       .exists(name.contains)
