@@ -1561,6 +1561,14 @@ closeVoteRequestCmd dsoRulesCid sv requestCid = exerciseCmd dsoRulesCid DsoRules
   amuletRulesCid = None
   sv = Some sv
 
+-- | The failure of a vote of the given SV before the given cooldown has passed since its latest vote, cast at the given
+-- time.
+expectVoteCooldownNotPassed : Party -> RelTime -> Time -> FailureStatusCheck
+expectVoteCooldownNotPassed sv cooldown latestVoteAt =
+  expectErrorId "stdlib.daml.com/deadline-not-exceeded" <>
+  expectMessageContains
+    ("deadline 'voteCooldownTime for " <> partyToText sv <> "' at " <> show (latestVoteAt `addRelTime` cooldown))
+
 testVoteDelegationRequiresVoterPartyOtherThanSv : Script ()
 testVoteDelegationRequiresVoterPartyOtherThanSv = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
@@ -2104,3 +2112,203 @@ testVoteDelegationDecidesVoteRequest = do
     opsParties = None
   [] <- query @VoteRequest dso
   pure ()
+
+-- | The operator and the voter party of an SV share the SV's one vote on a vote request: a vote by either of them
+-- replaces the SV's earlier vote, whoever cast it, and only the latest vote counts when the request is closed.
+testVoteDelegationLatestVoteCounts : Script ()
+testVoteDelegationLatestVoteCounts = do
+  (app, dso, (sv1, sv2, sv3, sv4)) <- initMainNet
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+
+  delegationCid <- submit sv2 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv2
+    voterParty
+
+  -- sv1 requests a vote, and sv3 and sv4 reject it
+  let action = grantFeaturedAppRightAction provider
+  let reason = Reason with url = ""; body = "request"
+  requestedAt <- getTime
+  requested <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
+    requester = sv1
+    voterParty = None
+    action
+    reason
+    targetEffectiveAt = None
+    voteRequestTimeout = Some (days 5)
+  requestCid <- castVote app sv3 requested.voteRequest False
+  requestCid <- castVote app sv4 requestCid False
+
+  let sv2Vote accept body = Vote with
+        sv = sv2
+        accept
+        reason = Reason with url = ""; body
+        optCastAt = None
+        optVoterParty = None
+  let rejectionBy sv = Vote with
+        sv
+        accept = False
+        reason = Reason with url = ""; body = ""
+        optCastAt = Some requestedAt
+        optVoterParty = None
+  -- the request with the given vote of sv2, and the votes of the other SVs as cast above
+  let expectedRequest recordedSv2Vote = VoteRequest with
+        dso
+        requester = "sv1"
+        action
+        reason
+        voteBefore = requestedAt `addRelTime` days 5
+        votes = Map.fromList
+          [ ("sv1", requesterVote sv1 requestedAt None)
+          , ("sv2", recordedSv2Vote)
+          , ("sv3", rejectionBy sv3)
+          , ("sv4", rejectionBy sv4)
+          ]
+        trackingCid = Some requested.voteRequest
+        targetEffectiveAt = None
+        optRequesterVoterParty = None
+
+  -- sv2's operator rejects as well, which makes three rejections, as many votes as a decision requires. The script
+  -- leaves the request open, where the automation of the SV app would close it, to show what a later vote does.
+  operatorVoted <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
+    requestCid
+    vote = sv2Vote False "operator rejects"
+    voterParty = None
+  Some voteRequest <- queryContractId dso operatorVoted.voteRequest
+  voteRequest === expectedRequest ((sv2Vote False "operator rejects") with optCastAt = Some requestedAt)
+
+  -- After the cooldown, sv2's voter party accepts through the delegation. Its vote replaces the operator's, whose
+  -- rejection no longer counts: the request is no longer decided, and closing it fails.
+  passTime (minutes 1)
+  voterPartyVotedAt <- getTime
+  voteRequestDisclosure <- queryDisclosure' dso operatorVoted.voteRequest
+  voterPartyVoted <- submitWithDisclosures' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+      dsoRulesCid
+      castVote = DsoRules_CastVote with
+        requestCid = operatorVoted.voteRequest
+        vote = sv2Vote True "voter party accepts"
+        voterParty = Some voterParty
+  Some voteRequest <- queryContractId dso voterPartyVoted.voteRequest
+  voteRequest === expectedRequest
+    ((sv2Vote True "voter party accepts") with optCastAt = Some voterPartyVotedAt; optVoterParty = Some voterParty)
+  submitMustFail'' (expectMessageContains "no definite outcome for voting request without effectivity")
+    (actAs sv1 <> readAs dso) $
+    closeVoteRequestCmd dsoRulesCid sv1 voterPartyVoted.voteRequest
+
+  -- After the cooldown, sv2's operator rejects again. Its vote replaces the voter party's, whose acceptance no
+  -- longer counts: there are three rejections again, and closing the request shortly after rejects it.
+  passTime (minutes 1)
+  operatorVotedAgainAt <- getTime
+  operatorVotedAgain <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
+    requestCid = voterPartyVoted.voteRequest
+    vote = sv2Vote False "operator rejects again"
+    voterParty = None
+  let latestRequest = expectedRequest
+        ((sv2Vote False "operator rejects again") with optCastAt = Some operatorVotedAgainAt)
+  Some voteRequest <- queryContractId dso operatorVotedAgain.voteRequest
+  voteRequest === latestRequest
+  passTime (seconds 30)
+  closedAt <- getTime
+  closed <- submit (actAs sv1 <> readAs dso) $ closeVoteRequestCmd dsoRulesCid sv1 operatorVotedAgain.voteRequest
+  closed === DsoRules_CloseVoteRequestResult with
+    request = latestRequest
+    completedAt = closedAt
+    offboardedVoters = []
+    abstainingSvs = []
+    outcome = VRO_Rejected
+  [] <- query @FeaturedAppRight provider
+  pure ()
+
+-- | The operator and the voter party of an SV share the cooldown between two votes of the SV on a vote request:
+-- it runs from the SV's latest vote, whichever of the two cast it, including the vote cast by requesting the vote.
+testVoteDelegationSharedVoteCooldown : Script ()
+testVoteDelegationSharedVoteCooldown = do
+  (_app, dso, (sv1, _sv2, _sv3, _sv4)) <- initMainNet
+  [(dsoRulesCid, dsoRules)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+
+  delegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv1
+    voterParty
+
+  -- the steps below are timed against the default cooldown
+  let cooldown = getVoteCooldownTime dsoRules.config
+  cooldown === minutes 1
+
+  let mkRequestVote voter = DsoRules_RequestVote with
+        requester = sv1
+        voterParty = voter
+        action = grantFeaturedAppRightAction provider
+        reason = Reason with url = ""; body = "request"
+        targetEffectiveAt = None
+        voteRequestTimeout = Some (days 7)
+  let sv1Vote accept = Vote with
+        sv = sv1
+        accept
+        reason = Reason with url = ""; body = "vote"
+        optCastAt = None
+        optVoterParty = None
+  let operatorCastsVote requestCid accept = exerciseCmd dsoRulesCid DsoRules_CastVote with
+        requestCid
+        vote = sv1Vote accept
+        voterParty = None
+  let voterPartyCastsVote requestCid accept = exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+        dsoRulesCid
+        castVote = DsoRules_CastVote with
+          requestCid
+          vote = sv1Vote accept
+          voterParty = Some voterParty
+  -- the contracts the voter party submits with, as the governance dApp reads them from Scan
+  let disclosuresFor requestCid = do
+        voteRequestDisclosure <- queryDisclosure' dso requestCid
+        pure (dsoRulesDisclosure <> voteRequestDisclosure)
+
+  -- The voter party requests a vote, which casts sv1's vote. The operator has not voted on the request yet, but
+  -- cannot vote before the cooldown has passed since the voter party's vote.
+  requestedAt <- getTime
+  requested <- submitWithDisclosures' voterParty dsoRulesDisclosure $
+    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote = mkRequestVote (Some voterParty)
+  submitMustFail'' (expectVoteCooldownNotPassed sv1 cooldown requestedAt) (actAs sv1 <> readAs dso) $
+    void $ operatorCastsVote requested.voteRequest False
+  passTime cooldown
+  operatorVotedAt <- getTime
+  operatorVoted <- submit (actAs sv1 <> readAs dso) $ operatorCastsVote requested.voteRequest False
+
+  -- The voter party's own vote is a full cooldown old, but it cannot vote before the cooldown has passed since the
+  -- operator's vote.
+  disclosures <- disclosuresFor operatorVoted.voteRequest
+  submitWithDisclosuresMustFail'' (expectVoteCooldownNotPassed sv1 cooldown operatorVotedAt) voterParty disclosures $
+    voterPartyCastsVote operatorVoted.voteRequest True
+  passTime cooldown
+  voterPartyVotedAt <- getTime
+  voterPartyVoted <- submitWithDisclosures' voterParty disclosures $ voterPartyCastsVote operatorVoted.voteRequest True
+
+  -- Half a cooldown later, the operator's own vote is older than the cooldown, but it cannot vote before the
+  -- cooldown has passed since the voter party's vote.
+  passTime (seconds 30)
+  submitMustFail'' (expectVoteCooldownNotPassed sv1 cooldown voterPartyVotedAt) (actAs sv1 <> readAs dso) $
+    void $ operatorCastsVote voterPartyVoted.voteRequest False
+  passTime (seconds 30)
+  void $ submit (actAs sv1 <> readAs dso) $ operatorCastsVote voterPartyVoted.voteRequest False
+
+  -- The same holds when the operator requests the vote: the voter party cannot vote before the cooldown has passed
+  -- since the operator's vote.
+  operatorRequestedAt <- getTime
+  operatorRequested <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid (mkRequestVote None)
+  disclosures <- disclosuresFor operatorRequested.voteRequest
+  submitWithDisclosuresMustFail'' (expectVoteCooldownNotPassed sv1 cooldown operatorRequestedAt)
+    voterParty disclosures $
+    voterPartyCastsVote operatorRequested.voteRequest False
+  passTime cooldown
+  void $ submitWithDisclosures' voterParty disclosures $ voterPartyCastsVote operatorRequested.voteRequest False
