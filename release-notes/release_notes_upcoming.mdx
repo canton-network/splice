@@ -15,6 +15,10 @@
       and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
       Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
 
+  - Validator
+
+    - Skip transfer preapproval renewals when the preapproval expires within the configured automation clock skew.
+
 ## Upcoming for next minor release (template):
 
 {/* If you introduce any breaking changes in the next minor release,
