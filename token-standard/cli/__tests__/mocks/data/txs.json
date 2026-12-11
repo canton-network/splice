@@ -41,10 +41,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 0,
-          "paidTrafficCost" : 3167,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:00Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-0",
           "workflowId" : ""
         }
@@ -92,10 +93,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 1,
-          "paidTrafficCost" : 3123,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:01Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-1",
           "workflowId" : ""
         }
@@ -143,10 +145,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 2,
-          "paidTrafficCost" : 3165,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:02Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-2",
           "workflowId" : ""
         }
@@ -253,7 +256,7 @@
                       "value" : "11"
                     }
                   ],
-                  "optCreatedAt" : "1970-01-03T00:44:00Z",
+                  "optCreatedAt" : "2025-06-18T00:00:00.000000Z",
                   "provider" : "aliceValidator::normalized",
                   "receiver" : "alice::normalized"
                 },
@@ -344,6 +347,7 @@
           "recordTime" : "1971-01-01T00:00:03Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-3",
           "workflowId" : ""
         }
@@ -818,6 +822,7 @@
           "recordTime" : "1971-01-01T00:00:04Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-4",
           "workflowId" : ""
         }
@@ -1377,10 +1382,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 5,
-          "paidTrafficCost" : 4585,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:05Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-5",
           "workflowId" : ""
         }
@@ -2021,6 +2027,7 @@
           "recordTime" : "1971-01-01T00:00:06Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-6",
           "workflowId" : ""
         }
@@ -2343,6 +2350,7 @@
           "recordTime" : "1971-01-01T00:00:07Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-7",
           "workflowId" : ""
         }
@@ -2897,10 +2905,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 8,
-          "paidTrafficCost" : 7091,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:08Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-8",
           "workflowId" : ""
         }
@@ -3422,10 +3431,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 9,
-          "paidTrafficCost" : 6950,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:09Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-9",
           "workflowId" : ""
         }
@@ -3947,10 +3957,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 10,
-          "paidTrafficCost" : 6954,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:10Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-10",
           "workflowId" : ""
         }
@@ -4472,10 +4483,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 11,
-          "paidTrafficCost" : 6942,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:11Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-11",
           "workflowId" : ""
         }
@@ -4997,10 +5009,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 12,
-          "paidTrafficCost" : 6947,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:12Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-12",
           "workflowId" : ""
         }
@@ -5593,12 +5606,13 @@
               }
             }
           ],
-          "externalTransactionHash" : "5664e8dfa1e9be7a207818ace1f197c0c2b8134ad20138d92cb5a94e9b287409",
+          "externalTransactionHash" : "hash::normalized",
           "offset" : 13,
           "paidTrafficCost" : null,
           "recordTime" : "1971-01-01T00:00:13Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : "hash::normalized",
           "updateId" : "update-13",
           "workflowId" : ""
         }
@@ -5923,12 +5937,13 @@
               }
             }
           ],
-          "externalTransactionHash" : "d577bbc92d414646be431710c15630dc7bd6c431844c3793d3ec77e88d50ffea",
+          "externalTransactionHash" : "hash::normalized",
           "offset" : 14,
           "paidTrafficCost" : null,
           "recordTime" : "1971-01-01T00:00:14Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : "hash::normalized",
           "updateId" : "update-14",
           "workflowId" : ""
         }
@@ -6255,10 +6270,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 15,
-          "paidTrafficCost" : 4584,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:15Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-15",
           "workflowId" : ""
         }
@@ -6305,6 +6321,7 @@
           "recordTime" : "1971-01-01T00:00:16Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-16",
           "workflowId" : ""
         }
@@ -6417,6 +6434,7 @@
           "recordTime" : "1971-01-01T00:00:17Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-17",
           "workflowId" : ""
         }
@@ -6529,6 +6547,7 @@
           "recordTime" : "1971-01-01T00:00:18Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-18",
           "workflowId" : ""
         }
@@ -6641,6 +6660,7 @@
           "recordTime" : "1971-01-01T00:00:19Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-19",
           "workflowId" : ""
         }
@@ -6753,6 +6773,7 @@
           "recordTime" : "1971-01-01T00:00:20Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-20",
           "workflowId" : ""
         }
@@ -7347,10 +7368,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 21,
-          "paidTrafficCost" : 4879,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:21Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-21",
           "workflowId" : ""
         }
@@ -7677,10 +7699,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 22,
-          "paidTrafficCost" : 4587,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:22Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-22",
           "workflowId" : ""
         }
@@ -8005,12 +8028,13 @@
               }
             }
           ],
-          "externalTransactionHash" : "def0f3c639d7c6360c8a0c6b0536afc5f1f116db94f26c331c837bbde1436cb9",
+          "externalTransactionHash" : "hash::normalized",
           "offset" : 23,
           "paidTrafficCost" : null,
           "recordTime" : "1971-01-01T00:00:23Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : "hash::normalized",
           "updateId" : "update-23",
           "workflowId" : ""
         }
@@ -8791,10 +8815,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 24,
-          "paidTrafficCost" : 5151,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:24Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-24",
           "workflowId" : ""
         }
@@ -8864,12 +8889,13 @@
               }
             }
           ],
-          "externalTransactionHash" : "7fbfd2f24f57132c29c8b3c90eb9634c5dc99cb9ac77e51041d918d98eb7f360",
+          "externalTransactionHash" : "hash::normalized",
           "offset" : 25,
           "paidTrafficCost" : null,
           "recordTime" : "1971-01-01T00:00:25Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : "hash::normalized",
           "updateId" : "update-25",
           "workflowId" : ""
         }
@@ -8917,10 +8943,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 26,
-          "paidTrafficCost" : 3164,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:26Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-26",
           "workflowId" : ""
         }
@@ -9043,7 +9070,7 @@
                       "value" : "21"
                     }
                   ],
-                  "optCreatedAt" : "1970-01-03T00:46:00Z",
+                  "optCreatedAt" : "2025-06-18T00:00:00.000000Z",
                   "provider" : "aliceValidator::normalized",
                   "receiver" : "alice::normalized"
                 },
@@ -9134,6 +9161,7 @@
           "recordTime" : "1971-01-01T00:00:27Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-27",
           "workflowId" : ""
         }
@@ -9622,6 +9650,7 @@
           "recordTime" : "1971-01-01T00:00:28Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-28",
           "workflowId" : ""
         }
@@ -9692,10 +9721,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 29,
-          "paidTrafficCost" : 2778,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:29Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-29",
           "workflowId" : ""
         }
@@ -9766,10 +9796,11 @@
           ],
           "externalTransactionHash" : null,
           "offset" : 30,
-          "paidTrafficCost" : 2774,
+          "paidTrafficCost" : 0,
           "recordTime" : "1971-01-01T00:00:30Z",
           "synchronizerId" : "sync::normalized",
           "traceContext" : null,
+          "transactionHash" : null,
           "updateId" : "update-30",
           "workflowId" : ""
         }

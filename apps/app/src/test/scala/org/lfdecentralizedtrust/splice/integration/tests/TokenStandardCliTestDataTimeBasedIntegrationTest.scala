@@ -161,7 +161,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
   val testDataPath = "token-standard/cli/__tests__/mocks/data/"
   private val staleTestDataFiles = mutable.ArrayBuffer[String]()
 
-  private def normalizePackageIdsAndTokens(content: String): String =
+  private def normalizeVolatileFields(content: String): String =
     content
       .replaceAll(
         "\"(implementationPackageId|representativePackageId)\" : \"[0-9a-f]{64}\"",
@@ -171,11 +171,16 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
         "\"streamContinuationToken\" : \"[^\"]*\"",
         "\"streamContinuationToken\" : \"token::normalized\"",
       )
+      .replaceAll(
+        "\"(externalTransactionHash|transactionHash)\" : \"[0-9a-f]{64}\"",
+        "\"$1\" : \"hash::normalized\"",
+      )
+      .replaceAll("\"paidTrafficCost\" : \\d+", "\"paidTrafficCost\" : 0")
 
   def replaceOrFail[R](targetFile: String, normalizedContent: R, encoder: Encoder[R]): Unit = {
     val path = Paths.get(testDataPath, targetFile)
     val prettyNormalizedContent =
-      normalizePackageIdsAndTokens(encoder(normalizedContent).spaces2SortKeys)
+      normalizeVolatileFields(encoder(normalizedContent).spaces2SortKeys)
     if (isCI) {
       val actual = Files.readString(path)
 
@@ -731,6 +736,7 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
           "executeBefore",
           "opensAt",
           "targetClosesAt",
+          "optCreatedAt",
           "value", // due to BurnMint using `AV_Time` for the expiresAt field of the locked output
         )
 
