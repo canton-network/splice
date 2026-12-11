@@ -13,10 +13,10 @@ import com.digitalasset.canton.concurrent.{
   FutureSupervisor,
 }
 import com.digitalasset.canton.config.{
-  BatchingConfig,
   CachingConfigs,
   CryptoConfig,
   SessionEncryptionKeyCacheConfig,
+  TestBatchingConfig,
 }
 import com.digitalasset.canton.console.commands.GlobalSecretKeyAdministration
 import com.digitalasset.canton.console.{
@@ -61,7 +61,8 @@ trait TestEnvironment[+C]
 
   private lazy val cryptoET: EitherT[FutureUnlessShutdown, String, Crypto] = Crypto
     .create(
-      CryptoConfig(enableExperimental = true), // Enable PQC for tests
+      // Enable experimental schemes for tests
+      ConfigTransforms.setMlDsaDefaultSigningScheme(CryptoConfig(enableExperimental = true)),
       CachingConfigs.defaultKmsMetadataCache,
       SessionEncryptionKeyCacheConfig(),
       CachingConfigs.defaultPublicKeyConversionCache,
@@ -73,7 +74,7 @@ trait TestEnvironment[+C]
       CommonMockMetrics.cryptoMetrics,
       executionContext,
       environmentTimeouts,
-      BatchingConfig(),
+      TestBatchingConfig(),
       loggerFactory,
       NoReportingTracerProvider,
       environment.executorServiceMetrics,

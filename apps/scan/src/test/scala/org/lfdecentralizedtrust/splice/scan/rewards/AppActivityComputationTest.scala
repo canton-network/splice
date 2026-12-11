@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.scan.rewards
 
 import com.digitalasset.canton.BaseTest
+import com.digitalasset.canton.concurrent.DirectExecutionContext.directExecutionContext
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.mediator.admin.v30
 import com.digitalasset.canton.topology.{ParticipantId, PartyId, SynchronizerId, UniqueIdentifier}

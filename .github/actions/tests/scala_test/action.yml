@@ -396,6 +396,16 @@ runs:
         pre_sbt_cmd: "export CI_IGNORE_DIRTY_REPO=1"
         cmd: checkErrors
 
+    - name: Print CPU and IO limits and pressure of the job container
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        cgroup="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+        for f in cpu.max cpu.stat cpu.pressure io.pressure memory.pressure memory.peak; do
+          echo "== $f"
+          cat "$cgroup/$f" || true
+        done
+
     - name: Post-SBT job
       if: ${{ !cancelled() }}
       uses: ./.github/actions/sbt/post_sbt

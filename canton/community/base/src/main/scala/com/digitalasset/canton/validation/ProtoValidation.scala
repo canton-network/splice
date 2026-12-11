@@ -106,13 +106,38 @@ object ProtoValidation {
       pvv: ProtocolVersionValidation,
       maxLength: ValidationParam[PositiveInt],
   ): ParsingResult[Seq[E]] =
-    valueForPvv(pvv, maxLength).fold[ParsingResult[Seq[E]]](Right(seq.elements)) { max =>
+    validateLength(
+      iterable = seq.elements,
+      field = field,
+      pvv = pvv,
+      maxLength = maxLength,
+    )
+
+  /** `validateLength` for a plain `Iterable`, e.g. a `Seq` whose elements are not wrapped in a
+    * [[ProtoUnvalidatedSeq]]. Prefer `validateLength` when the field is a [[ProtoUnvalidatedSeq]].
+    *
+    * @param field
+    *   the bounded field, named in the error
+    * @param pvv
+    *   `PV(pv)` applies the bound listed for `pv`, and no bound at all if `pv` is older than every
+    *   version listed, `NoValidation` applies no bound, `AlwaysValidation` applies
+    *   [[ValidationParam.latest]]
+    * @param maxLength
+    *   the largest accepted element count, per protocol version
+    */
+  def validateLength[C <: Iterable[?]](
+      iterable: C,
+      field: String,
+      pvv: ProtocolVersionValidation,
+      maxLength: ValidationParam[PositiveInt],
+  ): ParsingResult[C] =
+    valueForPvv(pvv, maxLength).fold[ParsingResult[C]](Right(iterable)) { max =>
       Either.cond(
-        seq.sizeIs <= max.unwrap,
-        seq.elements,
+        iterable.sizeIs <= max.unwrap,
+        iterable,
         InvariantViolation(
           field,
-          s"repeated field has ${seq.size} elements, exceeding the maximum of ${max.unwrap}",
+          s"repeated or map field has ${iterable.size} elements, exceeding the maximum of ${max.unwrap}",
         ),
       )
     }
@@ -130,7 +155,7 @@ object ProtoValidation {
     *   the largest accepted byte size, per protocol version
     */
   def validateLength(
-      bytes: ByteString,
+      bytes: ProtoUnvalidatedByteString,
       field: String,
       pvv: ProtocolVersionValidation,
       maxLength: ValidationParam[PositiveInt],
@@ -139,13 +164,29 @@ object ProtoValidation {
       pvv,
       maxLength,
     )(
-      max => bytes.size() <= max.value,
+      max => bytes.unvalidated.size() <= max.value,
       max =>
         InvariantViolation(
           field,
-          s"Byte length for $field (${bytes.size()} bytes) exceeds maximum limit of ${max.value} bytes",
+          s"Byte length for $field (${bytes.unvalidated.size()} bytes) exceeds maximum limit of ${max.value} bytes",
         ),
-    ).map(_ => bytes)
+    ).map(_ => bytes.unvalidated)
+
+  def validateLength(
+      optionalBytes: Option[ProtoUnvalidatedByteString],
+      field: String,
+      pvv: ProtocolVersionValidation,
+      maxLength: ValidationParam[PositiveInt],
+  ): ParsingResult[Option[ByteString]] =
+    optionalBytes.traverse(validateLength(_, field, pvv, maxLength))
+
+  def validateLengthThen[B](
+      bytes: ProtoUnvalidatedByteString,
+      field: String,
+      pvv: ProtocolVersionValidation,
+      maxLength: ValidationParam[PositiveInt],
+  )(parse: ByteString => ParsingResult[B]): ParsingResult[B] =
+    validateLength(bytes, field, pvv, maxLength).flatMap(parse)
 
   /** The value a check runs with, or `None` when it does not run: `PV(pv)` takes the value listed
     * for `pv`, `NoValidation` always skips, `AlwaysValidation` takes the value of the newest listed
@@ -187,6 +228,24 @@ object ProtoValidation {
     valueForPvv(pvv, param).fold[ParsingResult[Unit]](Right(())) { value =>
       Either.cond(condition(value), (), mkError(value))
     }
+
+  /** Check a condition from a protocol version on, for a check that a later version introduced.
+    *
+    * @param pvv
+    *   `PV(pv)` checks the condition if `pv` is at least `since`, `NoValidation` skips it,
+    *   `AlwaysValidation` checks it
+    * @param since
+    *   the first protocol version that checks the condition
+    * @param condition
+    *   `false` means the message is rejected
+    * @param error
+    *   the error for a rejected message
+    */
+  def validateConditionSince(pvv: ProtocolVersionValidation, since: ProtocolVersion)(
+      condition: => Boolean,
+      error: => ProtoDeserializationError,
+  ): ParsingResult[Unit] =
+    validateCondition(pvv, ValidationParam(since -> ()))(_ => condition, _ => error)
 
   /** `validateLength`, then `parse` every element, for elements with no [[ProtoValidator]] of their
     * own, i.e. a repeated message or enum field.
@@ -230,12 +289,4 @@ object ProtoValidation {
   ): ParsingResult[Seq[B]] =
     validate(seq, field, pvv, maxLength).flatMap(_.traverse(parse(_, field)))
 
-  /** `validateLength` of a ByteString, then `parse` it. */
-  def validateLengthThen[B](
-      bytes: ByteString,
-      field: String,
-      pvv: ProtocolVersionValidation,
-      maxLength: ValidationParam[PositiveInt],
-  )(parse: ByteString => ParsingResult[B]): ParsingResult[B] =
-    validateLength(bytes, field, pvv, maxLength).flatMap(parse)
 }

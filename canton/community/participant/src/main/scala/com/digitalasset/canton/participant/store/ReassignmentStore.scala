@@ -6,7 +6,6 @@ package com.digitalasset.canton.participant.store
 import cats.data.EitherT
 import cats.syntax.functor.*
 import com.digitalasset.canton.LfPartyId
-import com.digitalasset.canton.config.BatchingConfig
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.data.UnassignmentData.{
   AssignmentGlobalOffset,
@@ -27,6 +26,7 @@ import com.digitalasset.canton.ledger.participant.state.{Reassignment, Update}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{ErrorLoggingContext, TracedLogger}
+import com.digitalasset.canton.participant.config.ParticipantBatchingConfig
 import com.digitalasset.canton.participant.protocol.reassignment.{
   AssignmentData,
   IncompleteReassignmentData,
@@ -58,7 +58,7 @@ trait ReassignmentStore extends ReassignmentLookup {
     */
   def addUnassignmentData(unassignmentData: UnassignmentData)(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, ReassignmentStoreError, Unit]
+  ): FutureUnlessShutdown[Unit]
 
   /** Adds the given offsets to the reassignment data in the store, in order. An offset that
     * conflicts with the stored or earlier offsets raises an alarm and is not stored.
@@ -148,7 +148,7 @@ trait ReassignmentStore extends ReassignmentLookup {
     */
   def addAssignmentDataIfAbsent(assignmentData: AssignmentData)(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, ReassignmentStoreError, Unit]
+  ): FutureUnlessShutdown[Unit]
 
   /** Removes the reassignment from the store, when the unassignment request is rejected or the
     * reassignment is pruned.
@@ -220,7 +220,7 @@ object ReassignmentStore {
   def reassignmentOffsetPersistenceFor(
       participantId: ParticipantId,
       syncPersistentStateLookup: SyncPersistentStateLookup,
-      batchingConfig: BatchingConfig,
+      batchingConfig: ParticipantBatchingConfig,
   )(implicit
       executionContext: ExecutionContext
   ): ReassignmentOffsetPersistence = new ReassignmentOffsetPersistence {
@@ -249,7 +249,7 @@ object ReassignmentStore {
     */
   private def handleReassignmentAccepted(
       syncPersistentStateLookup: SyncPersistentStateLookup,
-      batchingConfig: BatchingConfig,
+      batchingConfig: ParticipantBatchingConfig,
       tracedLogger: TracedLogger,
   )(
       reassignmentAccepted: Seq[(Offset, Update.ReassignmentAccepted)]

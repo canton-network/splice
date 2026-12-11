@@ -26,6 +26,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   TransferPreapproval,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.ans.{AnsEntry, AnsRules}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer
 import org.lfdecentralizedtrust.splice.codegen.java.splice.decentralizedsynchronizer.MemberTraffic
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.svstate.SvNodeState
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
@@ -64,14 +65,12 @@ import org.lfdecentralizedtrust.splice.store.{
   Limit,
   ResultsPage,
   TxLogStore,
-  UpdateHistory,
   VoteResultsFilters,
 }
 import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
   GovernanceLockUtil,
-  PackageQualifiedName,
   QualifiedName,
   TemplateJsonDecoder,
 }
@@ -175,9 +174,9 @@ object DbScanStore {
   // WARNING: Do not change the txlog store descriptor.
   //
   // The TxLog store id identifies the ingestion sinks that store historical data and must witness
-  // every single update: the TxLog and the votes store. Unlike the ACS, their content cannot be rebuilt
-  // from the current state of the ledger. A new descriptor yields a new store id, and the history
-  // ingested under the old one is lost.
+  // every single update: the TxLog, the votes store and the DsoRules store. Unlike the ACS, their
+  // content cannot be rebuilt from the current state of the ledger. A new descriptor yields a new
+  // store id, and the history ingested under the old one is lost.
   def txLogStoreDescriptor(
       key: ScanStore.Key,
       participantId: ParticipantId,
@@ -460,12 +459,13 @@ class DbScanStore private (
             GovernanceLock.COMPANION,
             // The type and subject use the index, but only the specification
             // also matches the vesting period and end time.
-            additionalWhere = sql"""
+            additionalWhere = (sql"""
               and governance_lock_type = ${lengthLimited(lockType.storeValue)}
-              and governance_lock_subject = ${lengthLimited(lockSubject)}
+              and """ ++ ScanTables.HashIndexedColumns.governanceLockSubject.equalTo(lockSubject) ++
+              sql"""
               and create_arguments->>'owner' = ${key.owner}
               and create_arguments->'specification' = $specification
-            """,
+            """).toActionBuilder,
             orderLimit = sql"""
               order by (create_arguments->>'amount')::numeric desc, event_number
               limit ${sqlLimit(limit)}
@@ -477,6 +477,32 @@ class DbScanStore private (
         contractWithStateFromRow(GovernanceLock.COMPANION)(_)
       )
     }
+
+  override def lookupDedicatedSynchronizer(
+      synchronizerId: SynchronizerId
+  )(implicit tc: TraceContext): Future[
+    Option[ContractWithState[DedicatedSynchronizer.ContractId, DedicatedSynchronizer]]
+  ] = waitUntilAcsIngested {
+    (for {
+      row <- storage
+        .querySingle(
+          selectFromAcsTableWithState(
+            ScanTables.acsTableName,
+            acsStoreId,
+            domainMigrationId,
+            DedicatedSynchronizer.COMPANION,
+            // indexed by scan_acs_store_sid_mid_pn_tid_rsi
+            additionalWhere = sql"""
+                and registered_synchronizer_id = $synchronizerId
+            """,
+            // Every Scan must pick the same registration, so this orders by the ledger's creation
+            // time and contract id rather than by the store's ingestion order.
+            orderLimit = sql"order by created_at desc, contract_id desc limit 1",
+          ).headOption,
+          "lookupDedicatedSynchronizer",
+        )
+    } yield contractWithStateFromRow(DedicatedSynchronizer.COMPANION)(row)).value
+  }
 
   override def lookupFeaturedAppRight(
       providerPartyId: PartyId
@@ -781,34 +807,4 @@ class DbScanStore private (
     } yield result.map(contractFromRow(VoteRequest.COMPANION)(_))
   }
 
-  // TODO (#934): this method probably belongs in UpdateHistory instead
-  override def lookupContractByRecordTime[C, TCId <: ContractId[?], T](
-      companion: C,
-      updateHistory: UpdateHistory,
-      recordTime: CantonTimestamp,
-  )(implicit
-      companionClass: ContractCompanion[C, TCId, T],
-      tc: TraceContext,
-  ): Future[Option[Contract[TCId, T]]] = {
-    val pqn @ PackageQualifiedName(packageName, QualifiedName(moduleName, entityName)) =
-      companionClass.packageQualifiedName(companion)
-    for {
-      row <- storage
-        .querySingle(
-          selectFromUpdateCreatesTableResult(
-            updateHistory.historyId,
-            where = sql"""template_id_module_name = ${lengthLimited(moduleName)}
-              and template_id_entity_name = ${lengthLimited(entityName)}
-              and package_name = ${lengthLimited(packageName)}
-              and record_time > $recordTime""",
-            // TODO(#934): Order by row_id is suspicious
-            orderLimit = sql"""order by row_id asc limit 1""",
-          ).headOption,
-          s"lookup[$pqn]",
-        )
-        .value
-    } yield {
-      row.map(contractFromEvent(companion)(_))
-    }
-  }
 }

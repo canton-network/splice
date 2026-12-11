@@ -141,6 +141,10 @@ trait FrontendLoginUtil extends WithAuth0Support { self: FrontendTestCommon =>
             _ => {
               val userId = seleniumText(find(id("logged-in-user")))
               userId should not be empty
+              // The UI shows the wallet as soon as the WalletAppInstall exists, while the register call is still
+              // creating the ValidatorRight. It navigates to /transactions only once that call has returned;
+              // navigating away earlier aborts the call and makes the UI send a second, overlapping one.
+              currentUrl should endWith("/transactions")
               userId
             },
           )._2

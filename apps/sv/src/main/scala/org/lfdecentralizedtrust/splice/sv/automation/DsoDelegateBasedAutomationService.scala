@@ -95,7 +95,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletAllocationV2Trigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -182,6 +181,18 @@ class DsoDelegateBasedAutomationService(
     )
     registerTrigger(
       new ExpiredUnclaimedActivityRecordTrigger(
+        triggerContext,
+        svTaskContext,
+      )
+    )
+    registerTrigger(
+      new ExecuteUnclaimedRewardsBurnInstructionTrigger(
+        triggerContext,
+        svTaskContext,
+      )
+    )
+    registerTrigger(
+      new ExpiredUnclaimedRewardsBurnInstructionTrigger(
         triggerContext,
         svTaskContext,
       )
@@ -298,6 +309,8 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[AllocateUnallocatedUnclaimedActivityRecordTrigger],
     aTrigger[ExpiredUnallocatedUnclaimedActivityRecordTrigger],
     aTrigger[ExpiredUnclaimedActivityRecordTrigger],
+    aTrigger[ExecuteUnclaimedRewardsBurnInstructionTrigger],
+    aTrigger[ExpiredUnclaimedRewardsBurnInstructionTrigger],
     aTrigger[MergeUnclaimedDevelopmentFundCouponsTrigger],
     aTrigger[ExpiredDevelopmentFundCouponTrigger],
     aTrigger[ExpireRewardCouponV2Trigger],

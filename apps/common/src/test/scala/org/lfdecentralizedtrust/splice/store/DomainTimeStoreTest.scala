@@ -31,7 +31,7 @@ class DomainTimeStoreTest extends AsyncWordSpec with BaseTest {
         _ <- Future.unit
         // no time ingested, returns instantly
         _ <- store.waitForDomainTimeSync()
-        _ = store.ingestDomainTime(start)
+        _ <- store.ingestDomainTime(start)
         // current time ingested, returns instantly
         _ <- store.waitForDomainTimeSync()
         _ = clock.advance(Duration.ofSeconds(30))
@@ -41,12 +41,12 @@ class DomainTimeStoreTest extends AsyncWordSpec with BaseTest {
         // delay=4min30s, blocks
         firstBlock = store.waitForDomainTimeSync()
         _ = firstBlock.isCompleted shouldBe false
-        _ = store.ingestDomainTime(start.add(Duration.ofSeconds(30)))
+        _ <- store.ingestDomainTime(start.add(Duration.ofSeconds(30)))
         // delay=4min, still blocks
         secondBlock = store.waitForDomainTimeSync()
         _ = firstBlock.isCompleted shouldBe false
         _ = secondBlock.isCompleted shouldBe false
-        _ = store.ingestDomainTime(start.add(Duration.ofSeconds(180)))
+        _ <- store.ingestDomainTime(start.add(Duration.ofSeconds(180)))
         // delay=2min, unblocked
         _ <- firstBlock
         _ <- secondBlock

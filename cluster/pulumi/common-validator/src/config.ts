@@ -6,6 +6,7 @@ import {
   K8sResourceSchema,
   KmsConfigSchema,
   LogLevelSchema,
+  PurgeObsoleteTopologyConfigSchema,
 } from '@canton-network/splice-pulumi-common/src/config';
 import { clusterSubConfig } from '@canton-network/splice-pulumi-common/src/config/config';
 import { CnChartVersionSchema } from '@canton-network/splice-pulumi-common/src/config/versionSchema';
@@ -87,7 +88,7 @@ export const ParticipantConfigSchema = z.object({
       memory: '8Gi',
     },
   }),
-  disableParticipantAdminApiAuth: z.boolean().optional(),
+  purgeObsoleteTopology: PurgeObsoleteTopologyConfigSchema,
 });
 
 export const WalletGatewayConfigSchema = z.object({

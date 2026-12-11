@@ -29,6 +29,7 @@ import com.digitalasset.canton.admin.api.client.data.PackageDescription.PackageC
 import com.digitalasset.canton.admin.participant.v30
 import com.digitalasset.canton.admin.participant.v30.PruningServiceGrpc
 import com.digitalasset.canton.admin.participant.v30.PruningServiceGrpc.PruningServiceStub
+import com.digitalasset.canton.admin.participant.v30.UnvetDarRequest.UnvetScope
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.config.{
   ConsoleCommandTimeout,
@@ -58,6 +59,7 @@ import com.digitalasset.canton.grpc.ByteStringStreamObserver
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging, TracedLogger}
 import com.digitalasset.canton.participant.ParticipantNode
 import com.digitalasset.canton.participant.admin.ResourceLimits
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.participant.admin.inspection.SyncStateInspection
 import com.digitalasset.canton.participant.commitment.DigestConsistencyCheckProcessor
 import com.digitalasset.canton.participant.pruning.AcsCommitmentProcessor.{
@@ -81,9 +83,13 @@ import com.digitalasset.canton.scheduler.SafeToPruneCommitmentState
 import com.digitalasset.canton.sequencing.PossiblyIgnoredProtocolEvent
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.time.NonNegativeFiniteDuration
+import com.digitalasset.canton.topology.admin.grpc.{BaseQuery, BaseWriteRequest, TopologyStoreId}
+import com.digitalasset.canton.topology.store.TimeQuery
+import com.digitalasset.canton.topology.transaction.SynchronizerTrustCertificate.ParticipantTopologyFeatureFlag
 import com.digitalasset.canton.topology.transaction.{
   GrpcConnection,
   SignedTopologyTransaction,
+  SynchronizerTrustCertificate,
   TopologyChangeOp,
   TopologyMapping,
 }
@@ -97,6 +103,7 @@ import com.digitalasset.canton.topology.{
 }
 import com.digitalasset.canton.tracing.{NoTracing, TraceContext}
 import com.digitalasset.canton.util.*
+import com.digitalasset.canton.version.ReleaseVersion
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias, config}
 import com.google.protobuf.ByteString
 import io.grpc.Context
@@ -205,6 +212,8 @@ private[console] object ParticipantCommands {
         sequencerConnectionPoolDelays: SequencerConnectionPoolDelays =
           SequencerConnectionPoolDelays.default,
         subscriptionLivenessLimits: SubscriptionLivenessLimits = SubscriptionLivenessLimits.default,
+        sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig =
+          SequencerConnectionPenaltyConfig.default,
     )(implicit consoleEnvironment: ConsoleEnvironment): SynchronizerConnectionConfig =
       SynchronizerConnectionConfig(
         synchronizerAlias,
@@ -217,6 +226,7 @@ private[console] object ParticipantCommands {
           submissionRequestAmplification,
           sequencerConnectionPoolDelays,
           subscriptionLivenessLimits,
+          sequencerConnectionPenaltyConfig,
         ),
         manualConnect = manualConnect,
         psid,
@@ -1986,20 +1996,40 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         }
 
       @Help.Summary(
-        "Revoke vetting for all packages contained in the DAR archive identified by the provided main package-id"
+        "Revoke vetting for packages contained in the DAR archive identified by the " +
+          "provided main package-id"
       )
       @Help.Description(
-        """This command succeeds if the vetting command used to vet the DAR's packages
-          |was symmetric and resulted in a single vetting topology transaction for all the packages
-          |in the DAR.
+        """Revokes vetting for packages contained in a DAR archive.
+          |By default, this command will only revoke vetting for the main package
+          |of the DAR.
           |
-          |This command is potentially dangerous and misuse can lead the participant to fail in
-          |processing transactions.
+          |Parameters:
+          |- mainPackageId: The main package ID of the DAR archive for which vetting
+          |  should be revoked.
+          |- synchronizerId: Optional synchronizer ID on which the vetting revocation
+          |  is effected. If not provided, the command will attempt to use the
+          |  connected synchronizer. If the participant is connected to multiple
+          |  synchronizers, this parameter must be provided otherwise the command
+          |  will fail.
+          |- unvetScope: Specifies which packages of the DAR to unvet.
+          |  If not specified, defaults to UNVET_SCOPE_MAIN_PACKAGE_ONLY.
+          |
+          |  NOTE: Unvetting all package dependencies of a DAR
+          |  (using UNVET_SCOPE_ALL_DAR_PACKAGES) is not safe as a DAR's dependencies
+          |  might be used by other DARs. Use with caution.
           """
       )
-      def disable(mainPackageId: String, synchronizerId: Option[SynchronizerId] = None): Unit =
+      def disable(
+          mainPackageId: String,
+          synchronizerId: Option[SynchronizerId] = None,
+          unvetScope: UnvetScope = UnvetScope.UNVET_SCOPE_MAIN_PACKAGE_ONLY,
+      ): Unit =
         consoleEnvironment.run {
-          adminCommand(ParticipantAdminCommands.Package.UnvetDar(mainPackageId, synchronizerId))
+          adminCommand(
+            ParticipantAdminCommands.Package
+              .UnvetDar(mainPackageId, synchronizerId, unvetScope)
+          )
         }
     }
   }
@@ -2339,6 +2369,8 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         sequencerConnectionPoolDelays: SequencerConnectionPoolDelays =
           SequencerConnectionPoolDelays.default,
         validation: SequencerConnectionValidation = SequencerConnectionValidation.All,
+        sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig =
+          SequencerConnectionPenaltyConfig.default,
     ): Unit = {
       val config = ParticipantCommands.synchronizers.reference_to_config(
         sequencers = sequencers,
@@ -2351,6 +2383,7 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         sequencerLivenessMargin = sequencerLivenessMargin,
         submissionRequestAmplification = submissionRequestAmplification,
         sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
+        sequencerConnectionPenaltyConfig = sequencerConnectionPenaltyConfig,
       )
       connect_by_config(config, validation, synchronize)
     }
@@ -2400,6 +2433,8 @@ trait ParticipantAdministration extends FeatureFlagFilter {
           SequencerConnectionPoolDelays.default,
         subscriptionLivenessLimits: SubscriptionLivenessLimits = SubscriptionLivenessLimits.default,
         validation: SequencerConnectionValidation = SequencerConnectionValidation.All,
+        sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig =
+          SequencerConnectionPenaltyConfig.default,
     ): Unit = {
       val config = SynchronizerConnectionConfig.tryGrpc(
         synchronizerAlias,
@@ -2412,6 +2447,7 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         submissionRequestAmplification = submissionRequestAmplification,
         sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
         subscriptionLivenessLimits = subscriptionLivenessLimits,
+        sequencerConnectionPenaltyConfig = sequencerConnectionPenaltyConfig,
       )
       connect_by_config(config, validation, synchronize)
     }
@@ -2880,16 +2916,24 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         |- sequencerSuccessors:
         |     The sequencer connection definitions to connect to the new sequencers.
         |     SHOULD contain one entry for each sequencer currently registered by the participant
+        |- forceFlags: Overrides of safety checks (`LsuForceFlag`).
         |""")
     def perform_manual_lsu(
         currentPsid: PhysicalSynchronizerId,
         successorPsid: PhysicalSynchronizerId,
         upgradeTime: Option[CantonTimestamp],
         sequencerSuccessors: Map[SequencerId, GrpcConnection],
+        forceFlags: Set[LsuForceFlag] = Set.empty,
     ): Unit = consoleEnvironment.run {
       adminCommand(
         ParticipantAdminCommands.SynchronizerConnectivity
-          .PerformManualLsu(currentPsid, successorPsid, upgradeTime, Left(sequencerSuccessors))
+          .PerformManualLsu(
+            currentPsid,
+            successorPsid,
+            upgradeTime,
+            Left(sequencerSuccessors),
+            forceFlags,
+          )
       )
     }
 
@@ -2912,17 +2956,126 @@ trait ParticipantAdministration extends FeatureFlagFilter {
         |     If empty:
         |       - Clean synchronizer index from ledger api server will be used.
         |- config: Config for the the new synchronizer
+        |- forceFlags: Overrides of safety checks (`LsuForceFlag`).
         |""")
     def perform_manual_lsu(
         currentPsid: PhysicalSynchronizerId,
         successorPsid: PhysicalSynchronizerId,
         upgradeTime: Option[CantonTimestamp],
         config: SynchronizerConnectionConfig,
+        forceFlags: Set[LsuForceFlag],
     ): Unit = consoleEnvironment.run {
       adminCommand(
         ParticipantAdminCommands.SynchronizerConnectivity
-          .PerformManualLsu(currentPsid, successorPsid, upgradeTime, Right(config))
+          .PerformManualLsu(currentPsid, successorPsid, upgradeTime, Right(config), forceFlags)
       )
+    }
+
+    @Help.Summary("Manage protocol feature flags of the participant")
+    @Help.Group("Feature flags")
+    object feature_flags extends Helpful {
+
+      @Help.Summary("Get current feature flags")
+      @Help.Description(
+        """
+          |A participant may signal to other nodes that it supports certain protocol features by
+          |setting feature flags.
+          |This command returns the set of feature flags currently set on the participant.
+          |The feature flags are communicated to other nodes via the SynchronizerTrustCertificate.
+          |
+          |Optionally, a participantId may be passed to read the feature flags of other participant
+          |nodes."""
+      )
+      def get(
+          synchronizerId: SynchronizerId,
+          participantId: Option[ParticipantId] = None,
+      ): Set[ParticipantTopologyFeatureFlag] =
+        consoleEnvironment
+          .run(
+            getFlags(synchronizerId = synchronizerId, participantId = participantId.getOrElse(id))
+          )
+
+      private def getFlags(
+          synchronizerId: SynchronizerId,
+          participantId: ParticipantId,
+      ): ConsoleCommandResult[Set[ParticipantTopologyFeatureFlag]] =
+        adminCommand(
+          TopologyAdminCommands.Read.ListSynchronizerTrustCertificate(
+            BaseQuery(
+              store = TopologyStoreId.Synchronizer(synchronizerId),
+              proposals = false,
+              timeQuery = TimeQuery.HeadState,
+              ops = TopologyChangeOp.Replace.some,
+              filterSigningKey = "",
+              protocolVersion = None,
+            ),
+            filterUid = participantId.filterString,
+          )
+        ).map(_.headOption.map(_.item.featureFlags).getOrElse(Set.empty))
+
+      private def set(
+          synchronizerId: SynchronizerId,
+          flags: Set[ParticipantTopologyFeatureFlag],
+          synchronize: Option[NonNegativeDuration],
+      ) =
+        adminCommand(
+          TopologyAdminCommands.Write.Propose(
+            baseRequest = BaseWriteRequest(
+              clientVersion = Some(ReleaseVersion.current)
+            ),
+            mapping = SynchronizerTrustCertificate(
+              id,
+              synchronizerId,
+              flags,
+            ),
+            signedBy = Seq.empty,
+            store = TopologyStoreId.Synchronizer(synchronizerId),
+            serial = None,
+            mustFullyAuthorize = true,
+            waitToBecomeEffective = synchronize,
+            serverVersion = None,
+          )
+        ).toEither
+
+      @Help.Summary("Add a feature flag")
+      @Help.Description(
+        """
+         |Add a feature flag to the participant's SynchronizerTrustCertificate.
+ """
+      )
+      def add(
+          synchronizerId: SynchronizerId,
+          flag: ParticipantTopologyFeatureFlag,
+          synchronize: Option[NonNegativeDuration] =
+            consoleEnvironment.commandTimeouts.ledgerCommand.some,
+      ): Unit =
+        consoleEnvironment.runE(for {
+          flags <- getFlags(synchronizerId, id).toEither
+          _ <-
+            if (flags.contains(flag)) Right(())
+            else set(synchronizerId, flags + flag, synchronize)
+        } yield ())
+
+      @Help.Summary("Remove a feature flag")
+      @Help.Description(
+        """
+         |Remove a feature flag to the participant's SynchronizerTrustCertificate.
+          """
+      )
+      def remove(
+          synchronizerId: SynchronizerId,
+          flag: ParticipantTopologyFeatureFlag,
+          synchronize: Option[NonNegativeDuration] =
+            consoleEnvironment.commandTimeouts.ledgerCommand.some,
+      ): Unit =
+        consoleEnvironment.runE(for {
+          flags <- getFlags(synchronizerId, id).toEither
+          _ <-
+            if (!flags.contains(flag)) Right(())
+            else
+              set(synchronizerId, flags - flag, synchronize)
+        } yield ())
+
     }
   }
 

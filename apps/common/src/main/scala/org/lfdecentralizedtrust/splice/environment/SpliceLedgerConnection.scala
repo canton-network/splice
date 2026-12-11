@@ -1128,7 +1128,6 @@ class SpliceLedgerConnection(
                completionOffsetCallback(offset).map(_ => ())
              )
            } else {
-             // TODO(DACH-NY/canton-network-node#14568) Once we ingest data for external parties, block on the offset in all cases
              FutureUnlessShutdown.unit
            }).map(_ => completion.updateId)
         }

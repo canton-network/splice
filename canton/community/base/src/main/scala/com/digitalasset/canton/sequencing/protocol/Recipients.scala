@@ -59,6 +59,8 @@ final case class Recipients(trees: NonEmpty[Seq[RecipientsTree]])
     */
   lazy val leafRecipients: NonEmpty[Set[Recipient]] =
     trees.toNEF.reduceLeftTo(_.leafRecipients)(_ ++ _.leafRecipients)
+
+  def isLeafRecipient(recipient: Recipient): Boolean = trees.exists(_.isLeafRecipient(recipient))
 }
 
 object Recipients extends PrettyPrintingCompanion[Recipients] {
@@ -93,7 +95,7 @@ object Recipients extends PrettyPrintingCompanion[Recipients] {
       recipients = Recipients(recipientsNonEmpty)
       _ <- ProtoValidation.validateCondition(
         pvv,
-        ValidationParam(ProtocolVersion.newBoundsOnPV37 -> maxRecipientsPerEnvelope),
+        ValidationParam(ProtocolVersion.v37 -> maxRecipientsPerEnvelope),
       )(
         max => recipients.allRecipients.sizeIs <= max.value,
         max =>

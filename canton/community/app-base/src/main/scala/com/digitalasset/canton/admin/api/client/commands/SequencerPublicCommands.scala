@@ -108,6 +108,8 @@ object SequencerPublicCommands {
           ConsoleStaticSynchronizerParameters.fromProtoV31(value).leftMap(_.message)
         case Parameters.V32(value) =>
           ConsoleStaticSynchronizerParameters.fromProtoV32(value).leftMap(_.message)
+        case Parameters.V33(value) =>
+          ConsoleStaticSynchronizerParameters.fromProtoV33(value).leftMap(_.message)
       }
   }
 

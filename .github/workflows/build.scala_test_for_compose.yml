@@ -79,7 +79,7 @@ jobs:
       # This job ran without a container on the self-hosted-docker-* runners, so it had CI, see .github/actions/nix/run
       NIX_RUN_KEEP_CI: "true"
     name: ${{ inputs.test_name }} (${{ matrix.runner-index }})
-    timeout-minutes: 45 # TODO(#3013): Investigate, and reduce back
+    timeout-minutes: 60 # TODO(#3013): Investigate, and reduce back
     permissions:
       id-token: write # Required for GCP Workload Identity for failure notifications
       contents: read

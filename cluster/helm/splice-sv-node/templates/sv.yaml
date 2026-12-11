@@ -204,7 +204,6 @@ spec:
               value: |
                 canton.sv-apps.sv.local-synchronizer-nodes.current {
                   sequencer {
-                    is-canton-bft-sequencer = true
                     admin-api {
                       address = {{ .Values.domain.sequencerAddress | quote }}
                       port = 5009
@@ -235,7 +234,6 @@ spec:
               value: |
                 canton.sv-apps.sv.local-synchronizer-nodes.{{ $syncName }} {
                   sequencer {
-                    is-canton-bft-sequencer = true
                     admin-api {
                       address = {{ $sync.sequencerAddress | quote }}
                       port = 5009
@@ -266,7 +264,6 @@ spec:
               value: |
                 canton.sv-apps.sv.local-synchronizer-nodes.additional-legacy.{{ $i }} {
                   sequencer {
-                    is-canton-bft-sequencer = true
                     admin-api {
                       address = {{ $sync.sequencerAddress | quote }}
                       port = 5009
@@ -400,7 +397,6 @@ spec:
             {{- end }}
             - name: FAIL_ON_APP_VERSION_MISMATCH
               value: {{ .Values.failOnAppVersionMismatch | quote }}
-            # TODO(DACH-NY/canton-network-internal#8256): change this condition to .Values.disableAuth and remove .Values.participantClient.adminApi.disableAuth once we're ready to enable admin API auth by default
             {{- if .Values.participantClient.adminApi.disableAuth }}
             - name: ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH
               value: |
@@ -430,6 +426,20 @@ spec:
             {{- if .Values.delegatelessAutomationExpiredRewardCouponNumBatches }}
             - name: SPLICE_APP_EXPIRED_REWARD_COUPON_NUM_BATCHES
               value: {{ .Values.delegatelessAutomationExpiredRewardCouponNumBatches | quote }}
+            {{- end }}
+            {{- with .Values.unavailablePartiesBackoff }}
+            {{- with .baseIgnoreDuration }}
+            - name: SPLICE_APP_UNAVAILABLE_PARTIES_BASE_IGNORE_DURATION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .baseIgnoreDurationJitter }}
+            - name: SPLICE_APP_UNAVAILABLE_PARTIES_BASE_IGNORE_DURATION_JITTER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .maxIgnoreDuration }}
+            - name: SPLICE_APP_UNAVAILABLE_PARTIES_MAX_IGNORE_DURATION
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- if and .Values.synchronizers .Values.synchronizers.skipInitialization }}
             - name: ADDITIONAL_CONFIG_SYNCHRONIZER_INITIALIZATION

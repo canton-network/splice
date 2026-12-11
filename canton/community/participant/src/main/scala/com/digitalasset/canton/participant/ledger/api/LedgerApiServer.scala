@@ -62,7 +62,6 @@ import com.digitalasset.canton.platform.apiserver.{
   InProcessGrpcName,
   LedgerFeatures,
 }
-import com.digitalasset.canton.platform.config.IdentityProviderManagementConfig
 import com.digitalasset.canton.platform.packages.DeduplicatingPackageLoader
 import com.digitalasset.canton.platform.{
   PackagePreferenceBackend,
@@ -115,7 +114,6 @@ object LedgerApiServer {
       partyReplicationEndpointsO: Option[PartyReplicationEndpoints],
       trafficEnforcementBackendO: Option[TrafficEnforcementBackend],
       pruningConfig: ParticipantStoreConfig,
-      warnOnJwtScopeUsage: Boolean,
       extensionServiceManagerO: Option[ExtensionServiceManager],
   )(implicit
       actorSystem: ActorSystem,
@@ -164,7 +162,7 @@ object LedgerApiServer {
       metrics = metrics,
       cacheExpiryAfterWrite =
         serverConfig.identityProviderManagement.cacheExpiryAfterWrite.underlying,
-      maxIdentityProviders = IdentityProviderManagementConfig.MaxIdentityProviders,
+      maxIdentityProviders = serverConfig.identityProviderManagement.maxIdentityProviderConfigs,
       loggerFactory = loggerFactory,
     )
 
@@ -200,7 +198,7 @@ object LedgerApiServer {
               serverConfig.jwksCacheConfig,
               serverConfig.jwtTimestampLeeway,
               loggerFactory,
-              warnOnJwtScopeUsage,
+              parameters.enableScopeOnlyJwt,
               serverConfig.maxTokenLifetime,
             )
           )
@@ -210,6 +208,7 @@ object LedgerApiServer {
         cacheExpiration = serverConfig.jwksCacheConfig.cacheExpiration.underlying,
         connectionTimeout = serverConfig.jwksCacheConfig.connectionTimeout.underlying,
         readTimeout = serverConfig.jwksCacheConfig.readTimeout.underlying,
+        minRefreshInterval = serverConfig.jwksCacheConfig.minRefreshInterval.underlying,
         jwtTimestampLeeway = serverConfig.jwtTimestampLeeway,
         maxTokenLife = serverConfig.maxTokenLifetime.toMillisOrNone(),
         autoRefreshAfter = serverConfig.jwksCacheConfig.autoRefreshAfter.underlying,
@@ -264,7 +263,7 @@ object LedgerApiServer {
       ledgerApiContractStore = ledgerApiIndexer.contractStore,
       lfValueTranslation = ledgerApiIndexService.lfValueTranslation,
       loggerFactory = loggerFactory,
-    )
+    )(executionContext = executionContext, sizeLimitsConfig = serverConfig.sizeLimits)
     val externalCallHandler = ExtensionServiceExternalCallHandler.create(extensionServiceManagerO)
     val interceptors = List(
       new GrpcRequestLoggingInterceptor(
@@ -289,7 +288,7 @@ object LedgerApiServer {
             cfg.active,
             cfg.warnOnUndefinedLimits,
             cfg.throttleLoggingRatePerSecond,
-            metrics.requests,
+            metrics.grpc,
             loggerFactory,
           )
         )
@@ -406,6 +405,7 @@ object LedgerApiServer {
         packageServiceConfig = serverConfig.packageService,
         updateServiceConfig = serverConfig.updateService,
         stateServiceConfig = serverConfig.stateService,
+        sizeLimitsConfig = serverConfig.sizeLimits,
         tls = serverConfig.tls,
         address = Some(serverConfig.address),
         maxInboundMessageSize = serverConfig.maxInboundMessageSize.unwrap,
@@ -427,6 +427,7 @@ object LedgerApiServer {
         maxDeduplicationDuration = maxDeduplicationDuration,
         authServices = authServices,
         jwtVerifierLoader = jwtVerifierLoader,
+        enableScopeOnlyJwt = parameters.enableScopeOnlyJwt,
         jwtTimestampLeeway = serverConfig.jwtTimestampLeeway,
         tokenExpiryGracePeriodForStreams =
           parameters.ledgerApiServerParameters.tokenExpiryGracePeriodForStreams,

@@ -16,9 +16,13 @@ import com.digitalasset.canton.sequencing.protocol.channel.{
   SequencerChannelMetadata,
 }
 import com.digitalasset.canton.synchronizer.sequencing.service.CloseNotification
+import com.digitalasset.canton.synchronizer.sequencing.service.channel.SequencerChannelInternalError.{
+  InvalidRequest,
+  PermissionDenied,
+}
 import com.digitalasset.canton.topology.Member
 import com.digitalasset.canton.tracing.{SerializableTraceContext, TraceContext}
-import com.digitalasset.canton.util.{LoggerUtil, SingleUseCell}
+import com.digitalasset.canton.util.{LoggerUtil, SingleUseCell, StampedLockWithHandle}
 import com.digitalasset.canton.version.{ProtocolVersion, ProtocolVersionValidation}
 import io.grpc.stub.{ServerCallStreamObserver, StreamObserver}
 import io.grpc.{Status, StatusRuntimeException}
@@ -54,24 +58,29 @@ private[channel] final class GrpcSequencerChannel(
     firstMemberResponseObserver: ServerCallStreamObserver[v30.ConnectToSequencerChannelResponse],
     protocolVersion: ProtocolVersion,
     override protected val timeouts: ProcessingTimeout,
-    baseLoggerFactory: NamedLoggerFactory,
+    override protected val loggerFactory: NamedLoggerFactory,
 ) extends FlagCloseable
     with CloseNotification
     with NamedLogging {
-  protected val loggerFactory: NamedLoggerFactory =
-    baseLoggerFactory.append("channel", channelId.unwrap)
 
   private val secondMemberHandler = new SingleUseCell[GrpcSequencerChannelMemberMessageHandler]
+  // This read-write lock prevents message forwarding among a partially initialized pair
+  // of message handlers. Once initialization starts, both sides see "Connected" as the first
+  // message.
+  private val twoMemberHandlerInitialization = new StampedLockWithHandle()
   private val closedMemberHandlers = new AtomicReference(
     Set.empty[GrpcSequencerChannelMemberMessageHandler]
   )
 
   private[channel] val firstMemberHandler = new GrpcSequencerChannelMemberMessageHandler(
+    channelId,
     firstMember,
     firstMemberResponseObserver,
     // Let the first member message handler know how to forward messages to the second handler,
     // once the second member connects.
-    secondMemberHandler.get,
+    twoMemberHandlerInitialization.withReadLock[Option[GrpcSequencerChannelMemberMessageHandler]](
+      secondMemberHandler.get
+    ),
     onHandlerClosed,
     protocolVersion,
     timeouts,
@@ -84,30 +93,42 @@ private[channel] final class GrpcSequencerChannel(
       secondMemberResponseObserver: ServerCallStreamObserver[v30.ConnectToSequencerChannelResponse]
   )(implicit
       traceContext: TraceContext
-  ): Either[String, GrpcSequencerChannelMemberMessageHandler] = {
+  ): Either[SequencerChannelInternalError, GrpcSequencerChannelMemberMessageHandler] = {
     val secondHandler = new GrpcSequencerChannelMemberMessageHandler(
+      channelId,
       secondMember,
       secondMemberResponseObserver,
-      Some(firstMemberHandler),
+      twoMemberHandlerInitialization.withReadLock[Option[GrpcSequencerChannelMemberMessageHandler]](
+        Some(firstMemberHandler)
+      ),
       onHandlerClosed,
       protocolVersion,
       timeouts,
       loggerFactory.append("member", secondMember.toProtoPrimitive),
     )
-    for {
-      _ <- secondMemberHandler
+
+    // Write lock prevents message forwarding from sending messages before both members have
+    // received the "Connected" message.
+    twoMemberHandlerInitialization.withWriteLock[
+      Either[SequencerChannelInternalError, GrpcSequencerChannelMemberMessageHandler]
+    ] {
+      // Notify both members that the respective other member has connected to the channel.
+      Seq(firstMemberHandler, secondHandler).foreach(_.notifyMembersConnected())
+
+      // And then note that we now have the second member.
+      secondMemberHandler
         .putIfAbsent(secondHandler)
-        .fold(Either.unit[String])(handler =>
+        .fold(Either.unit[SequencerChannelInternalError])(handler =>
           Either.cond(
             handler == secondHandler,
             (),
-            s"Different second member message handler for $secondMember already added",
+            InvalidRequest(
+              s"Different second member message handler for $secondMember already added"
+            ),
           )
         )
-
-      // Notify both members that the respective other member has connected to the channel.
-      _ = Seq(firstMemberHandler, secondHandler).foreach(_.notifyMembersConnected())
-    } yield secondHandler
+        .map(_ => secondHandler)
+    }
   }
 
   /** Exposes whether all members have already connected to the channel.
@@ -120,7 +141,9 @@ private[channel] final class GrpcSequencerChannel(
     val expectedCloses = secondMemberHandler.get
       .fold(Set(firstMemberHandler))(secondHandler => Set(firstMemberHandler, secondHandler))
     val awaitingCloses = expectedCloses -- closedHandlers
-    logger.info(s"Closed handler ${handler.member} - down to $awaitingCloses")(
+    logger.info(
+      s"Closed handler ${handler.member} for channel $channelId - down to $awaitingCloses"
+    )(
       TraceContext.empty
     )
     if (awaitingCloses.isEmpty) {
@@ -145,7 +168,7 @@ private[channel] trait CreatesSequencerChannelMemberMessageHandler {
       tokenExpiresAt: Option[CantonTimestamp],
       createChannel: SequencerChannelMetadata => GrpcSequencerChannel,
       traceContext: TraceContext,
-  ): Either[String, GrpcSequencerChannelMemberMessageHandler]
+  ): Either[SequencerChannelInternalError, GrpcSequencerChannelMemberMessageHandler]
 }
 
 /** Represents an "uninitialized" GRPC sequencer channel to bridge the gap until the channel
@@ -154,6 +177,8 @@ private[channel] trait CreatesSequencerChannelMemberMessageHandler {
   *
   * @param responseObserver
   *   The response GRPC StreamObserver used to send messages to the channel client
+  * @param authenticatedMemberO
+  *   The authenticated member that opened this stream.
   * @param authTokenExpiresAtO
   *   The expiration time of the authentication token, if "sequencer-authentication-token" available
   *   on the GRPC context
@@ -165,6 +190,7 @@ private[channel] abstract class UninitializedGrpcSequencerChannel(
     private[channel] val responseObserver: ServerCallStreamObserver[
       v30.ConnectToSequencerChannelResponse
     ],
+    private[channel] val authenticatedMemberO: Option[Member],
     authTokenExpiresAtO: Option[CantonTimestamp],
     authenticationCheck: Member => Either[String, Unit],
     onUninitializedChannelCompleted: UninitializedGrpcSequencerChannel => Unit,
@@ -191,47 +217,41 @@ private[channel] abstract class UninitializedGrpcSequencerChannel(
               traceContext <-
                 SerializableTraceContext
                   .fromProtoV30Opt(traceContextO)
-                  .bimap(err => (err.message, Status.INVALID_ARGUMENT), _.unwrap)
+                  .bimap(err => InvalidRequest(err.message), _.unwrap)
               request <-
                 ConnectToSequencerChannelRequest
                   .fromProtoV30(ProtocolVersionValidation.PV(protocolVersion), requestP)
-                  .leftMap(err => (err.toString, Status.INVALID_ARGUMENT))
+                  .leftMap(err => InvalidRequest(err.toString))
               metadata <- request.request match {
                 case ConnectToSequencerChannelRequest.Metadata(metadata) =>
                   Right(metadata)
                 case ConnectToSequencerChannelRequest.SessionKey(_) =>
-                  Left(("received session key instead of metadata", Status.INVALID_ARGUMENT))
+                  Left(InvalidRequest("received session key instead of metadata"))
                 case ConnectToSequencerChannelRequest.SessionKeyAck(_) =>
                   Left(
-                    (
-                      "received session key acknowledgment instead of metadata",
-                      Status.INVALID_ARGUMENT,
+                    InvalidRequest(
+                      "received session key acknowledgment instead of metadata"
                     )
                   )
                 case ConnectToSequencerChannelRequest.Payload(_) =>
-                  Left(("received payload instead of metadata", Status.INVALID_ARGUMENT))
+                  Left(InvalidRequest("received payload instead of metadata"))
               }
-              _ <- authenticationCheck(metadata.initiatingMember).leftMap(
-                (_, Status.PERMISSION_DENIED)
-              )
+              _ <- authenticationCheck(metadata.initiatingMember).leftMap(PermissionDenied(_))
               channelMemberHandler <- ensureChannelAndConnect(
                 metadata,
                 UninitializedGrpcSequencerChannel.this,
                 authTokenExpiresAtO,
                 createChannel,
                 traceContext,
-              ).leftMap((_, Status.INVALID_ARGUMENT))
+              )
               _ = logger.info(
                 s"Successfully initialized channel ${metadata.channelId} from ${metadata.initiatingMember} to ${metadata.receivingMember}"
               )(traceContext)
               _ = initializedRequestStreamObserver
                 .putIfAbsent(channelMemberHandler.requestObserver)
                 .discard
-            } yield ()).leftMap { case (err, status) =>
-              propagateRequestStreamErrorToResponseStream(
-                s"Sequencer channel initialization error: $err",
-                status,
-              )(traceContext)
+            } yield ()).leftMap { channelErr =>
+              propagateRequestStreamErrorToResponseStream(channelErr)(traceContext)
             }.merge
         })(_.onNext(value))
 
@@ -262,11 +282,15 @@ private[channel] abstract class UninitializedGrpcSequencerChannel(
     }
 
   private def propagateRequestStreamErrorToResponseStream(
-      error: String,
-      errorStatus: Status,
+      err: SequencerChannelInternalError
   )(implicit traceContext: TraceContext): Unit = {
-    logger.warn(error)
-    complete(_.onError(new StatusRuntimeException(errorStatus.withDescription(error))))
+    val description = s"Sequencer channel initialization error: ${err.message}"
+    LoggerUtil.logAtLevel(err.level, description)
+    complete(
+      _.onError(
+        SequencerChannelInternalError.toGrpcError(err)
+      )
+    )
   }
 
   private def createChannel(metadata: SequencerChannelMetadata): GrpcSequencerChannel = {

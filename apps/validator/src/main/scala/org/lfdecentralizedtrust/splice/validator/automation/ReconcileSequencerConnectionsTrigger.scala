@@ -11,6 +11,7 @@ import com.digitalasset.canton.sequencing.{
   GrpcSequencerConnection,
   SequencerConnection,
   SequencerConnectionPoolDelays,
+  SequencerConnectionPenaltyConfig,
   SequencerConnections,
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
@@ -111,6 +112,7 @@ class ReconcileSequencerConnectionsTrigger(
                     ),
                     sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
                     subscriptionLivenessLimits = subscriptionLivenessLimits,
+                    sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
                   )
               }
               participantAdminConnection.modifyOrRegisterSynchronizerConnectionConfigAndReconnect(

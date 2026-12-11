@@ -1448,15 +1448,51 @@ function subcmd_partial_upgrade() {
 subcommand_whitelist[wait_for_daml_upgrade]="Waits for daml upgrade after a vote in upgrade test"
 
 function subcmd_wait_for_daml_upgrade() {
-    _info "Fetching DSO rules"
-    dso=$(curl -s "https://scan.sv-2.${GCP_CLUSTER_HOSTNAME}/api/scan/v0/dso")
-    # get the first futureValue's effective date, which corresponds to the vote from DamlCIUpgradeVotePreflightTest
-    effective_date=$(jq -r '.amulet_rules.payload.configSchedule.futureValues[0]._1' <<< "$dso")
+    local scan_url="https://scan.sv-2.${GCP_CLUSTER_HOSTNAME}/api/scan"
+    # The vote from DamlCIUpgradeVotePreflightTest is a CRARC_SetConfig vote with an effective date.
+    # Such a vote stays an open VoteRequest until its targetEffectiveAt and is only executed then,
+    # so (unlike the old flow) it never shows up in AmuletRules.configSchedule.futureValues.
+    local jq_filter='[.dso_rules_vote_requests[]
+        | select(.payload.action.tag == "ARC_AmuletRules"
+                 and .payload.action.value.amuletRulesAction.tag == "CRARC_SetConfig"
+                 and .payload.targetEffectiveAt != null)]'
 
-    echo "Effective date is $effective_date, sleeping until then"
-    while [ "$(date -d "$effective_date" +%s)" -gt "$(date +%s)" ]; do
-      echo "Sleeping..." # we need to log often enough that CircleCI doesn't stop the job
-      sleep 10
+    _info "Fetching open vote requests"
+    local vote_requests
+    vote_requests=$(curl -sSf "${scan_url}/v0/admin/sv/voterequests" | jq -c "$jq_filter") \
+        || _error "Failed to fetch vote requests from ${scan_url}"
+
+    if [ "$(jq 'length' <<< "$vote_requests")" -eq 0 ]; then
+        _warning "No open CRARC_SetConfig vote request with an effective date found, nothing to wait for."
+        return 0
+    fi
+
+    local effective_date effective_ts
+    effective_date=$(jq -r 'map(.payload.targetEffectiveAt) | max' <<< "$vote_requests")
+    effective_ts=$(date -d "$effective_date" +%s) || _error "Cannot parse effective date: ${effective_date}"
+
+    _info "Effective date is ${effective_date}, sleeping until then"
+    while [ "$effective_ts" -gt "$(date +%s)" ]; do
+        echo "Sleeping..." # we need to log often enough that CI doesn't stop the job
+        sleep 10
+    done
+
+    # Once the effective date is reached, the SV automation executes (and archives) the vote request.
+    _info "Effective date reached, waiting for the vote request(s) to be executed"
+    local contract_ids remaining deadline=$(( $(date +%s) + 600 ))
+    contract_ids=$(jq -c 'map(.contract_id)' <<< "$vote_requests")
+    while true; do
+        remaining=$(curl -sSf "${scan_url}/v0/admin/sv/voterequests" \
+            | jq --argjson cids "$contract_ids" '[.dso_rules_vote_requests[] | select(.contract_id | IN($cids[]))] | length') \
+            || _error "Failed to fetch vote requests from ${scan_url}"
+        if [ "$remaining" -eq 0 ]; then
+            break
+        fi
+        if [ "$(date +%s)" -gt "$deadline" ]; then
+            _error "Vote request(s) still open 10 minutes after the effective date ${effective_date}"
+        fi
+        echo "Still ${remaining} open vote request(s), sleeping..."
+        sleep 10
     done
 
     echo "Done."
@@ -1504,21 +1540,21 @@ function subcmd_validate_lock() {
     _info "Cluster lock validated."
 }
 
-subcommand_whitelist[deploy_basic]='Trigger a basic cluster test deploy for a PR and post the run link back on the PR.'
+subcommand_whitelist[basic_test]='Trigger a basic cluster test deploy for a PR and post the run link back on the PR.'
 
-function subcmd_deploy_basic() {
+function subcmd_basic_test() {
     _deploy_cluster_workflow "deploy_scratchnet_basic.yml" "Cluster test" "$@"
 }
 
-subcommand_whitelist[deploy_upgrade]='Trigger a scratchnet upgrade test deploy for a PR and post the run link back on the PR.'
+subcommand_whitelist[upgrade_test]='Trigger a scratchnet upgrade test deploy for a PR and post the run link back on the PR.'
 
-function subcmd_deploy_upgrade() {
+function subcmd_upgrade_test() {
     _deploy_cluster_workflow "deploy_scratchnet_upgrade.yml" "Upgrade test" "$@"
 }
 
-subcommand_whitelist[deploy_lsu]='Trigger a scratchnet logical synchronizer upgrade (LSU) test deploy for a PR and post the run link back on the PR.'
+subcommand_whitelist[lsu_test]='Trigger a scratchnet logical synchronizer upgrade (LSU) test deploy for a PR and post the run link back on the PR.'
 
-function subcmd_deploy_lsu() {
+function subcmd_lsu_test() {
     _deploy_cluster_workflow "deploy_scratchnet_lsu.yml" "LSU test" "$@"
 }
 

@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
+import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
 import com.daml.ledger.javaapi.data.{DamlRecord, Unit as damlUnit}
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
@@ -15,11 +16,14 @@ import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{Amulet, Amulet_ExpireResult}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
-  AmuletRules,
   AmuletRules_BuyMemberTrafficResult,
   AmuletRules_MintResult,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.ans.AnsEntry
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.dedicatedsynchronizer.{
+  DedicatedSynchronizer,
+  DedicatedSynchronizerConfig,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.decentralizedsynchronizer.MemberTraffic
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer as decentralizedsynchronizerCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
@@ -97,6 +101,27 @@ abstract class ScanStoreTest
             dummyDomain,
           )
         } yield result shouldBe (1 to 3).sum.toLong
+      }
+
+      "skip a contract with an invalid synchronizer id" in {
+        val namespace = Namespace(Fingerprint.tryFromString(s"dummy"))
+        val member = ParticipantId(UniqueIdentifier.tryCreate("member", namespace))
+        val invalidContract =
+          memberTraffic(member, domainMigrationId, 1L, synchronizerId = "not-a-synchronizer-id")
+        val goodContract = memberTraffic(member, domainMigrationId, 2L)
+        for {
+          store <- mkStore()
+          // ingesting the invalid contract must not fail, so the good one is ingested after it
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(invalidContract, goodContract)
+          )(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.getTotalPurchasedMemberTraffic(
+            StoreMemberId(member),
+            dummyDomain,
+          )
+        } yield result shouldBe 2L
       }
 
     }
@@ -397,6 +422,95 @@ abstract class ScanStoreTest
         } yield {
           store.lookupTransferPreapprovalByParty(userParty(1)).futureValue should be(expectedResult)
         }
+      }
+    }
+
+    "lookupDedicatedSynchronizer" should {
+      val synchronizerA = "dedicated-synchronizer::1220aaaa"
+      val synchronizerB = "dedicated-synchronizer::1220bbbb"
+      def lookup(store: ScanStore, synchronizerId: String) =
+        store.lookupDedicatedSynchronizer(SynchronizerId.tryFromString(synchronizerId))
+
+      "return the registration of the synchronizer if it is registered" in {
+        val wanted = registeredSynchronizer(synchronizerA)
+        val unwanted = registeredSynchronizer(synchronizerB)
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(wanted)(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(unwanted)(store.multiDomainAcsStore)
+        } yield {
+          lookup(store, synchronizerA).futureValue shouldBe Some(
+            ContractWithState(wanted, Assigned(dummyDomain))
+          )
+          lookup(store, "dedicated-synchronizer::1220cccc").futureValue shouldBe None
+        }
+      }
+
+      "return the most recently created registration if a synchronizer has several" in {
+        def newerAndOlder(synchronizerId: String) = (
+          registeredSynchronizer(synchronizerId).copy(createdAt = Instant.EPOCH.plusSeconds(60)),
+          registeredSynchronizer(synchronizerId, paymaster = providerParty(2))
+            .copy(createdAt = Instant.EPOCH),
+        )
+        // ingested in both orders, as the pick must not depend on it: it differs between Scans
+        val (newerA, olderA) = newerAndOlder(synchronizerA)
+        val (newerB, olderB) = newerAndOlder(synchronizerB)
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(newerA, olderA, olderB, newerB))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+        } yield {
+          lookup(store, synchronizerA).futureValue shouldBe Some(
+            ContractWithState(newerA, Assigned(dummyDomain))
+          )
+          lookup(store, synchronizerB).futureValue shouldBe Some(
+            ContractWithState(newerB, Assigned(dummyDomain))
+          )
+        }
+      }
+
+      "return the registration with the highest contract id if several were created at once" in {
+        val first = registeredSynchronizer(synchronizerA)
+        val second = registeredSynchronizer(synchronizerA)
+        val highest = Seq(first, second).maxBy(_.contractId.contractId)
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(first)(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(second)(store.multiDomainAcsStore)
+        } yield lookup(store, synchronizerA).futureValue shouldBe Some(
+          ContractWithState(highest, Assigned(dummyDomain))
+        )
+      }
+
+      "not return an archived registration" in {
+        val archived = registeredSynchronizer(synchronizerA)
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(archived)(store.multiDomainAcsStore)
+          _ <- dummyDomain.archive(archived)(store.multiDomainAcsStore)
+        } yield lookup(store, synchronizerA).futureValue shouldBe None
+      }
+
+      "not return a registration of another DSO" in {
+        val ofOtherDso = registeredSynchronizer(synchronizerA, dso = mkPartyId("other-dso"))
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(ofOtherDso)(store.multiDomainAcsStore)
+        } yield lookup(store, synchronizerA).futureValue shouldBe None
+      }
+
+      "ingest past a registration with an invalid synchronizer id" in {
+        val invalid = registeredSynchronizer("not-a-synchronizer-id")
+        val valid = registeredSynchronizer(synchronizerA)
+        for {
+          store <- mkStore()
+          // ingesting the invalid registration must not fail, so the valid one is ingested after it
+          _ <- dummyDomain.create(invalid)(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(valid)(store.multiDomainAcsStore)
+        } yield lookup(store, synchronizerA).futureValue shouldBe Some(
+          ContractWithState(valid, Assigned(dummyDomain))
+        )
       }
     }
 
@@ -769,89 +883,6 @@ abstract class ScanStoreTest
         }
       }
     }
-
-    "lookupContractByRecordTime" should {
-
-      "find the DsoRules contract at a given time" in {
-        val now = CantonTimestamp.now()
-        val firstDsoRules = dsoRules(dsoParty, epoch = 1)
-        val secondDsoRules = dsoRules(dsoParty, epoch = 2)
-        val thirdDsoRules = dsoRules(dsoParty, epoch = 3)
-        val recordTimeFirst = now.plusSeconds(1).toInstant
-        val recordTimeSecond = now.plusSeconds(5).toInstant
-        val recordTimeThird = now.plusSeconds(9).toInstant
-        for {
-          store <- mkStore()
-          updateHistory <- mkUpdateHistory(domainMigrationId)
-          _ <- updateHistory.ingestionSink.initialize()
-          first <- dummyDomain.create(
-            firstDsoRules,
-            recordTime = recordTimeFirst,
-          )(
-            updateHistory
-          )
-          firstRecordTime = CantonTimestamp.fromInstant(first.getRecordTime).getOrElse(now)
-          _ <- dummyDomain.create(
-            secondDsoRules,
-            recordTime = recordTimeSecond,
-          )(updateHistory)
-          _ <- dummyDomain.create(
-            thirdDsoRules,
-            recordTime = recordTimeThird,
-          )(updateHistory)
-          result <- store.lookupContractByRecordTime(
-            DsoRules.COMPANION,
-            updateHistory,
-            firstRecordTime.plusSeconds(1),
-          )
-        } yield {
-          result.value should not be firstDsoRules
-          result.value shouldBe secondDsoRules
-          result.value should not be thirdDsoRules
-        }
-      }
-
-      "find the AmuletRules contract at a given time" in {
-        val now = CantonTimestamp.now()
-        val firstAmuletRules = amuletRules(10)
-        val secondAmuletRules = amuletRules(20)
-        val thirdAmuletRules = amuletRules(30)
-        val recordTimeFirst = now.plusSeconds(1).toInstant
-        val recordTimeSecond = now.plusSeconds(5).toInstant
-        val recordTimeThird = now.plusSeconds(9).toInstant
-        for {
-          store <- mkStore()
-          updateHistory <- mkUpdateHistory(domainMigrationId)
-          _ <- updateHistory.ingestionSink.initialize()
-          first <- dummyDomain.create(
-            firstAmuletRules,
-            recordTime = recordTimeFirst,
-          )(
-            updateHistory
-          )
-          firstRecordTime = CantonTimestamp.fromInstant(first.getRecordTime).getOrElse(now)
-          _ <- dummyDomain.create(
-            secondAmuletRules,
-            recordTime = recordTimeSecond,
-          )(
-            updateHistory
-          )
-          _ <- dummyDomain.create(
-            thirdAmuletRules,
-            recordTime = recordTimeThird,
-          )(updateHistory)
-          result <- store.lookupContractByRecordTime(
-            AmuletRules.COMPANION,
-            updateHistory,
-            firstRecordTime.plusSeconds(1),
-          )
-        } yield {
-          result.value should not be firstAmuletRules
-          result.value shouldBe secondAmuletRules
-          result.value should not be thirdAmuletRules
-        }
-      }
-    }
   }
   def mkVoteRequests(): Vector[Contract[VoteRequest.ContractId, VoteRequest]] = {
     val voteRequestContract1 = voteRequest(
@@ -979,7 +1010,9 @@ abstract class ScanStoreTest
   ): Future[ScanStore]
 
   protected def mkUpdateHistory(
-      migrationId: Long
+      migrationId: Long,
+      timeStart: CantonTimestamp,
+      partitionRunwayDays: Int = 7,
   ): Future[UpdateHistory]
 
   private lazy val user1 = userParty(1)
@@ -1137,7 +1170,6 @@ trait AmuletTransferUtil { self: StoreTestBase =>
       mkTransferSummary(
         inputAppRewardAmount,
         inputValidatorRewardAmount,
-        // TODO (DACH-NY/canton-network-node#9173): also test for sv rewards once the scan store supports them
         0.0,
         inputAmuletAmount,
         balanceChanges,
@@ -1190,6 +1222,7 @@ trait AmuletTransferUtil { self: StoreTestBase =>
           domainMigrationId,
           extraTraffic,
           Optional.of(dsoParty.toProtoPrimitive),
+          Optional.empty(),
         ).toValue,
         mkAmuletRules_BuyMemberTrafficResult(
           round = round,
@@ -1360,11 +1393,35 @@ trait AmuletTransferUtil { self: StoreTestBase =>
     )
   }
 
-  def memberTraffic(member: Member, domainMigrationId: Long, totalPurchased: Long) = {
+  def registeredSynchronizer(
+      synchronizerId: String,
+      paymaster: PartyId = providerParty(1),
+      dso: PartyId = dsoParty,
+  ) =
+    contract(
+      DedicatedSynchronizer.TEMPLATE_ID_WITH_PACKAGE_ID,
+      new DedicatedSynchronizer.ContractId(nextCid()),
+      new DedicatedSynchronizer(
+        dso.toProtoPrimitive,
+        synchronizerId,
+        new DedicatedSynchronizerConfig(
+          paymaster.toProtoPrimitive,
+          numeric(1.0),
+          numeric(0.5),
+        ),
+      ),
+    )
+
+  def memberTraffic(
+      member: Member,
+      domainMigrationId: Long,
+      totalPurchased: Long,
+      synchronizerId: String = dummyDomain.toProtoPrimitive,
+  ) = {
     val template = new MemberTraffic(
       dsoParty.toProtoPrimitive,
       member.toProtoPrimitive,
-      dummyDomain.toProtoPrimitive,
+      synchronizerId,
       domainMigrationId,
       totalPurchased,
       1,
@@ -1418,7 +1475,9 @@ class DbScanStoreTest
         acsStoreDescriptorUserVersion,
         txLogStoreDescriptorUserVersion,
       )(parallelExecutionContext, implicitly, implicitly, implicitly)
-      initializeResult <- store.multiDomainAcsStore.testIngestionSink.initialize()
+      initializeResult <- store.multiDomainAcsStore.testIngestionSink.initialize(
+        mockLedgerConnection()
+      )
       _ <- initializeResult match {
         case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset => Future.unit
         case InitializeAcsAtLatestOffset =>
@@ -1439,9 +1498,17 @@ class DbScanStoreTest
   }
 
   override def mkUpdateHistory(
-      migrationId: Long
+      migrationId: Long,
+      timeStart: CantonTimestamp,
+      partitionRunwayDays: Int = 7,
   ): Future[UpdateHistory] = {
     for {
+      kvStore <- ScanKeyValueStore(
+        dsoParty,
+        mkParticipantId("whatever"),
+        storage.underlying,
+        loggerFactory,
+      )
       updateHistory <- UpdateHistory.create(
         storage.underlying, // not under test
         migrationId,
@@ -1450,13 +1517,19 @@ class DbScanStoreTest
         dsoParty,
         BackfillingRequirement.BackfillingNotRequired,
         internedStringStore(storage),
+        kvStore,
         analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
         loggerFactory,
         enableImportUpdateBackfill = true,
         HistoryMetrics(NoOpMetricsFactory, migrationId),
+        clock,
       )
-
-      _ <- updateHistory.ingestionSink.initialize()
+      _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())
+      _ <- UpdateHistoryTestBase.createUpdateHistoryPartitions(
+        updateHistory,
+        timeStart,
+        partitionRunwayDays,
+      )
     } yield updateHistory
   }
 

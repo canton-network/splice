@@ -61,6 +61,8 @@ export async function installSplitwell(
 
   const imagePullDeps = imagePullSecret(xns);
 
+  const nodeIdentifier = 'splitwell';
+
   installIngress(xns, imagePullDeps);
 
   checkValidatorKeyDownloadForPeriodicBackups('splitwell', splitwellConfig, backupConfig);
@@ -68,6 +70,8 @@ export async function installSplitwell(
     splitwellConfig,
     xns,
     auth0Client.getCfg(),
+    nodeIdentifier,
+    !participantBootstrapDump,
     false,
     decentralizedSynchronizerMigrationConfig.active.version,
     sharedPostgres,
@@ -122,12 +126,6 @@ export async function installSplitwell(
       apiRequestLogLevel: splitwellConfig.logging?.apiRequestLogLevel,
       logAsyncFlush: splitwellConfig.logging?.async,
       pvc: persistentHeapDumpsPvc(),
-      participantClient: {
-        adminApi: {
-          // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-          disableAuth: splitwellConfig?.participant?.disableParticipantAdminApiAuth ?? false,
-        },
-      },
     },
     activeVersion,
     { dependsOn: extraDependsOn }
@@ -186,13 +184,10 @@ export async function installSplitwell(
     auth0ValidatorAppName: 'splitwell_validator',
     validatorWalletUsers: pulumi.output([validatorWalletUser]),
     validatorPartyHint: 'digitalasset-splitwell-1',
-    nodeIdentifier: 'splitwell',
+    nodeIdentifier,
     logLevel: splitwellConfig.logging?.level,
     logAsync: splitwellConfig.logging?.async,
     version: activeVersion,
-    participant: {
-      disableParticipantAdminApiAuth: splitwellConfig?.participant?.disableParticipantAdminApiAuth,
-    },
   });
 }
 

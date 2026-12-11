@@ -7,7 +7,7 @@ import 'react-json-pretty/themes/monikai.css';
 import { useDsoInfos } from '../contexts/SvContext';
 import { useMediatorStatus } from '../hooks/useMediatorStatus';
 import { useSequencerStatus } from '../hooks/useSequencerStatus';
-import { useSvConfig } from '../utils';
+import { useDappModeConfig, useOperatorConfig } from '../utils';
 
 const WithProvider: React.FC = () => {
   const dsoInfoQuery = useDsoInfos();
@@ -23,13 +23,21 @@ const WithProvider: React.FC = () => {
   );
 };
 
-const DsoWithContexts: React.FC = () => {
-  const config = useSvConfig();
+// dApp mode: no SV app, so no status of the operator's sequencer and mediator.
+const ReadOnlyDso: React.FC = () => {
+  const dsoInfoQuery = useDsoInfos();
+  return <DsoViewPrettyJSON dsoInfoQuery={dsoInfoQuery} svInfoQuery={dsoInfoQuery} />;
+};
+
+const OperatorDso: React.FC = () => {
+  const config = useOperatorConfig();
   return (
     <SvClientProvider url={config.services.sv.url}>
       <WithProvider />
     </SvClientProvider>
   );
 };
+
+const DsoWithContexts: React.FC = () => (useDappModeConfig() ? <ReadOnlyDso /> : <OperatorDso />);
 
 export default DsoWithContexts;

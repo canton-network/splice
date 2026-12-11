@@ -5,7 +5,6 @@ package org.lfdecentralizedtrust.splice.scan.store
 
 import com.digitalasset.canton.tracing.TraceContext
 
-import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.NamedLoggerFactory
@@ -21,7 +20,6 @@ import org.lfdecentralizedtrust.splice.environment.{PackageIdResolver, RetryProv
 import org.lfdecentralizedtrust.splice.scan.config.ScanCacheConfig
 import org.lfdecentralizedtrust.splice.scan.store.db.ScanTables.ScanAcsStoreRowData
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanStore, DbScanStoreMetrics}
-import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractCompanion
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.{AcsInterfaceViewRowData, AcsJdbcTypes}
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
@@ -36,7 +34,6 @@ import org.lfdecentralizedtrust.splice.store.{
   MiningRoundsStore,
   MultiDomainAcsStore,
   TxLogAppStore,
-  UpdateHistory,
 }
 import org.lfdecentralizedtrust.splice.util.{
   Contract,
@@ -224,14 +221,19 @@ trait ScanStore
     splice.governancelock.GovernanceLock,
   ]]]
 
-  def lookupContractByRecordTime[C, TCId <: ContractId[?], T](
-      companion: C,
-      updateHistory: UpdateHistory,
-      recordTime: CantonTimestamp = CantonTimestamp.MinValue,
-  )(implicit
-      companionClass: ContractCompanion[C, TCId, T],
-      tc: TraceContext,
-  ): Future[Option[Contract[TCId, T]]]
+  /** The registration of the dedicated synchronizer with the given id, if there is one. Nothing
+    * on the ledger makes a registration unique for its synchronizer id: by convention the SVs
+    * register a synchronizer at most once. With several, this returns the most recently created
+    * one, the same on every Scan.
+    */
+  def lookupDedicatedSynchronizer(
+      synchronizerId: SynchronizerId
+  )(implicit tc: TraceContext): Future[
+    Option[ContractWithState[
+      splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.ContractId,
+      splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer,
+    ]]
+  ]
 }
 
 object ScanStore {
@@ -398,8 +400,10 @@ object ScanStore {
                 _ => None,
                 member => Some(StoreMemberId(member)),
               ),
+            // as for the member id, we ignore an invalid synchronizer id, e.g., a registered
+            // synchronizer's malformed id, instead of killing the ingestion pipeline
             memberTrafficDomain =
-              Some(SynchronizerId.tryFromString(contract.payload.synchronizerId)),
+              SynchronizerId.fromString(contract.payload.synchronizerId).toOption,
             totalTrafficPurchased = Some(contract.payload.totalPurchased),
           )
         },
@@ -470,13 +474,8 @@ object ScanStore {
               Some(Timestamp.assertFromInstant(contract.payload.allocation.settlement.settleBefore)),
           )
         },
-        mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(
-          co => co.payload.allocation.admin == dso,
-          versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) =>
-              pkgVersionSupport
-                .supportsAmuletAllocationV2(Seq(key.dsoParty), now)(tc)
-          },
+        mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(co =>
+          co.payload.allocation.admin == dso
         ) { contract =>
           ScanAcsStoreRowData(
             contract = contract,
@@ -538,6 +537,20 @@ object ScanStore {
         ) { contract =>
           ScanAcsStoreRowData(
             contract = contract
+          )
+        },
+        mkFilter(splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.COMPANION)(
+          co => co.payload.dso == dso,
+          versionGuard = { case (pkgVersionSupport, now) =>
+            (tc) => pkgVersionSupport.supportsDedicatedSynchronizers(Seq(key.dsoParty), now)(tc)
+          },
+        ) { contract =>
+          ScanAcsStoreRowData(
+            contract = contract,
+            // as for MemberTraffic, we ignore an invalid synchronizer id instead of killing the
+            // ingestion pipeline
+            registeredSynchronizerId =
+              SynchronizerId.fromString(contract.payload.synchronizerId).toOption,
           )
         },
       ),

@@ -3,7 +3,6 @@
 
 package org.lfdecentralizedtrust.splice.scan.store
 
-import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.caching.ScaffeineCache
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.{AsyncOrSyncCloseable, FlagCloseableAsync, SyncCloseable}
@@ -17,6 +16,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   TransferPreapproval,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.ans.{AnsEntry, AnsRules}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.svstate.SvNodeState
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   DsoRules_CloseVoteRequestResult,
@@ -40,7 +40,6 @@ import org.lfdecentralizedtrust.splice.store.{
   ResultsPage,
   SynchronizerStore,
   TxLogStore,
-  UpdateHistory,
   VoteResultsFilters,
 }
 import org.lfdecentralizedtrust.splice.util.{Contract, ContractWithState}
@@ -182,18 +181,10 @@ class CachingScanStore(
   ): Future[Seq[ContractWithState[GovernanceLock.ContractId, GovernanceLock]]] =
     store.listGovernanceLocksByKey(key, limit)
 
-  override def lookupContractByRecordTime[C, TCId <: ContractId[?], T](
-      companion: C,
-      updateHistory: UpdateHistory,
-      recordTime: CantonTimestamp,
-  )(implicit
-      companionClass: MultiDomainAcsStore.ContractCompanion[C, TCId, T],
-      tc: TraceContext,
-  ): Future[Option[Contract[TCId, T]]] = store.lookupContractByRecordTime(
-    companion,
-    updateHistory,
-    recordTime,
-  )
+  override def lookupDedicatedSynchronizer(synchronizerId: SynchronizerId)(implicit
+      tc: TraceContext
+  ): Future[Option[ContractWithState[DedicatedSynchronizer.ContractId, DedicatedSynchronizer]]] =
+    store.lookupDedicatedSynchronizer(synchronizerId)
 
   override def listVoteRequestResults(
       filters: VoteResultsFilters,

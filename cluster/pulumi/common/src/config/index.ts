@@ -7,6 +7,7 @@ import { spliceEnvConfig } from './envConfig';
 export * from './configSchema';
 export * from './kms';
 export * from './database';
+export * from './purgeObsoleteTopology';
 export { spliceEnvConfig as config } from './envConfig';
 
 export const DeploySvRunbook = spliceEnvConfig.envFlag('SPLICE_DEPLOY_SV_RUNBOOK', false);
@@ -16,6 +17,12 @@ export const DeployValidatorRunbook = spliceEnvConfig.envFlag(
 );
 
 export const clusterProdLike = spliceEnvConfig.envFlag('GCP_CLUSTER_PROD_LIKE');
+
+export const enableAlerts = clusterProdLike || spliceEnvConfig.envFlag('ENABLE_ALERTS_FOR_TESTING');
+export const clusterIsResetPeriodically = spliceEnvConfig.envFlag('GCP_CLUSTER_RESET_PERIODICALLY');
+// Whether the observability stack installs its GCP alert policies; also
+// gates what those policies watch, e.g. the BigQuery max_staleness check.
+export const enableGcpAlerts = enableAlerts && !clusterIsResetPeriodically;
 
 // During development we often overwrite the same tag so we use imagePullPolicy: Always.
 // Outside of development, we use the default which corresponds to IfNotPresent

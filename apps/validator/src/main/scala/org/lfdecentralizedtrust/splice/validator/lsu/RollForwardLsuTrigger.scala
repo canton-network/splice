@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.validator.lsu
 import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.networking
+import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.topology.transaction.GrpcConnection
 import com.digitalasset.canton.tracing.TraceContext
 import io.grpc.Status
@@ -65,6 +66,11 @@ final case class RollForwardLsuTrigger(
         successorPsid = task.successorPhysicalSynchronizerId,
         upgradeTime = Some(task.upgradeTime),
         sequencerSuccessors = sequencers.map(s => s.id -> getConnection(s)).toMap,
+        // A roll-forward can skip the serial of the failed successor it replaces. The successor is read
+        // from scan with a BFT read, the current id must match the synchronizer the participant is connected
+        // to, and enough of the sequencers we already trust (at least the trust threshold) must be listed
+        // for the successor serial.
+        forceFlags = Set(LsuForceFlag.AllowNonConsecutiveSerial),
       )
     } yield TaskSuccess(s"Performed manual lsu for $task")
 

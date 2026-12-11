@@ -89,7 +89,7 @@ spec:
             canton.validator-apps.validator_backend.onboarding = null
         {{ end -}}
         - name: SPLICE_APP_VALIDATOR_SCAN_ADDRESS
-          value: {{ .Values.scanAddress | quote }}
+          value: {{ .Values.scanAddress | default "" | quote }}
         {{ if .Values.validatorWalletUser }}
         - name: SPLICE_APP_VALIDATOR_WALLET_USER_NAME
           value: {{ .Values.validatorWalletUser | quote }}
@@ -156,6 +156,7 @@ spec:
             canton.validator-apps.validator_backend.domains.global.trusted-synchronizer-config.sv-names = {{ .Values.synchronizer.svNames | toJson}}
             canton.validator-apps.validator_backend.domains.global.trusted-synchronizer-config.threshold = {{ .Values.synchronizer.threshold }}
             {{- end }}
+        {{- /* TODO(#8730) remove for 0.12.0 */}}
         {{- else if not .Values.useSequencerConnectionsFromScan }}
         - name: ADDITIONAL_CONFIG_STATIC_SEQUENCER_URL
           value: canton.validator-apps.validator_backend.domains.global.url = {{ .Values.decentralizedSynchronizerUrl | quote }}
@@ -297,8 +298,7 @@ spec:
         {{- end }}
         - name: FAIL_ON_APP_VERSION_MISMATCH
           value: {{ .Values.failOnAppVersionMismatch | quote }}
-        # TODO(DACH-NY/canton-network-internal#8256): change this condition to .Values.disableAuth and remove .Values.participantClient.adminApi.disableAuth once we're ready to enable admin API auth by default
-        {{- if .Values.participantClient.adminApi.disableAuth }}
+        {{- if or .Values.disableAuth .Values.participantClient.adminApi.disableAuth }}
         - name: ADDITIONAL_CONFIG_DISABLE_PARTICIPANT_ADMIN_API_AUTH
           value: |
             canton.validator-apps.validator_backend.participant-client.admin-api.auth-config = ""

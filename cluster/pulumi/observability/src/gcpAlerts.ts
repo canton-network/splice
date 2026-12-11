@@ -7,7 +7,15 @@ import {
   CLUSTER_NAME,
   conditionalString,
   config,
+  supportsSvRunbookReset,
 } from '@canton-network/splice-pulumi-common';
+import {
+  appendRoutineId,
+  appendRoutineIdPrefix,
+  legacyMaxStalenessErrorTag,
+} from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
+import { committedBulkStorageBucketName } from '@canton-network/splice-pulumi-common-sv/src/bulkStorage';
+import { svRunbookNodeName } from '@canton-network/splice-pulumi-common-sv/src/dsoConfig';
 
 import { slackAlertNotificationChannel, slackToken } from './alertings';
 import { type GcpQuotaAlertsConfig, monitoringConfig, type NatPortUsageConfig } from './config';
@@ -688,6 +696,117 @@ export function installCloudSqlTxIdUtilizationAlert(
             count: 1,
           },
           thresholdValue: 0.8,
+        },
+      },
+    ],
+  });
+}
+
+// Fires while the legacy BigQuery max_staleness check, a scheduled query
+// installed with the legacy Datastream (common-sv bigQuery.ts), fails
+export function installLegacyBqMaxStalenessAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Legacy BigQuery max_staleness below safe value in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('legacyBqMaxStalenessAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // log-match conditions need a rate limit, and do not support
+    // notificationChannelStrategies; this re-notifies at most every 4
+    // hours while the hourly check keeps failing. autoClose spans two
+    // check runs, so incidents don't churn hourly into the limit of 20
+    // incidents a day per log-based policy.
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
+    },
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        `A legacy Datastream table in **${CLUSTER_BASENAME}** has a \`max_staleness\` below the safe value, perhaps lowered for debugging and not raised again; the incident's log entry names the tables.`,
+        'Restore each with e.g. `ALTER TABLE <dataset>.<table> SET OPTIONS (max_staleness = INTERVAL 4 HOUR);`, see https://github.com/canton-network/splice/issues/2011',
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${legacyMaxStalenessErrorTag(CLUSTER_BASENAME)}"`,
+        },
+      },
+    ],
+  });
+}
+
+// Fires while an hourly append of a BigQuery staging table to its
+// production table, a scheduled query calling sp_append_<table> (common-sv
+// bigQuery.ts), fails. The purge removes rows from staging
+// `stagingRetentionSeconds` after their record time, appended or not.
+export function installBqAppendFailedAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel,
+  stagingRetentionSeconds: number
+): void {
+  const displayName = `BigQuery append to production failed in ${CLUSTER_BASENAME}`;
+  const retentionDays = stagingRetentionSeconds / (24 * 60 * 60);
+  new gcp.monitoring.AlertPolicy('bqAppendFailedAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // as for installLegacyBqMaxStalenessAlert: log-match conditions need a
+    // rate limit, and autoClose spans two hourly runs
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
+    },
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        `An hourly append of a staging table to production in **${CLUSTER_BASENAME}** failed; the incident's log entry names the routine \`${appendRoutineId('<table>')}\` and the error.`,
+        `A failed append commits nothing, and the next run retries its rows. A single failure, e.g. \`Could not serialize access to table ... due to concurrent update\`, needs no action. If the appends keep failing, production falls behind, and the purge removes rows from staging ${retentionDays} days after their record time, appended or not: fix the cause within ${retentionDays} days of the first failure, or the rows not yet appended are lost.`,
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${appendRoutineIdPrefix}"`,
+        },
+      },
+    ],
+  });
+}
+
+// Scan only adds objects to a committed bulk storage bucket, so any
+// DeleteObject request on one is a mistake. The bucket's soft delete policy
+// keeps the deleted objects restorable. The SV runbook bucket on clusters
+// that reset the runbook SV is dropped with the stack and has no soft delete.
+export function installBulkStorageCommittedDeletesAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const excludedBuckets = supportsSvRunbookReset
+    ? `, bucket_name!="${committedBulkStorageBucketName(svRunbookNodeName)}"`
+    : '';
+  const displayName = `Objects deleted from a committed bulk storage bucket in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('bulkStorageCommittedDeletesAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        'Scan never deletes objects from a committed bulk storage bucket, so the history in the bucket was deleted by someone or something else.',
+        'The deleted objects are soft deleted and can be restored during the retention period of the soft delete policy of the bucket: `gcloud storage ls --soft-deleted gs://<bucket>/**` and `gcloud storage restore`.',
+        'The Cloud Audit Logs of the bucket tell who deleted them, if data access logging is enabled.',
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionPrometheusQueryLanguage: {
+          query: `sum by (bucket_name) (increase(storage_googleapis_com:api_request_count{monitored_resource="gcs_bucket", method="DeleteObject", bucket_name=~"${CLUSTER_BASENAME}-.*-bulk-committed"${excludedBuckets}}[10m])) > 0`,
+          duration: '0s',
+          evaluationInterval: '60s',
         },
       },
     ],

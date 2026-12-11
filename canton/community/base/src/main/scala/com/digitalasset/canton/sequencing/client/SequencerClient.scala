@@ -8,14 +8,12 @@ import cats.data.{EitherT, Nested}
 import cats.implicits.catsSyntaxOptionId
 import cats.syntax.alternative.*
 import cats.syntax.either.*
-import cats.syntax.foldable.*
 import cats.syntax.parallel.*
 import cats.syntax.traverse.*
 import com.daml.metrics.Timed
 import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.MetricsContext.withExtraMetricLabels
 import com.daml.nameof.NameOf.functionFullName
-import com.digitalasset.base.error.RpcError
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.config.{LoggingConfig, ProcessingTimeout, TestingConfigInternal}
@@ -52,7 +50,6 @@ import com.digitalasset.canton.protocol.DynamicSynchronizerParametersLookup
 import com.digitalasset.canton.protocol.SynchronizerParameters.MaxRequestSize
 import com.digitalasset.canton.protocol.SynchronizerParametersLookup.SequencerSynchronizerParameters
 import com.digitalasset.canton.protocol.messages.DefaultOpenEnvelope
-import com.digitalasset.canton.resource.DbStorage.PassiveInstanceException
 import com.digitalasset.canton.sequencing.*
 import com.digitalasset.canton.sequencing.SequencerAggregator.MessageAggregationConfig
 import com.digitalasset.canton.sequencing.SequencerAggregatorPekko.{
@@ -66,12 +63,12 @@ import com.digitalasset.canton.sequencing.client.SendTracker.{LatestAttempt, Lat
 import com.digitalasset.canton.sequencing.client.SequencerClient.{
   ConnectionContainer,
   SequencerTransports,
-  TrafficCostValidator,
 }
 import com.digitalasset.canton.sequencing.client.SequencerClientImpl.SequencerClientTimeSourcesPool
 import com.digitalasset.canton.sequencing.client.SequencerClientSend.SendRequestTimestamps
 import com.digitalasset.canton.sequencing.client.SequencerClientSubscriptionError.*
 import com.digitalasset.canton.sequencing.client.pool.SequencerConnectionPool.SequencerConnectionPoolConfig
+import com.digitalasset.canton.sequencing.client.pool.SequencerPenalties.PenaltyKind
 import com.digitalasset.canton.sequencing.client.pool.SequencerSubscriptionPool.SequencerSubscriptionPoolConfig
 import com.digitalasset.canton.sequencing.client.pool.{
   HasAcceptableSequencers,
@@ -117,7 +114,6 @@ import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.canton.util.Thereafter.syntax.ThereafterAsyncOps
 import com.digitalasset.canton.util.TryUtil.*
 import com.digitalasset.canton.util.collection.IterableUtil
-import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{SequencerAlias, SequencerCounter, time}
 import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
@@ -129,7 +125,6 @@ import org.apache.pekko.{Done, NotUsed}
 import org.slf4j.event.Level
 
 import java.util.concurrent.atomic.AtomicReference
-import scala.annotation.unused
 import scala.compat.java8.DurationConverters.FiniteDurationops
 import scala.concurrent.*
 import scala.concurrent.duration.*
@@ -302,30 +297,22 @@ abstract class SequencerClientImpl(
   private lazy val printer =
     new CantonPrettyPrinter(loggingConfig.api.maxStringLength, loggingConfig.api.maxMessageLines)
 
-  override def sendAsync(
+  override def prepareSend(
       batch: Batch[DefaultOpenEnvelope],
       currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
       timestamps: SendRequestTimestamps,
       messageId: MessageId,
       aggregationRule: Option[AggregationRule],
-      callback: SendCallback,
-      trafficCostValidator: TrafficCostValidator,
-      amplify: Boolean,
-      useConfirmationResponseAmplificationParameters: Boolean,
   )(implicit
       traceContext: TraceContext,
       metricsContext: MetricsContext,
-  ): SendAsyncResult =
-    sendAsyncInternal(
+  ): EitherT[FutureUnlessShutdown, SendAsyncClientError, SequencerClientSend.PreparedSubmission] =
+    prepareSendInternal(
       batch,
       currentSnapshotApproximation,
       timestamps,
       messageId,
       aggregationRule,
-      callback,
-      trafficCostValidator,
-      amplify,
-      useConfirmationResponseAmplificationParameters,
       metricsContext,
     )
 
@@ -357,36 +344,30 @@ abstract class SequencerClientImpl(
       request: SubmissionRequest,
       maxRequestSize: MaxRequestSize,
   ): Either[SendAsyncClientError, Unit] =
-    if (protocolVersion == ProtocolVersion.v35) Either.unit
-    else
-      for {
-        uncompressedBatch <- request.batch.toClosedUncompressedBatchResult.leftMap(err =>
-          SendAsyncClientError.RequestInvalid(s"Unable to compute uncompressed batch size: $err")
-        )
-        uncompressedRequestSize = uncompressedBatch.envelopes.map(_.uncompressedByteSize.toLong).sum
-        _ <- Either.cond(
-          uncompressedRequestSize <= maxRequestSize.unwrap.toLong,
-          (),
-          SendAsyncClientError.RequestInvalid(
-            s"Uncompressed batch size ($uncompressedRequestSize bytes) is exceeding maximum size ($maxRequestSize bytes) for synchronizer $psid"
-          ),
-        )
-      } yield ()
+    for {
+      uncompressedBatch <- request.batch.toClosedUncompressedBatchResult.leftMap(err =>
+        SendAsyncClientError.RequestInvalid(s"Unable to compute uncompressed batch size: $err")
+      )
+      uncompressedRequestSize = uncompressedBatch.envelopes.map(_.uncompressedByteSize.toLong).sum
+      _ <- Either.cond(
+        uncompressedRequestSize <= maxRequestSize.unwrap.toLong,
+        (),
+        SendAsyncClientError.RequestInvalid(
+          s"Uncompressed batch size ($uncompressedRequestSize bytes) is exceeding maximum size ($maxRequestSize bytes) for synchronizer $psid"
+        ),
+      )
+    } yield ()
 
-  private def sendAsyncInternal(
+  private def prepareSendInternal(
       batch: Batch[DefaultOpenEnvelope],
       currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
       timestamps: SendRequestTimestamps,
       messageId: MessageId,
       aggregationRule: Option[AggregationRule],
-      callback: SendCallback,
-      trafficCostValidator: TrafficCostValidator,
-      amplify: Boolean,
-      useConfirmationResponseAmplificationParameters: Boolean,
       metricsContext: MetricsContext,
   )(implicit
       traceContext: TraceContext
-  ): SendAsyncResult = {
+  ): EitherT[FutureUnlessShutdown, SendAsyncClientError, SequencerClientSend.PreparedSubmission] = {
     implicit val metricsContextImplicit: MetricsContext =
       metricsContext.withExtraLabels("synchronizer" -> psid.toString)
     withSpan("SequencerClient.sendAsync") { implicit traceContext => span =>
@@ -439,109 +420,135 @@ abstract class SequencerClientImpl(
         syncCryptoClient.currentSnapshotApproximation
       )(FutureUnlessShutdown.pure)
 
-      if (replayEnabled) {
-        logger.debug(s"$messageId shortcut due to replay")
-        val resF = for {
-          snapshot <- EitherT.liftF(snapshotF)
-          costO <- EitherT.liftF(
-            trafficStateController.flatTraverse(_.computeCost(batch, snapshot.ipsSnapshot))
-          )
-          requestE = mkRequestE(costO)
-          request <- EitherT.fromEither[FutureUnlessShutdown](requestE)
-          synchronizerParams <- synchronizerParamsF
-          _ <- EitherT.fromEither[FutureUnlessShutdown](
-            checkRequestSize(request, synchronizerParams.maxRequestSize)
-          )
-        } yield {
-          // Invoke the callback immediately, because it will not be triggered by replayed messages,
-          // as they will very likely have mismatching message ids.
-          val dummySendResult =
-            SendResult.Success(
-              Deliver.create(
-                previousTimestamp = None,
-                CantonTimestamp.now(),
-                psid,
-                messageIdO = None,
-                Batch(List.empty, protocolVersion),
-                Option.empty[TrafficReceipt],
-                protocolVersion = protocolVersion,
-              )
-            )
-
-          EitherT.pure[FutureUnlessShutdown, SendAsyncClientError](
-            callback(UnlessShutdown.Outcome(dummySendResult))
-          )
-        }
-
-        Nested(resF): SendAsyncResult
-      } else {
-        val sendResultPromise = PromiseUnlessShutdown.supervised[SendResult](
-          s"send result for message ID $messageId",
-          futureSupervisor,
+      for {
+        snapshot <- EitherT.liftF(snapshotF)
+        cost <- EitherT.liftF(
+          trafficStateController.flatTraverse(_.computeCost(batch, snapshot.ipsSnapshot))
         )
-        val wrappedCallback: SendCallback = { result =>
-          sendResultPromise.trySuccess(result).discard[Boolean]
-          callback(result)
-        }
-
-        def trackSend: Either[SendAsyncClientError, LatestAttemptRef] =
-          sendTracker
-            .track(
-              messageId,
-              timestamps.maxSequencingTime,
-              wrappedCallback,
-            )
-            .leftMap[SendAsyncClientError] { case SavePendingSendError.MessageIdAlreadyTracked =>
-              // we're already tracking this message id
-              SendAsyncClientError.DuplicateMessageId
-            }
-
-        def peekAtSendResult(): Option[UnlessShutdown[SendResult]] =
-          sendResultPromise.future.value.map(_.valueOr { ex =>
-            ErrorUtil.internalError(
-              new IllegalStateException(
-                s"The send result promise for message ID $messageId failed with an exception",
-                ex,
+        request <- EitherT.fromEither[FutureUnlessShutdown](mkRequestE(cost))
+        synchronizerParams <- synchronizerParamsF
+        _ <- EitherT.fromEither[FutureUnlessShutdown](
+          checkRequestSize(request, synchronizerParams.maxRequestSize)
+        )
+        prepared <-
+          if (replayEnabled) {
+            logger.debug(s"$messageId shortcut due to replay")
+            EitherT.rightT[FutureUnlessShutdown, SendAsyncClientError](new ReplayPreparedSubmission)
+          } else
+            for {
+              _ <- SubmissionRequestValidations
+                .checkSenderAndRecipientsAreRegistered(request, snapshot.ipsSnapshot)
+                .leftMap(_.toSendAsyncClientError)
+              acceptableSequencersO <- EitherT.right[SendAsyncClientError](
+                getAcceptableSequencers(snapshot.ipsSnapshot)
               )
+            } yield new PreparedSubmissionImpl(
+              messageId,
+              request,
+              snapshot,
+              timestamps,
+              acceptableSequencersO,
+              cost.map(_.cost.unwrap),
             )
-          })
+      } yield prepared
+    }
+  }
 
-        val resF = for {
-          snapshot <- EitherT.liftF(snapshotF)
-          cost <- EitherT.liftF(
-            trafficStateController.flatTraverse(_.computeCost(batch, snapshot.ipsSnapshot))
-          )
-          requestE = mkRequestE(cost)
-          request <- EitherT.fromEither[FutureUnlessShutdown](requestE)
-          synchronizerParams <- synchronizerParamsF
-          _ <- EitherT.fromEither[FutureUnlessShutdown](
-            checkRequestSize(request, synchronizerParams.maxRequestSize)
-          )
-          _ <- SubmissionRequestValidations
-            .checkSenderAndRecipientsAreRegistered(request, snapshot.ipsSnapshot)
-            .leftMap(_.toSendAsyncClientError)
-          acceptableSequencersO <- EitherT.right(getAcceptableSequencers(snapshot.ipsSnapshot))
-          _ <- cost
-            .traverse_(c => trafficCostValidator.validate(c.cost.unwrap, traceContext))
-            .leftMap[SendAsyncClientError](SendAsyncClientError.TrafficEnforcementRejected.apply)
-          latestAttemptRef <- EitherT.fromEither[FutureUnlessShutdown](trackSend)
-          _ = recorderO.foreach(_.recordSubmission(request))
-          res <- performSend(
-            messageId,
-            request,
-            amplify = amplify,
-            useConfirmationResponseAmplificationParameters =
-              useConfirmationResponseAmplificationParameters,
-            () => peekAtSendResult(),
-            latestAttemptRef,
-            snapshot,
-            timestamps.approximateTimestampForSigning,
-            acceptableSequencersO,
-          ).value
-        } yield res
+  private final class ReplayPreparedSubmission extends SequencerClientSend.PreparedSubmission {
+    override def trafficCost: Option[Long] = None
 
-        Nested(resF)
+    override def sendAsync(
+        callback: SendCallback,
+        amplify: Boolean,
+        useConfirmationResponseAmplificationParameters: Boolean,
+    ): SendAsyncResult = {
+      // Invoke the callback immediately, because it will not be triggered by replayed messages,
+      // as they will very likely have mismatching message ids.
+      val dummySendResult =
+        SendResult.Success(
+          Deliver.create(
+            previousTimestamp = None,
+            CantonTimestamp.now(),
+            psid,
+            messageIdO = None,
+            Batch(List.empty, protocolVersion),
+            Option.empty[TrafficReceipt],
+            protocolVersion = protocolVersion,
+          )
+        )
+      callback(UnlessShutdown.Outcome(dummySendResult))
+      Nested(
+        EitherT.pure[FutureUnlessShutdown, SendAsyncClientError](
+          EitherTUtil.unitUS[SendAsyncClientError]
+        )
+      )
+    }
+  }
+
+  private final class PreparedSubmissionImpl(
+      messageId: MessageId,
+      request: SubmissionRequest,
+      snapshot: SyncCryptoApi,
+      timestamps: SendRequestTimestamps,
+      acceptableSequencersO: Option[Set[SequencerId]],
+      override val trafficCost: Option[Long],
+  )(implicit traceContext: TraceContext, metricsContext: MetricsContext)
+      extends SequencerClientSend.PreparedSubmission {
+
+    override def sendAsync(
+        callback: SendCallback,
+        amplify: Boolean,
+        useConfirmationResponseAmplificationParameters: Boolean,
+    ): SendAsyncResult = {
+      val sendResultPromise = PromiseUnlessShutdown.supervised[SendResult](
+        s"send result for message ID $messageId",
+        futureSupervisor,
+      )
+      val wrappedCallback: SendCallback = { result =>
+        sendResultPromise.trySuccess(result).discard[Boolean]
+        callback(result)
       }
+
+      def trackSend: Either[SendAsyncClientError, LatestAttemptRef] =
+        sendTracker
+          .track(
+            messageId,
+            timestamps.maxSequencingTime,
+            wrappedCallback,
+          )
+          .leftMap[SendAsyncClientError] { case SavePendingSendError.MessageIdAlreadyTracked =>
+            // we're already tracking this message id
+            SendAsyncClientError.DuplicateMessageId
+          }
+
+      def peekAtSendResult(): Option[UnlessShutdown[SendResult]] =
+        sendResultPromise.future.value.map(_.valueOr { ex =>
+          ErrorUtil.internalError(
+            new IllegalStateException(
+              s"The send result promise for message ID $messageId failed with an exception",
+              ex,
+            )
+          )
+        })
+
+      val resF = for {
+        latestAttemptRef <- EitherT.fromEither[FutureUnlessShutdown](trackSend)
+        _ = recorderO.foreach(_.recordSubmission(request))
+        res <- performSend(
+          messageId,
+          request,
+          amplify = amplify,
+          useConfirmationResponseAmplificationParameters =
+            useConfirmationResponseAmplificationParameters,
+          () => peekAtSendResult(),
+          latestAttemptRef,
+          snapshot,
+          timestamps.approximateTimestampForSigning,
+          acceptableSequencersO,
+        ).value
+      } yield res
+
+      Nested(resF)
     }
   }
 
@@ -705,7 +712,6 @@ abstract class SequencerClientImpl(
       case SendAsyncClientError.DuplicateMessageId =>
         ("duplicate", "message id already registered with send tracker", true)
       case SendAsyncClientError.RequestInvalid(invalid) => ("invalid", invalid, true)
-      case SendAsyncClientError.TrafficEnforcementRejected(rpc) => ("traffic", rpc.cause, true)
     }
     // cancel pending send now as we know the request will never cause a sequenced result
     def message =
@@ -733,7 +739,7 @@ abstract class SequencerClientImpl(
       traceContext: TraceContext,
       metricsContext: MetricsContext,
   ): EitherT[FutureUnlessShutdown, SendAsyncClientError, Unit] = {
-    val timeout = timeouts.network.duration
+    val timeout = timeouts.networkSendRequest.duration
     val messageId = signedRequest.content.messageId
 
     import SequencerClientImpl.AmplifiedSendState as State
@@ -790,8 +796,19 @@ abstract class SequencerClientImpl(
           error: SendAsyncClientResponseError,
           sequencerId: SequencerId,
           sequencerAlias: SequencerAlias,
+          connection: SequencerConnection,
       ): Either[State, Either[SendAsyncClientError, Unit]] = {
         recordSyncError(sequencerAlias, error)
+
+        // Penalties
+        error match {
+          case SendAsyncClientError.RequestRefused(sendAsyncError) if sendAsyncError.isOverload =>
+            connection.increasePenalty(
+              PenaltyKind.SequencerOverloaded,
+              "sequencer is overloaded",
+            )
+          case _ =>
+        }
 
         error match {
           case _: SendAsyncClientError.RequestFailed =>
@@ -973,7 +990,7 @@ abstract class SequencerClientImpl(
               scheduleAmplification(durationOfAttempt, sendInFlight = true)
               Right(Either.unit)
             case (_, Left(error)) =>
-              handleSyncError(error, sequencerId, sequencerAlias)
+              handleSyncError(error, sequencerId, sequencerAlias, connection)
           }
 
         case None if isClosing => FutureUnlessShutdown.abortedDueToShutdown
@@ -1613,6 +1630,7 @@ class RichSequencerClientImpl(
           member,
           preSubscriptionEvent,
           sequencerAggregator,
+          config.useNewAggregator,
         )
         sequencerSubscriptionPoolRef
           .putIfAbsent(sequencerSubscriptionPool)
@@ -1732,12 +1750,6 @@ class RichSequencerClientImpl(
 
           def handleException(error: Throwable, eventType: String): ApplicationHandlerFailure =
             error match {
-              case PassiveInstanceException(reason) =>
-                logger.info(
-                  s"$eventType event processing stopped because instance became passive"
-                )
-                putApplicationHandlerFailure(ApplicationHandlerPassive(reason))
-
               case _ if isClosing =>
                 logger.info(
                   s"$eventType event processing failed for event batch with sequencing timestamps $firstTimestamp to $lastTimestamp, most likely due to an ongoing shutdown",
@@ -1843,8 +1855,8 @@ class RichSequencerClientImpl(
   private def waitForHandlerToComplete(): Unit = {
     import TraceContext.Implicits.Empty.*
     logger.trace(s"Wait for the handler to become idle")
-    // This logs a warn if the handle does not become idle within 60 seconds.
-    // This happen because the handler is not making progress, for example due to a db outage.
+    // This logs a warning if the handle does not become idle within 60 seconds.
+    // This happens because the handler is not making progress, for example due to a db outage.
     val fut = postAggregationHandlerRef.get.map(_.handlerIsIdleF).getOrElse(Future.unit)
     valueOrLog(
       FutureUnlessShutdown.outcomeF(fut),
@@ -2411,8 +2423,6 @@ object SequencerClient {
         with CloseReason
 
     case object ClientShutdown extends CloseReason
-
-    case object BecamePassive extends CloseReason
   }
 
   def loggerFactoryWithSequencerAlias(
@@ -2426,30 +2436,4 @@ object SequencerClient {
       sequencerId: SequencerId,
   ): NamedLoggerFactory =
     loggerFactory.append("sequencerId", sequencerId.uid.toString)
-
-  trait TrafficCostValidator {
-
-    /** Validates that the traffic cost is valid in the context of the submitting member and the
-      * current submission request.
-      *
-      * Practically, this is relevant for requests from submitting participants that perform traffic
-      * enforcement against local user traffic accounts.
-      */
-    def validate(
-        trafficCost: Long,
-        traceContext: TraceContext,
-    ): EitherT[FutureUnlessShutdown, RpcError, Unit]
-  }
-
-  object TrafficCostValidator {
-    val NoTrafficCostValidation: TrafficCostValidator = new TrafficCostValidator {
-      override def validate(
-          @unused trafficCost: Long,
-          @unused traceContext: TraceContext,
-      ): EitherT[FutureUnlessShutdown, RpcError, Unit] =
-        EitherT[FutureUnlessShutdown, RpcError, Unit](
-          FutureUnlessShutdown.pure(Right(()))
-        )
-    }
-  }
 }

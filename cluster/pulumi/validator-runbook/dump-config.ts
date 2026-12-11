@@ -10,6 +10,7 @@ import {
 
 import {
   SecretsFixtureMap,
+  dummyAudiences,
   initDumpConfig,
   withDumpConfigStack,
 } from '../common/src/dump-config-common';
@@ -21,11 +22,7 @@ async function main() {
   process.env.SPLICE_VALIDATOR_RUNBOOK_VALIDATOR_NAME = validatorName;
   const installNode = await import('./src/installNode');
   const namespaceAuth0Cfg: Auth0NamespaceConfig = {
-    audiences: {
-      ledgerApi: 'https://ledger_api.example.com',
-      participantAdminApi: 'https://participant_admin_api.example.com',
-      validatorApi: 'https://validator.example.com/api',
-    },
+    audiences: dummyAudiences,
     backendClientIds: {
       validator: 'validator-client-id',
     },
@@ -42,7 +39,6 @@ async function main() {
     auth0Domain: 'auth0Domain',
     auth0MgtClientId: 'auth0MgtClientId',
     auth0MgtClientSecret: 'auth0MgtClientSecret',
-    fixedTokenCacheName: 'fixedTokenCacheName',
   };
   const secrets = new SecretsFixtureMap();
 

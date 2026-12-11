@@ -100,7 +100,7 @@ object SubmitterMetadata
   )
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.v36)(v32.SubmitterMetadata)(
+    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.minimum)(v32.SubmitterMetadata)(
       supportedProtoVersionMemoizedPVV(_)(fromProtoV32),
       _.toProtoV32,
     )
@@ -195,7 +195,7 @@ object SubmitterMetadata
 
     for {
       externalAuthorizationO <- externalAuthorizationOP.traverse(
-        ExternalAuthorization.fromProtoV32(pvv, _)
+        ExternalAuthorization.fromProtoV32(pvv, synchronizerLimits.transactionProtocolLimits, _)
       )
       rpv <- protocolVersionRepresentativeFor(ProtoVersion(32))
       result <- fromProto(pvv, hashOps, synchronizerLimits, bytes)(

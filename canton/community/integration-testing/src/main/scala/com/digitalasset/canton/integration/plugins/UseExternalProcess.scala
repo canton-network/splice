@@ -321,10 +321,29 @@ class UseExternalProcess(
       releasePath: ReleasePath,
       failOnUnknownConfigKeys: Boolean,
   ): Unit =
+    start(instanceName, releasePath, failOnUnknownConfigKeys, configOverrides = Map.empty)
+
+  /** Start a specific Canton version
+    * @param instanceName
+    *   Name of the instance.
+    * @param releasePath
+    *   Path to the binary.
+    * @param failOnUnknownConfigKeys
+    *   If true, fail if the config contains unknown keys.
+    * @param configOverrides
+    *   Config values passed on the command line, on top of the config file of the instance.
+    */
+  def start(
+      instanceName: String,
+      releasePath: ReleasePath,
+      failOnUnknownConfigKeys: Boolean,
+      configOverrides: Map[String, String],
+  ): Unit =
     replaceAndStart(
       instanceName,
       Some(releasePath),
       failOnUnknownConfigKeys = failOnUnknownConfigKeys,
+      configOverrides = configOverrides,
     )
 
   /** Start the Canton version of the classpath
@@ -348,7 +367,7 @@ class UseExternalProcess(
       instanceName: String,
       releasePathO: Option[ReleasePath],
       failOnUnknownConfigKeys: Boolean,
-      configOverrides: Map[String, String] = Map.empty,
+      configOverrides: Map[String, String],
   ): Unit = {
     val nodeConfig = config(instanceName)
     val nameInConfig = instanceNameInConfig(instanceName)

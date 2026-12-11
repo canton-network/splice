@@ -10,11 +10,13 @@ import DA.Time
 import Daml.Script
 import DA.List
 import DA.Optional
+import DA.Text qualified as Text
 import DA.TextMap as TextMap
 
 import Splice.Amulet
 import Splice.AmuletRules
 import Splice.AmuletConfig (defaultTransferPreapprovalFee, defaultTransferPreapprovalBaseDuration)
+import Splice.TextLimits (textTooLongFailure)
 import Splice.Types
 import Splice.Schedule
 import Splice.DecentralizedSynchronizer
@@ -51,7 +53,6 @@ createSingleReceiverPaymentRequest app provider sender receiver amount = do
 acceptPaymentRequest : AmuletApp -> AmuletUser -> Party -> Optional(ContractId FeaturedAppRight) -> ContractId AppPaymentRequest -> ContractId Amulet -> Script (ContractId AcceptedAppPayment)
 acceptPaymentRequest app sender walletProvider providerFeaturedAppRight transferRequest amulet = do
   context <- getPaymentTransferContextFeaturedApp app sender providerFeaturedAppRight
-  -- TODO(#2957): remove read-as DSO party.
   result <- submit (actAs sender.primaryParty <> actAs walletProvider <> readAs app.dso) $ exerciseCmd transferRequest AppPaymentRequest_Accept with
     inputs = [InputAmulet amulet]
     context
@@ -572,14 +573,14 @@ testSelfGrantFeaturedAppRight = script do
     appKind = Some FAK_AssetMoving
     opsParties = Some [bob.primaryParty]
 
-  -- opsParties is limited to 10 entries
-  opsParties <- forA [1..11] $ \i -> allocateParty ("ops" <> show i)
+  -- opsParties is limited to 20 entries
+  opsParties <- forA [1..21] $ \i -> allocateParty ("ops" <> show i)
   submit (actAs aliceValidator.primaryParty <> readAs app.dso) $
     exerciseCmd install WalletAppInstall_FeaturedAppRights_SelfGrant with
       amuletRulesCid
       activityWeight = None
       appKind = None
-      opsParties = Some (take 10 opsParties)
+      opsParties = Some (take 20 opsParties)
   submitMustFail (actAs aliceValidator.primaryParty <> readAs app.dso) $
     exerciseCmd install WalletAppInstall_FeaturedAppRights_SelfGrant with
       amuletRulesCid
@@ -974,7 +975,6 @@ testInsufficientFundsBatchSubscriptions = script do
 
   context <- getPaymentTransferContext app alice
   amulet <- tap  app alice 5.0
-  -- TODO(#2957): remove read-as DSO party.
   submitMustFail''
     (expectErrorId "splice.lfdecentralizedtrust.org/insufficient-funds")
     (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $
@@ -984,7 +984,6 @@ testInsufficientFundsBatchSubscriptions = script do
       context
 
   amulet <- tap app alice 15.0
-  -- TODO(#2957): remove read-as DSO party.
   WalletAppInstall_ExecuteBatchResult { outcomes } <- submit (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $ exerciseCmd install WalletAppInstall_ExecuteBatch with
     inputs = [InputAmulet amulet]
     operations = [CO_SubscriptionAcceptAndMakeInitialPayment subscriptionRequestCid]
@@ -998,7 +997,6 @@ testInsufficientFundsBatchSubscriptions = script do
   passTime (days 27)
   runNextIssuance app
   amulet <- tap app alice 5.0
-  -- TODO(#2957): remove read-as DSO party.
   submitMustFail''
     (expectErrorId "splice.lfdecentralizedtrust.org/insufficient-funds")
     (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $
@@ -1008,7 +1006,6 @@ testInsufficientFundsBatchSubscriptions = script do
       context
 
   amulet <- tap app alice 15.0
-  -- TODO(#2957): remove read-as DSO party.
   WalletAppInstall_ExecuteBatchResult { outcomes } <- submit (actAs alice.primaryParty <> actAs validator <> readAs app.dso) $ exerciseCmd install WalletAppInstall_ExecuteBatch with
     inputs = [InputAmulet amulet]
     operations = [CO_SubscriptionMakePayment subscriptionIdleStateCid]
@@ -1032,7 +1029,6 @@ executeAmuletOperation app user op = do
   [(installCid, install)] <- queryFilter @WalletAppInstall user.primaryParty (\i -> i.endUserParty == user.primaryParty)
   context <- getPaymentTransferContext app user
   amulets <- queryFilter @Amulet user.primaryParty (\amulet -> amulet.owner == user.primaryParty)
-  -- TODO(#2957): remove read-as DSO party.
   result <- submit (actAs install.validatorParty <> readAs install.endUserParty <> readAs app.dso) $
     exerciseCmd installCid WalletAppInstall_ExecuteBatch with
       inputs = [InputAmulet amulet._1 | amulet <- amulets]
@@ -1046,7 +1042,6 @@ executeAmuletOperationMustFail app user op check = do
   [(installCid, install)] <- queryFilter @WalletAppInstall user.primaryParty (\i -> i.endUserParty == user.primaryParty)
   context <- getPaymentTransferContext app user
   amulets <- queryFilter @Amulet user.primaryParty (\amulet -> amulet.owner == user.primaryParty)
-  -- TODO(#2957): remove read-as DSO party.
   submitMustFail'' check (actAs install.validatorParty <> foldMap readAs [install.endUserParty, install.validatorParty, app.dso]) $
     exerciseCmd installCid WalletAppInstall_ExecuteBatch with
       inputs = [InputAmulet amulet._1 | amulet <- amulets]
@@ -1077,3 +1072,42 @@ calculateTransferPreapprovalFee app duration0 = do
   let amuletPrice = openRound.amuletPrice
   let preapprovalFeeAmulet = preapprovalFeeUsd / amuletPrice
   return (preapprovalFeeAmulet, preapprovalFeeUsd)
+
+testBuyTrafficRequestTrackingIdLimit : Script ()
+testBuyTrafficRequestTrackingIdLimit = script do
+  DefaultAppWithUsers{..} <- setupDefaultAppWithUsers
+  install <- submit (actAs alice.primaryParty <> actAs aliceValidator.primaryParty) $ createCmd $ WalletAppInstall with
+    endUserParty = alice.primaryParty
+    endUserName = "alice_wallet_user"
+    dsoParty = app.dso
+    validatorParty = aliceValidator.primaryParty
+  now <- getTime
+  -- the limit is spelled out to notice accidental changes
+  let maxTrackingId = Text.implode (replicate 279 "t")
+      viaInstall trackingId = exerciseCmd install WalletAppInstall_CreateBuyTrafficRequest with
+        trafficAmount = 1000000
+        memberId = "alice_participant_id"
+        synchronizerId = "synchronizer-id"
+        migrationId = 0
+        trackingId
+        expiresAt = now `addRelTime` minutes 1
+      direct trackingId = createCmd BuyTrafficRequest with
+        dso = app.dso
+        endUserParty = alice.primaryParty
+        expiresAt = now `addRelTime` minutes 1
+        trackingId
+        trafficAmount = 1000000
+        memberId = "alice_participant_id"
+        synchronizerId = "synchronizer-id"
+        migrationId = 0
+
+  -- via the wallet install
+  _ <- submit (actAs aliceValidator.primaryParty <> readAs alice.primaryParty) $ viaInstall maxTrackingId
+  submitMustFail'' (expectFailureStatus (== textTooLongFailure "trackingId" 279 280))
+    (actAs aliceValidator.primaryParty <> readAs alice.primaryParty) $ void $ viaInstall (maxTrackingId <> "t")
+
+  -- via a direct create
+  _ <- submit alice.primaryParty $ direct maxTrackingId
+  -- the `ensure` clause rejects it
+  submitMustFail alice.primaryParty $ direct (maxTrackingId <> "t")
+  pure ()

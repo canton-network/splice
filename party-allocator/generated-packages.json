@@ -1,0 +1,8 @@
+{
+  "openApiClients": [
+    {
+      "name": "@canton-network/canton-json-api-v2-openapi",
+      "directory": "../token-standard/dependencies/canton-json-api-v2/openapi-ts-client"
+    }
+  ]
+}

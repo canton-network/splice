@@ -176,7 +176,8 @@ trait WalletGatewayFrontendTestUtil extends WalletFrontendTestUtil { self: Front
 
   protected def loginAndLogoutFromWalletGateway()(implicit webDriver: WebDriverType): Unit =
     clue("Logging in and out of the wallet gateway directly") {
-      // Gateway sessions are per dApp origin, so this is a new (redirect-only, thanks to Auth0 SSO) login
+      // Gateway sessions are per dApp origin, so this is a new login (with Auth0, its SSO session
+      // makes that redirect-only)
       go to walletGatewayUrl
       loginToWalletGatewayInCurrentWindow()
       logoutFromWalletGateway()

@@ -76,7 +76,14 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanRewardsReferenceStore,
   ScanStore,
 }
+import org.lfdecentralizedtrust.splice.PekkoRetryingService
 import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorage
+import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
+import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
+  BftPeerVotesSource,
+  UpdateHistoryVotesSource,
+  VotesStoreBackfilling,
+}
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   KvHistoryStartStore,
   ParticipantHistoryStartSources,
@@ -85,11 +92,13 @@ import org.lfdecentralizedtrust.splice.scan.store.historystart.{
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbAppActivityRecordStore,
+  DbDsoRulesStore,
   DbScanAppRewardsStore,
   DbScanVerdictStore,
   DbVotesStore,
 }
 import org.lfdecentralizedtrust.splice.store.db.{DbAppStore, InternedStringStore}
+import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.{
   ChoiceContextContractFetcher,
   PageLimit,
@@ -199,7 +208,7 @@ class ScanApp(
       initialRound <- appInitStep("Get initial round from user metadata") {
         appInitConnection.getInitialRoundFromUserMetadata(config.svUser)
       }
-      _ = logger.debug(s"Started with initial round $initialRound")
+      _ = logger.info(s"Started with initial round $initialRound")
       participantAdminConnection = createParticipantAdminConnection()
       participantId <- appInitStep("Get participant id") {
         participantAdminConnection.getParticipantId()
@@ -233,7 +242,14 @@ class ScanApp(
         config.parameters.defaultLimit,
         config.acsStoreDescriptorUserVersion,
         config.txLogStoreDescriptorUserVersion,
-        additionalIngestionSinks = Seq(new DbVotesStore.IngestionSink(kvStore, loggerFactory)),
+        additionalIngestionSinks = Seq(
+          new DbVotesStore.IngestionSink(
+            kvStore,
+            scanAppMetrics.votesStoreConversion,
+            loggerFactory,
+          ),
+          new DbDsoRulesStore.IngestionSink(kvStore, loggerFactory),
+        ),
       )
       internedStringStore <- InternedStringStore.createAndWarmupCache(
         storage,
@@ -251,10 +267,80 @@ class ScanApp(
         store.acsContractFilter.ingestionFilter.primaryParty,
         BackfillingRequirement.NeedsBackfilling,
         internedStringStore,
+        kvStore,
         config.analyzableTimeWindow.duration,
         loggerFactory,
         enableImportUpdateBackfill = config.updateHistoryBackfillImportUpdatesEnabled,
         scanAppMetrics.dbScanStore.history,
+        clock,
+        partitionRunwayDays = config.updateHistoryPartitionRunwayDays,
+        // As the update history backfilling flags of the effective config
+        // below, apart from legacy update history, which UpdateHistory
+        // takes into account itself.
+        loadedFromBulkStorage = config.bulkStorage.updateHistoryLoad.enabled && !config.isFirstSv,
+      )
+      historyBackfillingOffBecause = ScanApp.historyBackfillingOffBecause(
+        isFoundingSv = config.isFirstSv,
+        updateHistoryLoadEnabled = config.bulkStorage.updateHistoryLoad.enabled,
+        hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
+      )
+      // The config as this Scan applies it. Its update history backfilling
+      // flags depend on the update history, so everything from here on reads
+      // them from this, not from `config`.
+      effectiveConfig = historyBackfillingOffBecause.fold(config) { reason =>
+        logger.info(s"Update history backfilling from peers is off: $reason")
+        ScanApp.withoutHistoryBackfilling(config)
+      }
+      historicalVotesStore = DbVotesStore(
+        TxLogStoreId.unwrap(store.txLogStoreId),
+        storage,
+        kvStore,
+        scanAppMetrics.votesStoreConversion,
+        loggerFactory,
+      )
+      dsoRulesStore = DbDsoRulesStore(
+        TxLogStoreId.unwrap(store.txLogStoreId),
+        storage,
+        kvStore,
+        loggerFactory,
+      )
+      votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
+        new BftPeerVotesSource(
+          new PeerBftScanConnection(
+            store,
+            svName,
+            ledgerClient,
+            config.automation,
+            amuletAppParameters.upgradesConfig,
+            new WallClock(retryProvider.timeouts, loggerFactory),
+            retryProvider,
+            loggerFactory,
+          )
+        )
+      }
+      votesStoreBackfilling = votesPeerSource.map { peers =>
+        new VotesStoreBackfilling(
+          config.votesStoreBackfillingPollingInterval,
+          config.votesStoreBackfillingPageSize,
+          config.isFirstSv,
+          config.votesStoreBackfillingMaxLocalHistory,
+          new UpdateHistoryVotesSource(
+            updateHistory,
+            store.key.dsoParty,
+            domainMigrationId,
+            loggerFactory,
+          ),
+          peers,
+          historicalVotesStore,
+          loggerFactory,
+        )
+      }
+      votesStoreBackfillingService = votesStoreBackfilling.map(
+        _.asPekkoRetryingService(
+          config.automation,
+          new WallClock(retryProvider.timeouts, loggerFactory),
+          retryProvider,
+        )
       )
       acsSnapshotStore = AcsSnapshotStore(
         storage,
@@ -283,7 +369,8 @@ class ScanApp(
         new KvHistoryStartStore(kvProvider),
         new ParticipantHistoryStartSources(
           config.isFirstSv,
-          config.updateHistoryBackfillEnabled && config.updateHistoryBackfillImportUpdatesEnabled,
+          effectiveConfig.updateHistoryBackfillEnabled &&
+            effectiveConfig.updateHistoryBackfillImportUpdatesEnabled,
           updateHistory,
           domainMigrationId,
           participantAdminConnection,
@@ -344,7 +431,7 @@ class ScanApp(
         loggerFactory,
       )
       automation = new ScanAutomationService(
-        config,
+        effectiveConfig,
         clock,
         ledgerClient,
         retryProvider,
@@ -363,6 +450,10 @@ class ScanApp(
         kvStore,
       )
       _ = automation.registerHistoryStartTrigger(historyStart)
+      _ = bulkStorage
+        .filter(_ => config.pruning.updateHistory.enabled)
+        .foreach(bulk => automation.registerPruneUpdateHistoryTrigger(bulk.reader))
+      _ = automation.registerVotesStoreTranscodeTrigger(historicalVotesStore)
       scanVerdictStore = DbScanVerdictStore(
         storage,
         updateHistory,
@@ -440,6 +531,7 @@ class ScanApp(
         acsSnapshotStore,
         scanEventStore,
         store, // TODO(#7728): switch to DbVotesStore once backfilling is ready
+        historicalVotesStore,
         bulkStorage.map(_.reader),
         scanAppMetrics.httpApi,
         dsoAnsResolver,
@@ -583,6 +675,10 @@ class ScanApp(
         store,
         automation,
         bulkStorage,
+        historicalVotesStore,
+        votesStoreBackfillingService,
+        votesPeerSource,
+        dsoRulesStore,
         historyStart,
         verdictAutomation,
         scanEventStore,
@@ -651,6 +747,29 @@ class ScanApp(
 
 object ScanApp {
 
+  /** Why this Scan runs without update history backfilling from peers
+    * whatever its config says, None if it follows its config.
+    *
+    * The founding SV keeps it, because it marks backfilling as complete from
+    * the founding transaction, which the update history read APIs wait for.
+    */
+  def historyBackfillingOffBecause(
+      isFoundingSv: Boolean,
+      updateHistoryLoadEnabled: Boolean,
+      hasLegacyUpdateHistory: Boolean,
+  ): Option[String] =
+    if (hasLegacyUpdateHistory)
+      Some("this SV has update history from before the cutover to partitioned tables")
+    else if (updateHistoryLoadEnabled && !isFoundingSv)
+      Some("this SV loads its update history from bulk storage instead")
+    else None
+
+  def withoutHistoryBackfilling(config: ScanAppBackendConfig): ScanAppBackendConfig =
+    config.copy(
+      updateHistoryBackfillEnabled = false,
+      updateHistoryBackfillImportUpdatesEnabled = false,
+    )
+
   case class State(
       participantAdminConnection: ParticipantAdminConnection,
       synchronizerNodes: LocalSynchronizerNodes[ScanSynchronizerNode],
@@ -658,6 +777,10 @@ object ScanApp {
       store: ScanStore,
       automation: ScanAutomationService,
       bulkStorage: Option[BulkStorage],
+      votesStore: DbVotesStore,
+      votesStoreBackfillingService: Option[PekkoRetryingService[VotesStoreBackfilling.Step]],
+      votesPeerSource: Option[BftPeerVotesSource],
+      dsoRulesStore: DbDsoRulesStore,
       historyStart: ScanHistoryStart,
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
@@ -678,6 +801,8 @@ object ScanApp {
         bftSequencersAdminConnections ++
           cleanups ++
           bulkStorage.toList ++
+          votesStoreBackfillingService.toList ++
+          votesPeerSource.toList ++
           Seq(
             automation,
             verdictAutomation,

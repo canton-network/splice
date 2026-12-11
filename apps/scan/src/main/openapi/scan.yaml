@@ -1163,10 +1163,25 @@ paths:
                 "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/ListDsoRulesVoteRequestsResponse"
 
   /v0/admin/sv/voteresults:
+    # TODO(#7950): remove once the SV app and UI use /v1/vote-results
     post:
+      deprecated: true
       tags: [internal, scan]
       x-jvm-package: scan
       operationId: "listVoteRequestResults"
+      description: |
+        Deprecated. Please use `/v1/vote-results` instead, which differs as follows:
+        - It fails with 503 until the Scan holds all vote results since the start of the network,
+          instead of serving the vote results that it holds so far.
+        - Each vote result comes with the update id, record time, synchronizer id and event number of the
+          transaction that closed the vote request, and the contract id of the DsoRules at that time.
+        - The vote result is encoded with the `ledger_api_json` encoding described in `DamlValueEncoding`,
+          instead of `compact_json`.
+        - Vote results with the same effective date are ordered by record time and event number, so the order
+          is the same on all Scans.
+        - The page token is an opaque string.
+        - The `effective_from` and `effective_to` filters are compared as timestamps, and are always inclusive.
+          This endpoint compares them as strings, and only includes the bounds if both filters are set.
       requestBody:
         required: true
         content:
@@ -1182,11 +1197,16 @@ paths:
                 "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/ListDsoRulesVoteResultsResponse"
 
   /v0/admin/sv/voteresults/count:
+    # TODO(#7950): remove once the SV app and UI use /v1/vote-results
     post:
+      deprecated: true
       tags: [internal, scan]
       x-jvm-package: scan
       operationId: "countVoteRequestResults"
-      description: Count all vote results matching the request filters.
+      description: |
+        Deprecated. Please use `/v1/vote-results/count` instead, see `/v0/admin/sv/voteresults` for the differences.
+
+        Count all vote results matching the request filters.
       requestBody:
         required: true
         content:
@@ -1200,6 +1220,121 @@ paths:
             application/json:
               schema:
                 "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/CountVoteResultsResponse"
+
+  /v1/vote-results:
+    post:
+      tags: [external, scan]
+      x-jvm-package: scan
+      operationId: "listVoteResultsV1"
+      description: |
+        Lists the results of closed vote requests, i.e., of exercised `DsoRules_CloseVoteRequest` choices,
+        that match the request filters. Results are ordered by effective date, descending:
+        the effectiveAt of an accepted vote, or the completedAt of the result otherwise.
+
+        Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network,
+        in the encoding described in `VoteResultV1.vote_result`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ListVoteResultsRequestV1"
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListVoteResultsResponseV1"
+        "400":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/400"
+        "500":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/500"
+        "503":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/503"
+
+  /v1/vote-results/count:
+    post:
+      tags: [external, scan]
+      x-jvm-package: scan
+      operationId: "countVoteResultsV1"
+      description: |
+        Counts the vote results that `/v1/vote-results` lists for the same filters.
+
+        Fails with 503 Service Unavailable until this Scan holds all vote results since the start of the network,
+        in the encoding described in `VoteResultV1.vote_result`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/VoteResultsFiltersV1"
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CountVoteResultsResponseV1"
+        "400":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/400"
+        "500":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/500"
+        "503":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/503"
+
+  /v1/vote-requests:
+    get:
+      tags: [external, scan]
+      x-jvm-package: scan
+      operationId: "listVoteRequestsV1"
+      description: |
+        Lists all open vote requests, i.e., the active contracts of the Daml template `Splice.DsoRules:VoteRequest`.
+
+        Each contract is returned with its created event blob, so that it can be passed as a disclosed contract
+        when casting a vote on it.
+
+        Casting a vote archives the `VoteRequest` contract and creates a new one, so the contract id of
+        a vote request changes with every vote. Use its tracking id to refer to a vote request across votes:
+        the `trackingCid` in its payload or, if that is not set, its contract id.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListVoteRequestsResponseV1"
+        "500":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/500"
+
+  /v1/vote-requests/{tracking_cid}:
+    get:
+      tags: [external, scan]
+      x-jvm-package: scan
+      operationId: "lookupVoteRequestV1"
+      description: |
+        Looks up the open vote request with the given tracking id, see `/v1/vote-requests`.
+        Returns the current `VoteRequest` contract, with the votes cast so far.
+      parameters:
+        - name: "tracking_cid"
+          description: |
+            The tracking id of the vote request: the `trackingCid` in its payload or, if that is not set,
+            its contract id.
+          in: "path"
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/LookupVoteRequestResponseV1"
+        "404":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/404"
+        "500":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/500"
 
   /v0/admin/sv/previous-sv-reward-weight:
     post:
@@ -1281,6 +1416,56 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/GetBackfillingStatusResponse"
+
+  /v0/backfilling/votes-status:
+    get:
+      tags: [internal, scan]
+      x-jvm-package: scan
+      operationId: "getVotesBackfillingStatus"
+      description: |
+        Whether this Scan can serve `/v0/backfilling/votes-before` for all vote results before the
+        given record time.
+      parameters:
+        - name: "before_record_time"
+          in: "query"
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GetVotesBackfillingStatusResponse"
+
+  /v0/backfilling/votes-before:
+    post:
+      tags: [internal, scan]
+      x-jvm-package: scan
+      operationId: "getVotesBefore"
+      description: |
+        Retrieve vote results strictly before the given `(record_time, event_number)`, for
+        backfilling `votes_store_results`. Meant for Scan-to-Scan backfilling only, and offers no
+        compatibility guarantees.
+
+        Fails unless `/v0/backfilling/votes-status` reports "available" for the same record time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/GetVotesBeforeRequest"
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GetVotesBeforeResponse"
+        "400":
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/400"
 
   /v0/acs/{party}:
     get:
@@ -3583,6 +3768,236 @@ components:
 
             To determine the progress of individual backfilling processes, inspect the corresponding metrics.
           type: boolean
+
+    GetVotesBeforeRequest:
+      type: object
+      required:
+        - before_record_time
+        - before_event_number
+        - count
+      properties:
+        before_record_time:
+          description: |
+            Only return vote results with a record time strictly smaller than this time, or with
+            this record time and an event number strictly smaller than `before_event_number`.
+          type: string
+          format: date-time
+        before_event_number:
+          type: integer
+          format: int32
+        count:
+          description: |
+            Return at most this many vote results. The actual number returned may be smaller.
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1000
+
+    GetVotesBackfillingStatusResponse:
+      type: object
+      required:
+        - availability
+      properties:
+        availability:
+          $ref: "#/components/schemas/VotesAvailability"
+
+    VotesAvailability:
+      type: string
+      description: |
+        Whether this Scan holds all vote results before the requested record time.
+        "available": it does.
+        "ingesting": not yet. Its vote results are fully backfilled, but its own ingestion has not
+        reached the requested record time yet; it will answer "available" once it has.
+        "backfilling": its own vote results are not fully backfilled yet, so it does not know
+        whether earlier vote results exist, and must not be used as a source for backfilling.
+      enum:
+        - "available"
+        - "ingesting"
+        - "backfilling"
+
+    GetVotesBeforeResponse:
+      type: object
+      required:
+        - votes
+      properties:
+        votes:
+          type: array
+          items:
+            $ref: "#/components/schemas/VoteResultForBackfilling"
+
+    VoteResultForBackfilling:
+      description: |
+        All essential data for a vote result. Scans store additional information that can be derived from the choice result.
+        Such properties are not included here to keep the API stable.
+      type: object
+      required:
+        - record_time
+        - synchronizer_id
+        - update_id
+        - event_number
+        - contract_id
+        - choice_result
+      properties:
+        record_time:
+          type: string
+          format: date-time
+        synchronizer_id:
+          type: string
+        update_id:
+          type: string
+        event_number:
+          type: integer
+          format: int32
+        contract_id:
+          description: |
+            The contract id of the DsoRules on which the `DsoRules_CloseVoteRequest` choice was exercised.
+          type: string
+        choice_result:
+          description: |
+            The JSON-encoded `DsoRules_CloseVoteRequestResult`, as stored by the Scan that serves it.
+          type: object
+
+    VoteResultsFiltersV1:
+      description: |
+        Filters for vote results. A vote result is returned if it matches all filters that are set.
+      type: object
+      properties:
+        action_name:
+          description: |
+            Only return vote results whose action name contains this string, e.g., `SRARC_AddSv`.
+          type: string
+        accepted:
+          description: |
+            Only return vote results that were accepted (`true`), or that were rejected or expired (`false`).
+          type: boolean
+        requester:
+          description: |
+            Only return vote results whose requester name contains this string.
+          type: string
+        effective_from:
+          description: |
+            Only return vote results whose effectiveAt is at or after this time.
+            Vote results without an effectiveAt (rejected or expired ones) never match.
+          type: string
+          format: date-time
+        effective_to:
+          description: |
+            Only return vote results whose effectiveAt is at or before this time.
+            Vote results without an effectiveAt (rejected or expired ones) never match.
+          type: string
+          format: date-time
+
+    ListVoteResultsRequestV1:
+      type: object
+      required:
+        - page_size
+      properties:
+        filters:
+          $ref: "#/components/schemas/VoteResultsFiltersV1"
+        page_size:
+          description: |
+            The maximum number of vote results returned for this request.
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1000
+        page_token:
+          description: |
+            Cursor for pagination. To request the next page of results, pass the `next_page_token` of the previous
+            response, together with the same filters. The cursor is opaque.
+          type: string
+
+    ListVoteResultsResponseV1:
+      type: object
+      required:
+        - vote_results
+      properties:
+        vote_results:
+          type: array
+          items:
+            $ref: "#/components/schemas/VoteResultV1"
+        next_page_token:
+          description: |
+            Cursor for the next page of results. Pass this as `page_token` in the next request.
+            Absent if this page is empty, which means that there are no more pages.
+            A page that is not empty always has a cursor, even if it is the last one.
+          type: string
+
+    VoteResultV1:
+      description: |
+        The result of a closed vote request, i.e., of an exercised `DsoRules_CloseVoteRequest` choice.
+      type: object
+      required:
+        - record_time
+        - synchronizer_id
+        - update_id
+        - event_number
+        - dso_rules_contract_id
+        - vote_result
+      properties:
+        record_time:
+          description: |
+            The record time of the transaction in which the vote request was closed.
+          type: string
+          format: date-time
+        synchronizer_id:
+          description: |
+            The synchronizer of the transaction in which the vote request was closed.
+          type: string
+        update_id:
+          description: |
+            The update id of the transaction in which the vote request was closed.
+          type: string
+        event_number:
+          description: |
+            The number of the `DsoRules_CloseVoteRequest` exercise event within the transaction.
+            Identical across Scans: events are numbered by traversing the transaction in order.
+          type: integer
+          format: int32
+        dso_rules_contract_id:
+          description: |
+            The contract id of the DsoRules on which the `DsoRules_CloseVoteRequest` choice was exercised,
+            i.e., of the DsoRules at the time the vote request was closed.
+          type: string
+        vote_result:
+          description: |
+            The `DsoRules_CloseVoteRequestResult` of the choice, encoded with the `ledger_api_json` encoding
+            described in `DamlValueEncoding`.
+          type: object
+
+    CountVoteResultsResponseV1:
+      type: object
+      required:
+        - count
+      properties:
+        count:
+          description: |
+            The number of vote results matching the request filters.
+          type: integer
+          format: int64
+
+    ListVoteRequestsResponseV1:
+      type: object
+      required:
+        - vote_requests
+      properties:
+        vote_requests:
+          description: |
+            Contracts of the Daml template `Splice.DsoRules:VoteRequest`.
+          type: array
+          items:
+            $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/schemas/Contract"
+
+    LookupVoteRequestResponseV1:
+      type: object
+      required:
+        - vote_request
+      properties:
+        vote_request:
+          description: |
+            A contract of the Daml template `Splice.DsoRules:VoteRequest`.
+          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/schemas/Contract"
+
     EventHistoryRequest:
       type: object
       required:

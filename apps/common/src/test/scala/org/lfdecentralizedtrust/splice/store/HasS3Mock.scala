@@ -72,7 +72,13 @@ trait HasS3Mock
     c.start()
 
     c.followOutput { frame =>
-      logger.debug(s"[s3Mock] ${frame.getUtf8String}")
+      // The log check takes any `token=...` for a leaked secret, also the
+      // continuation token of a listing with more than one page.
+      val output = HasS3Mock.continuationToken.replaceAllIn(
+        frame.getUtf8String,
+        "continuation-token=hidden",
+      )
+      logger.debug(s"[s3Mock] $output")
     }
     container = Some(c)
     c
@@ -147,4 +153,8 @@ trait HasS3Mock
       zis.close()
     }
   }
+}
+
+object HasS3Mock {
+  private val continuationToken = "continuation-token=[^&\\s\"\\\\]*".r
 }

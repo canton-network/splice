@@ -5,10 +5,10 @@ import { useQuery, UseQueryResult } from '@tanstack/react-query';
 
 import { OpenMiningRound } from '@daml.js/splice-amulet/lib/Splice/Round';
 
-import { useSvAdminClient } from '../contexts/SvAdminServiceContext';
+import { useGovernanceReadClient } from '../contexts/GovernanceReadClientContext';
 
 export const useOpenMiningRounds = (): UseQueryResult<Contract<OpenMiningRound>[]> => {
-  const { listOpenMiningRounds } = useSvAdminClient();
+  const { listOpenMiningRounds } = useGovernanceReadClient();
   return useQuery({
     queryKey: ['listOpenMiningRounds'],
     queryFn: async () => {

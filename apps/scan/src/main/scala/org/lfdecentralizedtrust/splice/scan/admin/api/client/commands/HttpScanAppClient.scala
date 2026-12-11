@@ -68,6 +68,7 @@ import org.lfdecentralizedtrust.splice.util.{
 }
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.bindings.p2p.grpc.P2PGrpcNetworking.P2PEndpoint
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.BftBlockOrdererConfig.P2PEndpointConfig
 import com.digitalasset.canton.topology.{
@@ -91,6 +92,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
   transferinstructionv2,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
+  DsoRules,
   DsoRules_CloseVoteRequestResult,
   VoteRequest,
 }
@@ -1539,6 +1541,71 @@ object HttpScanAppClient {
         Right(response)
     }
   }
+
+  case class GetVotesBackfillingStatus(before: CantonTimestamp)
+      extends InternalBaseCommand[
+        http.GetVotesBackfillingStatusResponse,
+        definitions.VotesAvailability,
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetVotesBackfillingStatusResponse] =
+      client.getVotesBackfillingStatus(
+        before.toInstant.atOffset(java.time.ZoneOffset.UTC),
+        headers,
+      )
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetVotesBackfillingStatusResponse.OK(response) =>
+        Right(response.availability)
+    }
+  }
+
+  case class GetVotesBefore(
+      before: DbVotesStore.VotesBackfillCursor,
+      count: Int,
+  ) extends InternalBaseCommand[
+        http.GetVotesBeforeResponse,
+        Seq[DbVotesStore.EncodedPeerVoteResult],
+      ] {
+    override def submitRequest(
+        client: http.ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[
+      Throwable,
+      HttpResponse,
+    ], http.GetVotesBeforeResponse] = {
+      client.getVotesBefore(
+        definitions.GetVotesBeforeRequest(
+          before.recordTime.toInstant.atOffset(java.time.ZoneOffset.UTC),
+          before.eventNumber,
+          count,
+        ),
+        headers,
+      )
+    }
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.GetVotesBeforeResponse.OK(response) =>
+        Right(response.votes.map(decodeVoteResultForBackfilling))
+    }
+  }
+
+  private def decodeVoteResultForBackfilling(
+      row: definitions.VoteResultForBackfilling
+  ): DbVotesStore.EncodedPeerVoteResult =
+    DbVotesStore.EncodedPeerVoteResult(
+      recordTime = CantonTimestamp.assertFromInstant(row.recordTime.toInstant),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      contractId = row.contractId,
+      choiceResult = row.choiceResult.noSpaces,
+    )
 
   case class GetTransferFactory(choiceArgs: transferinstructionv1.TransferFactory_Transfer)
       extends TokenStandardTransferInstructionBaseCommand[
@@ -3003,6 +3070,91 @@ object HttpScanAppClient {
     }
   }
 
+  /** A vote result as served by `/v1/vote-results`. */
+  final case class VoteResultV1(
+      recordTime: CantonTimestamp,
+      synchronizerId: String,
+      updateId: String,
+      eventNumber: Int,
+      dsoRulesContractId: DsoRules.ContractId,
+      voteResult: DsoRules_CloseVoteRequestResult,
+      // TODO(#8077): decode the DsoRules once they are served
+  )
+
+  private def toHttpFilters(filters: VoteResultsFilters): definitions.VoteResultsFiltersV1 =
+    definitions.VoteResultsFiltersV1(
+      actionName = filters.actionName,
+      accepted = filters.accepted,
+      requester = filters.requester,
+      effectiveFrom = filters.effectiveFrom.map(java.time.OffsetDateTime.parse),
+      effectiveTo = filters.effectiveTo.map(java.time.OffsetDateTime.parse),
+    )
+
+  case class ListVoteResultsV1(
+      filters: VoteResultsFilters,
+      pageSize: Int,
+      pageToken: Option[String] = None,
+  ) extends InternalBaseCommand[
+        http.ListVoteResultsV1Response,
+        (Seq[VoteResultV1], Option[String]),
+      ] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListVoteResultsV1Response] =
+      client.listVoteResultsV1(
+        body = definitions.ListVoteResultsRequestV1(
+          filters = Some(toHttpFilters(filters)),
+          pageSize = pageSize,
+          pageToken = pageToken,
+        ),
+        headers = headers,
+      )
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.ListVoteResultsV1Response.OK(response) =>
+      Right(
+        (
+          response.voteResults.map { r =>
+            VoteResultV1(
+              recordTime = CantonTimestamp.assertFromInstant(r.recordTime.toInstant),
+              synchronizerId = r.synchronizerId,
+              updateId = r.updateId,
+              eventNumber = r.eventNumber,
+              dsoRulesContractId = new DsoRules.ContractId(r.dsoRulesContractId),
+              voteResult = decoder.decodeValue(
+                DsoRules_CloseVoteRequestResult.valueDecoder(),
+                DsoRules_CloseVoteRequestResult._packageId,
+                "Splice.DsoRules",
+                "DsoRules_CloseVoteRequestResult",
+              )(r.voteResult),
+            )
+          },
+          response.nextPageToken,
+        )
+      )
+    }
+  }
+
+  case class CountVoteResultsV1(
+      filters: VoteResultsFilters
+  ) extends InternalBaseCommand[http.CountVoteResultsV1Response, Long] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.CountVoteResultsV1Response] =
+      client.countVoteResultsV1(body = toHttpFilters(filters), headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.CountVoteResultsV1Response.OK(response) =>
+      Right(response.count)
+    }
+  }
+
   case class CountVoteRequestResults(
       filters: VoteResultsFilters
   ) extends InternalBaseCommand[
@@ -3078,6 +3230,51 @@ object HttpScanAppClient {
       response.voteRequests
         .traverse(voteRequest => Contract.fromHttp(VoteRequest.COMPANION)(voteRequest))
         .leftMap(_.toString)
+    }
+  }
+
+  case object ListVoteRequestsV1
+      extends InternalBaseCommand[http.ListVoteRequestsV1Response, Seq[
+        Contract[VoteRequest.ContractId, VoteRequest]
+      ]] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListVoteRequestsV1Response] =
+      client.listVoteRequestsV1(headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = { case http.ListVoteRequestsV1Response.OK(response) =>
+      response.voteRequests
+        .traverse(voteRequest => Contract.fromHttp(VoteRequest.COMPANION)(voteRequest))
+        .leftMap(_.toString)
+    }
+  }
+
+  case class LookupVoteRequestV1(trackingCid: VoteRequest.ContractId)
+      extends InternalBaseCommand[
+        http.LookupVoteRequestV1Response,
+        Option[Contract[VoteRequest.ContractId, VoteRequest]],
+      ] {
+
+    override def submitRequest(
+        client: ScanClient,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.LookupVoteRequestV1Response] =
+      client.lookupVoteRequestV1(trackingCid.contractId, headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ) = {
+      case http.LookupVoteRequestV1Response.NotFound(_) =>
+        Right(None)
+      case http.LookupVoteRequestV1Response.OK(response) =>
+        Contract
+          .fromHttp(VoteRequest.COMPANION)(response.voteRequest)
+          .map(Some(_))
+          .leftMap(_.toString)
     }
   }
 

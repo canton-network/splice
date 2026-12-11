@@ -39,14 +39,39 @@ import slick.jdbc.GetResult
 import scala.annotation.nowarn
 import scala.concurrent.ExecutionContext
 
+/** Symmetric encryption operations with provided keys. */
+trait SymmetricEncryptionOps {
+
+  def defaultSymmetricKeyScheme: SymmetricKeyScheme
+
+  /** Encrypts the bytes of the serialized message using the given symmetric key. Where the message
+    * embedded protocol version determines the message serialization.
+    */
+  def encryptSymmetricWith[M <: HasToByteString](
+      message: M,
+      symmetricKey: SymmetricKey,
+  ): Either[EncryptionError, Encrypted[M]] =
+    encryptSymmetricWith(message.toByteString, symmetricKey).map { ciphertext =>
+      new Encrypted[M](ciphertext)
+    }
+
+  private[crypto] def encryptSymmetricWith(
+      data: ByteString,
+      symmetricKey: SymmetricKey,
+  ): Either[EncryptionError, ByteString]
+
+  /** Decrypts a message encrypted symmetrically. */
+  def decryptWith[M](encrypted: Encrypted[M], symmetricKey: SymmetricKey)(
+      deserialize: ByteString => Either[DeserializationError, M]
+  ): Either[DecryptionError, M]
+}
+
 /** Encryption operations that do not require access to a private key store but operates with
   * provided keys.
   */
-trait EncryptionOps extends DecryptionMetricsSupport {
+trait EncryptionOps extends SymmetricEncryptionOps with DecryptionMetricsSupport {
 
   def encryptionParallelism: PositiveInt
-
-  def defaultSymmetricKeyScheme: SymmetricKeyScheme
 
   /** Generates and returns a random symmetric key using the specified scheme. */
   def generateSymmetricKey(
@@ -77,29 +102,8 @@ trait EncryptionOps extends DecryptionMetricsSupport {
       encryptionAlgorithmSpec: EncryptionAlgorithmSpec = encryptionAlgorithmSpecs.default,
   )(implicit traceContext: TraceContext): Either[EncryptionError, AsymmetricEncrypted[M]]
 
-  /** Encrypts the bytes of the serialized message using the given symmetric key. Where the message
-    * embedded protocol version determines the message serialization.
-    */
-  def encryptSymmetricWith[M <: HasToByteString](
-      message: M,
-      symmetricKey: SymmetricKey,
-  ): Either[EncryptionError, Encrypted[M]] =
-    encryptSymmetricWith(message.toByteString, symmetricKey).map { ciphertext =>
-      new Encrypted[M](ciphertext)
-    }
-
-  private[crypto] def encryptSymmetricWith(
-      data: ByteString,
-      symmetricKey: SymmetricKey,
-  ): Either[EncryptionError, ByteString]
-
   /** Decrypts a message encrypted asymmetrically. */
   def decryptWith[M](encrypted: AsymmetricEncrypted[M], privateKey: EncryptionPrivateKey)(
-      deserialize: ByteString => Either[DeserializationError, M]
-  ): Either[DecryptionError, M]
-
-  /** Decrypts a message encrypted symmetrically. */
-  def decryptWith[M](encrypted: Encrypted[M], symmetricKey: SymmetricKey)(
       deserialize: ByteString => Either[DeserializationError, M]
   ): Either[DecryptionError, M]
 
@@ -240,17 +244,18 @@ object AsymmetricEncrypted extends HasVersionedMessageCompanion[AsymmetricEncryp
 
   val supportedProtoVersions: SupportedProtoVersions = SupportedProtoVersions(
     ProtoVersion(30) -> ProtoCodec(
-      ProtocolVersion.v36,
+      ProtocolVersion.minimum,
       supportedProtoVersion(v30.AsymmetricEncrypted)(fromProtoV30),
       _.toProtoV30,
     )
   )
 
+  // TODO(#34479): validate the crypto key fingerprint once the negotiated pvv is threaded here.
+  @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
   def fromProtoV30[T](
       encryptedP: v30.AsymmetricEncrypted
   ): ParsingResult[AsymmetricEncrypted[T]] =
     for {
-      // TODO(#34479): validate the crypto key fingerprint once the negotiated pvv is threaded here.
       fingerprint <- ProtoValidation.validateThen(
         encryptedP.fingerprint,
         "fingerprint",
@@ -290,6 +295,7 @@ object EncryptionKeySpec extends PrettyPrintingCompanion[EncryptionKeySpec] {
     // Name of the elliptic curve as expected by Java's ECGenParameterSpec (JCA standard name)
     override val jcaCurveName: String = "secp256r1"
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /** RSA key with 2048 bits */
@@ -300,6 +306,7 @@ object EncryptionKeySpec extends PrettyPrintingCompanion[EncryptionKeySpec] {
     override def toProtoEnum: v30.EncryptionKeySpec =
       v30.EncryptionKeySpec.ENCRYPTION_KEY_SPEC_RSA_2048
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   def fromProtoEnum(
@@ -385,6 +392,7 @@ object EncryptionAlgorithmSpec extends PrettyPrintingCompanion[EncryptionAlgorit
     override def toProtoEnum: v30.EncryptionAlgorithmSpec =
       v30.EncryptionAlgorithmSpec.ENCRYPTION_ALGORITHM_SPEC_ECIES_HKDF_HMAC_SHA256_AES128CBC
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   /* This public encryption scheme (https://datatracker.ietf.org/doc/html/rfc8017#section-7.1) is
@@ -400,6 +408,7 @@ object EncryptionAlgorithmSpec extends PrettyPrintingCompanion[EncryptionAlgorit
     override def toProtoEnum: v30.EncryptionAlgorithmSpec =
       v30.EncryptionAlgorithmSpec.ENCRYPTION_ALGORITHM_SPEC_RSA_OAEP_SHA256
     override val experimental: Boolean = false
+    override val pqc: Boolean = false
   }
 
   def fromProtoEnum(
@@ -512,6 +521,7 @@ object SymmetricKeyScheme extends PrettyPrintingCompanion[SymmetricKeyScheme] {
       v30.SymmetricKeyScheme.SYMMETRIC_KEY_SCHEME_AES128GCM
     override def keySizeInBytes: Int = 16
     override def experimental: Boolean = false
+    override def pqc: Boolean = false
   }
 
   def fromProtoEnum(
@@ -555,7 +565,7 @@ object SymmetricKey extends HasVersionedMessageCompanion[SymmetricKey] {
 
   val supportedProtoVersions: SupportedProtoVersions = SupportedProtoVersions(
     ProtoVersion(30) -> ProtoCodec(
-      ProtocolVersion.v36,
+      ProtocolVersion.minimum,
       supportedProtoVersion(v30.SymmetricKey)(fromProtoV30),
       _.toProtoV30,
     )
@@ -737,10 +747,14 @@ object EncryptionPublicKey
     with HasVersionedMessageCompanionDbHelpers[EncryptionPublicKey]
     with PrettyPrintingCompanion[EncryptionPublicKey] {
   override def name: String = "encryption public key"
+  // TODO(#34479): HasVersionedWrapper deserializers do not get a pvv.
+  @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
   val supportedProtoVersions: SupportedProtoVersions = SupportedProtoVersions(
     ProtoVersion(30) -> ProtoCodec(
-      ProtocolVersion.v36,
-      supportedProtoVersion(v30.EncryptionPublicKey)(fromProtoV30),
+      ProtocolVersion.minimum,
+      supportedProtoVersion(v30.EncryptionPublicKey)(
+        fromProtoV30(ProtocolVersionValidation.NoValidation, _)
+      ),
       _.toProtoV30,
     )
   )
@@ -765,7 +779,8 @@ object EncryptionPublicKey
 
   @nowarn("cat=deprecation")
   def fromProtoV30(
-      publicKeyP: v30.EncryptionPublicKey
+      pvv: ProtocolVersionValidation,
+      publicKeyP: v30.EncryptionPublicKey,
   ): ParsingResult[EncryptionPublicKey] =
     for {
       format <- CryptoKeyFormat.fromProtoEnum(publicKeyP.format, "format")
@@ -784,6 +799,7 @@ object EncryptionPublicKey
             CryptoParseAndValidationError(err.show)
           )
         )
+      _ <- PublicKey.validateCurve(pvv, encryptionPublicKey)
     } yield encryptionPublicKey
 }
 
@@ -885,7 +901,7 @@ final case class EncryptionPrivateKey private (
 object EncryptionPrivateKey extends HasVersionedMessageCompanion[EncryptionPrivateKey] {
   val supportedProtoVersions: SupportedProtoVersions = SupportedProtoVersions(
     ProtoVersion(30) -> ProtoCodec(
-      ProtocolVersion.v36,
+      ProtocolVersion.minimum,
       supportedProtoVersion(v30.EncryptionPrivateKey)(fromProtoV30),
       _.toProtoV30,
     )
@@ -904,12 +920,13 @@ object EncryptionPrivateKey extends HasVersionedMessageCompanion[EncryptionPriva
     keyAfterMigration.validated
   }
 
+  // TODO(#34479): pass the pvv once it is threaded into the private key parsers.
+  @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
   @nowarn("cat=deprecation")
   def fromProtoV30(
       privateKeyP: v30.EncryptionPrivateKey
   ): ParsingResult[EncryptionPrivateKey] =
     for {
-      // TODO(#34479): validate the crypto key fingerprint once the negotiated pvv is threaded here.
       id <- ProtoValidation.validateThen(
         privateKeyP.id,
         "id",

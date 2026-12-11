@@ -55,7 +55,7 @@
               "env": [
                 {
                   "name": "CANTON_PARTICIPANT_POSTGRES_SERVER",
-                  "value": "postgres-4.multi-validator.svc.cluster.local"
+                  "value": "postgres-4-helmless.multi-validator.svc.cluster.local"
                 },
                 {
                   "name": "CANTON_PARTICIPANT_POSTGRES_DB",
@@ -101,6 +101,10 @@
                 {
                   "name": "JAVA_TOOL_OPTIONS",
                   "value": "-XX:MaxRAMPercentage=80 -XX:InitialRAMPercentage=80 -Dscala.concurrent.context.minThreads=16 -XX:+UnlockExperimentalVMOptions -XX:-G1UseAdaptiveIHOP -XX:G1MixedGCLiveThresholdPercent=12 -XX:G1HeapWastePercent=2 -XX:InitiatingHeapOccupancyPercent=10 -XX:GCTimeRatio=6 -Dcom.sun.management.jmxremote=true -Dcom.sun.management.jmxremote.port=9010 -Dcom.sun.management.jmxremote.rmi.port=9010 -Dcom.sun.management.jmxremote.local.only=false -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false -Djava.rmi.server.hostname=127.0.0.1"
+                },
+                {
+                  "name": "MULTI_PARTICIPANT_ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY",
+                  "value": "canton.participants.participant_INDEX.parameters.lsu.purge-obsolete-topology {\n  cron = \"0 0 * * * ?\"\n}\n"
                 },
                 {
                   "name": "MULTI_PARTICIPANT_ADDITIONAL_CONFIG_MAX_CONNECTIONS",
@@ -255,7 +259,7 @@
               "command": [
                 "bash",
                 "-c",
-                "\n                        function createDb() {\n                          local dbname=\"$1\"\n\n                          until errmsg=$(psql -h postgres-4.multi-validator.svc.cluster.local --username=cnadmin --dbname=cantonnet -c \"create database $dbname\" 2>&1); do\n                          if [[ $errmsg == *\"already exists\"* ]]; then\n                              echo \"Database $dbname already exists. Done.\"\n                              break\n                          fi\n\n                          echo \"trying to create postgres database $dbname, last error: $errmsg\";\n                          sleep 2;\n                          done\n                        }\n\n                        createDb participant_2_00\ncreateDb participant_2_01\ncreateDb participant_2_02\ncreateDb participant_2_03\ncreateDb participant_2_04\ncreateDb participant_2_05\ncreateDb participant_2_06\ncreateDb participant_2_07\ncreateDb participant_2_08\ncreateDb participant_2_09\n                      "
+                "\n                        function createDb() {\n                          local dbname=\"$1\"\n\n                          until errmsg=$(psql -h postgres-4-helmless.multi-validator.svc.cluster.local --username=cnadmin --dbname=cantonnet -c \"create database $dbname\" 2>&1); do\n                          if [[ $errmsg == *\"already exists\"* ]]; then\n                              echo \"Database $dbname already exists. Done.\"\n                              break\n                          fi\n\n                          echo \"trying to create postgres database $dbname, last error: $errmsg\";\n                          sleep 2;\n                          done\n                        }\n\n                        createDb participant_2_00\ncreateDb participant_2_01\ncreateDb participant_2_02\ncreateDb participant_2_03\ncreateDb participant_2_04\ncreateDb participant_2_05\ncreateDb participant_2_06\ncreateDb participant_2_07\ncreateDb participant_2_08\ncreateDb participant_2_09\n                      "
               ],
               "env": [
                 {
