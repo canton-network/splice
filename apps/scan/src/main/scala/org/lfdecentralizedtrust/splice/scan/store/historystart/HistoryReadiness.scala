@@ -28,18 +28,17 @@ trait HistoryReadiness {
   private[scan] def isUpdateHistoryBeingLoaded(implicit tc: TraceContext): Future[Boolean]
 
   /** Whether this Scan holds the update history it can hold in its database:
-    * from genesis, or, when its history starts later, from the start of the
-    * analyzable time window once the update history before its history start
-    * is loaded from bulk storage (if that load runs). False while the history
-    * start is not known.
+    * from genesis or from the start of the analyzable time window, once the
+    * load from bulk storage is complete (if that load runs). A Scan whose
+    * history starts at genesis loads too, after the analyzable time window
+    * changed. False while the history start is not known.
     */
   private[scan] final def isUpdateHistoryLoaded(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Boolean] =
     historyStart().flatMap {
-      case Some(HistoryStart.Genesis) => Future.successful(true)
-      case Some(HistoryStart.From(_)) => isUpdateHistoryLoadComplete
+      case Some(_) => isUpdateHistoryLoadComplete
       case None => Future.successful(false)
     }
 
