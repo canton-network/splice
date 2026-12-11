@@ -85,21 +85,6 @@ class HttpValidatorAdminHandler(
   private val workflowId = this.getClass.getSimpleName
   private val store = storeWithIngestion.store
 
-  // TODO(#9131): remove together with the deprecated endpoints in Splice 0.12.0
-  private val partyAllocationReplacement =
-    "the Ledger API's PartyManagementService (GenerateExternalPartyTopology and AllocateExternalParty)"
-  private val acceptSetupProposalReplacement =
-    "a Ledger API interactive submission (prepare and execute) of the ExternalPartySetupProposal_Accept choice"
-  private val holdingsReplacement =
-    "the Ledger API to read the external party's token standard holdings"
-
-  private def warnDeprecatedEndpoint(endpoint: String, replacement: String)(implicit
-      tc: TraceContext
-  ): Unit =
-    logger.warn(
-      s"$endpoint is deprecated and will be removed in Splice 0.12.0. Use $replacement instead. "
-    )
-
   private def requireWalletEnabled[T](handleRequest: UserWalletManager => T): T = {
     walletManagerOpt.fold(
       throw HttpErrorHandler.notImplemented(
@@ -249,10 +234,6 @@ class HttpValidatorAdminHandler(
       tuser: AdminUserRequest
   ): Future[v0.ValidatorAdminResource.GenerateExternalPartyTopologyResponse] = {
     implicit val AdminUserRequest(tracedContext) = tuser
-    warnDeprecatedEndpoint(
-      "POST /v0/admin/external-party/topology/generate",
-      partyAllocationReplacement,
-    )
     withSpan(s"$workflowId.generateExternalPartyTopology") { _ => _ =>
       requireWalletEnabled { _ =>
         val publicKey = ValidatorUtil.signingPublicKeyFromHexEd25119(body.publicKey)
@@ -347,10 +328,6 @@ class HttpValidatorAdminHandler(
       tuser: AdminUserRequest
   ): Future[v0.ValidatorAdminResource.SubmitExternalPartyTopologyResponse] = {
     implicit val AdminUserRequest(tracedContext) = tuser
-    warnDeprecatedEndpoint(
-      "POST /v0/admin/external-party/topology/submit",
-      partyAllocationReplacement,
-    )
     withSpan(s"$workflowId.submitExternalPartyTopology") { _ => _ =>
       requireWalletEnabled { _ =>
         val publicKey = ValidatorUtil.signingPublicKeyFromHexEd25119(body.publicKey)
@@ -570,10 +547,6 @@ class HttpValidatorAdminHandler(
       tuser: AdminUserRequest
   ): Future[v0.ValidatorAdminResource.PrepareAcceptExternalPartySetupProposalResponse] = {
     implicit val AdminUserRequest(tracedContext) = tuser
-    warnDeprecatedEndpoint(
-      "POST /v0/admin/external-party/setup-proposal/prepare-accept",
-      acceptSetupProposalReplacement,
-    )
     requireWalletEnabled { _ =>
       val userParty = PartyId.tryFromProtoPrimitive(body.userPartyId)
       for {
@@ -643,10 +616,6 @@ class HttpValidatorAdminHandler(
       tuser: AdminUserRequest
   ): Future[v0.ValidatorAdminResource.SubmitAcceptExternalPartySetupProposalResponse] = {
     implicit val AdminUserRequest(tracedContext) = tuser
-    warnDeprecatedEndpoint(
-      "POST /v0/admin/external-party/setup-proposal/submit-accept",
-      acceptSetupProposalReplacement,
-    )
     requireWalletEnabled { _ =>
       val userParty = PartyId.tryFromProtoPrimitive(body.submission.partyId)
       for {
@@ -765,7 +734,6 @@ class HttpValidatorAdminHandler(
       partyIdStr: String
   )(tuser: AdminUserRequest): Future[v0.ValidatorAdminResource.GetExternalPartyBalanceResponse] = {
     implicit val AdminUserRequest(tc) = tuser
-    warnDeprecatedEndpoint("GET /v0/admin/external-party/balance", holdingsReplacement)
     withSpan(s"$workflowId.getExternalPartyBalance") { implicit tc => _ =>
       requireWalletEnabled { _ =>
         val partyId = PartyId.tryFromProtoPrimitive(partyIdStr)
