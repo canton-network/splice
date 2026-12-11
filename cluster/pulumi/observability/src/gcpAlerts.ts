@@ -773,4 +773,3 @@ export function installBqAppendFailedAlert(
     ],
   });
 }
-
