@@ -28,7 +28,7 @@ inputs:
     required: false
     default: "40m"
   cmd_retry_count:
-    description: "The number of times to retry the SBT command, e.g. for dependency download errors"
+    description: "The number of times to retry the SBT command, for dependency download errors. Do not use this to retry on test failures: flakes must be fixed instead."
     required: false
     default: "0"
   cmd_retry_wait:
