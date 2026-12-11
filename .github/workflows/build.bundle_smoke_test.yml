@@ -41,7 +41,7 @@ jobs:
   bundle_smoke_test:
     needs: check_release_pr
     if: needs.check_release_pr.outputs.is_release == 'true'
-    runs-on: 1.12usd-16cpu-060gb
+    runs-on: 1.07usd-16cpu-060gb
     env:
       # Nix is preinstalled on the self-hosted runners, see .github/actions/nix/setup_nix
       NIX_ENV_SOURCE: /tmp/nix.source

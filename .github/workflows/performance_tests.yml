@@ -17,7 +17,7 @@ jobs:
   ingestion_performance_tests:
     # note that we're loading the entirety of mainnet updates (and in the future, the ACS) so as to make sure that that's not the bottleneck.
     # as of 03.03.2026 that seems to be enough, but we might have to increase it as the activity in mainnet does too.
-    runs-on: 0.56usd-08cpu-030gb
+    runs-on: 0.54usd-08cpu-030gb
     env:
       # Nix is preinstalled on the self-hosted runners, see .github/actions/nix/setup_nix
       NIX_ENV_SOURCE: /tmp/nix.source
@@ -167,7 +167,7 @@ jobs:
 
   read_performance_tests:
     needs: ingestion_performance_tests
-    runs-on: 0.56usd-08cpu-030gb
+    runs-on: 0.54usd-08cpu-030gb
     env:
       # Nix is preinstalled on the self-hosted runners, see .github/actions/nix/setup_nix
       NIX_ENV_SOURCE: /tmp/nix.source

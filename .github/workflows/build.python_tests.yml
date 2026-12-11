@@ -8,7 +8,7 @@ on:
 
 jobs:
   python_tests:
-    runs-on: 0.28usd-04cpu-015gb
+    runs-on: 0.27usd-04cpu-015gb
     env:
       # Nix is preinstalled on the self-hosted runners, see .github/actions/nix/setup_nix
       NIX_ENV_SOURCE: /tmp/nix.source
