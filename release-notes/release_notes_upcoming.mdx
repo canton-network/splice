@@ -11,6 +11,14 @@
 
     - **Breaking** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
 
+  - SV App
+
+    - SV participants are always connected only to their own sequencer now after onboarding,
+      mirroring the established practice.
+      SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true`
+      and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
+      Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
+
 ## Upcoming for next minor release (template):
 
 {/* If you introduce any breaking changes in the next minor release,

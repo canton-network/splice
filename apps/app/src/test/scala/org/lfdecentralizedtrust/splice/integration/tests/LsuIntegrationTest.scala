@@ -245,7 +245,6 @@ class LsuIntegrationTest
           updatedConfig
         )
       })
-      .withSvBftSequencerConnectionDisabled()
       .withAmuletPrice(walletAmuletPrice)
       .withManualStart
 
