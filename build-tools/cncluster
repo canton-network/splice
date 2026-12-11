@@ -380,7 +380,15 @@ function subcmd_activate() {
     _cluster_must_exist
 
     # Only mainnet explicitly sets CLOUDSDK_COMPUTE_ZONE
-    gcloud container clusters get-credentials "${GCP_CLUSTER_NAME}"
+    local -i attempt=1
+    until gcloud container clusters get-credentials "${GCP_CLUSTER_NAME}"; do
+        if ((attempt >= 5)); then
+            _error "Could not get the credentials of ${GCP_CLUSTER_NAME} after ${attempt} attempts."
+        fi
+        ((++attempt))
+        _log "Retrying gcloud container clusters get-credentials in 10 seconds (attempt ${attempt} of 5)"
+        sleep 10
+    done
 }
 
 ###
