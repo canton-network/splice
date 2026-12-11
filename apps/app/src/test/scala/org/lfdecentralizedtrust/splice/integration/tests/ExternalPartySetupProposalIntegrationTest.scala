@@ -251,8 +251,9 @@ class ExternalPartySetupProposalIntegrationTest
       )
   }
 
-  "Wallet automation starts for external parties with signing keys embedded in PartyToParticipant" in {
+  "Wallet automation starts for external parties onboarded and set up through the Ledger API" in {
     implicit env =>
+      // TODO(#9131) clean this up to only cover the non-deprecated route
       val onboarding = onboardExternalPartyWithEmbeddedKeys(aliceValidatorBackend)
       val synchronizerStore = TopologyStoreId.Synchronizer(decentralizedSynchronizerId)
       eventually() {
@@ -274,16 +275,25 @@ class ExternalPartySetupProposalIntegrationTest
         )
       partyToKeyMappings shouldBe empty
       aliceValidatorWalletClient.tap(10.0)
+      val proposal = createExternalPartySetupProposal(aliceValidatorBackend, onboarding)
       actAndCheck(
-        s"Setup external party ${onboarding.party} on alice validator",
-        createAndAcceptExternalPartySetupProposal(aliceValidatorBackend, onboarding),
+        s"External party ${onboarding.party} accepts the setup proposal through Ledger API",
+        aliceValidatorBackend.participantClientWithAdminToken.ledger_api_extensions.commands
+          .submitJavaExternalOrLocal(
+            actingParty = onboarding.richPartyId,
+            commands = proposal.exerciseExternalPartySetupProposal_Accept().commands.asScala.toSeq,
+          ),
       )(
-        s"Wallet automation for ${onboarding.party} is started",
-        _ =>
+        s"TransferPreapproval exists and wallet automation for ${onboarding.party} is started",
+        _ => {
+          aliceValidatorBackend.lookupTransferPreapprovalByParty(
+            onboarding.party
+          ) should not be empty
           aliceValidatorBackend.appState.walletManager
             .valueOrFail("WalletManager is expected to be defined")
             .externalPartyWalletManager
-            .lookupExternalPartyWallet(onboarding.party) should not be empty,
+            .lookupExternalPartyWallet(onboarding.party) should not be empty
+        },
       )
   }
 
