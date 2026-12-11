@@ -27,24 +27,26 @@
 
   - Token Standard APIs
 
-    - Clients can now tell a registry on which synchronizer they intend to submit a token standard workflow step,
-      using the new optional `synchronizerId` field in requests for a factory or a choice context.
-      The field is available in the V1 and V2 transfer instruction, allocation instruction and allocation APIs.
+    - **Token standard, multi-synchronizer workflows**: registries can now declare the synchronizers they support
+      per instrument, and clients can choose on which one a workflow step is executed.
+      Both changes are backwards compatible.
 
-      If the field is set, then the registry must return the factory and choice context required for a submission
-      on that synchronizer to succeed, or fail with a "400" error. This enables multi-synchronizer apps, as the
-      submitting participant usually cannot reassign the contracts disclosed by the registry, e.g., reference data.
+      Registries declare their synchronizers in the new optional `synchronizers` property of instruments in the
+      token metadata API. Each entry provides the synchronizer id, a display name, an optional description of what
+      the registry supports on that synchronizer, and the token standard APIs supported there.
+      Wallets can use it, e.g., to let users choose the synchronizer when initiating a workflow.
 
-      Registries that do not yet support the field ignore it. Clients that set it should thus check the
-      `synchronizerId` of the returned disclosed contracts. This change is backwards compatible.
+      Clients choose the synchronizer by setting the new optional `synchronizerId` field in requests for a factory
+      or a choice context in the V1 and V2 transfer instruction, allocation instruction and allocation APIs.
+      The registry then returns the factory and choice context required for a submission on that synchronizer to
+      succeed, or fails with a "400" error. If the field is not set, then the registry picks the synchronizer.
 
-    - Registries can now declare on which synchronizers token standard workflows for an instrument can be executed,
-      using the new optional `synchronizers` property of instruments in the token metadata API.
-      Wallets can use it to let users choose the synchronizer when initiating a workflow.
+      **Registries** SHOULD implement the `synchronizerId` field and declare their synchronizers in the token
+      metadata API, even if they use a single synchronizer. Clients then get a "400" error instead of contracts
+      that are assigned to a synchronizer other than the requested one.
 
-      Each entry provides the synchronizer id, a display name, an optional description of what the registry supports
-      on that synchronizer, and the token standard APIs supported there. The first entry is the synchronizer that the
-      registry uses for requests without a `synchronizerId`. This change is backwards compatible.
+      **Wallets and apps** that may interact with registries that use multiple synchronizers SHOULD set the
+      `synchronizerId` field to control on which synchronizer a workflow step is executed.
 
   - SV, Scan and Validator Apps
 
