@@ -72,7 +72,9 @@ class ScanHistoryStartTriggerTest
       val store = new CountingStore
       val hosted = new AtomicReference[Option[CantonTimestamp]](None)
       val trigger = new ScanHistoryStartTrigger(
-        new ScanHistoryStart(store, new JoiningSvSources(hosted), loggerFactory),
+        ScanHistoryStart
+          .create(store, new JoiningSvSources(hosted), forgetRecorded = false, loggerFactory)
+          .futureValue,
         triggerContext,
       )
       for {

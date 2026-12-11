@@ -107,7 +107,17 @@ final case class BulkStorageConfig(
     debugObjectsToNotCommit: Seq[String] = Seq.empty,
     backfilling: BulkStorageBackfillingConfig = BulkStorageBackfillingConfig(),
     updateHistoryLoad: UpdateHistoryLoadConfig = UpdateHistoryLoadConfig(),
-)
+) {
+
+  /** Whether this Scan has bulk storage: both buckets are configured. */
+  private[this] def isConfigured: Boolean = staging.isDefined && committed.isDefined
+
+  /** Whether this Scan loads its update history from bulk storage, which
+    * needs bulk storage. A Scan without it backfills its update history from
+    * peers as configured.
+    */
+  def loadsUpdateHistory: Boolean = updateHistoryLoad.enabled && isConfigured
+}
 
 /** @param miningRoundsCacheTimeToLiveOverride Intended only for testing!
   *                                            By default depends on the `tickDuration` of rounds. This setting overrides that.
