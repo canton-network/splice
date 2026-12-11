@@ -281,6 +281,21 @@ object BftCallExecutor {
             logger,
             (_: String) => ConsensusNotReachedRetryable,
           )
+          .transform {
+            case Success(Right((data, peers))) =>
+              markBftCall("ok", connectionMetrics)
+              Success(BftOutcome.Agreed(data, peers))
+            case Success(Left(failed)) =>
+              // The failure was already counted in the metrics when it was determined
+              Success(failed)
+            case Failure(c: ConsensusNotReached[T @unchecked]) =>
+              LoggerUtil.logThrowableAtLevel(consensusFailureLogLevel, "Consensus not reached.", c)
+              markBftCall("consensus_not_reached", connectionMetrics)
+              Success(BftOutcome.Disagreement(c.numRequests, c.nTargetSuccess, c.responses))
+            case Failure(other) =>
+              markBftCall("transport_error", connectionMetrics)
+              Failure(other)
+          }
       )
       .failOnShutdownTo {
         Status.UNAVAILABLE
@@ -288,21 +303,6 @@ object BftCallExecutor {
             s"Aborted $operationDescription, as RetryProvider(${retryProvider.loggerFactory.properties}) is shutting down"
           )
           .asRuntimeException()
-      }
-      .transform {
-        case Success(Right((data, peers))) =>
-          markBftCall("ok", connectionMetrics)
-          Success(BftOutcome.Agreed(data, peers))
-        case Success(Left(failed)) =>
-          // The failure was already counted in the metrics when it was determined
-          Success(failed)
-        case Failure(c: ConsensusNotReached[T @unchecked]) =>
-          LoggerUtil.logThrowableAtLevel(consensusFailureLogLevel, "Consensus not reached.", c)
-          markBftCall("consensus_not_reached", connectionMetrics)
-          Success(BftOutcome.Disagreement(c.numRequests, c.nTargetSuccess, c.responses))
-        case Failure(other) =>
-          markBftCall("transport_error", connectionMetrics)
-          Failure(other)
       }
   }
 
