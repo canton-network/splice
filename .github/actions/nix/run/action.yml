@@ -231,6 +231,9 @@ runs:
         fi
 
         echo "Running actual command"
+        echo "DEBUG-CI-SHELL CI=${CI-unset} COURSIER_CACHE=${COURSIER_CACHE-unset} GITHUB_ACTIONS=${GITHUB_ACTIONS-unset} RUNNER_NAME=${RUNNER_NAME-unset}"
+        echo "DEBUG-CI-PID1 $(tr '\0' '\n' < /proc/1/environ 2>/dev/null | grep -c '^CI=') $(tr '\0' ' ' < /proc/1/cmdline 2>/dev/null | cut -c1-80)"
+        echo "DEBUG-CI-PARENT $(tr '\0' '\n' < /proc/$PPID/environ 2>/dev/null | grep -c '^CI=') $(tr '\0' ' ' < /proc/$PPID/cmdline 2>/dev/null | cut -c1-80)"
         if [[ "$USE_DEV_ENV" == "true" ]]; then
           ENV_ARGS=()
           for v in "${KEEP_VARS[@]}"; do
