@@ -189,6 +189,39 @@ class DbDsoRulesStoreTest
       }
     }
 
+    "backfill the DsoRules of transactions that were not ingested, and keep track of the progress" in {
+      val first = dsoRules(1)
+      val second = dsoRules(2)
+      val earlier = createTx(t1, Seq(first))(nextOffset())
+      val cursor =
+        DbDsoRulesStore.DsoRulesBackfillCursor(CantonTimestamp.assertFromInstant(t1), 0, "")
+      for {
+        stores <- mkStores()
+        store = stores.dsoRulesStore
+        ingested <- ingest(stores, createTx(t2, Seq(second)))
+        cursorBefore <- store.getBackfillingCursor()
+        completeBefore <- store.isBackfillingComplete()
+        // The DsoRules that the ingestion has stored already are left as they are
+        _ <- store.insertBackfilledDsoRules(Seq(earlier, ingested), cursor)
+        cursorAfter <- store.getBackfillingCursor()
+        rows <- listAllRows()
+        _ <- store.markBackfillingComplete()
+        completeAfter <- store.isBackfillingComplete()
+      } yield {
+        cursorBefore shouldBe None
+        completeBefore shouldBe false
+        cursorAfter shouldBe Some(cursor)
+        rows.map(_.contractId) shouldBe Seq(first, second).map(_.contractId.contractId)
+        inside(rows.headOption) { case Some(row) =>
+          row.recordTime shouldBe CantonTimestamp.assertFromInstant(t1)
+          row.updateId shouldBe earlier.getUpdateId
+          row.payloadFormat shouldBe DbDsoRulesStore.PayloadFormat.Transcode
+          DsoRules.fromJson(row.payload) shouldBe first.payload
+        }
+        completeAfter shouldBe true
+      }
+    }
+
     "keep the DsoRules and the first ingested record time across a restart" in {
       val r1 = dsoRules(1)
       val r2 = dsoRules(2)
