@@ -25,6 +25,23 @@
       This is only the infrastructure for recording that activity: its integration with traffic-based app rewards is
       pending a future release.
 
+  - Token Standard APIs
+
+    - Clients can now tell the registry on which synchronizer they intend to submit a token standard workflow step.
+      To do so, they set the new optional `synchronizerId` field in the request body of the endpoints that return
+      a factory or a choice context.
+      This supports building multi-synchronizer apps, where a submitter must use the
+      factory and the disclosed contracts that are assigned to its target synchronizer, as
+      the submitting participant usually cannot reassign contracts provided by the registry, e.g., reference data.
+      If the field is set, then registries must either return the factory and choice context
+      that are required for a submission against that synchronizer to succeed, or fail with a "400" error.
+      Registries that do not yet support the field ignore it, which is why clients setting it should check
+      the `synchronizerId` of the returned disclosed contracts.
+      The field is added to both the V1 and V2 versions of the transfer instruction, allocation instruction, and allocation APIs
+      (`transfer-instruction-v1.yaml`, `allocation-instruction-v1.yaml`, `allocation-v1.yaml`,
+      `transfer-instruction-v2.yaml`, `allocation-instruction-v2.yaml`, `allocation-v2.yaml`).
+      This change is backwards compatible.
+
   - SV, Scan and Validator Apps
 
     - Some database indexes of the SV, Scan, validator and wallet stores now use smaller, fixed-size keys.

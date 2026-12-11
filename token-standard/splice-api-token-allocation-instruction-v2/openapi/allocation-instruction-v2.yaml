@@ -7,7 +7,7 @@ info:
   description: |
     Implemented by token registries to support wallets that use and manage
     allocation instructions.
-  version: 1.0.0
+  version: 1.1.0
 paths:
 
   /registry/allocation-instruction/v2/allocation-factory:
@@ -153,6 +153,27 @@ components:
           description: "If set to true, the response will not include fields prefixed with 'debug'. Useful to save bandwidth."
           default: false
           type: boolean
+        synchronizerId:
+          description: |
+            The synchronizer on which the client intends to submit the transaction
+            exercising the choice, i.e., the synchronizer id that the client sets
+            on its Ledger API command submission.
+
+            If set, then the registry MUST either respond with the factory and choice context
+            required for a submission against that synchronizer to succeed,
+            or respond with a "400" error, if it does not support executing the
+            choice on that synchronizer.
+            Note that the submitting participant can only reassign contracts
+            that have a stakeholder hosted on it. All other disclosed contracts,
+            e.g., reference data, must thus typically already be assigned to that synchronizer.
+
+            If not set, then the registry chooses the synchronizer, which is signaled
+            via the `synchronizerId` of the returned disclosed contracts.
+
+            Registries that do not yet support this field ignore it.
+            Clients that set it SHOULD thus check that the `synchronizerId`
+            of the returned disclosed contracts matches the requested one.
+          type: string
       required:
         [
           "choiceArguments",
@@ -174,6 +195,27 @@ components:
           description: "If set to true, the response will not include fields prefixed with 'debug'. Useful to save bandwidth."
           default: false
           type: boolean
+        synchronizerId:
+          description: |
+            The synchronizer on which the client intends to submit the transaction
+            exercising the choice, i.e., the synchronizer id that the client sets
+            on its Ledger API command submission.
+
+            If set, then the registry MUST either respond with the choice context
+            required for a submission against that synchronizer to succeed,
+            or respond with a "400" error, if it does not support executing the
+            choice on that synchronizer.
+            Note that the submitting participant can only reassign contracts
+            that have a stakeholder hosted on it. All other disclosed contracts,
+            e.g., reference data, must thus typically already be assigned to that synchronizer.
+
+            If not set, then the registry chooses the synchronizer, which is signaled
+            via the `synchronizerId` of the returned disclosed contracts.
+
+            Registries that do not yet support this field ignore it.
+            Clients that set it SHOULD thus check that the `synchronizerId`
+            of the returned disclosed contracts matches the requested one.
+          type: string
 
     FactoryWithChoiceContext:
       description: |
