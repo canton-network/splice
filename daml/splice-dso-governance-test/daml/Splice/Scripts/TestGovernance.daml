@@ -1520,12 +1520,18 @@ testActionTextLimits = do
 -- A submission that lacks a disclosure fails like any other rejected one, so the negative tests check the error.
 -- The results of the DsoRules choices have no Show instance, which submitMustFail'' needs, so those tests drop them.
 
--- | Check that a submission fails because the authorization of a controller is missing.
-submitMustFailWithAuthorizationError : SubmitOptions -> Commands a -> Script ()
-submitMustFailWithAuthorizationError options cmds = do
+-- | Check that a submission fails because the authorization of the given controller is missing.
+submitMustFailWithAuthorizationError : Party -> SubmitOptions -> Commands a -> Script ()
+submitMustFailWithAuthorizationError missingParty options cmds = do
   result <- trySubmit options cmds
   case result of
-    Left (AuthorizationError _) -> pure ()
+    -- the message reads "... requires authorizers <required>, but only <given> were given"
+    Left (AuthorizationError msg) ->
+      case Text.splitOn ", but only" msg of
+        [required, _] | partyToText missingParty `Text.isInfixOf` required -> pure ()
+        _ ->
+          fail $ "Expected an AuthorizationError mentioning " <> partyToText missingParty
+            <> ", but got: " <> msg
     Left err -> fail $ "Expected an AuthorizationError, but got: " <> show err
     Right _ -> fail "Expected an AuthorizationError, but the submission succeeded"
 
@@ -1576,7 +1582,7 @@ testVoteDelegationRequestVote = do
         voteRequestTimeout = Some (days 7)
 
   -- the voter party cannot exercise the choice directly, only via the delegation
-  submitMustFailWithAuthorizationError (actAs voterParty <> discloseMany' dsoRulesDisclosure) $
+  submitMustFailWithAuthorizationError sv1 (actAs voterParty <> discloseMany' dsoRulesDisclosure) $
     exerciseCmd dsoRulesCid requestVote
 
   now <- getTime
@@ -1676,7 +1682,7 @@ testVoteDelegationCastVote = do
   voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
 
   -- the voter party cannot exercise the choice directly, only via the delegation
-  submitMustFailWithAuthorizationError (actAs voterParty <> discloseMany' (dsoRulesDisclosure <> voteRequestDisclosure)) $
+  submitMustFailWithAuthorizationError sv2 (actAs voterParty <> discloseMany' (dsoRulesDisclosure <> voteRequestDisclosure)) $
     exerciseCmd dsoRulesCid castVote
 
   -- voterParty casts sv2's vote through the delegation
@@ -1771,9 +1777,9 @@ testVoteDelegationRecordsVoterParty = do
     void $ exerciseCmd dsoRulesCid (mkOperatorRequestVote (Some sv2))
 
   -- an operator cannot name another party as the voter party either: that party did not authorize the vote
-  submitMustFailWithAuthorizationError (actAs sv2 <> readAs dso) $
+  submitMustFailWithAuthorizationError otherParty (actAs sv2 <> readAs dso) $
     exerciseCmd dsoRulesCid (mkOperatorCastVote (Some otherParty))
-  submitMustFailWithAuthorizationError (actAs sv2 <> readAs dso) $
+  submitMustFailWithAuthorizationError otherParty (actAs sv2 <> readAs dso) $
     exerciseCmd dsoRulesCid (mkOperatorRequestVote (Some otherParty))
 
   -- an operator cannot claim that a voter party cast its vote
