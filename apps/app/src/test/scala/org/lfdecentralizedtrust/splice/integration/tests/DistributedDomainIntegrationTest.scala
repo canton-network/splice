@@ -81,29 +81,26 @@ class DistributedDomainIntegrationTest
       }
     }
 
-    clue("SV participants are connected to all sequencers") {
-      forAll(Seq(sv1Backend, sv2Backend, sv3Backend, sv4Backend)) { sv =>
-        clue(s"sv ${sv.name} is connected to all sequencers") {
+    clue("SV participants are connected to their own sequencer") {
+      forAll(
+        Seq(sv1Backend, sv2Backend, sv3Backend, sv4Backend).zip(Seq(5108, 5208, 5308, 5408))
+      ) { case (sv, ownPort) =>
+        clue(s"sv ${sv.name} is connected to its own sequencer") {
           eventually(60.seconds) {
             val synchronizerConfig = sv.participantClient.synchronizers
               .config(decentralizedSynchronizer)
               .value
             synchronizerConfig.timeTracker.observationLatency shouldBe observationLatency
             val sequencerConnections = synchronizerConfig.sequencerConnections
-            val connections = sequencerConnections.connections.forgetNE
+            val connection = sequencerConnections.connections.forgetNE.loneElement
             sequencerConnections.submissionRequestAmplification.toInternal shouldBe SubmissionRequestAmplification(
-              PositiveInt.tryCreate(2),
+              PositiveInt.tryCreate(1),
               time.NonNegativeFiniteDuration.tryOfSeconds(10),
             )
-            val endpoints = connections.map { s =>
-              inside(s) { case connection: data.GrpcSequencerConnection => connection.endpoints }
+            val endpoints = inside(connection) { case c: data.GrpcSequencerConnection =>
+              c.endpoints
             }
-            endpoints.toSet shouldBe Seq(5108, 5208, 5308, 5408)
-              .map(port =>
-                NonEmpty
-                  .mk(Set, Endpoint("localhost", Port.tryCreate(port)))
-              )
-              .toSet
+            endpoints shouldBe NonEmpty.mk(Set, Endpoint("localhost", Port.tryCreate(ownPort)))
           }
         }
       }

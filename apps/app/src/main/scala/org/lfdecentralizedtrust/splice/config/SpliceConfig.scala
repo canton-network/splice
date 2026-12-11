@@ -788,9 +788,6 @@ object SpliceConfig {
             case _: SvOnboardingConfig.JoinWithKey => true
             case _: SvOnboardingConfig.RollForwardLsu => true
           }
-        // SV1 only ever connects to its own sequencer so the url is specified in the localSynchronizerNode config
-        val sv1NodeHasNoSequencerUrl =
-          checkFoundDsoConfig((conf, _) => conf.domains.global.url.isEmpty)
         val initialPackageConfigExists =
           checkFoundDsoConfig((_, foundDsoConf) =>
             doesInitialPackageConfigExists(foundDsoConf.initialPackageConfig)
@@ -800,11 +797,6 @@ object SpliceConfig {
             validateInitialPackageConfigDependencies(foundDsoConf.initialPackageConfig)
           )
         for {
-          _ <- Either.cond(
-            sv1NodeHasNoSequencerUrl,
-            (),
-            ConfigValidationFailed("SV1 must not specify domains.global.url"),
-          )
           _ <- Either.cond(
             initialPackageConfigExists,
             (),
@@ -961,29 +953,6 @@ object SpliceConfig {
             (),
             ConfigValidationFailed(
               s"topup interval ${conf.domains.global.buyExtraTraffic.minTopupInterval} must not be smaller than the polling interval ${conf.automation.pollingInterval}"
-            ),
-          )
-
-          _ <- Either.cond(
-            !conf.disableSvValidatorBftSequencerConnection || conf.svValidator,
-            (),
-            ConfigValidationFailed(
-              s"disableSvValidatorBftSequencerConnection must not be set for non-sv validators"
-            ),
-          )
-
-          _ <- Either.cond(
-            !(conf.disableSvValidatorBftSequencerConnection && conf.domains.global.url.isEmpty),
-            (),
-            ConfigValidationFailed(
-              s"disableSvValidatorBftSequencerConnection must be set together with domains.global.url"
-            ),
-          )
-          _ <- Either.cond(
-            !(!conf.disableSvValidatorBftSequencerConnection && conf.svValidator && conf.domains.global.url.isDefined),
-            (),
-            ConfigValidationFailed(
-              s"domains.global.url must not be set for an SV unless disableSvValidatorBftSequencerConnection is also set"
             ),
           )
           _ <- conf.rewardSharingConfigByParty.foldLeft(

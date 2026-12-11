@@ -290,7 +290,6 @@ svs:
       additionalEnvVars:
         - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
           value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -358,7 +357,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -429,7 +427,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -497,7 +494,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -565,7 +561,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -633,7 +628,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -701,7 +695,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -769,7 +762,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -837,7 +829,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -905,7 +896,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -973,7 +963,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1041,7 +1030,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1109,7 +1097,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1177,7 +1164,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1245,7 +1231,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1313,7 +1298,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1381,7 +1365,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1449,7 +1432,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'

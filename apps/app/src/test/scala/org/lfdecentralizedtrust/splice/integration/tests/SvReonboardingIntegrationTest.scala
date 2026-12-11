@@ -33,14 +33,16 @@ import org.lfdecentralizedtrust.splice.sv.automation.singlesv.offboarding.{
   SvOffboardingMediatorTrigger,
   SvOffboardingSequencerTrigger,
 }
-import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SvBftSequencerPeerOffboardingTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.singlesv.{
+  LocalSequencerConnectionsTrigger,
+  SvBftSequencerPeerOffboardingTrigger,
+}
 import org.lfdecentralizedtrust.splice.util.{
   ProcessTestUtil,
   StandaloneCanton,
   TriggerTestUtil,
   WalletTestUtil,
 }
-import org.lfdecentralizedtrust.splice.validator.automation.ReconcileSequencerConnectionsTrigger
 import org.lfdecentralizedtrust.splice.validator.config.MigrateValidatorPartyConfig
 import org.scalatest.time.{Minute, Span}
 
@@ -344,11 +346,10 @@ class SvReonboardingIntegrationTest
 
           TriggerTestUtil
             .setTriggersWithin(
-              triggersToPauseAtStart =
-                Seq(sv1ValidatorBackend, sv2ValidatorBackend, sv3ValidatorBackend).map(sv =>
-                  // prevent changing sync connection configs while offboarding to prevent having to re-submit topology transactions that get lost from the queue during reconnets
-                  sv.validatorAutomation.trigger[ReconcileSequencerConnectionsTrigger]
-                )
+              triggersToPauseAtStart = Seq(sv1Backend, sv2Backend, sv3Backend).map(sv =>
+                // Prevent reconnections during offboarding to avoid losing queued topology transactions.
+                sv.dsoAutomation.trigger[LocalSequencerConnectionsTrigger]
+              )
             ) {
               eventually(90.seconds) {
                 sv1Backend.getDsoInfo().dsoRules.payload.svs.keySet.asScala shouldBe Set(

@@ -372,22 +372,6 @@ case class EnvironmentDefinition(
       )(config)
     )
 
-  def withSvBftSequencerConnectionDisabled(): EnvironmentDefinition =
-    addConfigTransforms(
-      (_, config) =>
-        ConfigTransforms.updateAllSvAppConfigs_(
-          _.copy(bftSequencerConnection = false)
-        )(config),
-      (_, config) =>
-        ConfigTransforms.updateAllValidatorConfigs_ { validatorConfig =>
-          if (validatorConfig.svValidator)
-            validatorConfig.copy(
-              disableSvValidatorBftSequencerConnection = true
-            )
-          else validatorConfig
-        }(config),
-    )
-
   def withEagerAppActivityMarkerConversion: EnvironmentDefinition =
     addConfigTransforms((_, conf) =>
       ConfigTransforms.updateAllSvAppConfigs_(config =>
@@ -624,6 +608,8 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
 
   def simpleTopology4SvsWithSimTime(testName: String): EnvironmentDefinition =
     simpleTopology4Svs(testName).withSimTime
+      // Switch to the local sequencer without advancing simulated time.
+      .unsafeWithSequencerAvailabilityDelay(NonNegativeFiniteDuration.Zero)
 
   def preflightTopology(testName: String): EnvironmentDefinition = {
     fromResource("preflight-topology.conf", testName).clearConfigTransforms()

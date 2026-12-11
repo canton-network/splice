@@ -96,7 +96,6 @@ class RollForwardLsuDRIntegrationTest
     EnvironmentDefinition
       .simpleTopology4Svs(this.getClass.getSimpleName)
       .unsafeWithSequencerAvailabilityDelay(NonNegativeFiniteDuration.ofSeconds(5))
-      .withSvBftSequencerConnectionDisabled()
       .addConfigTransforms(
         (_, config) => {
           ConfigTransforms
