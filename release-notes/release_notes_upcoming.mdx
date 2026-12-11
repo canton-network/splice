@@ -7,6 +7,10 @@
     - The validator app no longer stores any update history.
       A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
 
+  - LocalNet
+
+    - **Breaking** The participant Admin APIs now require authentication, like the Ledger APIs. They accept the same tokens as the Ledger APIs (HS256 with the secret `unsafe`) for the participant's validator user, `ledger-api-user` by default. That user can call the Admin API services that the `canton-participant` image grants to its Admin API user, and `PingService` for `health.ping`.
+
   - SV App
 
     - SV participants are always connected only to their own sequencer now after onboarding,
@@ -33,6 +37,8 @@
     - Breaking API Changes:
 
     - Breaking Deployment Changes:
+
+      - the LocalNet participant Admin APIs now require authentication, with the same tokens as the Ledger APIs.
 
     - Protocol Changes:
 
