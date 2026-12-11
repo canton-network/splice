@@ -173,25 +173,27 @@ class BulkStorageCommitFromStaging[T](
   ] = {
     Flow[(T, Seq[ObjectKeyAndChecksum])].flatMapConcat { case (t, obj) =>
       Source
-        .repeat(obj)
-        .mapAsync(parallelism = 1)(obj =>
-          checkBftForObjects(getRequiredCatchupTimestamp(t), obj).map(result => (obj, result))
-        )
+        .unfoldAsync(false) {
+          case true => Future.successful(None)
+          case false =>
+            checkBftForObjects(getRequiredCatchupTimestamp(t), obj).map(bftReached =>
+              Some((bftReached, bftReached))
+            )
+        }
         .flatMapConcat {
-          case (obj, true) =>
+          case true =>
             logger.debug(
               s"BFT agreement reached for the objects of $t. Proceeding with commit."
             )
-            Source.single((obj, true))
+            Source.single(true)
 
-          case (obj, false) =>
+          case false =>
             logger.debug(
               s"BFT agreement not yet reached for the objects at $t. Will retry after delay."
             )
-            Source.single((obj, false)).delay(appConfig.bftRetryInterval.underlying)
+            Source.single(false).delay(appConfig.bftRetryInterval.underlying)
         }
-        .takeWhile({ case (_, bftReached) => !bftReached }, inclusive = true)
-        .collect { case (o, true) => (t, o) }
+        .collect { case true => (t, obj) }
     }
   }
 
