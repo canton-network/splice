@@ -189,6 +189,15 @@ describe('configureScanBigQuery', () => {
       const byNewKey = routineId === 'sp_append_interned_strings';
       expect(body.includes('max_closed_timestamp')).toBe(!byNewKey);
       expect(body.includes('WHERE prod.id = staging.id')).toBe(byNewKey);
+      if (!byNewKey) {
+        // the append and its watermark commit together, and the
+        // watermark is only inserted: concurrent UPDATEs of the shared
+        // watermarks table fail, after the append has committed
+        expect(body).toMatch(
+          /BEGIN TRANSACTION;[\s\S]*INSERT INTO `[\w.-]+\.\w+`[\s\S]*INSERT INTO `[\w.-]+\.pipeline_watermarks`[\s\S]*COMMIT TRANSACTION;/
+        );
+        expect(body).not.toMatch(/UPDATE `[\w.-]+\.pipeline_watermarks`/);
+      }
     }
   });
 
