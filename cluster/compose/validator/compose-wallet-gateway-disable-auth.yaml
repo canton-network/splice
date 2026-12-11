@@ -57,7 +57,7 @@ configs:
                 "issuer": "self-signed",
                 "audience": "${LEDGER_API_AUTH_AUDIENCE}",
                 "scope": "daml_ledger_api",
-                "clientId": "wallet-user",
+                "clientId": "ledger-api-user",
                 "clientSecret": "unsafe"
               },
               "adminAuth": {

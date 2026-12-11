@@ -143,6 +143,10 @@
                 {
                   "mountPath": "/var/lib/postgresql/data",
                   "name": "pg-data-hd"
+                },
+                {
+                  "mountPath": "/dev/shm",
+                  "name": "dshm"
                 }
               ]
             }
@@ -160,6 +164,15 @@
               "effect": "NoSchedule",
               "key": "cn_apps",
               "operator": "Exists"
+            }
+          ],
+          "volumes": [
+            {
+              "emptyDir": {
+                "medium": "Memory",
+                "sizeLimit": "1Gi"
+              },
+              "name": "dshm"
             }
           ]
         }

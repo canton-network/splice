@@ -53,7 +53,7 @@
               },
               "auth": {
                 "audience": "https://validator.example.com",
-                "clientId": "wallet-user",
+                "clientId": "ledger-api-user",
                 "clientSecret": "unsafe",
                 "issuer": "self-signed",
                 "method": "self_signed",
@@ -130,7 +130,7 @@
         }
       ]
     },
-    "version": "1.16.0"
+    "version": "1.17.0"
   },
   "name": "validator1-wallet-gateway",
   "provider": "",

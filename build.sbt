@@ -47,15 +47,6 @@ inThisBuild(
   )
 )
 
-// relativize semantic DB target root which is part of the scalac options
-// https://github.com/sbt/sbt/issues/6027#issuecomment-717064450
-Seq(Compile, Test).flatMap { c =>
-  (c / semanticdbTargetRoot) := {
-    val old = (c / semanticdbTargetRoot).value.toPath
-    (LocalRootProject / baseDirectory).value.toPath.relativize(old).toFile
-  }
-}
-
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
 /*
@@ -807,8 +798,12 @@ lazy val `party-allocator` =
           false,
         ),
       ),
+      // The generated OpenAPI client is not an npm dependency: generated-packages.json lists it and
+      // the install links it. The token-standard install compiles it and provides its dependencies.
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ (`token-standard-cli` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
       npmRootDir := baseDirectory.value,
@@ -1980,7 +1975,7 @@ lazy val pulumi =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2021,7 +2016,7 @@ lazy val `load-tester` =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }

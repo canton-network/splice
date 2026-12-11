@@ -11,8 +11,7 @@
     "@types/node": "26.6.11",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "10.1.9",
-    "nodemon": "^3.1.14",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0"
   },
@@ -27,7 +26,7 @@
     "start": "tsc --watch"
   },
   "dependencies": {
-    "dompurify": "^3.5.0",
+    "dompurify": "^3.5.1",
     "jose": "^6.2.19",
     "jsondiffpatch": "^0.7.7",
     "msw": "^3.0.8",

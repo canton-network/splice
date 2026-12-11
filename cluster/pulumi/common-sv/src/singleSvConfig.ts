@@ -8,6 +8,7 @@ import {
   KmsConfigSchema,
   LogLevelSchema,
   K8sResourceSchema,
+  PurgeObsoleteTopologyConfigSchema,
   TopologyKeyMonitorConfigSchema,
 } from '@canton-network/splice-pulumi-common';
 import { ValidatorAppConfigSchema } from '@canton-network/splice-pulumi-common-validator/src/config';
@@ -47,6 +48,7 @@ const SvParticipantConfigSchema = z
     additionalJvmOptions: z.string().optional(),
     cloudSql: CloudSqlWithOverrideConfigSchema,
     resources: K8sResourceSchema,
+    purgeObsoleteTopology: PurgeObsoleteTopologyConfigSchema,
   })
   .strict();
 const Auth0ConfigSchema = z
