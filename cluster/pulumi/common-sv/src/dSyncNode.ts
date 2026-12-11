@@ -31,8 +31,6 @@ const DsyncNodeConfigSchema = SyncNodeSchema.extend({
   syncOperator: SyncOperatorConfigSchema.optional(),
 });
 
-// Same as the shared SynchronizerMigrationSchema, but the active migration additionally says whether
-// pulumi should run the dsync bootstrap job for it (only relevant for dsyncs, hence not in the shared schema).
 const DSyncMigrationSchema = SynchronizerMigrationSchema.extend({
   active: ActiveMigrationInfoSchema.extend({
     bootstrap: z.boolean().default(false),
