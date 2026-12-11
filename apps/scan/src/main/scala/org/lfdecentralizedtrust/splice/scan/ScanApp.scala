@@ -77,7 +77,10 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanStore,
 }
 import org.lfdecentralizedtrust.splice.PekkoRetryingService
-import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorage
+import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  BulkStorage,
+  UpdateHistoryLoadFromBulkStorage,
+}
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
   BftPeerVotesSource,
@@ -277,11 +280,11 @@ class ScanApp(
         // As the update history backfilling flags of the effective config
         // below, apart from legacy update history, which UpdateHistory
         // takes into account itself.
-        loadedFromBulkStorage = config.bulkStorage.updateHistoryLoad.enabled && !config.isFirstSv,
+        loadedFromBulkStorage = config.bulkStorage.loadsUpdateHistory && !config.isFirstSv,
       )
       historyBackfillingOffBecause = ScanApp.historyBackfillingOffBecause(
         isFoundingSv = config.isFirstSv,
-        updateHistoryLoadEnabled = config.bulkStorage.updateHistoryLoad.enabled,
+        updateHistoryLoadEnabled = config.bulkStorage.loadsUpdateHistory,
         hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
       )
       // The config as this Scan applies it. Its update history backfilling
@@ -291,6 +294,34 @@ class ScanApp(
         logger.info(s"Update history backfilling from peers is off: $reason")
         ScanApp.withoutHistoryBackfilling(config)
       }
+      historyStart <- ScanHistoryStart.create(
+        new KvHistoryStartStore(kvProvider),
+        new ParticipantHistoryStartSources(
+          config.isFirstSv,
+          effectiveConfig.updateHistoryBackfillEnabled &&
+            effectiveConfig.updateHistoryBackfillImportUpdatesEnabled,
+          updateHistory,
+          domainMigrationId,
+          participantAdminConnection,
+          config.globalSynchronizerAlias,
+          participantId,
+          dsoParty,
+        ),
+        forgetRecorded = config.bulkStorage.debugReresolveHistoryStart,
+        loggerFactory,
+      )
+      // The update history load depends on the history start, so it starts
+      // again when the history start is determined again.
+      updateHistoryLoadProgress <- UpdateHistoryLoadFromBulkStorage.resetProgressIfAsked(
+        config.bulkStorage,
+        hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
+        kvProvider,
+      )
+      historyReadiness = new ScanHistoryReadiness(
+        updateHistory,
+        historyStart,
+        updateHistoryLoadProgress,
+      )
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,
@@ -365,25 +396,6 @@ class ScanApp(
         retryProvider,
         loggerFactory,
       )
-      historyStart = new ScanHistoryStart(
-        new KvHistoryStartStore(kvProvider),
-        new ParticipantHistoryStartSources(
-          config.isFirstSv,
-          effectiveConfig.updateHistoryBackfillEnabled &&
-            effectiveConfig.updateHistoryBackfillImportUpdatesEnabled,
-          updateHistory,
-          domainMigrationId,
-          participantAdminConnection,
-          config.globalSynchronizerAlias,
-          participantId,
-          dsoParty,
-        ),
-        loggerFactory,
-      )
-      _ <-
-        if (config.bulkStorage.debugReresolveHistoryStart) historyStart.forgetRecorded()
-        else Future.unit
-      historyReadiness = new ScanHistoryReadiness(updateHistory, historyStart)
       bulkStorage <- (config.bulkStorage.staging, config.bulkStorage.committed).tupled.traverse(_ =>
         appInitStep("Initialize bulk storage") {
           BulkStorage(
@@ -395,6 +407,7 @@ class ScanApp(
             kvProvider,
             historyStart,
             historyReadiness,
+            updateHistoryLoadProgress,
             retryProvider.metricsFactory,
             config.automation,
             backoffClock = new WallClock(retryProvider.timeouts, loggerFactory),
