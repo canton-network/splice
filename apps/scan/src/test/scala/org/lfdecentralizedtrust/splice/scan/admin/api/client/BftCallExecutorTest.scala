@@ -8,6 +8,7 @@ import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.daml.metrics.api.testing.{InMemoryMetricsFactory, MetricValues}
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.{BaseTest, HasActorSystem, HasExecutionContext}
+import io.grpc.{Status, StatusRuntimeException}
 import org.apache.pekko.http.scaladsl.model.{StatusCodes, Uri}
 import org.apache.pekko.stream.StreamTcpException
 import org.lfdecentralizedtrust.splice.environment.{BaseAppConnection, RetryProvider}
@@ -25,7 +26,7 @@ import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.Dat
 import org.scalatest.wordspec.AsyncWordSpec
 import org.slf4j.event.Level
 
-import scala.concurrent.Future
+import scala.concurrent.{Future, Promise}
 import scala.concurrent.duration.DurationInt
 
 class BftCallExecutorTest
@@ -431,6 +432,36 @@ class BftCallExecutorTest
           outcome shouldBe a[BftOutcome.Agreed[?]]
           outcome.asInstanceOf[BftOutcome.Agreed[String]].data shouldBe "a"
         }
+    }
+  }
+
+  "BftCallExecutor.bftCallWithScanUris" should {
+
+    "fail when the retry provider is closed while a scan has not answered" in {
+      val retryProvider =
+        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory)
+      val scans = (0 until 2).map { i =>
+        val m = mock[SingleScanConnection]
+        when(m.url).thenReturn(url(i))
+        m
+      }
+      val neverAnswered = Promise[String]().future
+
+      val result = BftCallExecutor.bftCallWithScanUris(
+        BftScanConnection.ScanConnections(scans, failed = 0),
+        None,
+        retryProvider,
+        logger,
+        (_: SingleScanConnection) => neverAnswered,
+        "test",
+        BftCallConfig(scans, requestsToDo = 2, targetSuccess = 2),
+        notEnoughScansLogLevel = Level.WARN,
+      )
+      retryProvider.close()
+
+      inside(result.failed.futureValue) { case e: StatusRuntimeException =>
+        e.getStatus.getCode shouldBe Status.Code.UNAVAILABLE
+      }
     }
   }
 }
