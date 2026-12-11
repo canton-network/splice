@@ -1,3 +1,9 @@
 self-hosted-runner:
   labels:
-    - canton-network-splice
+    - 0.07usd-01cpu-003gb
+    - 0.14usd-02cpu-007gb
+    - 0.28usd-04cpu-015gb
+    - 0.56usd-08cpu-030gb
+    - 1.12usd-16cpu-060gb
+    - 2.23usd-32cpu-120gb
+    - 3.34usd-48cpu-180gb

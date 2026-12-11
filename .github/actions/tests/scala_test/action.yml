@@ -248,12 +248,12 @@ runs:
       if: ${{ fromJson(inputs.with_docker_images) }}
       shell: bash
       run: |
-        # The canton-network-splice runners have no $HOME/.docker
+        # The self-hosted runners have no $HOME/.docker
         if [[ -d "$HOME/.docker" ]]; then
           sudo chown "$(id -u):$(id -g)" "$HOME/.docker"
         fi
 
-    # TODO(tech-debt): remove once we know why downloads in docker builds hang on the canton-network-splice runners.
+    # TODO(tech-debt): remove once we know why downloads in docker builds hang on the self-hosted runners.
     # The self-hosted-k8s-* runners needed an MTU of 1400 for the docker network, see cluster/pulumi/gha/src/runners.ts.
     - name: Diagnose the docker network
       if: ${{ fromJson(inputs.with_docker_images) }}
@@ -283,7 +283,7 @@ runs:
     # The localnet and docker-compose tests reach the services through *.localhost hostnames, also from the JVM of the
     # tests, e.g. the remote apps in apps/app/src/test/resources/localnet-topology.conf. The self-hosted-k8s-* runners
     # resolved them with hostAliases (localnetHostAliases in cluster/pulumi/gha/src/runners.ts).
-    # TODO(tech-debt): set these hostAliases on the canton-network-splice runners instead
+    # TODO(tech-debt): set these hostAliases on the self-hosted runners instead
     - name: Resolve the localnet hostnames
       shell: bash
       run: |
@@ -365,7 +365,7 @@ runs:
           fi
           if [[ "${{ inputs.is_frontend_test }}" == "true" ]]; then
             export VITE_DISABLE_QUERY_DEVTOOLS=true
-            # TODO(tech-debt): drop the polling once the canton-network-splice runners allow raising fs.inotify.max_user_watches.
+            # TODO(tech-debt): drop the polling once the self-hosted runners allow raising fs.inotify.max_user_watches.
             # The "increase inotify limit" step cannot change it there (read-only /proc/sys), and the limit of 12288
             # is shared by all runner pods on the node, so the file watchers fail with ENOSPC. Poll instead:
             # chokidar (nodemon, vite) reads CHOKIDAR_*, `tsc --watch` reads TSC_WATCH*.

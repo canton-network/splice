@@ -1,7 +1,7 @@
 name: "Setup Nix"
 description: |
   Setup Nix.
-  On runners with Nix preinstalled (canton-network-splice), the job sets NIX_ENV_SOURCE and ENVRC_SOURCE.
+  On runners with Nix preinstalled (the self-hosted runners), the job sets NIX_ENV_SOURCE and ENVRC_SOURCE.
   In that case the nix environment is exported to $NIX_ENV_SOURCE and the .envrc.vars sourcing to $ENVRC_SOURCE,
   and Nix is neither installed nor cached. nix/run then sources both files instead of calling `nix develop`.
 inputs:

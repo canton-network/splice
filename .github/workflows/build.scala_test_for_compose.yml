@@ -43,9 +43,9 @@ on:
 jobs:
 
   split_tests:
-    runs-on: canton-network-splice
+    runs-on: 0.07usd-01cpu-003gb
     env:
-      # Nix is preinstalled on canton-network-splice, see .github/actions/nix/setup_nix
+      # Nix is preinstalled on the self-hosted runners, see .github/actions/nix/setup_nix
       NIX_ENV_SOURCE: /tmp/nix.source
       ENVRC_SOURCE: /tmp/envrc.source
     name: Split the tests into parallel runs
@@ -73,7 +73,7 @@ jobs:
   scala_test:
     runs-on: ${{ inputs.runs_on }}
     env:
-      # Nix is preinstalled on canton-network-splice, see .github/actions/nix/setup_nix
+      # Nix is preinstalled on the self-hosted runners, see .github/actions/nix/setup_nix
       NIX_ENV_SOURCE: /tmp/nix.source
       ENVRC_SOURCE: /tmp/envrc.source
       # This job ran without a container on the self-hosted-docker-* runners, so it had CI, see .github/actions/nix/run

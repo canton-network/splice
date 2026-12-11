@@ -23,7 +23,7 @@ runs:
         SPLICE_ROOT: ${{ inputs.splice_root }}
       run: |
         if [[ -d log ]]; then
-          # This step runs outside of nix and the canton-network-splice runners have no pigz, so use gzip.
+          # This step runs outside of nix and the self-hosted runners have no pigz, so use gzip.
           # gzip fails if there is no file to compress, which can be the case if Canton just rolled its logs
           gzip -r "$SPLICE_ROOT"/log/* || true
         fi
