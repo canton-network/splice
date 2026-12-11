@@ -266,7 +266,3 @@ It aims to do so by writing Daml script tests that mirror real-world use cases a
   account maps to only the one of the allocation authorizer to avoid leaking
   information about unrelated counter-parties.
 - Check the `committed` flag of allocations in `allocationV2_withdrawDefaultImplUsingV1` as a prudent engineering measure
-- Add the optional `synchronizerId` field to the requests of the off-ledger APIs that return factories or choice contexts,
-  so that clients can request the factory and disclosed contracts required to submit against their target synchronizer.
-  This was done as a backwards-compatible change to both the V1 and V2 OpenAPI specs, so that both V1 and V2 clients
-  can build multi-synchronizer apps.
