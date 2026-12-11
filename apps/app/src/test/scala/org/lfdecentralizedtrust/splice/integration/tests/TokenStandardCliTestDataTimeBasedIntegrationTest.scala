@@ -159,9 +159,23 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
     )
 
   val testDataPath = "token-standard/cli/__tests__/mocks/data/"
+  private val staleTestDataFiles = mutable.ArrayBuffer[String]()
+
+  private def normalizePackageIdsAndTokens(content: String): String =
+    content
+      .replaceAll(
+        "\"(implementationPackageId|representativePackageId)\" : \"[0-9a-f]{64}\"",
+        "\"$1\" : \"package-id::normalized\"",
+      )
+      .replaceAll(
+        "\"streamContinuationToken\" : \"[^\"]*\"",
+        "\"streamContinuationToken\" : \"token::normalized\"",
+      )
+
   def replaceOrFail[R](targetFile: String, normalizedContent: R, encoder: Encoder[R]): Unit = {
     val path = Paths.get(testDataPath, targetFile)
-    val prettyNormalizedContent = encoder(normalizedContent).spaces2SortKeys
+    val prettyNormalizedContent =
+      normalizePackageIdsAndTokens(encoder(normalizedContent).spaces2SortKeys)
     if (isCI) {
       val actual = Files.readString(path)
 
@@ -169,12 +183,8 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
       val debugPath = Paths.get("log", s"token-standard-cli-actual-test-data-$targetFile")
       Files.writeString(debugPath, prettyNormalizedContent)
       if (actual != prettyNormalizedContent) {
-        fail(
-          "Test data is not up-to-date. Please run the test locally to update it. " +
-            s"You can find the returned test data in $debugPath."
-        )
+        staleTestDataFiles.append(debugPath.toString)
       }
-      actual should be(prettyNormalizedContent)
     } else {
       Files.writeString(path, prettyNormalizedContent)
     }
@@ -963,6 +973,13 @@ class TokenStandardCliTestDataTimeBasedIntegrationTest
         io.circe.Encoder
           .encodeSeq(JsStateServiceCodecs.jsGetActiveContractsResponseRW),
       )
+
+      withClue(
+        "Test data is not up-to-date. Please run the test locally to update it. " +
+          "The returned test data is in these files:"
+      ) {
+        staleTestDataFiles shouldBe empty
+      }
     }
   }
 
