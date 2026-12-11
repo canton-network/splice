@@ -31,7 +31,7 @@ jobs:
           script: |
             // The test is triggered by a maintainer with cncluster; this job only tells them how.
             const tests = {
-              cluster_test: { label: 'a cluster test', subcommand: 'cluster_basic_test' },
+              cluster_test: { label: 'a cluster test', subcommand: 'cluster_test' },
               upgrade_test: { label: 'an upgrade test', subcommand: 'cluster_upgrade_test' },
               lsu_test: { label: 'a logical synchronizer upgrade (LSU) test', subcommand: 'cluster_lsu_test' },
             };
