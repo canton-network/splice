@@ -41,6 +41,16 @@ if [[ $git_commit_message == *"[release]"* ]]; then
 fi
 
 commit_date=$(git log -n1 --format=%cd --date=format:%Y%m%d "$sha")
+incomplete_marker="$(git rev-parse --path-format=absolute --git-common-dir)/snapshot-version-shallow-count"
+if [ "$(git rev-parse --is-shallow-repository)" = true ] && [ ! -e "$incomplete_marker" ]; then
+    if ! git fetch --quiet --no-tags --unshallow --filter=tree:0 origin "$sha"; then
+        if env-bool SPLICE_VERSION_REQUIRE_GIT_HISTORY; then
+            exit 1
+        fi
+        >&2 echo "Could not fetch the history of $sha; the commit count in the version is incomplete"
+        touch "$incomplete_marker"
+    fi
+fi
 number_of_commits=$(git rev-list --count "$sha")
 commit_sha_8=$(git log -n1 --format=%h --abbrev=8 "$sha")
 
