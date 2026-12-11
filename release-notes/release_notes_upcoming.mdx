@@ -25,6 +25,29 @@
       This is only the infrastructure for recording that activity: its integration with traffic-based app rewards is
       pending a future release.
 
+  - Token Standard APIs
+
+    - **Token standard, multi-synchronizer workflows**: registries can now declare the synchronizers they support
+      per instrument, and clients can choose on which one a workflow step is executed.
+      Both changes are backwards compatible.
+
+      Registries declare their synchronizers in the new optional `synchronizers` property of instruments in the
+      token metadata API. Each entry provides the synchronizer id, a display name, an optional description of what
+      the registry supports on that synchronizer, and the token standard APIs supported there.
+      Wallets can use it, e.g., to let users choose the synchronizer when initiating a workflow.
+
+      Clients choose the synchronizer by setting the new optional `synchronizerId` field in requests for a factory
+      or a choice context in the V1 and V2 transfer instruction, allocation instruction and allocation APIs.
+      The registry then returns the factory and choice context required for a submission on that synchronizer to
+      succeed, or fails with a "400" error. If the field is not set, then the registry picks the synchronizer.
+
+      **Registries** SHOULD implement the `synchronizerId` field and declare their synchronizers in the token
+      metadata API, even if they use a single synchronizer. Clients then get a "400" error instead of contracts
+      that are assigned to a synchronizer other than the requested one.
+
+      **Wallets and apps** that may interact with registries that use multiple synchronizers SHOULD set the
+      `synchronizerId` field to control on which synchronizer a workflow step is executed.
+
   - SV, Scan and Validator Apps
 
     - Some database indexes of the SV, Scan, validator and wallet stores now use smaller, fixed-size keys.
