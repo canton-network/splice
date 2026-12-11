@@ -1535,6 +1535,24 @@ submitMustFailWithAuthorizationError missingParty options cmds = do
     Left err -> fail $ "Expected an AuthorizationError, but got: " <> show err
     Right _ -> fail "Expected an AuthorizationError, but the submission succeeded"
 
+-- | A vote request action for the tests that do not depend on what the SVs vote on.
+grantFeaturedAppRightAction : Party -> ActionRequiringConfirmation
+grantFeaturedAppRightAction provider = ARC_DsoRules with
+  dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
+    provider
+    activityWeight = None
+    appKind = None
+    opsParties = None
+
+-- | The vote that DsoRules_RequestVote records for the requester.
+requesterVote : Party -> Time -> Optional Party -> Vote
+requesterVote sv castAt optVoterParty = Vote with
+  sv
+  accept = True
+  reason = Reason with url = ""; body = "I accept, as I requested the vote."
+  optCastAt = Some castAt
+  optVoterParty
+
 testVoteDelegationRequiresVoterPartyOtherThanSv : Script ()
 testVoteDelegationRequiresVoterPartyOtherThanSv = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
@@ -1568,24 +1586,20 @@ testVoteDelegationRequestVote = do
     sv = sv1
     voterParty
 
+  -- the request asks for an effective time, and for a deadline other than the default of seven days
+  now <- getTime
   let requestVote = DsoRules_RequestVote with
         requester = sv1
         voterParty = Some voterParty
-        action = ARC_DsoRules with
-          dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-            provider
-            activityWeight = None
-            appKind = None
-            opsParties = None
+        action = grantFeaturedAppRightAction provider
         reason = Reason with url = ""; body = "delegated request"
-        targetEffectiveAt = None
-        voteRequestTimeout = Some (days 7)
+        targetEffectiveAt = Some (addRelTime now (days 6))
+        voteRequestTimeout = Some (days 5)
 
   -- the voter party cannot exercise the choice directly, only via the delegation
   submitMustFailWithAuthorizationError sv1 (actAs voterParty <> discloseMany' dsoRulesDisclosure) $
     exerciseCmd dsoRulesCid requestVote
 
-  now <- getTime
   result <- submitWithDisclosures' voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
@@ -1593,18 +1607,18 @@ testVoteDelegationRequestVote = do
   [(voteRequestCid, voteRequest)] <- query @VoteRequest dso
   voteRequestCid === result.voteRequest
 
+  -- the request is sv1's, for the requested action, deadline and effective time, with sv1's vote in favour;
   -- the voter party is recorded on the request and on the requester's vote
-  voteRequest.optRequesterVoterParty === Some voterParty
-  voteRequest.votes === Map.fromList
-    [ ( "sv1"
-      , Vote with
-          sv = sv1
-          accept = True
-          reason = Reason with url = ""; body = "I accept, as I requested the vote."
-          optCastAt = Some now
-          optVoterParty = Some voterParty
-      )
-    ]
+  voteRequest === VoteRequest with
+    dso
+    requester = "sv1"
+    action = requestVote.action
+    reason = requestVote.reason
+    voteBefore = addRelTime now (days 5)
+    votes = Map.fromList [("sv1", requesterVote sv1 now (Some voterParty))]
+    trackingCid = None
+    targetEffectiveAt = Some (addRelTime now (days 6))
+    optRequesterVoterParty = Some voterParty
 
 testVoteDelegationRejectsMismatch : Script ()
 testVoteDelegationRejectsMismatch = do
@@ -1649,19 +1663,17 @@ testVoteDelegationCastVote = do
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
 
-  -- an open vote request that sv2 will vote on
+  -- an open vote request that sv2 will vote on, with a deadline other than the default of seven days
+  let action = grantFeaturedAppRightAction provider
+  let reason = Reason with url = ""; body = "request"
+  requestedAt <- getTime
   requested <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
     requester = sv1
     voterParty = None
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
-    reason = Reason with url = ""; body = "request"
+    action
+    reason
     targetEffectiveAt = None
-    voteRequestTimeout = Some (days 7)
+    voteRequestTimeout = Some (days 5)
 
   -- sv2 pre-authorizes voterParty to vote on its behalf
   delegationCid <- submit sv2 $ createCmd Delegation.VoteDelegation with
@@ -1669,12 +1681,13 @@ testVoteDelegationCastVote = do
     sv = sv2
     voterParty
 
+  -- sv2's vote is a rejection, unlike the vote in favour that the request records for sv1
   let castVote = DsoRules_CastVote with
         requestCid = requested.voteRequest
         voterParty = Some voterParty
         vote = Vote with
           sv = sv2
-          accept = True
+          accept = False
           reason = Reason with url = ""; body = "delegated cast"
           optCastAt = None
           optVoterParty = None
@@ -1685,7 +1698,9 @@ testVoteDelegationCastVote = do
   submitMustFailWithAuthorizationError sv2 (actAs voterParty <> discloseMany' (dsoRulesDisclosure <> voteRequestDisclosure)) $
     exerciseCmd dsoRulesCid castVote
 
-  -- voterParty casts sv2's vote through the delegation
+  -- time passes, so that the cast time recorded on sv2's vote differs from the request time
+  passTime (hours 1)
+  castAt <- getTime
   result <- submitWithDisclosures' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
       dsoRulesCid
@@ -1694,9 +1709,21 @@ testVoteDelegationCastVote = do
   [(voteRequestCid, voteRequest)] <- query @VoteRequest dso
   voteRequestCid === result.voteRequest
 
-  -- the voter party is recorded on sv2's vote only: sv1's operator requested the vote
-  voteRequest.optRequesterVoterParty === None
-  fmap (.optVoterParty) voteRequest.votes === Map.fromList [("sv1", None), ("sv2", Some voterParty)]
+  -- the request is still sv1's, for the same action, with sv2's vote added at the time of the cast and the original
+  -- request as tracking id; the voter party is recorded on sv2's vote only: sv1's operator requested the vote
+  voteRequest === VoteRequest with
+    dso
+    requester = "sv1"
+    action
+    reason
+    voteBefore = addRelTime requestedAt (days 5)
+    votes = Map.fromList
+      [ ("sv1", requesterVote sv1 requestedAt None)
+      , ("sv2", castVote.vote with optCastAt = Some castAt; optVoterParty = Some voterParty)
+      ]
+    trackingCid = Some requested.voteRequest
+    targetEffectiveAt = None
+    optRequesterVoterParty = None
 
 -- | The voter party recorded on a vote is the party that authorized it, whatever the caller passes in the vote.
 testVoteDelegationRecordsVoterParty : Script ()
