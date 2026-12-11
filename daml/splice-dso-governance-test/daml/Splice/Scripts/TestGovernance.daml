@@ -1516,16 +1516,35 @@ testActionTextLimits = do
 -- The voter party is a stakeholder of neither DsoRules nor the vote requests, and cannot read as the DSO party.
 -- These tests submit as the voter party alone, with the contracts it needs as disclosed contracts, the way the
 -- governance dApp does with the contracts it reads from Scan.
+--
+-- A submission that lacks a disclosure fails like any other rejected one, so the negative tests check the error.
+-- The results of the DsoRules choices have no Show instance, which submitMustFail'' needs, so those tests drop them.
+
+-- | Check that a submission fails because the authorization of the given controller is missing.
+submitMustFailWithAuthorizationError : Party -> SubmitOptions -> Commands a -> Script ()
+submitMustFailWithAuthorizationError missingParty options cmds = do
+  result <- trySubmit options cmds
+  case result of
+    -- the message reads "... requires authorizers <required>, but only <given> were given"
+    Left (AuthorizationError msg) ->
+      case Text.splitOn ", but only" msg of
+        [required, _] | partyToText missingParty `Text.isInfixOf` required -> pure ()
+        _ ->
+          fail $ "Expected an AuthorizationError mentioning " <> partyToText missingParty
+            <> ", but got: " <> msg
+    Left err -> fail $ "Expected an AuthorizationError, but got: " <> show err
+    Right _ -> fail "Expected an AuthorizationError, but the submission succeeded"
 
 testVoteDelegationRequiresVoterPartyOtherThanSv : Script ()
 testVoteDelegationRequiresVoterPartyOtherThanSv = do
   (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
 
   -- an SV cannot delegate voting to its own operator party
-  submitMustFail sv1 $ createCmd Delegation.VoteDelegation with
-    dso
-    sv = sv1
-    voterParty = sv1
+  submitMustFail'' (expectMessageContains "Template precondition violated: VoteDelegation") (actAs sv1) $
+    createCmd Delegation.VoteDelegation with
+      dso
+      sv = sv1
+      voterParty = sv1
 
   -- any other party works, including the operator party of another SV
   delegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
@@ -1563,7 +1582,7 @@ testVoteDelegationRequestVote = do
         voteRequestTimeout = Some (days 7)
 
   -- the voter party cannot exercise the choice directly, only via the delegation
-  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
+  submitMustFailWithAuthorizationError sv1 (actAs voterParty <> discloseMany' dsoRulesDisclosure) $
     exerciseCmd dsoRulesCid requestVote
 
   now <- getTime
@@ -1615,7 +1634,8 @@ testVoteDelegationRejectsMismatch = do
         voteRequestTimeout = Some (days 7)
 
   -- the delegation only carries sv1's authority, so requesting on behalf of another SV fails
-  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
+  submitWithDisclosuresMustFail'' (expectUnmetRequirement "Delegated request is for the delegating SV")
+    voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote = mkRequest sv2
@@ -1662,7 +1682,7 @@ testVoteDelegationCastVote = do
   voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
 
   -- the voter party cannot exercise the choice directly, only via the delegation
-  submitWithDisclosuresMustFail' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
+  submitMustFailWithAuthorizationError sv2 (actAs voterParty <> discloseMany' (dsoRulesDisclosure <> voteRequestDisclosure)) $
     exerciseCmd dsoRulesCid castVote
 
   -- voterParty casts sv2's vote through the delegation
@@ -1735,22 +1755,32 @@ testVoteDelegationRecordsVoterParty = do
   recorded === (Some voterParty, Map.fromList [("sv1", Some voterParty)])
 
   -- an operator cannot name itself as the voter party of its vote or vote request
-  submitMustFail (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
-    requestCid = delegated.voteRequest
-    vote = mkVote sv2 None
-    voterParty = Some sv2
-  submitMustFail (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
-    requester = sv2
-    voterParty = Some sv2
-    action = ARC_DsoRules with
-      dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
-        provider
-        activityWeight = None
-        appKind = None
-        opsParties = None
-    reason = Reason with url = ""; body = "request"
-    targetEffectiveAt = None
-    voteRequestTimeout = Some (days 7)
+  let mkOperatorCastVote voter = DsoRules_CastVote with
+        requestCid = delegated.voteRequest
+        vote = mkVote sv2 None
+        voterParty = voter
+  let mkOperatorRequestVote voter = DsoRules_RequestVote with
+        requester = sv2
+        voterParty = voter
+        action = ARC_DsoRules with
+          dsoAction = SRARC_GrantFeaturedAppRight DsoRules_GrantFeaturedAppRight with
+            provider
+            activityWeight = None
+            appKind = None
+            opsParties = None
+        reason = Reason with url = ""; body = "request"
+        targetEffectiveAt = None
+        voteRequestTimeout = Some (days 7)
+  submitMustFail'' (expectUnmetRequirement "The voter party differs from the SV") (actAs sv2 <> readAs dso) $
+    void $ exerciseCmd dsoRulesCid (mkOperatorCastVote (Some sv2))
+  submitMustFail'' (expectUnmetRequirement "The voter party differs from the requester") (actAs sv2 <> readAs dso) $
+    void $ exerciseCmd dsoRulesCid (mkOperatorRequestVote (Some sv2))
+
+  -- an operator cannot name another party as the voter party either: that party did not authorize the vote
+  submitMustFailWithAuthorizationError otherParty (actAs sv2 <> readAs dso) $
+    exerciseCmd dsoRulesCid (mkOperatorCastVote (Some otherParty))
+  submitMustFailWithAuthorizationError otherParty (actAs sv2 <> readAs dso) $
+    exerciseCmd dsoRulesCid (mkOperatorRequestVote (Some otherParty))
 
   -- an operator cannot claim that a voter party cast its vote
   sv2Voted <- submit (actAs sv2 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_CastVote with
@@ -1777,6 +1807,7 @@ testVoteDelegationRejectsWrongVoterParty = do
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
+  otherParty <- allocateParty "otherParty"
 
   delegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
     dso
@@ -1797,10 +1828,12 @@ testVoteDelegationRejectsWrongVoterParty = do
         voteRequestTimeout = Some (days 7)
 
   -- a delegated request that does not carry this delegation's voter party is rejected
-  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
-    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
-      dsoRulesCid
-      requestVote = mkRequest None
+  forA_ [None, Some otherParty] $ \voter ->
+    submitWithDisclosuresMustFail'' (expectUnmetRequirement "Delegated request carries this delegation's voter party")
+      voterParty dsoRulesDisclosure $
+      exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+        dsoRulesCid
+        requestVote = mkRequest voter
 
 testVoteDelegationRejectsWrongDso : Script ()
 testVoteDelegationRejectsWrongDso = do
@@ -1831,7 +1864,8 @@ testVoteDelegationRejectsWrongDso = do
         targetEffectiveAt = None
         voteRequestTimeout = Some (days 7)
 
-  submitWithDisclosuresMustFail' voterParty dsoRulesDisclosure $
+  submitWithDisclosuresMustFail'' (expectMessageContains "Contract group identifier mismatch")
+    voterParty dsoRulesDisclosure $
     exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
       dsoRulesCid
       requestVote
@@ -1867,7 +1901,8 @@ testVoteDelegationCastVoteRejectsWrongSv = do
 
   voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
 
-  submitWithDisclosuresMustFail' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
+  submitWithDisclosuresMustFail'' (expectUnmetRequirement "Delegated vote is cast on behalf of the delegating SV")
+    voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
     exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
       dsoRulesCid
       castVote = DsoRules_CastVote with
@@ -1888,6 +1923,7 @@ testVoteDelegationCastVoteRejectsWrongVoterParty = do
 
   provider <- allocateParty "provider"
   voterParty <- allocateParty "voterParty"
+  otherParty <- allocateParty "otherParty"
 
   -- an open vote request that sv2 will vote on
   requested <- submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_RequestVote with
@@ -1921,7 +1957,9 @@ testVoteDelegationCastVoteRejectsWrongVoterParty = do
   voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
 
   -- a delegated cast that does not carry this delegation's voter party is rejected
-  submitWithDisclosuresMustFail' voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
-    exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
-      dsoRulesCid
-      castVote = mkCastVote None
+  forA_ [None, Some otherParty] $ \voter ->
+    submitWithDisclosuresMustFail'' (expectUnmetRequirement "Delegated vote carries this delegation's voter party")
+      voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
+      exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+        dsoRulesCid
+        castVote = mkCastVote voter
