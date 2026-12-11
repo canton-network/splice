@@ -1014,7 +1014,7 @@ function subcmd_cluster_enable_workload_identity() {
     fi
 
     local pool current_mode
-    for pool in cn-apps-pool cn-apps-node-pool-hd cn-infra-node-pool gke-node-pool; do
+    for pool in $(gcloud container node-pools list --cluster "${GCP_CLUSTER_NAME}" --format="value(name)" | grep -v gke-pool); do
         if gcloud container node-pools describe "${pool}" --cluster "${GCP_CLUSTER_NAME}" --format="value(name)" &>/dev/null; then
             current_mode=$(gcloud container node-pools describe "${pool}" --cluster "${GCP_CLUSTER_NAME}" --format="value(config.workloadMetadataConfig.mode)" 2>/dev/null || true)
             if [[ "${current_mode}" == "GKE_METADATA" ]]; then
