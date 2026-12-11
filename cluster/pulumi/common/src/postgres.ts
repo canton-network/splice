@@ -534,7 +534,21 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
                   },
                   ports: [{ containerPort: 5432, name: 'postgresdb', protocol: 'TCP' }],
                   resources,
-                  volumeMounts: [{ mountPath: '/var/lib/postgresql/data', name: pvcTemplateName }],
+                  volumeMounts: [
+                    { mountPath: '/var/lib/postgresql/data', name: pvcTemplateName },
+                    { mountPath: '/dev/shm', name: 'dshm' },
+                  ],
+                },
+              ],
+              volumes: [
+                {
+                  name: 'dshm',
+                  emptyDir: {
+                    medium: 'Memory',
+                    // Kubernetes only gives a container 64MB of /dev/shm, which postgres uses for the memory of
+                    // parallel queries. Counts towards the container memory limit.
+                    sizeLimit: '1Gi',
+                  },
                 },
               ],
               restartPolicy: 'Always',
