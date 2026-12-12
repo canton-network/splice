@@ -301,7 +301,6 @@ export async function installParticipantAdminApiSecret(
   forOtherNamespace?: { namespace: string; secretName: string }
 ): Promise<k8s.core.v1.Secret> {
   const secrets = await auth0Client.getSecrets();
-  // The audience and client id depend on the namespace of the participant the credentials are for.
   const participantNamespace = forOtherNamespace?.namespace ?? xns.logicalName;
   const secret = await participantAdminApiSecretContent(
     auth0Client,
