@@ -29,6 +29,7 @@ export enum PulumiFunction {
   // tokens for functions being called during the test run,
   // these are of the form "package:module:function"
   GCP_GET_PROJECT = 'gcp:organizations/getProject:getProject',
+  GCP_GET_CLIENT_CONFIG = 'gcp:organizations/getClientConfig:getClientConfig',
   GCP_GET_SUB_NETWORK = 'gcp:compute/getSubnetwork:getSubnetwork',
   GCP_GET_SECRET_VERSION = 'gcp:secretmanager/getSecretVersion:getSecretVersion',
   GCP_GET_CLUSTER = 'gcp:container/getCluster:getCluster',
@@ -310,6 +311,8 @@ export async function initDumpConfig({
             };
           case PulumiFunction.GCP_GET_PROJECT:
             return { ...args.inputs, name: projectName, projectId: projectName };
+          case PulumiFunction.GCP_GET_CLIENT_CONFIG:
+            return { ...args.inputs, id: projectName, project: projectName };
           case PulumiFunction.GCP_GET_SUB_NETWORK:
             if (args.inputs.name === `cn-${stackName}net-subnet`) {
               return { ...args.inputs, id: 'subnet-id' };
