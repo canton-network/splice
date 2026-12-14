@@ -36,6 +36,22 @@ function subcmd_add_dsync_config() {
   "${SPLICE_ROOT}/cluster/scripts/resolve-config.sh"
 }
 
+subcommand_whitelist[update_dsync_config]='Update a migration in the migration config of a dsync, like update_config does for the global synchronizer'
+
+# Overrides dsyncs.<dsync>.migration.<migration_type> in the cluster config.yaml. The overrides are merged into the
+# included dsync config, so other fields of the migration (e.g. `bootstrap` of `active`) are kept.
+# E.g. under the pulumi operator, a dsync needs a published version rather than the `local` of the shared dsync.yaml:
+#   update_dsync_config dsync1 active 1 <version>
+function subcmd_update_dsync_config() {
+  if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
+    _error "Usage: $SCRIPTNAME update_dsync_config <dsync> <migration_type> <migration_id> [<version>] [<git_reference>]"
+  fi
+  local -r dsync="$1"
+  local -r migration_type="$2"
+  shift 2
+  _update_cluster_config "$(_migration_config_yaml "$@")" "dsyncs.${dsync}.migration.${migration_type}"
+}
+
 subcommand_whitelist[wait_for_dsync_bootstrap]='Wait for the bootstrap job of the dsync to complete'
 
 # The bootstrap job is installed by the dsync stack of the first node of the dsync, in that node's namespace.
