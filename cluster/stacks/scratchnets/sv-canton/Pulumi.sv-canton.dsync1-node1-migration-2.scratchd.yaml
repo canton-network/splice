@@ -1,0 +1,2 @@
+secretsprovider: gcpkms://projects/da-cn-scratchnet/locations/us-central1/keyRings/pulumi/cryptoKeys/scratchd
+encryptedkey: CiQAzqJiPq9Yf1ySvQG2CKo4FiI8BlNpYvSq500inT+Ltyz2D9sSSQCTtku3N6OZt2LSbZVEOm/5N/6dAtCZCpDjYlRBnQ3mtoM0luq0GxtqESb7EXbzxN0/8xyPMAjg40fknfCRRTVKYyPBI+Zx/mM=
