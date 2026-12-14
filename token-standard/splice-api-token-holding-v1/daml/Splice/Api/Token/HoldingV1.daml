@@ -17,6 +17,7 @@ data InstrumentId = InstrumentId
       -- ^ The identifier used for the instrument by the instrument admin.
       --
       -- This identifier MUST be unique and unambiguous per instrument admin.
+      -- Registries SHOULD limit its length to 255 characters.
   deriving (Eq, Ord, Show)
 
 -- | Details of a lock.

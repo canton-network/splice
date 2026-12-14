@@ -15,7 +15,7 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.{ContractState,
 import org.lfdecentralizedtrust.splice.util.SpliceUtil
 import org.lfdecentralizedtrust.splice.validator.store.ValidatorStore
 import org.lfdecentralizedtrust.splice.wallet.{UserWalletManager, UserWalletService}
-import com.daml.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.admin.api.client.commands.TopologyAdminCommands.Write.GenerateTransactions.Proposal
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.{SigningPublicKey, v30}
@@ -25,6 +25,8 @@ import com.digitalasset.canton.topology.transaction.*
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.HexString
+import com.digitalasset.canton.validation.ProtoUnvalidatedSeq
+import com.digitalasset.canton.version.ProtocolVersionValidation
 import io.grpc.{Status, StatusRuntimeException}
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 
@@ -50,7 +52,7 @@ private[validator] object ValidatorUtil {
       traceContext: TraceContext,
   ): Future[Unit] = {
     val store = storeWithIngestion.store
-    logger.debug(
+    logger.info(
       s"Installing wallet for endUserName:$endUserName, endUserParty=$endUserParty, validatorServiceParty=$validatorServiceParty, dsoParty=$dsoParty"
     )
     for {
@@ -124,7 +126,7 @@ private[validator] object ValidatorUtil {
                 Seq(),
               )
             } yield {
-              logger.debug(
+              logger.info(
                 s"Creation allowed. Allocated new party ID $allocatedPartyId for user $endUserName"
               )
               allocatedPartyId
@@ -137,7 +139,7 @@ private[validator] object ValidatorUtil {
                 Seq(),
               )
               .map(newParty => {
-                logger.debug(
+                logger.info(
                   s"Creation disallowed. Associating user $endUserName with existing party $newParty"
                 )
                 newParty
@@ -152,7 +154,7 @@ private[validator] object ValidatorUtil {
                 participantAdminConnection,
               )
               .map(allocatedParty => {
-                logger.debug(
+                logger.info(
                   s"No party ID provided and creation allowed. Allocated $allocatedParty for user $endUserName"
                 )
                 allocatedParty
@@ -169,7 +171,7 @@ private[validator] object ValidatorUtil {
               }
               .map {
                 case Some(existingParty) =>
-                  logger.debug(
+                  logger.info(
                     s"No party ID provided, creation disallowed, but user $endUserName has existing party $existingParty."
                   )
                   existingParty
@@ -232,6 +234,7 @@ private[validator] object ValidatorUtil {
       partyHint: String,
       publicKey: SigningPublicKey,
       participantAdminConnection: ParticipantAdminConnection,
+      synchronizerId: SynchronizerId,
   )(implicit
       tc: TraceContext,
       ec: ExecutionContext,
@@ -282,7 +285,7 @@ private[validator] object ValidatorUtil {
           .map(mapping =>
             Proposal(
               mapping = mapping,
-              store = TopologyStoreId.Authorized,
+              store = TopologyStoreId.Synchronizer(synchronizerId),
               serial = Some(PositiveInt.one),
             )
           )
@@ -453,13 +456,14 @@ private[validator] object ValidatorUtil {
       )
     SigningPublicKey
       .fromProtoV30(
+        ProtocolVersionValidation.NoValidation,
         v30.SigningPublicKey(
           v30.CryptoKeyFormat.CRYPTO_KEY_FORMAT_RAW,
           publicKeyBytes,
           v30.SigningKeyScheme.SIGNING_KEY_SCHEME_ED25519,
-          Seq.empty,
+          ProtoUnvalidatedSeq(Seq.empty),
           v30.SigningKeySpec.SIGNING_KEY_SPEC_EC_CURVE25519,
-        )
+        ),
       )
       .valueOr(err =>
         throw Status.INVALID_ARGUMENT

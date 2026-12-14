@@ -10,7 +10,7 @@ import com.digitalasset.canton.config.ApiLoggingConfig
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
-import org.lfdecentralizedtrust.splice.http.ClientIpDirectives
+import org.lfdecentralizedtrust.splice.http.{ClientIpDirectives, HttpRateLimiter}
 
 object HttpRequestLogger {
   def apply(
@@ -71,6 +71,7 @@ final class HttpRequestLogger(
   private def directive(implicit traceContext: TraceContext): Directive0 = {
     extractConfiguredClientIp.flatMap { remoteAddress =>
       extractRequestContext.flatMap { ctx =>
+        val startNanos = System.nanoTime()
         val msg = createLogMessage(ctx, remoteAddress)
         logger.debug(msg("received request."))
 
@@ -89,7 +90,13 @@ final class HttpRequestLogger(
         }
         logger.trace(msg(s"headers: ${ctx.request.headers.toString.limit(maxMetadataSize)}"))
         mapResponse { response =>
-          logger.debug(msg(s"Responding with status code: ${response.status}"))
+          val rateLimited = response
+            .attribute(HttpRateLimiter.RejectedByRateLimiter)
+            .fold("")(limiter => s", rejected by the '$limiter' rate limiter")
+          val durationMs = (System.nanoTime() - startNanos) / 1000000L
+          logger.debug(
+            msg(s"Responding with status code: ${response.status}$rateLimited, took $durationMs ms")
+          )
           if (messagePayloads) {
             response.entity match {
               // Only logging strict messages which are already in memory, not attempting to log streams

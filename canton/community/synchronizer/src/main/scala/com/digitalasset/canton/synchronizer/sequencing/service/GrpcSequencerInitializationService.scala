@@ -5,20 +5,20 @@ package com.digitalasset.canton.synchronizer.sequencing.service
 
 import cats.data.EitherT
 import cats.syntax.either.*
-import cats.syntax.foldable.*
 import cats.syntax.functorFilter.*
 import com.digitalasset.base.error.RpcError
 import com.digitalasset.canton.ProtoDeserializationError
 import com.digitalasset.canton.ProtoDeserializationError.{
   FieldNotSet,
   InvariantViolation,
+  OtherError,
   ProtoDeserializationFailure,
-  ValueDeserializationError,
 }
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.networking.grpc.CantonGrpcUtil.*
-import com.digitalasset.canton.protocol.{StaticSynchronizerParameters, v30}
+import com.digitalasset.canton.protocol.StaticSynchronizerParameters
 import com.digitalasset.canton.sequencer.admin.v30.SequencerInitializationServiceGrpc.SequencerInitializationService
 import com.digitalasset.canton.sequencer.admin.v30.{
   InitializeSequencerFromGenesisStateRequest,
@@ -27,19 +27,16 @@ import com.digitalasset.canton.sequencer.admin.v30.{
   InitializeSequencerFromGenesisStateV2Response,
   InitializeSequencerFromLsuPredecessorRequest,
   InitializeSequencerFromLsuPredecessorResponse,
-  InitializeSequencerFromOnboardingStateRequest,
-  InitializeSequencerFromOnboardingStateResponse,
   InitializeSequencerFromOnboardingStateV2Request,
   InitializeSequencerFromOnboardingStateV2Response,
 }
-import com.digitalasset.canton.serialization.ProtoConverter
+import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.synchronizer.Synchronizer.FailedToInitialiseSynchronizerNode
 import com.digitalasset.canton.synchronizer.sequencer.admin.grpc.{
   InitializeSequencerRequest,
   InitializeSequencerResponse,
 }
 import com.digitalasset.canton.synchronizer.sequencer.{
-  OnboardingStateForSequencer,
   OnboardingStateForSequencerV2,
   SequencerSnapshot,
 }
@@ -57,19 +54,28 @@ import com.digitalasset.canton.topology.transaction.{
   TopologyChangeOp,
   TopologyMapping,
 }
-import com.digitalasset.canton.topology.{PhysicalSynchronizerId, TopologyManagerError}
+import com.digitalasset.canton.topology.{
+  PhysicalSynchronizerId,
+  SynchronizerId,
+  TopologyManagerError,
+}
 import com.digitalasset.canton.tracing.{TraceContext, TraceContextGrpc}
 import com.digitalasset.canton.util.{EitherTUtil, GrpcStreamingUtils}
 import com.google.protobuf.ByteString
 import io.grpc.stub.StreamObserver
+import org.apache.pekko.NotUsed
+import org.apache.pekko.stream.Materializer
+import org.apache.pekko.stream.scaladsl.{Sink, Source}
 
 import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success, Try}
 
 class GrpcSequencerInitializationService(
     handler: GrpcSequencerInitializationService.Callback,
     val loggerFactory: NamedLoggerFactory,
 )(implicit
-    executionContext: ExecutionContext
+    executionContext: ExecutionContext,
+    materializer: Materializer,
 ) extends SequencerInitializationService
     with NamedLogging {
 
@@ -77,20 +83,31 @@ class GrpcSequencerInitializationService(
       responseObserver: StreamObserver[InitializeSequencerFromGenesisStateResponse]
   ): StreamObserver[InitializeSequencerFromGenesisStateRequest] = {
     implicit val traceContext: TraceContext = TraceContextGrpc.fromGrpcContext
-    GrpcStreamingUtils.streamFromClient[
-      InitializeSequencerFromGenesisStateRequest,
-      InitializeSequencerFromGenesisStateResponse,
-      Option[v30.StaticSynchronizerParameters],
-    ](
+    GrpcStreamingUtils.streamFromClient(
       _.topologySnapshot,
-      _.synchronizerParameters,
-      (topologySnapshot, synchronizerParams) =>
+      _.parameters,
+      (
+          topologySnapshot: ByteString,
+          parameters: InitializeSequencerFromGenesisStateRequest.Parameters,
+      ) => {
+        val synchronizerParametersE = parameters match {
+          case InitializeSequencerFromGenesisStateRequest.Parameters.V31(ssp) =>
+            StaticSynchronizerParameters.fromProtoV31(ssp)
+          case InitializeSequencerFromGenesisStateRequest.Parameters.V32(ssp) =>
+            StaticSynchronizerParameters.fromProtoV32(ssp)
+          case InitializeSequencerFromGenesisStateRequest.Parameters.V33(ssp) =>
+            StaticSynchronizerParameters.fromProtoV33(ssp)
+          case InitializeSequencerFromGenesisStateRequest.Parameters.Empty =>
+            Left(FieldNotSet("InitializeSequencerFromGenesisStateRequest.parameters"))
+        }
+
         initializeSequencerFromState(
           topologySnapshot,
-          synchronizerParams,
+          synchronizerParametersE,
           doResetTimes = true,
           ignoreLsuPsidCheck = false,
-        ).map(InitializeSequencerFromGenesisStateResponse(_)),
+        ).map(InitializeSequencerFromGenesisStateResponse(_))
+      },
       responseObserver,
     )
   }
@@ -99,24 +116,48 @@ class GrpcSequencerInitializationService(
       responseObserver: StreamObserver[InitializeSequencerFromLsuPredecessorResponse]
   ): StreamObserver[InitializeSequencerFromLsuPredecessorRequest] = {
     implicit val traceContext: TraceContext = TraceContextGrpc.fromGrpcContext
-    GrpcStreamingUtils.streamFromClient(
-      _.topologySnapshot,
-      req => (req.synchronizerParameters, req.ignorePsidCheck),
-      (
-          topologySnapshot: ByteString,
-          ctx: (Option[v30.StaticSynchronizerParameters], Boolean),
-      ) => {
-        val (synchronizerParams, ignoreLsuPsidCheck) = ctx
-
-        initializeSequencerFromGenesisStateV2(
-          topologySnapshot,
-          synchronizerParams,
-          doResetTimes = false,
-          ignoreLsuPsidCheck = ignoreLsuPsidCheck,
-        ).map(_ => InitializeSequencerFromLsuPredecessorResponse())
-      },
+    GrpcStreamingUtils.streamChunkedFromClient[
+      InitializeSequencerFromLsuPredecessorRequest,
+      InitializeSequencerFromLsuPredecessorResponse,
+      (String, InitializeSequencerFromLsuPredecessorRequest.Parameters, Boolean),
+      GenericStoredTopologyTransaction,
+    ](
       responseObserver,
-    )
+      emptyStreamError,
+      getBytes = _.topologySnapshot,
+      parseMessage = StoredTopologyTransaction.parseDelimitedFromTrusted(_),
+    )(contextFromFirstRequest =
+      req => Success((req.synchronizerId, req.parameters, req.ignorePsidCheck))
+    ) { case ((synchronizerIdProto, parameters, ignoreLsuPsidCheck), source) =>
+      val synchronizerParametersE = parameters match {
+        case InitializeSequencerFromLsuPredecessorRequest.Parameters.V31(ssp) =>
+          StaticSynchronizerParameters.fromProtoV31(ssp)
+        case InitializeSequencerFromLsuPredecessorRequest.Parameters.V32(ssp) =>
+          StaticSynchronizerParameters.fromProtoV32(ssp)
+        case InitializeSequencerFromLsuPredecessorRequest.Parameters.V33(ssp) =>
+          StaticSynchronizerParameters.fromProtoV33(ssp)
+        case InitializeSequencerFromLsuPredecessorRequest.Parameters.Empty =>
+          Left(FieldNotSet("InitializeSequencerFromLsuPredecessorRequest.parameters"))
+      }
+
+      for {
+        synchronizerId <- SynchronizerId
+          .fromProtoPrimitive(synchronizerIdProto, "synchronizer_id")
+          .map(FutureUnlessShutdown.pure)
+          .valueOr(err =>
+            FutureUnlessShutdown.failed(ProtoDeserializationFailure.WrapNoLogging(err).toGrpcError)
+          )
+        _ <- FutureUnlessShutdown.outcomeF(
+          initializeSequencerFromLsuPredecessorInternalStreaming(
+            synchronizerId,
+            source,
+            synchronizerParametersE,
+            doResetTimes = false,
+            ignoreLsuPsidCheck = ignoreLsuPsidCheck,
+          )
+        )
+      } yield InitializeSequencerFromLsuPredecessorResponse()
+    }
   }
 
   /** Initializes the sequencer from a topology state snapshot.
@@ -135,9 +176,10 @@ class GrpcSequencerInitializationService(
     * @return
     *   True if the sequencer is replicated.
     */
+  // TODO(#37930): Broken implementation that requires the topology state to fit into a single bytestring of max 2GB
   private def initializeSequencerFromState(
       topologySnapshot: ByteString,
-      synchronizerParameters: Option[v30.StaticSynchronizerParameters],
+      synchronizerParametersE: ParsingResult[StaticSynchronizerParameters],
       doResetTimes: Boolean,
       ignoreLsuPsidCheck: Boolean,
   )(implicit traceContext: TraceContext): Future[Boolean] = {
@@ -149,7 +191,7 @@ class GrpcSequencerInitializationService(
       )
       replicated <- initializeSequencerFromGenesisStateInternal(
         topologyState,
-        synchronizerParameters,
+        synchronizerParametersE,
         doResetTimes = doResetTimes,
         ignoreLsuPsidCheck = ignoreLsuPsidCheck,
       )
@@ -161,57 +203,108 @@ class GrpcSequencerInitializationService(
       responseObserver: StreamObserver[InitializeSequencerFromGenesisStateV2Response]
   ): StreamObserver[InitializeSequencerFromGenesisStateV2Request] = {
     implicit val traceContext: TraceContext = TraceContextGrpc.fromGrpcContext
-    GrpcStreamingUtils.streamFromClient(
-      _.topologySnapshot,
-      _.synchronizerParameters,
-      (
-          topologySnapshot: ByteString,
-          synchronizerParams: Option[v30.StaticSynchronizerParameters],
-      ) =>
-        initializeSequencerFromGenesisStateV2(
-          topologySnapshot,
-          synchronizerParams,
-          doResetTimes = true,
-          ignoreLsuPsidCheck = false,
-        ).map(InitializeSequencerFromGenesisStateV2Response(_)),
+    GrpcStreamingUtils.streamChunkedFromClient[
+      InitializeSequencerFromGenesisStateV2Request,
+      InitializeSequencerFromGenesisStateV2Response,
+      InitializeSequencerFromGenesisStateV2Request.Parameters,
+      GenericStoredTopologyTransaction,
+    ](
       responseObserver,
-    )
+      emptyStreamError,
+      getBytes = _.topologySnapshot,
+      parseMessage = StoredTopologyTransaction.parseDelimitedFromTrusted(_),
+    )(contextFromFirstRequest = req => Success(req.parameters)) { (parameters, source) =>
+      val synchronizerParametersE = parameters match {
+        case InitializeSequencerFromGenesisStateV2Request.Parameters.SynchronizerParametersV31(
+              ssp
+            ) =>
+          StaticSynchronizerParameters.fromProtoV31(ssp)
+        case InitializeSequencerFromGenesisStateV2Request.Parameters.SynchronizerParametersV32(
+              ssp
+            ) =>
+          StaticSynchronizerParameters.fromProtoV32(ssp)
+        case InitializeSequencerFromGenesisStateV2Request.Parameters.V33(
+              ssp
+            ) =>
+          StaticSynchronizerParameters.fromProtoV33(ssp)
+        case InitializeSequencerFromGenesisStateV2Request.Parameters.Empty =>
+          Left(FieldNotSet("InitializeSequencerFromGenesisStateV2Request.parameters"))
+      }
+
+      FutureUnlessShutdown.outcomeF(
+        source
+          .runWith(Sink.seq)
+          .flatMap(
+            initializeSequencerFromGenesisStateV2(
+              _,
+              synchronizerParametersE,
+              doResetTimes = true,
+              ignoreLsuPsidCheck = false,
+            )
+          )
+          .map(InitializeSequencerFromGenesisStateV2Response(_))
+      )
+    }
   }
 
-  private def initializeSequencerFromGenesisStateV2(
-      topologySnapshot: ByteString,
-      synchronizerParameters: Option[v30.StaticSynchronizerParameters],
+  private[service] def initializeSequencerFromLsuPredecessorInternalStreaming(
+      synchronizerId: SynchronizerId,
+      topologyStateSource: Source[GenericStoredTopologyTransaction, NotUsed],
+      synchronizerParametersE: ParsingResult[StaticSynchronizerParameters],
       doResetTimes: Boolean,
       ignoreLsuPsidCheck: Boolean,
   )(implicit
       traceContext: TraceContext
   ): Future[Boolean] = {
-    val res: EitherT[Future, RpcError, Boolean] = for {
-      topologyState <- EitherT.fromEither[Future](
-        GrpcStreamingUtils
-          .parseDelimitedFromTrusted(
-            topologySnapshot.newInput(),
-            StoredTopologyTransaction,
-          )
-          .bimap(
-            msg =>
-              ProtoDeserializationFailure.Wrap(ValueDeserializationError("topology_snapshot", msg)),
-            StoredTopologyTransactions(_),
-          )
-      )
-      replicated <- initializeSequencerFromGenesisStateInternal(
-        topologyState,
+    val res = for {
+      synchronizerParameters <- EitherT
+        .fromEither[Future](synchronizerParametersE)
+        .leftMap(ProtoDeserializationFailure.Wrap(_))
+      // reset effective time and sequenced time if we are initializing the sequencer from the beginning
+      genesisState = if (doResetTimes) resetTimes(topologyStateSource) else topologyStateSource
+
+      initializeRequest = InitializeSequencerRequest(
+        synchronizerId,
+        genesisState,
         synchronizerParameters,
-        doResetTimes = doResetTimes,
+        None,
         ignoreLsuPsidCheck = ignoreLsuPsidCheck,
+        isLsuSuccessorInit = true,
       )
-    } yield replicated
+      result <- handler
+        .initialize(initializeRequest)
+        .leftMap(FailedToInitialiseSynchronizerNode.Failure(_))
+        .onShutdown(Left(FailedToInitialiseSynchronizerNode.Shutdown())): EitherT[
+        Future,
+        RpcError,
+        InitializeSequencerResponse,
+      ]
+    } yield result.replicated
+
     mapErrNew(res)
   }
 
+  // TODO(#37930): Broken implementation that requires the entire topology state to fit into memory
+  private def initializeSequencerFromGenesisStateV2(
+      topologySnapshot: Seq[GenericStoredTopologyTransaction],
+      synchronizerParametersE: ParsingResult[StaticSynchronizerParameters],
+      doResetTimes: Boolean,
+      ignoreLsuPsidCheck: Boolean,
+  )(implicit
+      traceContext: TraceContext
+  ): Future[Boolean] =
+    mapErrNew(
+      initializeSequencerFromGenesisStateInternal(
+        StoredTopologyTransactions(topologySnapshot),
+        synchronizerParametersE,
+        doResetTimes = doResetTimes,
+        ignoreLsuPsidCheck = ignoreLsuPsidCheck,
+      )
+    )
+
   /** @param topologyState
     *   Topology state the sequencer should be initialized with.
-    * @param synchronizerParameters
+    * @param synchronizerParametersE
     *   Static synchronizer parameters
     * @param doResetTimes
     *   Determines whether sequenced and effective times should be reset to MinValue. Use `true` for
@@ -222,24 +315,19 @@ class GrpcSequencerInitializationService(
     *   successor in the topology state. Should be used *only* in disaster recovery scenarios (roll
     *   forward).
     */
+  // TODO(#37930): Broken implementation that requires the entire topology state to fit into memory
   private def initializeSequencerFromGenesisStateInternal(
       topologyState: GenericStoredTopologyTransactions,
-      synchronizerParameters: Option[v30.StaticSynchronizerParameters],
+      synchronizerParametersE: ParsingResult[StaticSynchronizerParameters],
       doResetTimes: Boolean,
       ignoreLsuPsidCheck: Boolean,
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, RpcError, Boolean] =
     for {
-      synchronizerParameters <- EitherT.fromEither[Future](
-        ProtoConverter
-          .parseRequired(
-            StaticSynchronizerParameters.fromProtoV30,
-            "synchronizer_parameters",
-            synchronizerParameters,
-          )
-          .leftMap(ProtoDeserializationFailure.Wrap(_))
-      )
+      synchronizerParameters <- EitherT
+        .fromEither[Future](synchronizerParametersE)
+        .leftMap(ProtoDeserializationFailure.Wrap(_))
       // reset effective time and sequenced time if we are initializing the sequencer from the beginning
       genesisState: StoredTopologyTransactions[TopologyChangeOp, TopologyMapping] =
         if (doResetTimes) resetTimes(topologyState) else topologyState
@@ -279,7 +367,7 @@ class GrpcSequencerInitializationService(
       _ <- EitherT.fromEither[Future](
         expectedUpgradePsidO.fold(Right(()): Either[RpcError, Unit])(expectedUpgradePsid =>
           Either.cond(
-            ignoreLsuPsidCheck || expectedUpgradePsid == physicalSynchronizerId,
+            ignoreLsuPsidCheck || expectedUpgradePsid == physicalSynchronizerId.opaque,
             (),
             TopologyManagerError.InconsistentTopologySnapshot.UnexpectedPhysicalSynchronizerId(
               physicalSynchronizerId,
@@ -314,7 +402,7 @@ class GrpcSequencerInitializationService(
 
           val multipleEffectiveProposalsWithDifferentSerials =
             if (proposals.map(_.serial).distinct.sizeIs > 1) {
-              Seq("muliple effective proposals with different serials" -> proposals)
+              Seq("multiple effective proposals with different serials" -> proposals)
             } else Seq.empty
 
           val multipleEffectiveProposalsForSameTransactionHash =
@@ -341,7 +429,8 @@ class GrpcSequencerInitializationService(
       )
 
       initializeRequest = InitializeSequencerRequest(
-        genesisState,
+        synchronizerId,
+        Source(genesisState.result),
         synchronizerParameters,
         None,
       )
@@ -379,142 +468,173 @@ class GrpcSequencerInitializationService(
     * the uniqueness violation as it removes the fully authorized topology transaction from the
     * sequence. For the genesis snapshot, however, we cannot enable compaction.
     */
+  private def resetTime(
+      stored: StoredTopologyTransaction[TopologyChangeOp, TopologyMapping]
+  ): Option[StoredTopologyTransaction[TopologyChangeOp, TopologyMapping]] =
+    Option.when(!stored.transaction.isProposal || stored.validUntil.isEmpty)(
+      StoredTopologyTransaction(
+        SequencedTime(SignedTopologyTransaction.InitialTopologySequencingTime),
+        EffectiveTime(SignedTopologyTransaction.InitialTopologySequencingTime),
+        stored.validUntil.map(_ =>
+          EffectiveTime(SignedTopologyTransaction.InitialTopologySequencingTime)
+        ),
+        stored.transaction,
+        stored.rejectionReason,
+      )
+    )
+
   private def resetTimes(
       topologyState: GenericStoredTopologyTransactions
   ): StoredTopologyTransactions[TopologyChangeOp, TopologyMapping] =
     StoredTopologyTransactions[TopologyChangeOp, TopologyMapping](
-      topologyState.result.mapFilter(stored =>
-        Option.when(!stored.transaction.isProposal || stored.validUntil.isEmpty)(
-          StoredTopologyTransaction(
-            SequencedTime(SignedTopologyTransaction.InitialTopologySequencingTime),
-            EffectiveTime(SignedTopologyTransaction.InitialTopologySequencingTime),
-            stored.validUntil.map(_ =>
-              EffectiveTime(SignedTopologyTransaction.InitialTopologySequencingTime)
-            ),
-            stored.transaction,
-            stored.rejectionReason,
-          )
-        )
-      )
+      topologyState.result.mapFilter(resetTime)
     )
 
-  override def initializeSequencerFromOnboardingState(
-      responseObserver: StreamObserver[InitializeSequencerFromOnboardingStateResponse]
-  ): StreamObserver[InitializeSequencerFromOnboardingStateRequest] = {
-    implicit val traceContext: TraceContext = TraceContextGrpc.fromGrpcContext
-    GrpcStreamingUtils.streamFromClient(
-      _.onboardingState,
-      _ => (),
-      (onboardingState: ByteString, _: Unit) =>
-        initializeSequencerFromOnboardingState(onboardingState),
-      responseObserver,
-    )
-  }
-
-  private def initializeSequencerFromOnboardingState(
-      onboardingState: ByteString
-  )(implicit traceContext: TraceContext) = {
-    val res = for {
-      onboardingState <- EitherT.fromEither[Future](
-        OnboardingStateForSequencer
-          // according to @rgugliel-da, this is safe to do here.
-          // the caller of this endpoint could get the onboarding state from various sequencers
-          // and compare them for byte-for-byte equality, to increase the confidence that this
-          // is safe to deserialize
-          .fromTrustedByteString(onboardingState)
-          .leftMap(ProtoDeserializationFailure.Wrap(_))
-      )
-      replicated <- initializeSequencerFromOnboardingStateInternal(
-        onboardingState.topologySnapshot,
-        onboardingState.staticSynchronizerParameters,
-        onboardingState.sequencerSnapshot,
-      )
-
-    } yield InitializeSequencerFromOnboardingStateResponse(replicated)
-    mapErrNew(res)
-  }
+  private def resetTimes[A](
+      topologyStateSource: Source[GenericStoredTopologyTransaction, A]
+  ): Source[StoredTopologyTransaction[TopologyChangeOp, TopologyMapping], A] =
+    topologyStateSource.mapConcat(resetTime(_).toList)
 
   override def initializeSequencerFromOnboardingStateV2(
       responseObserver: StreamObserver[InitializeSequencerFromOnboardingStateV2Response]
   ): StreamObserver[InitializeSequencerFromOnboardingStateV2Request] = {
     implicit val traceContext: TraceContext = TraceContextGrpc.fromGrpcContext
-    GrpcStreamingUtils.streamFromClient(
-      _.onboardingState,
-      _ => (),
-      (onboardingState: ByteString, _: Unit) =>
-        initializeSequencerFromOnboardingStateV2(onboardingState),
+    def contextFromFirstMessage(
+        state: OnboardingStateForSequencerV2
+    ): Try[(StaticSynchronizerParameters, SequencerSnapshot, Option[SynchronizerId])] =
+      for {
+        snapshot <- state.sequencerSnapshot
+          .toRight(
+            ProtoDeserializationFailure
+              .Wrap(ProtoDeserializationError.FieldNotSet("sequencer_snapshot"))
+              .toGrpcError
+          )
+          .toTry
+        params <- state.staticSynchronizerParameters
+          .toRight(
+            ProtoDeserializationFailure
+              .Wrap(ProtoDeserializationError.FieldNotSet("static_synchronizer_parameters"))
+              .toGrpcError
+          )
+          .toTry
+        // the synchronizerId is only set if the onboarding state is exported on a sequencer running
+        // for a synchronizer with PV=37. before that, the synchronizerId might not be set.
+        // TODO(#37616): require that synchronizerId is set in the first message when removing PV36
+      } yield (params, snapshot, state.synchronizerId)
+    GrpcStreamingUtils.streamChunkedParsedFromClient[
+      InitializeSequencerFromOnboardingStateV2Request,
+      InitializeSequencerFromOnboardingStateV2Response,
+      (StaticSynchronizerParameters, SequencerSnapshot, Option[SynchronizerId]),
+      OnboardingStateForSequencerV2,
+    ](
       responseObserver,
-    )
-  }
+      emptyStreamError,
+      getBytes = _.onboardingState,
+      parseMessage = OnboardingStateForSequencerV2.parseDelimitedFromTrusted(_),
+    )(contextFromFirstMessage = contextFromFirstMessage) {
+      case ((staticParams, sequencerSnapshot, synchronizerIdO), source) =>
+        val checkedSource = source
+          .mapConcat { state =>
+            val checkedForEqual = for {
+              _ <- checkForEqual(
+                "static_synchronizer_parameters",
+                Some(staticParams),
+                state.staticSynchronizerParameters,
+              )
+              _ <- checkForEqual(
+                "sequencer_snapshot",
+                Some(sequencerSnapshot),
+                state.sequencerSnapshot,
+              )
+              _ <- checkForEqual(
+                "synchronizerId",
+                synchronizerIdO,
+                state.synchronizerId,
+              )
+            } yield state.topologySnapshot
 
-  private def initializeSequencerFromOnboardingStateV2(
-      onboardingStateBytes: ByteString
-  )(implicit
-      traceContext: TraceContext
-  ): Future[InitializeSequencerFromOnboardingStateV2Response] = {
-    val in = onboardingStateBytes.newInput()
-    val res = for {
-      onboardState <- EitherT.fromEither[Future](
-        GrpcStreamingUtils
-          .parseDelimitedFromTrusted(in, OnboardingStateForSequencerV2)
-          .leftMap(err =>
-            ProtoDeserializationFailure.Wrap(
-              ProtoDeserializationError.ValueConversionError("onboarding_state", err)
+            checkedForEqual.valueOr(err => throw ProtoDeserializationFailure.Wrap(err).toGrpcError)
+          }
+
+        // if the first request specifies a synchronizerId, the topology state can be streamed.
+        // otherwise the entire topology must be loaded into memory to extract the synchronizerId from a topology transaction.
+        synchronizerIdO
+          .map(
+            initializeSequencerFromOnboardingStateV2Streaming(
+              staticParams,
+              sequencerSnapshot,
+              _,
+              checkedSource,
             )
           )
-      )
-      accumulatedOnboardingState <- EitherT
-        .fromEither[Future](
-          onboardState.foldM[
-            Either[ProtoDeserializationError, *],
-            (
-                Vector[GenericStoredTopologyTransaction],
-                Option[StaticSynchronizerParameters],
-                Option[SequencerSnapshot],
-            ),
-          ](
-            (
-              Vector.empty[GenericStoredTopologyTransaction],
-              Option.empty[StaticSynchronizerParameters],
-              Option.empty[SequencerSnapshot],
+          .getOrElse(
+            initializeSequencerFromOnboardingStateV2InMemory(
+              staticParams,
+              sequencerSnapshot,
+              checkedSource,
             )
-          ) {
-            case (
-                  (prevTxs, prevStaticParams, prevSeqSnapshot),
-                  OnboardingStateForSequencerV2(newTx, newStaticParams, newSeqSnapshot),
-                ) =>
-              for {
-                static <- checkForEqual(
-                  "static_synchronizer_parameters",
-                  prevStaticParams,
-                  newStaticParams,
-                )
-                seqSnapshot <- checkForEqual("sequencer_snapshot", prevSeqSnapshot, newSeqSnapshot)
-              } yield (prevTxs ++ newTx, static, seqSnapshot)
-          }
-        )
-        .leftMap(ProtoDeserializationFailure.Wrap(_))
-
-      (allTxs, staticParamsO, seqSnapshotO) = accumulatedOnboardingState
-
-      staticParams <- EitherT.fromEither[Future](
-        staticParamsO.toRight[RpcError](
-          ProtoDeserializationFailure.Wrap(FieldNotSet("static_synchronizer_parameters"))
-        )
-      )
-      seqSnapshot <- EitherT.fromEither[Future](
-        seqSnapshotO.toRight[RpcError](
-          ProtoDeserializationFailure.Wrap(FieldNotSet("sequencer_snapshot"))
-        )
-      )
-      replicated <- initializeSequencerFromOnboardingStateInternal(
-        StoredTopologyTransactions(allTxs),
-        staticParams,
-        seqSnapshot,
-      )
-    } yield InitializeSequencerFromOnboardingStateV2Response(replicated)
-    mapErrNew(res)
+          )
+    }
   }
+
+  /** Loads the entire state into memory to extract the synchronizer id.
+    */
+  // TODO(#37616): Remove when removing support for PV=36
+  private def initializeSequencerFromOnboardingStateV2InMemory(
+      staticParams: StaticSynchronizerParameters,
+      sequencerSnapshot: SequencerSnapshot,
+      onboardingState: Source[GenericStoredTopologyTransaction, NotUsed],
+  )(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[InitializeSequencerFromOnboardingStateV2Response] = {
+    val res = for {
+      fullTopologyState <- EitherT
+        .right(onboardingState.runWith(Sink.seq))
+      synchronizerId <- EitherT.fromEither[Future](
+        fullTopologyState.iterator
+          .flatMap(_.selectMapping[SequencerSynchronizerState])
+          .map(_.mapping.synchronizerId)
+          .nextOption()
+          .toRight(
+            TopologyManagerError.InconsistentTopologySnapshot
+              .MissingSynchronizerSequencerState(): RpcError
+          )
+      )
+      isReplicated <- initializeSequencerFromOnboardingStateInternal(
+        Source(fullTopologyState),
+        staticParams,
+        sequencerSnapshot,
+        synchronizerId,
+      )
+    } yield InitializeSequencerFromOnboardingStateV2Response(isReplicated)
+
+    FutureUnlessShutdown.outcomeF(mapErrNew(res))
+  }
+
+  private def initializeSequencerFromOnboardingStateV2Streaming(
+      staticParams: StaticSynchronizerParameters,
+      sequencerSnapshot: SequencerSnapshot,
+      synchronizerId: SynchronizerId,
+      onboardingState: Source[GenericStoredTopologyTransaction, NotUsed],
+  )(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[InitializeSequencerFromOnboardingStateV2Response] = {
+    val res = initializeSequencerFromOnboardingStateInternal(
+      onboardingState,
+      staticParams,
+      sequencerSnapshot,
+      synchronizerId,
+    ).map(InitializeSequencerFromOnboardingStateV2Response(_))
+
+    FutureUnlessShutdown.outcomeF(mapErrNew(res))
+  }
+
+  private def emptyStreamError[A](implicit traceContext: TraceContext): Try[A] =
+    Failure(
+      ProtoDeserializationFailure
+        .Wrap(OtherError("No elements were received in stream"))
+        .asGrpcError
+    )
 
   private def checkForEqual[A](
       field: String,
@@ -532,14 +652,17 @@ class GrpcSequencerInitializationService(
   }
 
   private def initializeSequencerFromOnboardingStateInternal(
-      topologySnapshot: GenericStoredTopologyTransactions,
+      topologySource: Source[GenericStoredTopologyTransaction, NotUsed],
       staticSynchronizerParameters: StaticSynchronizerParameters,
       sequencerSnapshot: SequencerSnapshot,
+      synchronizerId: SynchronizerId,
   )(implicit
       traceContext: TraceContext
   ): EitherT[Future, RpcError, Boolean] = {
+
     val initializeRequest = InitializeSequencerRequest(
-      topologySnapshot,
+      synchronizerId,
+      topologySource,
       staticSynchronizerParameters,
       Some(sequencerSnapshot),
     )

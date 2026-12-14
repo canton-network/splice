@@ -6,12 +6,14 @@ package com.digitalasset.canton.participant.replica
 import cats.implicits.toTraverseOps
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.ProcessingTimeout
-import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, LifeCycle}
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.ParticipantNodeBootstrap.ParticipantServices
 import com.digitalasset.canton.participant.sync.CantonSyncService
 import com.digitalasset.canton.replica.ReplicaManager
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.Thereafter.syntax.*
 import com.digitalasset.canton.util.{EitherTUtil, SingleUseCell}
 
 import scala.concurrent.ExecutionContext
@@ -63,15 +65,42 @@ class ParticipantReplicaManager(
       case Some(participantServices) =>
         logger.info("Participant replica is becoming active")
 
-        for {
+        (for {
           _ <- participantServices.persistentStateContainer.initializeNext()
           _ = logger.info("Participant replica is becoming active: PersistentState started")
+
           _ <- participantServices.mutablePackageMetadataView.refreshState
           _ = logger.info(
             "Participant replica is becoming active: MutablePackageMetadataView refreshed"
           )
+
           _ <- participantServices.ledgerApiIndexerContainer.initializeNext()
           _ = logger.info("Participant replica is becoming active: Ledger API Indexer started")
+
+          _ <- participantServices.cantonSyncService.refreshCaches()
+          _ = logger.info(
+            "Participant replica is becoming active: CantonSyncService caches refreshed"
+          )
+
+          _ <- participantServices.ledgerApiIndexServiceContainer.initializeNext()
+          _ = logger.info(
+            "Participant replica is becoming active: Ledger API Index Service started"
+          )
+
+          _ <- participantServices.acsReplicatorContainerO.traverse(_.initializeNext())
+          _ = logger.info("Participant replica is becoming active: ACS Replicator started")
+          _ <- participantServices.partyReplicatorContainerO.traverse(_.initializeNext())
+          _ = logger.info("Participant replica is becoming active: Party Replicator started")
+          // Start up the traffic enforcement in-process app and backend (if enabled) before the
+          // Ledger API server, which takes the backend by value. The app's ingestion retries until
+          // the Ledger API is up.
+          _ <- participantServices.trafficEnforcementAppContainerO.traverse(
+            _.initializeNext().map(_ =>
+              logger.info(
+                "Participant replica is becoming active: Traffic enforcement app started"
+              )
+            )
+          )
           _ <- participantServices.trafficEnforcementBackendContainerO.traverse(
             _.initializeNext().map(_ =>
               logger.info(
@@ -80,13 +109,13 @@ class ParticipantReplicaManager(
             )
           )
 
-          _ <- participantServices.cantonSyncService.refreshCaches()
-          _ = logger.info(
-            "Participant replica is becoming active: CantonSyncService caches refreshed"
-          )
           // Start up the Ledger API server
           _ <- participantServices.ledgerApiServerContainer.initializeNext()
           _ = logger.info("Participant replica is becoming active: Ledger API Server started")
+
+          _ <- participantServices.acsCommitmentProcessorManager.initializeNext()
+          _ = logger.info("Participant replica is becoming active: ACS digest processing started")
+
           // Start up the Ledger API-dependent Canton services
           _ = participantServices.startableStoppableLedgerApiDependentServices.start()
           _ = logger.info(
@@ -107,9 +136,19 @@ class ParticipantReplicaManager(
 
           _ = logger.info("Participant replica is becoming active: Synchronizers reconnected")
           // Start the schedulers, pruning scheduler depends on the Ledger API server
-          _ <- FutureUnlessShutdown.outcomeF(participantServices.schedulers.start())
+          _ <- participantServices.schedulers.start()
           _ = logger.info("Participant replica is becoming active: Schedulers started")
-        } yield ()
+        } yield ()).thereafterSuccessOrFailure(
+          _ => (),
+          LifeCycle.close(
+            participantServices.trafficEnforcementBackendContainerO
+              .map(_.currentAutoCloseable())
+              .toList ++
+              participantServices.trafficEnforcementAppContainerO
+                .map(_.currentAutoCloseable())
+                .toList
+          )(logger),
+        )
 
       case None =>
         // If the node is not yet initialized, we will perform the creation of participant services during initialization and not here
@@ -132,8 +171,43 @@ class ParticipantReplicaManager(
         logger.info(
           "Participant replica is becoming passive: Ledger API dependent services stopped"
         )
+
+        // Stop the traffic enforcement in-process app and backend (if enabled) before the Ledger API
+        // server: ingestion stops cleanly, and until the server is closed it answers traffic calls with
+        // the retryable ABORTED_DUE_TO_SHUTDOWN.
+        participantServices.trafficEnforcementBackendContainerO.foreach {
+          trafficEnforcementBackend =>
+            trafficEnforcementBackend.closeCurrent()
+            logger.info(
+              "Participant replica is becoming passive: Traffic enforcement backend stopped"
+            )
+        }
+        participantServices.trafficEnforcementAppContainerO.foreach { trafficEnforcementApp =>
+          trafficEnforcementApp.closeCurrent()
+          logger.info(
+            "Participant replica is becoming passive: Traffic enforcement app stopped"
+          )
+        }
+
+        participantServices.acsCommitmentProcessorManager.closeCurrent()
+        logger.info("Participant replica is becoming passive: ACS digest processing stopped")
+
+        // Stop the Ledger API server
         participantServices.ledgerApiServerContainer.closeCurrent()
         logger.info("Participant replica is becoming passive: Ledger API Server stopped")
+
+        participantServices.partyReplicatorContainerO.foreach { partyReplicatorContainer =>
+          partyReplicatorContainer.closeCurrent()
+          logger.info("Participant replica is becoming passive: Party Replicator is stopped")
+        }
+
+        participantServices.acsReplicatorContainerO.foreach { acsReplicatorContainer =>
+          acsReplicatorContainer.closeCurrent()
+          logger.info("Participant replica is becoming passive: ACS Replicator is stopped")
+        }
+
+        participantServices.ledgerApiIndexServiceContainer.closeCurrent()
+        logger.info("Participant replica is becoming passive: Ledger API Index Service is stopped")
         for {
           // Explicitly disconnect from synchronizers
           _ <- EitherTUtil
@@ -153,13 +227,6 @@ class ParticipantReplicaManager(
           _ = logger.info(
             "Participant replica is becoming passive: CantonSyncService caches cleared"
           )
-          _ = participantServices.trafficEnforcementBackendContainerO.foreach {
-            trafficEnforcementBackend =>
-              trafficEnforcementBackend.closeCurrent()
-              logger.info(
-                "Participant replica is becoming passive: Traffic enforcement backend stopped"
-              )
-          }
         } yield ()
 
       case None =>

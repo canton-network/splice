@@ -4,20 +4,20 @@
 package com.digitalasset.canton.synchronizer.sequencer.store
 
 import com.daml.metrics.api.MetricsContext
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.discard.Implicits.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.{BytesUnit, ErrorUtil}
+import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
 
 import java.util.concurrent.atomic.AtomicReference
 import scala.math.Numeric.Implicits.*
 import scala.math.Ordering.Implicits.*
 
-/** This in-memory fan-out buffer allows a DatabaseSequencer.single(...) instance to fully bypass
-  * reading events back from the database, since there's only a single writer.
+/** This in-memory fan-out buffer allows a sequencer instance to fully bypass reading events back
+  * from the database, since there's only a single writer.
   *
   * Multiple readers may request an immutable snapshot of the buffer at any time. We use immutable
   * [[scala.collection.immutable.Vector]] to allow efficient random access to find the reading start

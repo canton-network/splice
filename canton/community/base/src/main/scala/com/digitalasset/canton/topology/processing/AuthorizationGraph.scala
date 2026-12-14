@@ -4,7 +4,6 @@
 package com.digitalasset.canton.topology.processing
 
 import cats.instances.order.*
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.crypto.{Fingerprint, SigningPublicKey}
 import com.digitalasset.canton.discard.Implicits.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
@@ -16,8 +15,10 @@ import com.digitalasset.canton.topology.transaction.TopologyMapping.Code
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ErrorUtil
 import com.digitalasset.canton.util.ShowUtil.*
-import com.google.common.graph.{MutableValueGraph, ValueGraphBuilder}
+import com.digitalasset.nonempty.NonEmpty
+import com.google.common.graph.{MutableValueGraph, Traverser, ValueGraphBuilder}
 
+import scala.annotation.tailrec
 import scala.collection.concurrent.TrieMap
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
@@ -64,10 +65,13 @@ object AuthorizedTopologyTransaction {
   *
   * @param extraDebugInfo
   *   whether to log the authorization graph at debug level on every recomputation
+  * @param warnAboutDanglingKeys
+  *   flag whether to log dangling keys in the authorization graph at WARN or at INFO level
   */
 class AuthorizationGraph(
     val namespace: Namespace,
     extraDebugInfo: Boolean,
+    warnAboutDanglingKeys: Boolean,
     override protected val loggerFactory: NamedLoggerFactory,
 ) extends AuthorizationCheck
     with NamedLogging {
@@ -196,36 +200,42 @@ class AuthorizationGraph(
     * certificate and follow outgoing authorizations for all delegations that can sign
     * NamespaceDelegations. As a result, every key that doesn't end up in the cache is not connected
     * to the root certificate and therefore useless.
+    *
+    * The traversal is depth-first and the level stored with a delegation is the depth at which the
+    * traversal first reaches its target key. The delegations still to visit are kept in an explicit
+    * work list instead of on the call stack, so that the length of a delegation chain is not
+    * limited by the stack size.
     */
   protected def recompute()(implicit traceContext: TraceContext): Unit = {
     cache.clear()
-    def go(
-        incoming: AuthorizedNamespaceDelegation,
-        level: Int,
-    ): Unit = {
-      val fingerprint = incoming.mapping.target.fingerprint
-      // only proceed if we haven't seen this fingerprint yet,
-      // so we terminate even if the graph has cycles.
-      if (!cache.contains(fingerprint)) {
-        cache.update(fingerprint, (incoming, level))
-        // only look at outgoing authorizations if item can sign other NamespaceDelegations
-        if (incoming.mapping.canSign(Code.NamespaceDelegation)) {
-          for {
-            // find the keys authorized by item.target
-            authorizedKey <- graph.successors(fingerprint).asScala
-            // look up the authorization via the edge fingerprint -> authorizedKey
-            outgoingAuthorization <- graph.edgeValue(fingerprint, authorizedKey).toScala
-          } {
-            // descend into all outgoing authorizations
-            go(outgoingAuthorization, level + 1)
+    @tailrec
+    def go(pending: List[(AuthorizedNamespaceDelegation, Int)]): Unit =
+      pending match {
+        case Nil => ()
+        case (incoming, level) :: rest =>
+          val fingerprint = incoming.mapping.target.fingerprint
+          // only proceed if we haven't seen this fingerprint yet,
+          // so we terminate even if the graph has cycles.
+          if (cache.contains(fingerprint)) go(rest)
+          else {
+            cache.update(fingerprint, (incoming, level))
+            // only look at outgoing authorizations if item can sign other NamespaceDelegations
+            val outgoing =
+              if (incoming.mapping.canSign(Code.NamespaceDelegation))
+                for {
+                  // find the keys authorized by item.target
+                  authorizedKey <- graph.successors(fingerprint).asScala.toList
+                  // look up the authorization via the edge fingerprint -> authorizedKey
+                  outgoingAuthorization <- graph.edgeValue(fingerprint, authorizedKey).toScala
+                } yield (outgoingAuthorization, level + 1)
+              else Nil
+            // prepend, so that we descend into the outgoing authorizations before visiting siblings
+            go(outgoing ::: rest)
           }
-
-        }
       }
-    }
 
     // start at the root node, if it exists
-    rootNode.foreach(go(_, level = 1))
+    go(rootNode.map(_ -> 1).toList)
 
     report()
   }
@@ -252,9 +262,10 @@ class AuthorizationGraph(
      */
     val dangling = graph.nodes().asScala.diff(cache.keySet).filter(!graph.predecessors(_).isEmpty)
     if (dangling.nonEmpty) {
-      logger.warn(
+      val danglingKeysMessage =
         s"The following target keys of namespace $namespace are dangling: ${dangling.toList.sorted}"
-      )
+      if (warnAboutDanglingKeys) logger.warn(danglingKeysMessage)
+      else logger.info(danglingKeysMessage)
     }
     if (cache.nonEmpty) {
       if (extraDebugInfo && logger.underlying.isDebugEnabled) {
@@ -272,26 +283,59 @@ class AuthorizationGraph(
 
   override def existsAuthorizedKeyIn(
       authKeys: Set[Fingerprint],
-      mappingToAuthorize: TopologyMapping.Code,
-  ): Boolean = authKeys.exists(getAuthorizedKey(_, mappingToAuthorize).nonEmpty)
+      mappingCodeToAuthorize: TopologyMapping.Code,
+  ): Boolean =
+    authKeys.exists(getAuthorizedKey(_, mappingCodeToAuthorize).nonEmpty)
 
   private def getAuthorizedKey(
       authKey: Fingerprint,
-      mappingToAuthorize: TopologyMapping.Code,
+      mappingCodeToAuthorize: TopologyMapping.Code,
   ): Option[SigningPublicKey] =
     cache
       .get(authKey)
       .map { case (delegation, _) => delegation }
-      .filter(_.mapping.canSign(mappingToAuthorize))
+      .filter(delegation => delegation.mapping.canSign(mappingCodeToAuthorize))
       .map(_.mapping.target)
 
   override def keysSupportingAuthorization(
       authKeys: Set[Fingerprint],
-      mappingToAuthorize: TopologyMapping.Code,
-  ): Set[SigningPublicKey] = authKeys.flatMap(getAuthorizedKey(_, mappingToAuthorize))
+      mappingCodeToAuthorize: TopologyMapping.Code,
+  ): Set[SigningPublicKey] =
+    authKeys.flatMap(getAuthorizedKey(_, mappingCodeToAuthorize))
 
-  def authorizedDelegations(): Map[Namespace, Seq[(AuthorizedNamespaceDelegation, Int)]] =
-    Map(namespace -> cache.values.toSeq)
+  override def authorizedDelegations(
+      keyToAuthorizeO: Option[Fingerprint]
+  ): Map[Namespace, Seq[(AuthorizedNamespaceDelegation, Int)]] =
+    keyToAuthorizeO match {
+      case None =>
+        // Fast path: when we do not need to exclude a key/subtree, reuse the already computed cache.
+        Map(namespace -> cache.values.toSeq)
+      case Some(keyToAuthorize) =>
+        if (!graph.nodes().contains(namespace.fingerprint)) {
+          // the root namespace is not in the graph, therefore we know that there are no valid keys that could authorize
+          Map(namespace -> Seq.empty)
+        } else if (keyToAuthorize == namespace.fingerprint) {
+          // the key to authorize is the namespace key, so this can only be signed by the namespace key itself
+          Map(namespace -> cache.get(namespace.fingerprint).toList)
+        } else {
+          // find all keys in namespace delegation chains that are considered predecessors of keyToAuthorize.
+          // Example with two independent authorization chains from the root key:
+          // rootKey -> k1 -> k2 -> k3
+          //   '------> k4 -> k5
+          // For authorizing the key k2, the algorithm should find [rootKey, k1, k4, k5].
+          // Both k2 and k3 would lead to k2 and k3 to become dangling keys.
+          val suitableKeys = Traverser
+            .forGraph[Fingerprint] { nextKey =>
+              val successors = new java.util.HashSet(graph.successors(nextKey))
+              successors.remove(keyToAuthorize)
+              successors
+            }
+            .breadthFirst(namespace.fingerprint)
+            .asScala
+            .toSet
+          Map(namespace -> suitableKeys.toSeq.flatMap(cache.get))
+        }
+    }
 
   override def toString: String = s"AuthorizationGraph($namespace)"
 }
@@ -301,12 +345,12 @@ trait AuthorizationCheck {
   /** Determines if a subset of the given keys is authorized to sign a given mapping type on behalf
     * of the (possibly decentralized) namespace.
     *
-    * @param mappingToAuthorize
+    * @param mappingCodeToAuthorize
     *   the Code of the mapping that needs to be authorized.
     */
   def existsAuthorizedKeyIn(
       authKeys: Set[Fingerprint],
-      mappingToAuthorize: TopologyMapping.Code,
+      mappingCodeToAuthorize: TopologyMapping.Code,
   ): Boolean
 
   /** Returns those keys that are useful for signing on behalf of the (possibly decentralized)
@@ -317,14 +361,16 @@ trait AuthorizationCheck {
     */
   def keysSupportingAuthorization(
       authKeys: Set[Fingerprint],
-      mappingToAuthorize: TopologyMapping.Code,
+      mappingCodeToAuthorize: TopologyMapping.Code,
   ): Set[SigningPublicKey]
 
   /** Per namespace (required for decentralized namespaces), a list of namespace delegations that
     * have a gapless chain to the root certificate together with the length of the chain to the root
     * certificate for each namespace delegation.
     */
-  def authorizedDelegations(): Map[Namespace, Seq[(AuthorizedNamespaceDelegation, Int)]]
+  def authorizedDelegations(
+      keyToAuthorizeO: Option[Fingerprint]
+  ): Map[Namespace, Seq[(AuthorizedNamespaceDelegation, Int)]]
 }
 
 /** Authorization graph for a decentralized namespace.
@@ -345,18 +391,22 @@ final case class DecentralizedNamespaceAuthorizationGraph(
 
   override def existsAuthorizedKeyIn(
       authKeys: Set[Fingerprint],
-      mappingToAuthorize: TopologyMapping.Code,
+      mappingCodeToAuthorize: TopologyMapping.Code,
   ): Boolean =
-    ownerGraphs.count(_.existsAuthorizedKeyIn(authKeys, mappingToAuthorize)) >= dnd.threshold.value
+    ownerGraphs.count(
+      _.existsAuthorizedKeyIn(authKeys, mappingCodeToAuthorize)
+    ) >= dnd.threshold.value
 
   override def keysSupportingAuthorization(
       authKeys: Set[Fingerprint],
-      mappingToAuthorize: TopologyMapping.Code,
+      mappingCodeToAuthorize: TopologyMapping.Code,
   ): Set[SigningPublicKey] =
     ownerGraphs
-      .flatMap(_.keysSupportingAuthorization(authKeys, mappingToAuthorize))
+      .flatMap(_.keysSupportingAuthorization(authKeys, mappingCodeToAuthorize))
       .toSet
 
-  override def authorizedDelegations(): Map[Namespace, Seq[(AuthorizedNamespaceDelegation, Int)]] =
-    ownerGraphs.flatMap(graph => graph.authorizedDelegations()).toMap
+  override def authorizedDelegations(
+      keyToAuthorizeO: Option[Fingerprint]
+  ): Map[Namespace, Seq[(AuthorizedNamespaceDelegation, Int)]] =
+    ownerGraphs.flatMap(graph => graph.authorizedDelegations(keyToAuthorizeO)).toMap
 }

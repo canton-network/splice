@@ -5,13 +5,19 @@ package com.digitalasset.canton.util
 
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 
+/** A limit on the number of bytes produced by decompressing. */
 final case class MaxBytesToDecompress(limit: NonNegativeInt) extends AnyVal
 
 object MaxBytesToDecompress {
-  // TODO(i10428): Can we remove these?
+
+  /** Must not be used: take the limit from the topology snapshot's `maxRequestSize` instead.
+    */
   val HardcodedDefault: MaxBytesToDecompress = MaxBytesToDecompress(
     NonNegativeInt.tryCreate(10 * 1024 * 1024)
   )
 
+  /** Unbounded: use only on data that is already trusted — read back from our own store, or
+    * accepted without validation. Never on anything received from the network.
+    */
   val MaxValueUnsafe: MaxBytesToDecompress = MaxBytesToDecompress(NonNegativeInt.maxValue)
 }

@@ -4,10 +4,8 @@
 package com.digitalasset.canton.http.json.v2
 
 import com.daml.grpc.adapter.ExecutionSequencerFactory
-import com.daml.ledger.api.v2.transaction_filter.EventFormat
 import com.daml.ledger.api.v2.{reassignment, state_service}
 import com.digitalasset.canton.auth.AuthInterceptor
-import com.digitalasset.canton.http.WebsocketConfig
 import com.digitalasset.canton.http.json.v2.CirceRelaxedCodec.deriveRelaxedCodec
 import com.digitalasset.canton.http.json.v2.Endpoints.{CallerContext, TracedInput}
 import com.digitalasset.canton.http.json.v2.JsContractEntry.{
@@ -18,14 +16,15 @@ import com.digitalasset.canton.http.json.v2.JsContractEntry.{
 }
 import com.digitalasset.canton.http.json.v2.JsSchema.DirectScalaPbRwImplicits.*
 import com.digitalasset.canton.http.json.v2.JsSchema.{JsCantonError, JsEvent}
+import com.digitalasset.canton.http.{ServerRequestTimeout, WebsocketConfig}
 import com.digitalasset.canton.ledger.client.LedgerClient
-import com.digitalasset.canton.ledger.error.groups.RequestValidationErrors
 import com.digitalasset.canton.logging.audit.ApiRequestLogger
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.tracing.TraceContext
 import com.google.protobuf.ByteString
-import io.circe.Codec
+import com.google.protobuf.timestamp.Timestamp
 import io.circe.generic.extras.semiauto.deriveConfiguredCodec
+import io.circe.{Codec, Decoder, Encoder}
 import io.grpc.stub.StreamObserver
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.Materializer
@@ -48,6 +47,7 @@ class JsStateService(
     val esf: ExecutionSequencerFactory,
     materializer: Materializer,
     wsConfig: WebsocketConfig,
+    serverRequestTimeout: ServerRequestTimeout,
     val authInterceptor: AuthInterceptor,
 ) extends Endpoints
     with NamedLogging {
@@ -69,6 +69,7 @@ class JsStateService(
       getActiveContractsStream,
     ),
     withServerLogic(JsStateService.activeContractsPageEndpoint, getActiveContractsPage),
+    withServerLogic(JsStateService.queryActiveContractsPageEndpoint, getActiveContractsPage),
     withServerLogic(JsStateService.getConnectedSynchronizersEndpoint, getConnectedSynchronizers),
     withServerLogic(
       JsStateService.getLedgerEndEndpoint,
@@ -78,7 +79,45 @@ class JsStateService(
       JsStateService.getLastPrunedOffsetsEndpoint,
       getLatestPrunedOffsets,
     ),
+    withServerLogic(
+      JsStateService.convertRecordTimeToOffset,
+      convertRecordTimeToOffset,
+    ),
+    websocket(hostedPartiesEndpoint, getHostedPartiesStream),
+    asList(hostedPartiesListEndpoint, getHostedPartiesStream),
+    withServerLogic(JsStateService.hostedPartiesPageEndpoint, getHostedPartiesPage),
   )
+
+  private def getHostedPartiesStream(
+      caller: CallerContext
+  ): TracedInput[Unit] => Flow[
+    state_service.GetHostedPartiesRequest,
+    state_service.GetHostedPartiesResponse,
+    NotUsed,
+  ] =
+    _ => {
+      implicit val tc: TraceContext = caller.traceContext()
+      prepareSingleWsStream(
+        (
+            req: state_service.GetHostedPartiesRequest,
+            obs: StreamObserver[state_service.GetHostedPartiesResponse],
+        ) => stateServiceClient(caller.token()).getHostedParties(req, obs),
+        Future.successful(_: state_service.GetHostedPartiesResponse),
+      )
+    }
+
+  private def getHostedPartiesPage(
+      callerContext: CallerContext
+  ): TracedInput[state_service.GetHostedPartiesPageRequest] => Future[
+    Either[JsCantonError, state_service.GetHostedPartiesPageResponse]
+  ] = {
+    implicit val traceContext: TraceContext = callerContext.traceContext()
+
+    req =>
+      stateServiceClient(callerContext.token())
+        .getHostedPartiesPage(req.in)
+        .resultToRight
+  }
 
   private def getConnectedSynchronizers(
       callerContext: CallerContext
@@ -102,14 +141,14 @@ class JsStateService(
 
   private def getLedgerEnd(
       callerContext: CallerContext
-  ): TracedInput[Unit] => Future[
+  ): TracedInput[List[String]] => Future[
     Either[JsCantonError, state_service.GetLedgerEndResponse]
   ] = {
     implicit val traceContext: TraceContext = callerContext.traceContext()
 
-    _ =>
+    req =>
       stateServiceClient(callerContext.token())
-        .getLedgerEnd(state_service.GetLedgerEndRequest())
+        .getLedgerEnd(state_service.GetLedgerEndRequest(req.in))
         .resultToRight
   }
 
@@ -126,68 +165,41 @@ class JsStateService(
         .resultToRight
   }
 
+  private def convertRecordTimeToOffset(
+      callerContext: CallerContext
+  ): TracedInput[(Timestamp, Option[String])] => Future[
+    Either[JsCantonError, state_service.ConvertRecordTimeToOffsetResponse]
+  ] = {
+    implicit val traceContext: TraceContext = callerContext.traceContext()
+
+    req =>
+      stateServiceClient(callerContext.token())
+        .convertRecordTimeToOffset(
+          state_service.ConvertRecordTimeToOffsetRequest(
+            Some(req.in._1),
+            req.in._2.getOrElse(""),
+          )
+        )
+        .resultToRight
+  }
+
   private def getActiveContractsStream(
       caller: CallerContext
   ): TracedInput[Unit] => Flow[
-    LegacyDTOs.GetActiveContractsRequest,
+    state_service.GetActiveContractsRequest,
     JsGetActiveContractsResponse,
     NotUsed,
   ] =
     _ => {
       implicit val tc: TraceContext = caller.traceContext()
-      Flow[LegacyDTOs.GetActiveContractsRequest].map {
-        toGetActiveContractsRequest
-      } via
-        prepareSingleWsStream(
-          (
-              req: state_service.GetActiveContractsRequest,
-              obs: StreamObserver[state_service.GetActiveContractsResponse],
-          ) => stateServiceClient(caller.token()).getActiveContracts(req, obs),
-          (r: state_service.GetActiveContractsResponse) =>
-            protocolConverters.GetActiveContractsResponse.toJson(r),
-        )
-    }
-
-  private def toGetActiveContractsRequest(
-      req: LegacyDTOs.GetActiveContractsRequest
-  )(implicit traceContext: TraceContext): state_service.GetActiveContractsRequest =
-    (req.eventFormat, req.filter, req.verbose) match {
-      case (Some(_), Some(_), _) =>
-        throw RequestValidationErrors.InvalidArgument
-          .Reject(
-            "Both event_format and filter are set. Please use either backwards compatible arguments (filter and verbose) or event_format, but not both."
-          )
-          .asGrpcError
-      case (Some(_), _, true) =>
-        throw RequestValidationErrors.InvalidArgument
-          .Reject(
-            "Both event_format and verbose are set. Please use either backwards compatible arguments (filter and verbose) or event_format, but not both."
-          )
-          .asGrpcError
-      case (Some(_), None, false) =>
-        state_service.GetActiveContractsRequest(
-          activeAtOffset = req.activeAtOffset,
-          eventFormat = req.eventFormat,
-          streamContinuationToken = req.streamContinuationToken,
-        )
-      case (None, None, _) =>
-        throw RequestValidationErrors.InvalidArgument
-          .Reject(
-            "Either filter/verbose or event_format is required. Please use either backwards compatible arguments (filter and verbose) or event_format."
-          )
-          .asGrpcError
-      case (None, Some(filter), verbose) =>
-        state_service.GetActiveContractsRequest(
-          activeAtOffset = req.activeAtOffset,
-          eventFormat = Some(
-            EventFormat(
-              filtersByParty = filter.filtersByParty,
-              filtersForAnyParty = filter.filtersForAnyParty,
-              verbose = verbose,
-            )
-          ),
-          streamContinuationToken = req.streamContinuationToken,
-        )
+      prepareSingleWsStream(
+        (
+            req: state_service.GetActiveContractsRequest,
+            obs: StreamObserver[state_service.GetActiveContractsResponse],
+        ) => stateServiceClient(caller.token()).getActiveContracts(req, obs),
+        (r: state_service.GetActiveContractsResponse) =>
+          protocolConverters.GetActiveContractsResponse.toJson(r),
+      )
     }
 
   private def getActiveContractsPage(
@@ -211,12 +223,13 @@ object JsStateService extends DocumentationEndpoints {
   import JsStateServiceCodecs.*
 
   private lazy val state = v2Endpoint.in(sttp.tapir.stringToPath("state"))
+  private lazy val stateWebsocket = v2WebsocketEndpoint.in(sttp.tapir.stringToPath("state"))
 
-  val activeContractsEndpoint = state.get
+  val activeContractsEndpoint = stateWebsocket.get
     .in(sttp.tapir.stringToPath("active-contracts"))
     .out(
       webSocketBody[
-        LegacyDTOs.GetActiveContractsRequest,
+        state_service.GetActiveContractsRequest,
         CodecFormat.Json,
         Either[JsCantonError, JsGetActiveContractsResponse],
         CodecFormat.Json,
@@ -226,7 +239,7 @@ object JsStateService extends DocumentationEndpoints {
 
   val activeContractsListEndpoint = state.post
     .in(sttp.tapir.stringToPath("active-contracts"))
-    .in(jsonBody[LegacyDTOs.GetActiveContractsRequest])
+    .in(jsonBody[state_service.GetActiveContractsRequest])
     .out(jsonBody[Seq[JsGetActiveContractsResponse]])
     .description(
       s"""Query active contracts list (blocking call).
@@ -240,7 +253,20 @@ object JsStateService extends DocumentationEndpoints {
     )
     .inStreamListParamsAndDescription()
 
+  // GET with body: kept for backwards compatibility; do not add new endpoints with this pattern
+  @SuppressWarnings(Array("com.digitalasset.canton.GetEndpointWithBody"))
   val activeContractsPageEndpoint = state.get
+    .in(sttp.tapir.stringToPath("active-contracts-page"))
+    .in(jsonBody[state_service.GetActiveContractsPageRequest])
+    .out(jsonBody[JsGetActiveContractsPageResponse])
+    .deprecated()
+    .description(s"""|
+           |Deprecated
+           |
+           |Use POST version of this endpoint
+       """.stripMargin.trim)
+
+  val queryActiveContractsPageEndpoint = state.post
     .in(sttp.tapir.stringToPath("active-contracts-page"))
     .in(jsonBody[state_service.GetActiveContractsPageRequest])
     .out(jsonBody[JsGetActiveContractsPageResponse])
@@ -256,6 +282,7 @@ object JsStateService extends DocumentationEndpoints {
 
   val getLedgerEndEndpoint = state.get
     .in(sttp.tapir.stringToPath("ledger-end"))
+    .in(query[List[String]]("synchronizer_id"))
     .out(jsonBody[state_service.GetLedgerEndResponse])
     .protoRef(state_service.StateServiceGrpc.METHOD_GET_LEDGER_END)
 
@@ -264,13 +291,58 @@ object JsStateService extends DocumentationEndpoints {
     .out(jsonBody[state_service.GetLatestPrunedOffsetsResponse])
     .protoRef(state_service.StateServiceGrpc.METHOD_GET_LATEST_PRUNED_OFFSETS)
 
+  val convertRecordTimeToOffset = state.get
+    .in(sttp.tapir.stringToPath("convert-record-time-to-offset"))
+    .in(query[Timestamp]("record-time"))
+    .in(query[Option[String]]("synchronizer-id"))
+    .out(jsonBody[state_service.ConvertRecordTimeToOffsetResponse])
+    .protoRef(state_service.StateServiceGrpc.METHOD_CONVERT_RECORD_TIME_TO_OFFSET)
+
+  val hostedPartiesPageEndpoint = state.post
+    .in(sttp.tapir.stringToPath("hosted-parties-page"))
+    .in(jsonBody[state_service.GetHostedPartiesPageRequest])
+    .out(jsonBody[state_service.GetHostedPartiesPageResponse])
+    .protoRef(state_service.StateServiceGrpc.METHOD_GET_HOSTED_PARTIES_PAGE)
+
+  val hostedPartiesEndpoint = stateWebsocket.get
+    .in(sttp.tapir.stringToPath("hosted-parties"))
+    .out(
+      webSocketBody[
+        state_service.GetHostedPartiesRequest,
+        CodecFormat.Json,
+        Either[JsCantonError, state_service.GetHostedPartiesResponse],
+        CodecFormat.Json,
+      ](PekkoStreams)
+    )
+    .protoRef(state_service.StateServiceGrpc.METHOD_GET_HOSTED_PARTIES)
+
+  val hostedPartiesListEndpoint = state.post
+    .in(sttp.tapir.stringToPath("hosted-parties"))
+    .in(jsonBody[state_service.GetHostedPartiesRequest])
+    .out(jsonBody[Seq[state_service.GetHostedPartiesResponse]])
+    .description(
+      s"""Query a hosted parties snapshot (blocking call).
+         |Use the paged endpoint or websockets for large snapshots.
+         |After the snapshot, stream topology updates from `/v2/updates`
+         |starting at the `hostedAtOffset` of the responses.
+         |
+         |${createProtoRef(state_service.StateServiceGrpc.METHOD_GET_HOSTED_PARTIES)}
+         |""".stripMargin
+    )
+    .inStreamListParamsAndDescription()
+
   override def documentation: Seq[AnyEndpoint] = Seq(
     activeContractsEndpoint,
     activeContractsListEndpoint,
     activeContractsPageEndpoint,
+    queryActiveContractsPageEndpoint,
     getConnectedSynchronizersEndpoint,
     getLedgerEndEndpoint,
     getLastPrunedOffsetsEndpoint,
+    convertRecordTimeToOffset,
+    hostedPartiesEndpoint,
+    hostedPartiesListEndpoint,
+    hostedPartiesPageEndpoint,
   )
 }
 
@@ -320,9 +392,6 @@ object JsStateServiceCodecs {
   implicit val getActiveContractsRequestRW: Codec[state_service.GetActiveContractsRequest] =
     deriveRelaxedCodec
 
-  implicit val getActiveContractsRequestLegacyRW: Codec[LegacyDTOs.GetActiveContractsRequest] =
-    deriveRelaxedCodec
-
   implicit val jsGetActiveContractsResponseRW: Codec[JsGetActiveContractsResponse] =
     deriveConfiguredCodec
 
@@ -358,7 +427,40 @@ object JsStateServiceCodecs {
   implicit val getLatestPrunedOffsetsResponseRW
       : Codec[state_service.GetLatestPrunedOffsetsResponse] =
     deriveRelaxedCodec
+  implicit val convertRecordTimeToOffsetResponseRW
+      : Codec[state_service.ConvertRecordTimeToOffsetResponse] =
+    deriveRelaxedCodec
 
+  implicit val hostedPartiesFilterRW: Codec[state_service.HostedPartiesFilter] =
+    deriveRelaxedCodec
+  implicit val getHostedPartiesRequestRW: Codec[state_service.GetHostedPartiesRequest] =
+    deriveRelaxedCodec
+  implicit val getHostedPartiesPageRequestRW: Codec[state_service.GetHostedPartiesPageRequest] =
+    deriveRelaxedCodec
+  implicit val hostingParticipantRW: Codec[state_service.HostingParticipant] =
+    deriveRelaxedCodec
+  implicit val hostedPartyRW: Codec[state_service.HostedParty] =
+    deriveRelaxedCodec
+  implicit val getHostedPartiesResponseRW: Codec[state_service.GetHostedPartiesResponse] =
+    deriveRelaxedCodec
+  implicit val getHostedPartiesPageResponseRW: Codec[state_service.GetHostedPartiesPageResponse] =
+    deriveRelaxedCodec
+
+  // Normally tapir first decodes right value if that fails then left
+  // As long as we do not use strict decoding it can happen that JsCantonError is
+  // interpreted as an empty GetHostedPartiesResponse
+  // to prevent that we switch decoding logic for that case
+  // It is possible that same trick should be applied for other WS endpoints
+  // TODO (i30190) generalize or remove this fix when possible
+  implicit val hostedPartiesStreamWSFrameCodec
+      : Codec[Either[JsCantonError, state_service.GetHostedPartiesResponse]] =
+    Codec.from(
+      Decoder[JsCantonError].either(Decoder[state_service.GetHostedPartiesResponse]),
+      Encoder.instance {
+        case Left(error) => Encoder[JsCantonError].apply(error)
+        case Right(response) => Encoder[state_service.GetHostedPartiesResponse].apply(response)
+      },
+    )
   // Schema mappings are added to align generated tapir docs with a circe mapping of ADTs
 
   @SuppressWarnings(Array("org.wartremover.warts.Product", "org.wartremover.warts.Serializable"))
@@ -371,4 +473,7 @@ object JsStateServiceCodecs {
 
   implicit val getConnectedSynchronizersRequestSchema
       : Schema[state_service.GetConnectedSynchronizersRequest] = Schema.derived
+
+  implicit val hostingParticipantSchema: Schema[state_service.HostingParticipant] =
+    Schema.derived
 }

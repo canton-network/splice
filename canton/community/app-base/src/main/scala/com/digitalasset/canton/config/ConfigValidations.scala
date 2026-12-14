@@ -8,11 +8,16 @@ import cats.instances.list.*
 import cats.syntax.foldable.*
 import cats.syntax.functor.*
 import cats.syntax.functorFilter.*
-import com.daml.nonempty.NonEmpty
-import com.daml.nonempty.catsinstances.*
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
+import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
+import com.digitalasset.canton.crypto.SigningKeySpec
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
-import com.digitalasset.canton.participant.config.ParticipantNodeConfig
+import com.digitalasset.canton.networking.grpc.ClientChannelParams
+import com.digitalasset.canton.participant.config.{
+  AlphaAcsReplicationConfig,
+  ExtensionServiceConfig,
+  ParticipantNodeConfig,
+}
 import com.digitalasset.canton.sequencing.client.SequencerClientConfig
 import com.digitalasset.canton.synchronizer.mediator.MediatorNodeConfig
 import com.digitalasset.canton.synchronizer.sequencer.SequencerConfig
@@ -20,6 +25,7 @@ import com.digitalasset.canton.synchronizer.sequencer.config.SequencerNodeConfig
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.version.HandshakeErrors.DeprecatedProtocolVersion
 import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
 
 import java.net.URI
@@ -27,13 +33,12 @@ import scala.concurrent.duration.Duration
 import scala.util.chaining.scalaUtilChainingOps
 
 object ConfigValidations extends NamedLogging {
+
   import TraceContext.Implicits.Empty.*
 
   override protected def loggerFactory: NamedLoggerFactory = NamedLoggerFactory.root
 
   type Validation = CantonConfig => Validated[NonEmpty[Seq[String]], Unit]
-
-  private val Valid: Validated[NonEmpty[Seq[String]], Unit] = Validated.valid(())
 
   private def toValidated(errors: Seq[String]): Validated[NonEmpty[Seq[String]], Unit] = NonEmpty
     .from(errors)
@@ -67,34 +72,48 @@ object ConfigValidations extends NamedLogging {
   }
 
   /** Return the list of validations
+    *
     * @param ensurePortsSet
     *   If set to true, will validate that ports are set. Should be true in `main`.
     * @return
     */
   protected def validations(ensurePortsSet: Boolean): List[Validation] =
     List[Validation](
+      devProtocolVersionRequiresNonStandard,
       alphaProtocolVersionRequiresNonStandard,
-      dbSequencerRequiresNonStandard,
+      bftBlockOrderingStandaloneModeRequiresNonStandard,
       snapshotDirRequiresNonStandard,
       warnIfUnsafeMinProtocolVersion,
       adminTokenSafetyCheckParticipants,
       adminTokenConfigsMatchOnParticipants,
       topologyAwarePackageSelectionCheckParticipants,
       eitherUserListsOrPrivilegedTokensOnParticipants,
+      engineExtensionApiVersionPathSegmentsParticipants,
+      engineExtensionTargetPortsParticipants,
+      engineExtensionRetryDelaysParticipants,
       validateSelectedSchemes,
       sessionSigningKeysOnlyWithKmsAndSchemesAreSupported,
+      mlDsaDefaultSigningKeyNotWithEncryptedPrivateStore,
       sessionSigningKeysParamsValidation,
       distinctScopesAndAudiencesOnAuthServices,
-      engineAdditionalConsistencyChecksParticipants,
+      scopeOnlyJwtRequiresDeprecatedFeatureFlag,
+      engineExperimentalExecutionConductorParticipants,
       dbLockFeaturesRequireUsingLockSupportingStorage,
-      highlyAvailableSequencerTotalNodeCount,
       noDuplicateStorageUnlessReplicated,
       atLeastOneNode,
       sequencerClientRetryDelays,
       awsKmsDisableSSLVerificationRequiresNonStandard,
+      gcpKmsDestroyScheduledDurationRangeValidation,
       defaultUpdatesPageSizeMustBeLeqMaximalPageSize,
       defaultAcsPageSizeMustBeLeqMaxPageSize,
+      defaultHostedPartiesPageSizeMustBeLeqMaxPageSize,
       validateLegacyContractsV11Enabled,
+      serverConfigOnlyOneGrpcControlFlowMode,
+      jwksCacheMinRefreshInterval,
+      clientChannelParamsOnlyOneGrpcControlFlowMode,
+      sequencerChannelsRequireNonStandardConfig,
+      enforceAcsReplicationSupportConstraints,
+      onlinePartyReplicationRequiresNonStandardConfig,
     ) ++ (if (ensurePortsSet) List(portsArtSet) else Nil)
 
   /** Group node configs by db access to find matching db storage configs. Overcomplicated types
@@ -255,15 +274,17 @@ object ConfigValidations extends NamedLogging {
     else base
   }
 
-  private def alphaProtocolVersionRequiresNonStandard(
-      config: CantonConfig
+  private def devOrAlphaProtocolVersionRequiresNonStandard(
+      config: CantonConfig,
+      configValueFn: LocalNodeParametersConfig => Boolean,
+      configName: String,
   ): Validated[NonEmpty[Seq[String]], Unit] = {
 
     val errors = config.allLocalNodes.toSeq.mapFilter { case (name, nodeConfig) =>
       val nonStandardConfig = config.parameters.nonStandardConfig
-      val alphaVersionSupport = nodeConfig.parameters.alphaVersionSupport
-      Option.when(!nonStandardConfig && alphaVersionSupport)(
-        alphaProtocolVersionRequiresNonStandardError(
+      Option.when(!nonStandardConfig && configValueFn(nodeConfig.parameters))(
+        devOrAlphaProtocolVersionRequiresNonStandardError(
+          configName = configName,
           nodeType = nodeConfig.nodeTypeName,
           nodeName = name.unwrap,
         )
@@ -273,8 +294,28 @@ object ConfigValidations extends NamedLogging {
     toValidated(errors)
   }
 
-  def alphaProtocolVersionRequiresNonStandardError(nodeType: String, nodeName: String) =
-    s"Enabling alpha-version-support for $nodeType $nodeName requires you to explicitly set canton.parameters.non-standard-config = yes"
+  private def devProtocolVersionRequiresNonStandard(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = devOrAlphaProtocolVersionRequiresNonStandard(
+    config,
+    _.devVersionSupport,
+    "dev-version-support",
+  )
+
+  private def alphaProtocolVersionRequiresNonStandard(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = devOrAlphaProtocolVersionRequiresNonStandard(
+    config,
+    _.alphaVersionSupport,
+    "alpha-version-support",
+  )
+
+  def devOrAlphaProtocolVersionRequiresNonStandardError(
+      configName: String,
+      nodeType: String,
+      nodeName: String,
+  ) =
+    s"Enabling $configName for $nodeType $nodeName requires you to explicitly set canton.parameters.non-standard-config = yes"
 
   private def snapshotDirRequiresNonStandard(
       config: CantonConfig
@@ -295,13 +336,16 @@ object ConfigValidations extends NamedLogging {
     toValidated(errors)
   }
 
-  private def dbSequencerRequiresNonStandard(
+  private def bftBlockOrderingStandaloneModeRequiresNonStandard(
       config: CantonConfig
   ): Validated[NonEmpty[Seq[String]], Unit] = {
     val errors = if (!config.parameters.nonStandardConfig) {
       config.sequencers.toSeq.mapFilter { case (name, config) =>
         config.sequencer match {
-          case _: SequencerConfig.Database => Some(dbSequencerRequiresNonStandardError(name.unwrap))
+          case x: SequencerConfig.BftSequencer =>
+            if (x.config.standalone.isDefined)
+              Some(bftBlockOrderingStandaloneModeRequiresNonStandardError(name.unwrap))
+            else None
           case _ => None
         }
       }
@@ -310,8 +354,8 @@ object ConfigValidations extends NamedLogging {
     toValidated(errors)
   }
 
-  def dbSequencerRequiresNonStandardError(nodeName: String): String =
-    s"Using DB sequencer config for sequencer $nodeName requires you to explicitly set canton.parameters.non-standard-config = yes"
+  def bftBlockOrderingStandaloneModeRequiresNonStandardError(nodeName: String): String =
+    s"Using BftBlockOrdering standalone mode for sequencer $nodeName requires you to explicitly set canton.parameters.non-standard-config = yes"
 
   private def warnIfUnsafeMinProtocolVersion(
       config: CantonConfig
@@ -333,9 +377,9 @@ object ConfigValidations extends NamedLogging {
   ): Validated[NonEmpty[Seq[String]], Unit] = {
     val errors = config.participants.toSeq.mapFilter { case (name, participantConfig) =>
       Option.when(
-        !config.parameters.nonStandardConfig && (participantConfig.ledgerApi.adminTokenConfig != AdminTokenConfig())
+        !config.parameters.nonStandardConfig && (participantConfig.ledgerApi.adminTokenConfig.fixedAdminToken.isDefined || participantConfig.ledgerApi.adminTokenConfig.actAsAnyPartyClaim)
       )(
-        s"Modifying ledger-api.admin-token-config.* " +
+        s"Setting a ledger-api.admin-token-config.fixed-admin-token or ledger-api.admin-token-config.act-as-any-party-claim " +
           s"for participant ${name.unwrap} requires you to explicitly set canton.parameters.non-standard-config = yes"
       )
     }
@@ -369,14 +413,68 @@ object ConfigValidations extends NamedLogging {
     toValidated(errors)
   }
 
-  private def engineAdditionalConsistencyChecksParticipants(
+  private def engineExperimentalExecutionConductorParticipants(
       config: CantonConfig
   ): Validated[NonEmpty[Seq[String]], Unit] = {
     val errors = config.participants.toSeq.mapFilter { case (name, participantConfig) =>
       Option.when(
-        participantConfig.parameters.engine.enableAdditionalConsistencyChecks && !config.parameters.nonStandardConfig
+        participantConfig.parameters.engine.enableExperimentalExecutionConductor && !config.parameters.nonStandardConfig
       )(
-        s"Enabling additional consistency checks on the Daml Engine for participant ${name.unwrap} requires to explicitly set canton.parameters.non-standard-config = true"
+        s"Enabling experimental execution conductor on the Daml Engine for participant ${name.unwrap} requires to explicitly set canton.parameters.non-standard-config = true"
+      )
+    }
+    toValidated(errors)
+  }
+
+  private def engineExtensionErrors(
+      config: CantonConfig
+  )(
+      validate: (InstanceName, String, ExtensionServiceConfig) => Option[String]
+  ): Seq[String] =
+    config.participants.toSeq.flatMap { case (name, participantConfig) =>
+      participantConfig.parameters.engine.extensions.toSeq.mapFilter {
+        case (extensionId, extensionConfig) => validate(name, extensionId, extensionConfig)
+      }
+    }
+
+  private def engineExtensionApiVersionPathSegmentsParticipants(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    val errors = engineExtensionErrors(config) { case (name, extensionId, extensionConfig) =>
+      Option.when(
+        extensionConfig.version == "." ||
+          extensionConfig.version == ".." ||
+          !extensionConfig.version.matches("[A-Za-z0-9._~-]+")
+      )(
+        s"For participant ${name.unwrap}, engine.extensions.$extensionId.version must be " +
+          "a non-empty URI path segment containing only unreserved characters [A-Za-z0-9._~-], " +
+          s"excluding '.' and '..', but found '${extensionConfig.version}'"
+      )
+    }
+    toValidated(errors)
+  }
+
+  private def engineExtensionTargetPortsParticipants(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    val errors = engineExtensionErrors(config) { case (name, extensionId, extensionConfig) =>
+      Option.when(extensionConfig.port == Port.Dynamic)(
+        s"For participant ${name.unwrap}, engine.extensions.$extensionId.port must not be the " +
+          s"dynamic port ${Port.Dynamic}"
+      )
+    }
+    toValidated(errors)
+  }
+
+  private def engineExtensionRetryDelaysParticipants(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    val errors = engineExtensionErrors(config) { case (name, extensionId, extensionConfig) =>
+      Option.when(
+        extensionConfig.retryInitialDelay.underlying > extensionConfig.retryMaxDelay.underlying
+      )(
+        s"For participant ${name.unwrap}, engine.extensions.$extensionId retry delays must satisfy retry-initial-delay <= retry-max-delay; " +
+          s"respective values are ${extensionConfig.retryInitialDelay.underlying} and ${extensionConfig.retryMaxDelay.underlying}"
       )
     }
     toValidated(errors)
@@ -499,6 +597,24 @@ object ConfigValidations extends NamedLogging {
           encryptionAlgoCheck ++ encryptionKeyCheck ++ encryptionKeySpecRelationCheck ++ encryptionAlgoSpecRelationCheck
 
       prefixErrors(allChecksForNode)
+    }
+    toValidated(errors)
+  }
+
+  private def mlDsaDefaultSigningKeyNotWithEncryptedPrivateStore(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    val errors: Seq[String] = config.allLocalNodes.toSeq.flatMap { case (nodeName, nodeConfig) =>
+      val cryptoConfig = nodeConfig.crypto
+      Option.when(
+        cryptoConfig.privateKeyStore.encryption.exists(!_.reverted) &&
+          cryptoConfig.signing.keys.default.contains(SigningKeySpec.MlDsa65)
+      )(
+        s"${nodeConfig.nodeTypeName} $nodeName: The default signing key specification " +
+          s"${SigningKeySpec.MlDsa65} is not supported with an encrypted private key store: its private " +
+          "keys exceed the 4096 bytes that the KMS can encrypt. To use ML-DSA-65 with a KMS, store the keys " +
+          "in the KMS (`crypto.provider = kms`) instead."
+      )
     }
     toValidated(errors)
   }
@@ -677,6 +793,7 @@ object ConfigValidations extends NamedLogging {
         )
         .toList
     }
+
     val errors = config.participants.toSeq
       .flatMap { case (name, participantConfig) =>
         List(
@@ -694,12 +811,34 @@ object ConfigValidations extends NamedLogging {
       .getOrElse(Validated.Valid(()))
   }
 
-  private def isUsingHaSequencer(config: SequencerConfig): Boolean =
-    PartialFunction.cond(config) {
-      // needs to be using both a database sequencer config with that set to use HA
-      case dbConfig: SequencerConfig.Database =>
-        dbConfig.highAvailabilityEnabled
-    }
+  // TODO (i#33090): reject scope-only auth services unconditionally once the token format is removed
+  private def scopeOnlyJwtRequiresDeprecatedFeatureFlag(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    def isScopeOnly(authService: AuthServiceConfig): Boolean =
+      authService.targetScope.isDefined && authService.targetAudience.isEmpty
+
+    def scopeOnlyJwtDisabledError(nodeType: String, nodeName: String, api: String): String =
+      s"canton.${nodeType}s.$nodeName.$api.auth-services configures a target-scope without a target-audience, " +
+        s"which only scope-only JWTs can satisfy. ${DeprecatedFeaturesConfig.ScopeOnlyJwtDisabledMessage}"
+
+    val errors =
+      if (config.features.deprecated.enableScopeOnlyJwt) Nil
+      else
+        config.allLocalNodes.toSeq.flatMap { case (name, nodeConfig) =>
+          val apis = Seq("admin-api" -> nodeConfig.adminApi.authServices) ++ (nodeConfig match {
+            case participant: ParticipantNodeConfig =>
+              Seq("ledger-api" -> participant.ledgerApi.authServices)
+            case _ => Nil
+          })
+          apis.collect {
+            case (api, authServices) if authServices.exists(isScopeOnly) =>
+              scopeOnlyJwtDisabledError(nodeConfig.nodeTypeName, name.unwrap, api)
+          }
+        }
+
+    toValidated(errors)
+  }
 
   private def sequencerClientRetryDelays(
       config: CantonConfig
@@ -727,50 +866,12 @@ object ConfigValidations extends NamedLogging {
     }
   }
 
-  private def highlyAvailableSequencerTotalNodeCount(
-      config: CantonConfig
-  ): Validated[NonEmpty[Seq[String]], Unit] = {
-    def validate(
-        nodeType: String,
-        name: String,
-        sequencerConfig: SequencerConfig,
-    ): Validated[NonEmpty[Seq[String]], Unit] =
-      Option(sequencerConfig)
-        .collect { case dbConfig: SequencerConfig.Database => dbConfig }
-        .filter(_.highAvailabilityEnabled)
-        .map(
-          _.highAvailability
-            .getOrElse(throw new IllegalStateException("HA not set despite being enabled"))
-            .totalNodeCount
-            .unwrap
-        )
-        .fold(Valid) { totalNodeCount =>
-          Validated.cond(
-            totalNodeCount < DbLockConfig.MAX_SEQUENCER_WRITERS_AVAILABLE,
-            (),
-            NonEmpty(
-              Seq,
-              s"$nodeType node $name sets sequencer HA total node count to $totalNodeCount. Must be less than ${DbLockConfig.MAX_SEQUENCER_WRITERS_AVAILABLE}.",
-            ),
-          )
-        }
-
-    config.sequencersByString
-      .map { case (name, config) =>
-        validate("Sequencer", name, config.sequencer)
-      }
-      .toList
-      .sequence_
-  }
-
-  /** If a participant is using replicated storage or the database sequencer is configured to use
-    * its high availability support then it requires using a database that supports locking.
+  /** If a participant is using replicated storage then it requires using a database that supports
+    * locking.
     */
   private def dbLockFeaturesRequireUsingLockSupportingStorage(
       config: CantonConfig
   ): Validated[NonEmpty[Seq[String]], Unit] = {
-    val sequencerHaFeature = "the highly available database sequencer"
-
     def verifySupportedStorage(
         nodeType: String,
         nodeName: String,
@@ -781,15 +882,6 @@ object ConfigValidations extends NamedLogging {
         s"$nodeType node $nodeName must be configured to use Postgres for storage to use $feature"
       )
 
-    val sequencerNodeValidationErrors = config.sequencersByString
-      .filter { case (_, sequencerNodeConfig) =>
-        isUsingHaSequencer(sequencerNodeConfig.sequencer)
-      }
-      .toSeq
-      .mapFilter { case (name, node) =>
-        verifySupportedStorage("Sequencer", name, sequencerHaFeature, node)
-      }
-
     val participantNodeValidations = config.participantsByString
       .filter(
         _._2.replication.exists(_.isEnabled)
@@ -799,7 +891,7 @@ object ConfigValidations extends NamedLogging {
         verifySupportedStorage("Participant", name, "replication", node)
       }
 
-    toValidated(sequencerNodeValidationErrors ++ participantNodeValidations)
+    toValidated(participantNodeValidations)
   }
 
   /** Validate the config that the storage configuration is not shared between nodes unless for
@@ -815,13 +907,6 @@ object ConfigValidations extends NamedLogging {
           cfg.replication.exists(_.isEnabled)
         })
 
-    def allHighlyAvailableSequencers(nodes: List[(String, LocalNodeConfig)]): Boolean =
-      nodes
-        .map(_._2)
-        .forall(PartialFunction.cond(_) { case cfg: SequencerNodeConfig =>
-          isUsingHaSequencer(cfg.sequencer)
-        })
-
     def allHighlyAvailableMediators(nodes: List[(String, LocalNodeConfig)]): Boolean =
       nodes
         .map(_._2)
@@ -830,9 +915,7 @@ object ConfigValidations extends NamedLogging {
         })
 
     def requiresSharedStorage(nodes: List[(String, LocalNodeConfig)]): Boolean =
-      allReplicatedParticipants(nodes) || allHighlyAvailableSequencers(
-        nodes
-      ) || allHighlyAvailableMediators(nodes)
+      allReplicatedParticipants(nodes) || allHighlyAvailableMediators(nodes)
 
     val dbAccessToNodes = ConfigValidations.extractNormalizedDbAccess(
       config.participantsByString,
@@ -873,6 +956,26 @@ object ConfigValidations extends NamedLogging {
   def awsKmsDisableSSLVerificationRequiresNonStandardError(nodeType: String, nodeName: String) =
     s"Disabling SSL verification for AWS KMS on $nodeType $nodeName requires you to explicitly set canton.parameters.non-standard-config = yes"
 
+  private def gcpKmsDestroyScheduledDurationRangeValidation(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = {
+    val min = PositiveFiniteDuration.ofHours(24)
+    val max = PositiveFiniteDuration.ofDays(120)
+
+    val errors = config.allLocalNodes.toSeq.flatMap { case (nodeName, nodeConfig) =>
+      nodeConfig.crypto.kms.collect { case gcp: KmsConfig.Gcp =>
+        Option.when(
+          gcp.destroyScheduledDuration.duration < min.duration ||
+            gcp.destroyScheduledDuration.duration > max.duration
+        )(
+          s"${nodeConfig.nodeTypeName} $nodeName: GCP KMS destroyScheduledDuration must be between 24 hours and 120 days, but is ${gcp.destroyScheduledDuration}."
+        )
+      }.flatten
+    }
+
+    toValidated(errors)
+  }
+
   private def defaultUpdatesPageSizeMustBeLeqMaximalPageSize(
       config: CantonConfig
   ): Validated[NonEmpty[Seq[String]], Unit] =
@@ -895,6 +998,17 @@ object ConfigValidations extends NamedLogging {
       )
     }.toSeq)
 
+  private def defaultHostedPartiesPageSizeMustBeLeqMaxPageSize(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] =
+    toValidated(config.participants.flatMap { case (name, nodeConfig) =>
+      nodeConfig.ledgerApi.stateService.pipe(ssc =>
+        Option.when(ssc.defaultHostedPartiesPageSize > ssc.maxHostedPartiesPageSize)(
+          s"Default hosted parties page size is larger than max page size ${ssc.maxHostedPartiesPageSize} in config for participant ${name.unwrap}"
+        )
+      )
+    }.toSeq)
+
   private def validateLegacyContractsV11Enabled(
       config: CantonConfig
   ): Validated[NonEmpty[Seq[String]], Unit] =
@@ -910,6 +1024,238 @@ object ConfigValidations extends NamedLogging {
             s"Set 'canton.parameters.non-standard-config = true' to override."
       }
 
+      errors.result()
+    }
+
+  /** The gRPC server configs of all local nodes. Note that their may be multiple configs per node.
+    */
+  private def serverConfigs(config: CantonConfig): Seq[(InstanceName, ServerConfig)] =
+    config.allLocalNodes.toSeq.flatMap { case (nodeName, nodeConfig) =>
+      (
+        Seq[ServerConfig](nodeConfig.adminApi) ++
+          (nodeConfig match {
+            case sequencer: SequencerNodeConfig =>
+              val bftEndpoints = sequencer.sequencer match {
+                case sequencerConfig: SequencerConfig.BftSequencer =>
+                  sequencerConfig.config.initialNetwork.map(_.serverEndpoint).toList
+                case _ => Nil
+              }
+              sequencer.publicApi +: bftEndpoints
+            case participant: ParticipantNodeConfig => Seq(participant.ledgerApi)
+            case _: MediatorNodeConfig => Nil // No public API
+            case _ => Nil // Tests
+          })
+      ).map(nodeName -> _)
+    }
+
+  private def serverConfigOnlyOneGrpcControlFlowMode(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] =
+    toValidated(serverConfigs(config).collect {
+      case (nodeName, serverConfig)
+          if serverConfig.flowControlWindow.isDefined && serverConfig.initialFlowControlWindow.isDefined =>
+        s"gRPC server config ('$nodeName', ${serverConfig.name}) has both " +
+          "flow-control-window and initial-flow-control-window set, " +
+          "but at most one of them should be set."
+    })
+
+  private def jwksCacheMinRefreshInterval(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] =
+    toValidated(serverConfigs(config).flatMap { case (nodeName, serverConfig) =>
+      val cacheConfig = serverConfig.jwksCacheConfig
+      val minRefreshInterval = cacheConfig.minRefreshInterval.underlying
+      val cacheExpiration = cacheConfig.cacheExpiration.underlying
+      val autoRefreshAfter = cacheConfig.autoRefreshAfter.underlying
+      val prefix = s"gRPC server config ('$nodeName', ${serverConfig.name}) has jwks-cache-config"
+      Seq(
+        Option.when(minRefreshInterval >= cacheExpiration)(
+          s"$prefix.min-refresh-interval ($minRefreshInterval) not less than " +
+            s"cache-expiration ($cacheExpiration), so keys expire before they can be refetched."
+        ),
+        Option.when(autoRefreshAfter > Duration.Zero && autoRefreshAfter < minRefreshInterval)(
+          s"$prefix.auto-refresh-after ($autoRefreshAfter) less than " +
+            s"min-refresh-interval ($minRefreshInterval), so background refreshes would only " +
+            "happen every min-refresh-interval."
+        ),
+      ).flatten
+    })
+
+  def clientChannelParamsOnlyOneGrpcControlFlowMode(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] =
+    toValidated {
+      val errors = Seq.newBuilder[String]
+
+      def validateFlowControlWindows(
+          flowControlWindow: Option[PositiveInt],
+          initialFlowControlWindow: Option[PositiveInt],
+          name: String,
+      ): Unit =
+        if (flowControlWindow.isDefined && initialFlowControlWindow.isDefined)
+          errors.addOne(
+            s"gRPC client channel config ($name) has both flow-control-window and initial-flow-control-window set, " +
+              "but at most one of them should be set."
+          )
+
+      def validateClientChannelParams(
+          clientChannelParams: ClientChannelParams,
+          name: String,
+      ): Unit =
+        validateFlowControlWindows(
+          clientChannelParams.flowControlWindow,
+          clientChannelParams.initialFlowControlWindow,
+          name,
+        )
+
+      config.parameters.clock match {
+        case ClockConfig.RemoteClock(remoteApi) =>
+          validateClientChannelParams(remoteApi.channel, "remote clock")
+        case _ => ()
+      }
+
+      config.allLocalNodes.foreach { case (nodeName, nodeConfig) =>
+        nodeConfig match {
+          case sequencer: SequencerNodeConfig =>
+            validateFlowControlWindows(
+              sequencer.sequencerClient.channelFlowControlWindow,
+              sequencer.sequencerClient.channelInitialFlowControlWindow,
+              s"local sequencer '$nodeName', sequencer client",
+            )
+            sequencer.sequencer match {
+              case sequencerConfig: SequencerConfig.BftSequencer =>
+                sequencerConfig.config.initialNetwork.foreach(initialNetwork =>
+                  initialNetwork.peerEndpoints.foreach { peerEndpoint =>
+                    validateClientChannelParams(
+                      peerEndpoint.channel,
+                      s"CantonBFT sequencer '$nodeName', P2P endpoint: ${peerEndpoint.endpointAsString}",
+                    )
+                  }
+                )
+              case _ => ()
+            }
+          case mediator: MediatorNodeConfig =>
+            validateFlowControlWindows(
+              mediator.sequencerClient.channelFlowControlWindow,
+              mediator.sequencerClient.channelInitialFlowControlWindow,
+              s"local mediator '$nodeName', sequencer client",
+            )
+          case participant: ParticipantNodeConfig =>
+            validateFlowControlWindows(
+              participant.sequencerClient.channelFlowControlWindow,
+              participant.sequencerClient.channelInitialFlowControlWindow,
+              s"local participant '$nodeName', sequencer client",
+            )
+          case _ => () // Tests
+        }
+      }
+
+      config.remoteSequencers.foreach { case (nodeName, nodeConfig) =>
+        validateClientChannelParams(
+          nodeConfig.clientAdminApi.channel,
+          s"remote sequencer '$nodeName', client admin API",
+        )
+        validateClientChannelParams(
+          nodeConfig.publicApi.channel,
+          s"remote sequencer '$nodeName', public API",
+        )
+        nodeConfig.grpcHealth.foreach(grpcHealth =>
+          validateClientChannelParams(
+            grpcHealth.channel,
+            s"remote sequencer '$nodeName', gRPC health",
+          )
+        )
+      }
+
+      config.remoteMediators.foreach { case (nodeName, nodeConfig) =>
+        validateClientChannelParams(
+          nodeConfig.clientAdminApi.channel,
+          s"remote mediator '$nodeName', client admin API",
+        )
+      }
+
+      config.remoteParticipants.foreach { case (nodeName, nodeConfig) =>
+        validateClientChannelParams(
+          nodeConfig.clientAdminApi.channel,
+          s"remote participant '$nodeName', client admin API",
+        )
+        validateClientChannelParams(
+          nodeConfig.clientLedgerApi.channel,
+          s"remote participant '$nodeName', ledger API",
+        )
+      }
+
+      errors.result()
+    }
+
+  def sequencerChannelsRequireNonStandardConfig(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = if (config.parameters.nonStandardConfig)
+    Validated.Valid(())
+  else
+    toValidated {
+      val errors = Seq.newBuilder[String]
+
+      config.sequencers.foreach { case (name, config) =>
+        if (config.parameters.alphaSequencerChannelSupport.nonEmpty) {
+          errors.addOne(
+            s"Sequencer node $name can only enable sequencer channels in non-standard config"
+          )
+        }
+      }
+
+      config.participants.foreach { case (name, config) =>
+        if (config.parameters.alphaAcsReplicationSupport.nonEmpty) {
+          errors.addOne(
+            s"Participant node $name can only enable ACS replication in non-standard config"
+          )
+        }
+      }
+      errors.result()
+    }
+
+  def enforceAcsReplicationSupportConstraints(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = toValidated {
+    val errors = Seq.newBuilder[String]
+
+    config.participants.foreach { case (name, config) =>
+      if (
+        config.parameters.alphaOnlinePartyReplicationSupport.nonEmpty && config.parameters.alphaAcsReplicationSupport.isEmpty
+      ) {
+        errors.addOne(
+          s"Participant node $name can only enable online party replication along with ACS replication"
+        )
+      }
+
+      config.parameters.alphaAcsReplicationSupport match {
+        case None =>
+        case Some(AlphaAcsReplicationConfig(source, _, _)) =>
+          if (source.acsBatchSize > source.acsReaderMaxQueueSize) {
+            errors.addOne(
+              s"Participant node $name ACS replication source ACS reader max queue size must be at least the ACS batch size"
+            )
+          }
+      }
+    }
+    errors.result()
+  }
+
+  def onlinePartyReplicationRequiresNonStandardConfig(
+      config: CantonConfig
+  ): Validated[NonEmpty[Seq[String]], Unit] = if (config.parameters.nonStandardConfig)
+    Validated.Valid(())
+  else
+    toValidated {
+      val errors = Seq.newBuilder[String]
+
+      config.participants.foreach { case (name, config) =>
+        if (config.parameters.alphaOnlinePartyReplicationSupport.nonEmpty) {
+          errors.addOne(
+            s"Participant node $name can only enable online party replication in non-standard config"
+          )
+        }
+      }
       errors.result()
     }
 }

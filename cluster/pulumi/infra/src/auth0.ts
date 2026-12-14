@@ -8,38 +8,43 @@ import {
   Auth0ClusterConfig,
   config,
   isMainNet,
-  clusterProdLike,
   Auth0NamespaceConfig,
-  DEFAULT_AUDIENCE,
   NamespacedAuth0Configs,
   fixedTokens,
+  ResolvedOutput,
+  resolvedOutput,
+  getApiAudience,
 } from '@canton-network/splice-pulumi-common';
 import { dsoSize } from '@canton-network/splice-pulumi-common-sv/src/dsoConfig';
 import {
   standardSvConfigsBasic,
   extraSvConfigsBasic,
 } from '@canton-network/splice-pulumi-common-sv/src/svConfigsBasic';
+import {
+  allValidatorsConfig,
+  validatorIngressName,
+} from '@canton-network/splice-pulumi-common-validator/src/config';
+import { auth0Config } from '@canton-network/splice-pulumi-common/src/auth0/config';
+import _ from 'lodash';
 
 function tokenLifetime(): number {
   return fixedTokens() ? 2592000 : 86400; // TODO(DACH-NY/canton-network-internal#2114): Move this to the cluster config? We want it to be long for fixed token clusters
 }
 
-function ledgerApiAudience(
+function createLedgerApiAudience(
   svNamespace: string,
   clusterBasename: string,
   auth0DomainProvider: auth0.Provider
-): pulumi.Output<string> {
-  if (isMainNet) {
-    // TODO(DACH-NY/canton-network-internal#2873): get rid of this
-    return pulumi.output('https://ledger_api.main.digitalasset.com');
-  }
-  if (clusterProdLike) {
+): ResolvedOutput<string> {
+  const audienceConfig = auth0Config.audiences.ledgerApi;
+  const identifier = getApiAudience('ledgerApi', svNamespace);
+  if (audienceConfig.type === 'namespaced-managed') {
     // On prod clusters, we create a ledger API per SV namespace
-    const auth0Api = new auth0.ResourceServer(
+    const resource = new auth0.ResourceServer(
       `LedgerApi${svNamespace.replace(/-/g, '')}`,
       {
         name: `Ledger API for SV ${svNamespace} on ${clusterBasename} (Pulumi managed)`,
-        identifier: `https://ledger_api.${svNamespace}.${clusterBasename}.canton.network`,
+        identifier,
         allowOfflineAccess: true, // TODO(DACH-NY/canton-network-internal#2114): is this still needed?
         tokenLifetime: tokenLifetime(),
       },
@@ -49,7 +54,7 @@ function ledgerApiAudience(
     new auth0.ResourceServerScopes(
       `LedgerApiScopes${svNamespace.replace(/-/g, '')}`,
       {
-        resourceServerIdentifier: auth0Api.identifier,
+        resourceServerIdentifier: resource.identifier,
         scopes: [
           {
             name: 'daml_ledger_api',
@@ -60,69 +65,83 @@ function ledgerApiAudience(
       { provider: auth0DomainProvider }
     );
 
-    return auth0Api.identifier;
+    return { value: identifier, output: resource.identifier };
   } else {
-    // On non-prod clusters, we currently use the hard-coded identifier that matches our docs, and the manually created auth0 API
-    return pulumi.output('https://canton.network.global');
+    return resolvedOutput(identifier);
   }
 }
 
-function svAppAudience(
+function createSvAppAudience(
   svNamespace: string,
   clusterBasename: string,
   auth0DomainProvider: auth0.Provider
-): pulumi.Output<string> {
-  if (isMainNet) {
-    // TODO(DACH-NY/canton-network-internal#2873): get rid of this
-    return pulumi.output('https://sv.main.digitalasset.com');
-  }
-  if (clusterProdLike) {
+): ResolvedOutput<string> {
+  const audienceConfig = auth0Config.audiences.svAppApi;
+  const identifier = getApiAudience('svAppApi', svNamespace);
+  if (audienceConfig.type === 'namespaced-managed') {
     // On prod clusters, we create a SV App API per SV namespace
-    const auth0Api = new auth0.ResourceServer(
+    const resource = new auth0.ResourceServer(
       `SvAppApi${svNamespace.replace(/-/g, '')}`,
       {
         name: `SV App API for SV ${svNamespace} on ${clusterBasename} (Pulumi managed)`,
-        identifier: `https://sv.${svNamespace}.${clusterBasename}.canton.network/api`,
+        identifier,
         allowOfflineAccess: true, // TODO(DACH-NY/canton-network-internal#2114): is this still needed?
         tokenLifetime: tokenLifetime(),
       },
       { provider: auth0DomainProvider }
     );
 
-    return auth0Api.identifier;
+    return { value: identifier, output: resource.identifier };
   } else {
-    // On non-prod clusters, we currently use the hard-coded identifier that matches our docs, and the manually created auth0 API (same one as ledger API)
-    return pulumi.output('https://canton.network.global');
+    return resolvedOutput(identifier);
   }
 }
 
-function validatorAppAudience(
+function createValidatorAppAudience(
   svNamespace: string,
   clusterBasename: string,
   auth0DomainProvider: auth0.Provider
-): pulumi.Output<string> {
-  if (isMainNet) {
-    // TODO(DACH-NY/canton-network-internal#2873): get rid of this
-    return pulumi.output('https://validator.main.digitalasset.com');
-  }
-  if (clusterProdLike) {
+): ResolvedOutput<string> {
+  const audienceConfig = auth0Config.audiences.validatorApi;
+  const identifier = getApiAudience('validatorApi', svNamespace);
+  if (audienceConfig.type === 'namespaced-managed') {
     // On prod clusters, we create a Validator App API per SV namespace
-    const auth0Api = new auth0.ResourceServer(
+    const resource = new auth0.ResourceServer(
       `ValidatorAppApi${svNamespace.replace(/-/g, '')}`,
       {
         name: `Validator App API for SV ${svNamespace} on ${clusterBasename} (Pulumi managed)`,
-        identifier: `https://validator.${svNamespace}.${clusterBasename}.canton.network/api`,
+        identifier,
         allowOfflineAccess: true, // TODO(DACH-NY/canton-network-internal#2114): is this still needed?
         tokenLifetime: tokenLifetime(),
       },
       { provider: auth0DomainProvider }
     );
 
-    return auth0Api.identifier;
+    return { value: identifier, output: resource.identifier };
   } else {
-    // On non-prod clusters, we currently use the hard-coded identifier that matches our docs, and the manually created auth0 API (same one as ledger API)
-    return pulumi.output('https://canton.network.global');
+    return resolvedOutput(identifier);
   }
+}
+
+function createParticipantAdminApiAudience(
+  namespace: string,
+  clusterBasename: string,
+  auth0DomainProvider: auth0.Provider
+): ResolvedOutput<string> {
+  const identifier = getApiAudience('participantAdminApi', namespace);
+  const resource = new auth0.ResourceServer(
+    `ParticipantAdminApi${namespace
+      .split('-')
+      .map(s => _.capitalize(s))
+      .join('')}`,
+    {
+      name: `Participant Admin API for SV ${namespace} on ${clusterBasename} (Pulumi managed)`,
+      identifier,
+      tokenLifetime: tokenLifetime(),
+    },
+    { provider: auth0DomainProvider }
+  );
+  return { value: identifier, output: resource.identifier };
 }
 
 function newM2MApp(
@@ -130,11 +149,12 @@ function newM2MApp(
   name: string,
   description: string,
   clusterBasename: string,
-  ledgerApiAud: pulumi.Output<string>,
-  appAud: pulumi.Output<string>,
+  ledgerApiAud: ResolvedOutput<string>,
+  participantAdminApiAud: ResolvedOutput<string>,
+  appAud: ResolvedOutput<string>,
   auth0DomainProvider: auth0.Provider
 ): auth0.Client {
-  const ret = new auth0.Client(
+  const client = new auth0.Client(
     resourceName,
     {
       name: `${name} (Pulumi managed, ${clusterBasename})`,
@@ -144,88 +164,91 @@ function newM2MApp(
     { provider: auth0DomainProvider }
   );
 
-  pulumi.all([ledgerApiAud, appAud]).apply(([ledgerApiAudValue, appAudValue]) => {
+  new auth0.ClientGrant(
+    `${resourceName}LedgerGrant`,
+    {
+      clientId: client.id,
+      audience: ledgerApiAud.output,
+      scopes: ['daml_ledger_api'],
+    },
+    {
+      provider: auth0DomainProvider,
+    }
+  );
+
+  new auth0.ClientGrant(
+    `${resourceName}ParticipantAdminGrant`,
+    {
+      clientId: client.id,
+      audience: participantAdminApiAud.output,
+      allowAllScopes: true,
+    },
+    {
+      provider: auth0DomainProvider,
+    }
+  );
+
+  // TODO(#2873): Of course on MainNet we use a different default audience...
+  const legacyLedgerApiAud = isMainNet
+    ? 'https://ledger_api.main.digitalasset.com'
+    : 'https://canton.network.global';
+  if (ledgerApiAud.value !== legacyLedgerApiAud) {
+    // TODO(#2873): For now, we also grant all apps access to the old default ledger API
+    // audience, to un-break it until we clean up the audiences we use.
     new auth0.ClientGrant(
-      `${resourceName}LedgerGrant`,
+      `${resourceName}LegacyGrant`,
       {
-        clientId: ret.id,
-        audience: ledgerApiAudValue,
+        clientId: client.id,
+        audience: legacyLedgerApiAud,
         scopes: ['daml_ledger_api'],
       },
       {
         provider: auth0DomainProvider,
       }
     );
+  }
 
-    // TODO(DACH-NY/canton-network-internal#2873): Of course on MainNet we use a different default audience...
-    const legacyLedgerApiAud = isMainNet
-      ? 'https://ledger_api.main.digitalasset.com'
-      : 'https://canton.network.global';
-    if (ledgerApiAudValue !== legacyLedgerApiAud) {
-      // TODO(DACH-NY/canton-network-internal#2873): For now, we also grant all apps access to the old default ledger API
-      // audience, to un-break it until we clean up the audiences we use.
-      new auth0.ClientGrant(
-        `${resourceName}LegacyGrant`,
-        {
-          clientId: ret.id,
-          audience: legacyLedgerApiAud,
-          scopes: ['daml_ledger_api'],
-        },
-        {
-          provider: auth0DomainProvider,
-        }
-      );
-    }
+  if (ledgerApiAud.value !== appAud.value) {
+    new auth0.ClientGrant(
+      `${resourceName}AppGrant`,
+      {
+        clientId: client.id,
+        audience: appAud.output,
+        scopes: [],
+      },
+      {
+        provider: auth0DomainProvider,
+      }
+    );
+  }
 
-    if (ledgerApiAudValue !== appAudValue) {
-      new auth0.ClientGrant(
-        `${resourceName}AppGrant`,
-        {
-          clientId: ret.id,
-          audience: appAudValue,
-          scopes: [],
-        },
-        {
-          provider: auth0DomainProvider,
-        }
-      );
-    }
-  });
-
-  return ret;
+  return client;
 }
 
-function newUiApp(
-  resourceName: string,
-  name: string,
-  description: string,
-  urlPrefixes: string[],
-  ingressName: string,
-  clusterBasename: string,
-  clusterDnsNames: string[],
-  auth0DomainProvider: auth0.Provider,
-  extraUrls: string[] = []
-): auth0.Client {
-  const urls = urlPrefixes
-    .map(prefix => {
-      return clusterDnsNames.map(dnsName => {
-        return `https://${prefix}.${ingressName}.${dnsName}`;
-      });
-    })
-    .flat()
-    .concat(extraUrls);
+interface SpaClientArgs {
+  name: string;
+  description: string;
+  clusterBasename: string;
+  origins: string[];
+  callbacks: string[];
+}
 
+function newSpaClient(
+  resourceName: string,
+  args: SpaClientArgs,
+  auth0DomainProvider: auth0.Provider
+): auth0.Client {
   const ret = new auth0.Client(
     resourceName,
     {
-      name: `${name} (Pulumi managed, ${clusterBasename})`,
+      name: `${args.name} (Pulumi managed, ${args.clusterBasename})`,
       appType: 'spa',
-      callbacks: urls,
-      allowedOrigins: urls,
-      allowedLogoutUrls: urls,
-      webOrigins: urls,
+      callbacks: args.callbacks,
+      allowedOrigins: args.origins,
+      allowedLogoutUrls: args.origins,
+      webOrigins: args.origins,
       crossOriginAuth: false,
-      description: ` ** Managed by Pulumi, do not edit manually **\n${description}`,
+      description: ` ** Managed by Pulumi, do not edit manually **\n${args.description}`,
       oidcConformant: true,
       grantTypes: ['authorization_code', 'implicit', 'refresh_token'],
       refreshToken: {
@@ -254,6 +277,39 @@ function newUiApp(
   return ret;
 }
 
+function newUiApp(
+  resourceName: string,
+  name: string,
+  description: string,
+  urlPrefixes: string[],
+  ingressName: string,
+  clusterBasename: string,
+  clusterDnsNames: string[],
+  auth0DomainProvider: auth0.Provider,
+  extraUrls: string[] = []
+): auth0.Client {
+  const urls = urlPrefixes
+    .map(prefix => {
+      return clusterDnsNames.map(dnsName => {
+        return `https://${prefix}.${ingressName}.${dnsName}`;
+      });
+    })
+    .flat()
+    .concat(extraUrls);
+
+  return newSpaClient(
+    resourceName,
+    {
+      name,
+      description,
+      clusterBasename,
+      origins: urls,
+      callbacks: urls,
+    },
+    auth0DomainProvider
+  );
+}
+
 interface BackendAuth0Params {
   name: string;
   clientId: string;
@@ -274,15 +330,21 @@ function auth0ForSvNamespace(
   ingressName: string,
   dnsNames: string[]
 ): pulumi.Output<Auth0NamespaceConfig> {
-  const ledgerApiAud = ledgerApiAudience(namespace, clusterBasename, provider);
-  const svAppAud = svAppAudience(namespace, clusterBasename, provider);
-  const validatorAud = validatorAppAudience(namespace, clusterBasename, provider);
+  const ledgerApiAud = createLedgerApiAudience(namespace, clusterBasename, provider);
+  const svAppAud = createSvAppAudience(namespace, clusterBasename, provider);
+  const validatorAud = createValidatorAppAudience(namespace, clusterBasename, provider);
+  const participantAdminApiAud = createParticipantAdminApiAudience(
+    namespace,
+    clusterBasename,
+    provider
+  );
   const validatorApp = newM2MApp(
     `${namespace.replace(/-/g, '')}ValidatorBackendApp`,
     `${namespace.replace(/-/g, '').toUpperCase()} Validator Backend`,
     `Used for the Validator backend for SV ${namespace} on ${clusterBasename}`,
     clusterBasename,
     ledgerApiAud,
+    participantAdminApiAud,
     validatorAud,
     provider
   );
@@ -292,6 +354,7 @@ function auth0ForSvNamespace(
     `Used for the SV backend for SV ${namespace} on ${clusterBasename}`,
     clusterBasename,
     ledgerApiAud,
+    participantAdminApiAud,
     svAppAud,
     provider
   );
@@ -307,27 +370,26 @@ function auth0ForSvNamespace(
   );
 
   return pulumi
-    .all([ledgerApiAud, svAppAud, validatorAud, validatorApp.id, svApp.id, uiApp.id])
-    .apply(
-      ([ledgerApiAudValue, svAppAudValue, validatorAudValue, validatorAppId, svAppId, uiAppId]) => {
-        return {
-          audiences: {
-            ledgerApi: ledgerApiAudValue,
-            svAppApi: svAppAudValue,
-            validatorApi: validatorAudValue,
-          },
-          backendClientIds: {
-            validator: validatorAppId,
-            svApp: svAppId,
-          },
-          uiClientIds: {
-            sv: uiAppId,
-            wallet: uiAppId,
-            cns: uiAppId,
-          },
-        };
-      }
-    );
+    .all([validatorApp.id, svApp.id, uiApp.id])
+    .apply(([validatorAppId, svAppId, uiAppId]) => {
+      return {
+        audiences: {
+          ledgerApi: ledgerApiAud.value,
+          participantAdminApi: participantAdminApiAud.value,
+          svAppApi: svAppAud.value,
+          validatorApi: validatorAud.value,
+        },
+        backendClientIds: {
+          validator: validatorAppId,
+          svApp: svAppId,
+        },
+        uiClientIds: {
+          sv: uiAppId,
+          wallet: uiAppId,
+          cns: uiAppId,
+        },
+      };
+    });
 }
 
 function svsOnlyAuth0(
@@ -336,8 +398,7 @@ function svsOnlyAuth0(
   provider: auth0.Provider,
   svs: svAuth0Params[],
   auth0Domain: string,
-  auth0MgtClientId: string,
-  fixedTokenCacheName: string
+  auth0MgtClientId: string
 ): pulumi.Output<Auth0Config> {
   const svAuth0CfgPromises = svs.map(sv => {
     const auth0NamespaceConfig = auth0ForSvNamespace(
@@ -366,7 +427,6 @@ function svsOnlyAuth0(
   return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: fixedTokenCacheName,
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       // TODO(tech-debt) We don't seem to set this anywhere?
@@ -405,8 +465,7 @@ function mainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Outpu
     provider,
     [sv1, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'DO_NOT_USE'
+    auth0MgtClientId
   );
 }
 
@@ -440,8 +499,7 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     provider,
     [...standardSvs, ...extraSvs],
     auth0Domain,
-    auth0MgtClientId,
-    'auth0-fixed-token-cache'
+    auth0MgtClientId
   );
 
   const validator1UiApp = newUiApp(
@@ -454,27 +512,38 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     dnsNames,
     provider
   );
-  const validator1Auth0Config: pulumi.Output<Auth0NamespaceConfig> = validator1UiApp.id.apply(
-    clientId => {
+  const validator1WalletGatewayApp = newWalletGatewayApp(
+    'validator1WalletGatewayApp',
+    'Validator1 Wallet Gateway',
+    'Used for the Wallet Gateway UI login for the standalone Validator1',
+    'validator1',
+    clusterBasename,
+    dnsNames,
+    provider
+  );
+  const validator1Auth0Config: pulumi.Output<Auth0NamespaceConfig> = pulumi
+    .all([validator1UiApp.id, validator1WalletGatewayApp.id])
+    .apply(([clientId, walletGatewayClientId]) => {
       return {
         audiences: {
-          ledgerApi: DEFAULT_AUDIENCE,
-          validatorApi: DEFAULT_AUDIENCE,
+          ledgerApi: getApiAudience('ledgerApi', 'validator1'),
+          participantAdminApi: getApiAudience('participantAdminApi', 'validator1'),
+          validatorApi: getApiAudience('validatorApi', 'validator1'),
         },
         backendClientIds: {
           // hardcoded client IDs
           // TODO(tech-debt) consider folding into main config or into `config.yaml`
-          // TODO(DACH-NY/canton-network-internal#2873): consider creating these apps in pulumi instead
+          // TODO(#2873): consider creating these apps in pulumi instead
           validator: 'cf0cZaTagQUN59C1HBL2udiIBdFh2CWq',
         },
         uiClientIds: {
           wallet: clientId,
           cns: clientId,
           splitwell: clientId,
+          walletGateway: walletGatewayClientId,
         },
       };
-    }
-  );
+    });
 
   const splitwellUiApp = newUiApp(
     'SplitwellUiApp',
@@ -490,13 +559,14 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     clientId => {
       return {
         audiences: {
-          ledgerApi: DEFAULT_AUDIENCE,
-          validatorApi: DEFAULT_AUDIENCE,
+          ledgerApi: getApiAudience('ledgerApi', 'splitwell'),
+          participantAdminApi: getApiAudience('participantAdminApi', 'splitwell'),
+          validatorApi: getApiAudience('validatorApi', 'splitwell'),
         },
         backendClientIds: {
           // hardcoded client IDs
           // TODO(tech-debt) consider folding into main config or into `config.yaml`
-          // TODO(DACH-NY/canton-network-internal#2873): consider creating these apps in pulumi instead
+          // TODO(#2873): consider creating these apps in pulumi instead
           validator: 'hqpZ6TP0wGyG2yYwhH6NLpuo0MpJMQZW',
           splitwell: 'ekPlYxilradhEnpWdS80WfW63z1nHvKy',
         },
@@ -519,6 +589,31 @@ function nonMainNetAuth0(clusterBasename: string, dnsNames: string[]): pulumi.Ou
     });
 }
 
+function newWalletGatewayApp(
+  resourceName: string,
+  name: string,
+  description: string,
+  ingressName: string,
+  clusterBasename: string,
+  clusterDnsNames: string[],
+  auth0DomainProvider: auth0.Provider
+): auth0.Client {
+  const origins = clusterDnsNames.map(dnsName => `https://walletgateway.${ingressName}.${dnsName}`);
+
+  return newSpaClient(
+    resourceName,
+    {
+      name,
+      description,
+      clusterBasename,
+      origins,
+      // The gateway completes the login on /callback/ (with the trailing slash) rather than on the origin.
+      callbacks: origins.map(origin => `${origin}/callback/`),
+    },
+    auth0DomainProvider
+  );
+}
+
 function svRunbookAuth0(
   clusterBasename: string,
   dnsNames: string[],
@@ -532,9 +627,9 @@ function svRunbookAuth0(
   svBackendClientId: string,
   validatorBackendClientId: string,
   ledgerApiAudience: string,
+  participantAdminApiAudience: string,
   svApiAudience: string,
-  validatorApiAudience: string,
-  fixedTokenCacheName: string
+  validatorApiAudience: string
 ): pulumi.Output<Auth0Config> {
   const provider = new auth0.Provider(auth0ProviderName, {
     domain: auth0Domain,
@@ -580,6 +675,7 @@ function svRunbookAuth0(
       namespacedConfig[namespace] = {
         audiences: {
           ledgerApi: ledgerApiAudience,
+          participantAdminApi: participantAdminApiAudience,
           svAppApi: svApiAudience,
           validatorApi: validatorApiAudience,
         },
@@ -596,10 +692,70 @@ function svRunbookAuth0(
 
       return {
         namespacedConfigs: namespacedConfig,
-        fixedTokenCacheName: fixedTokenCacheName,
         auth0Domain: auth0Domain,
         auth0MgtClientId: auth0MgtClientId,
         auth0MgtClientSecret: '',
+      };
+    });
+}
+
+function auth0ForValidatorNamespace(
+  clusterBasename: string,
+  namespace: string,
+  provider: auth0.Provider,
+  ingressName: string,
+  dnsNames: string[]
+): pulumi.Output<Auth0NamespaceConfig> {
+  const resourcePrefix = namespace.replace(/-/g, '');
+  const walletUiApp = newUiApp(
+    `${resourcePrefix}WalletUi`,
+    `Wallet UI (${namespace})`,
+    `Used for the Wallet UI for validator ${namespace}`,
+    ['wallet'],
+    ingressName,
+    clusterBasename,
+    dnsNames,
+    provider,
+    ['http://localhost:3000', 'http://wallet.localhost']
+  );
+  const ansUiApp = newUiApp(
+    `${resourcePrefix}CnsUi`,
+    `ANS UI (${namespace})`,
+    `Used for the ANS UI for validator ${namespace}`,
+    [ansDomainPrefix],
+    ingressName,
+    clusterBasename,
+    dnsNames,
+    provider,
+    ['http://localhost:3001', 'http://ans.localhost']
+  );
+  const walletGatewayApp = newWalletGatewayApp(
+    `${resourcePrefix}WalletGatewayApp`,
+    `Wallet Gateway (${namespace})`,
+    `Used for the Wallet Gateway UI login for validator ${namespace}`,
+    ingressName,
+    clusterBasename,
+    dnsNames,
+    provider
+  );
+
+  return pulumi
+    .all([walletUiApp.id, ansUiApp.id, walletGatewayApp.id])
+    .apply(([walletUiAppId, ansUiAppId, walletGatewayAppId]) => {
+      return {
+        audiences: {
+          ledgerApi: getApiAudience('ledgerApi', namespace),
+          participantAdminApi: getApiAudience('participantAdminApi', namespace),
+          validatorApi: getApiAudience('validatorApi', namespace),
+        },
+        backendClientIds: {
+          validator: 'cznBUeB70fnpfjaq9TzblwiwjkVyvh5z',
+        },
+        uiClientIds: {
+          wallet: walletUiAppId,
+          cns: ansUiAppId,
+          walletGateway: walletGatewayAppId,
+        },
       };
     });
 }
@@ -618,49 +774,34 @@ function validatorRunbookAuth0(
     clientSecret: auth0MgtClientSecret,
   });
 
-  const walletUiApp = newUiApp(
-    'validatorWalletUi',
-    'Wallet UI',
-    'Used for the Wallet UI for the validator runbook',
-    ['wallet'],
-    'validator',
-    clusterBasename,
-    dnsNames,
-    provider,
-    ['http://localhost:3000', 'http://wallet.localhost']
-  );
-  const ansUiApp = newUiApp(
-    'validatorCnsUi',
-    'ANS UI',
-    'Used for the ANS UI for the validator runbook',
-    [ansDomainPrefix],
-    'validator',
-    clusterBasename,
-    dnsNames,
-    provider,
-    ['http://localhost:3001', 'http://ans.localhost']
-  );
+  const validatorAuth0CfgPromises = Object.values(allValidatorsConfig).map(validator => {
+    const namespace = validator.namespace;
+    const auth0NamespaceConfig = auth0ForValidatorNamespace(
+      clusterBasename,
+      namespace,
+      provider,
+      validatorIngressName(validator),
+      dnsNames
+    );
+    return auth0NamespaceConfig.apply(cfg => ({
+      namespace: namespace,
+      cfg: cfg,
+    }));
+  });
 
-  return pulumi.all([walletUiApp.id, ansUiApp.id]).apply(([walletUiAppId, ansUiAppId]) => {
-    const namespacedConfig: NamespacedAuth0Configs = {
-      validator: {
-        audiences: {
-          ledgerApi: 'https://ledger_api.example.com', // The Ledger API in the validator-test tenant
-          validatorApi: 'https://validator.example.com/api', // The Validator App API in the validator-test tenant
-        },
-        backendClientIds: {
-          validator: 'cznBUeB70fnpfjaq9TzblwiwjkVyvh5z',
-        },
-        uiClientIds: {
-          wallet: walletUiAppId,
-          cns: ansUiAppId,
-        },
+  const namespacedConfig = pulumi.all(validatorAuth0CfgPromises).apply(cfgs => {
+    return cfgs.reduce(
+      (acc: Record<string, Auth0NamespaceConfig>, validatorCfg) => {
+        acc[validatorCfg.namespace] = validatorCfg.cfg;
+        return acc;
       },
-    };
+      {} as Record<string, Auth0NamespaceConfig>
+    );
+  });
 
+  return namespacedConfig.apply(namespacedConfig => {
     return {
       namespacedConfigs: namespacedConfig,
-      fixedTokenCacheName: 'auth0-fixed-token-cache-validator-test',
       auth0Domain: auth0Domain,
       auth0MgtClientId: auth0MgtClientId,
       auth0MgtClientSecret: '',
@@ -694,10 +835,10 @@ export function configureAuth0(
       'sv',
       'bUfFRpl2tEfZBB7wzIo9iRNGTj8wMeIn',
       'uxeQGIBKueNDmugVs1RlMWEUZhZqyLyr',
-      'https://ledger_api.example.com',
-      'https://sv.example.com/api',
-      'https://validator.example.com/api',
-      'auth0-fixed-token-cache-sv-test'
+      getApiAudience('ledgerApi', 'sv'),
+      getApiAudience('participantAdminApi', 'sv'),
+      getApiAudience('svAppApi', 'sv'),
+      getApiAudience('validatorApi', 'sv')
     );
     const validatorRunbookAuth0Cfg = validatorRunbookAuth0(clusterBasename, dnsNames);
 

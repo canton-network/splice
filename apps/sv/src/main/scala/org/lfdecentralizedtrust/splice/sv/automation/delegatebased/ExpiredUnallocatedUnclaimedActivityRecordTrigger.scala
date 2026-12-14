@@ -57,5 +57,10 @@ class ExpiredUnallocatedUnclaimedActivityRecordTrigger(
         .submit(Seq(store.key.svParty), Seq(store.key.dsoParty), cmd)
         .noDedup
         .yieldUnit()
-    } yield TaskSuccess("archived expired unallocated unclaimed activity record")
+    } yield {
+      logger.warn(
+        s"Unallocated unclaimed activity record ${co.work.contractId} for ${co.work.payload.amount} to ${co.work.payload.beneficiary} expired without being allocated"
+      )
+      TaskSuccess("archived expired unallocated unclaimed activity record")
+    }
 }

@@ -5,25 +5,36 @@ package com.digitalasset.canton.data
 
 import cats.syntax.either.*
 import cats.syntax.functor.*
-import cats.syntax.traverse.toTraverseOps
-import com.digitalasset.canton.ProtoDeserializationError.{
-  ContractDeserializationError,
-  InvariantViolation,
-  OtherError,
-}
-import com.digitalasset.canton.ReassignmentCounter
-import com.digitalasset.canton.crypto.*
+import com.digitalasset.canton.ProtoDeserializationError.{InvariantViolation, OtherError}
+import com.digitalasset.canton.crypto.{CryptoPureApi, HashOps, HashPurpose, Salt, Signature}
 import com.digitalasset.canton.data.MerkleTree.RevealSubtree
 import com.digitalasset.canton.data.ReassignmentRef.ContractIdRef
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrintingCompanion}
 import com.digitalasset.canton.protocol.messages.UnassignmentMediatorMessage
-import com.digitalasset.canton.protocol.{v30, *}
+import com.digitalasset.canton.protocol.{RootHash, Stakeholders, ViewHash, v30, v31}
 import com.digitalasset.canton.sequencing.protocol.MediatorGroupRecipient
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
-import com.digitalasset.canton.topology.{ParticipantId, PhysicalSynchronizerId, UniqueIdentifier}
+import com.digitalasset.canton.topology.{ParticipantId, PhysicalSynchronizerId}
 import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
-import com.digitalasset.canton.version.*
+import com.digitalasset.canton.validation.ProtoUnvalidated.syntax.*
+import com.digitalasset.canton.validation.{
+  ProtoUnvalidatedSeq,
+  ProtoUnvalidatedString,
+  ProtoValidation,
+}
+import com.digitalasset.canton.version.{
+  EmptyOptionExactlyUntilExclusive,
+  HasProtocolVersionedWrapper,
+  HasToByteString,
+  ProtoVersion,
+  ProtocolVersion,
+  ProtocolVersionValidation,
+  RepresentativeProtocolVersion,
+  VersionedProtoCodec,
+  VersioningCompanionContext,
+  VersioningCompanionContextMemoization,
+}
 import com.google.protobuf.ByteString
 
 import java.util.UUID
@@ -73,10 +84,8 @@ final case class UnassignmentViewTree(
       UnassignmentMediatorMessage.protocolVersionRepresentativeFor(protocolVersion)
     )
 
-  override protected def pretty: Pretty[UnassignmentViewTree] = prettyOfClass(
-    param("common data", _.commonData),
-    param("view", _.view),
-  )
+  override def prettyCompanion: PrettyPrintingCompanion[UnassignmentViewTree] =
+    UnassignmentViewTree
 
   @transient override protected lazy val companionObj: UnassignmentViewTree.type =
     UnassignmentViewTree
@@ -86,12 +95,18 @@ object UnassignmentViewTree
     extends VersioningCompanionContext[
       UnassignmentViewTree,
       (HashOps, Source[ProtocolVersionValidation]),
-    ] {
+    ]
+    with PrettyPrintingCompanion[UnassignmentViewTree] {
 
   override val name: String = "UnassignmentViewTree"
 
+  override protected val pretty: Pretty[UnassignmentViewTree] = prettyOfClass(
+    param("common data", _.commonData),
+    param("view", _.view),
+  )
+
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v34)(v30.ReassignmentViewTree)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(v30.ReassignmentViewTree)(
       supportedProtoVersion(_)((context, proto) => fromProtoV30(context)(proto)),
       _.toProtoV30,
     )
@@ -168,6 +183,9 @@ final case class UnassignmentCommonData private (
   @transient override protected lazy val companionObj: UnassignmentCommonData.type =
     UnassignmentCommonData
 
+  // Ensures the invariants hold
+  validateInstance().valueOr(err => throw new IllegalArgumentException(err))
+
   protected def toProtoV30: v30.UnassignmentCommonData =
     v30.UnassignmentCommonData(
       salt = Some(salt.toProtoV30),
@@ -176,7 +194,20 @@ final case class UnassignmentCommonData private (
       stakeholders = Some(stakeholders.toProtoV30),
       uuid = ProtoConverter.UuidConverter.toProtoPrimitive(uuid),
       submitterMetadata = Some(submitterMetadata.toProtoV30),
-      reassigningParticipantUids = reassigningParticipants.toSeq.map(_.uid.toProtoPrimitive),
+      reassigningParticipantUids =
+        reassigningParticipants.toSeq.map(p => p.uid.toProtoPrimitive.toProtoUnvalidated),
+    )
+
+  protected def toProtoV31: v31.UnassignmentCommonData =
+    v31.UnassignmentCommonData(
+      salt = Some(salt.toProtoV30),
+      sourcePhysicalSynchronizerId = sourceSynchronizerId.unwrap.toProtoPrimitive,
+      sourceMediatorGroup = sourceMediatorGroup.group.value,
+      stakeholders = Some(stakeholders.toProtoV30),
+      uuid = ProtoConverter.UuidConverter.toProtoPrimitive(uuid),
+      submitterMetadata = Some(submitterMetadata.toProtoV31),
+      reassigningParticipantUids =
+        reassigningParticipants.toSeq.map(p => p.uid.toProtoPrimitive.toProtoUnvalidated),
     )
 
   override protected[this] def toByteStringUnmemoized: ByteString =
@@ -184,7 +215,19 @@ final case class UnassignmentCommonData private (
 
   override def hashPurpose: HashPurpose = HashPurpose.UnassignmentCommonData
 
-  override protected def pretty: Pretty[UnassignmentCommonData] = prettyOfClass(
+  override def prettyCompanion: PrettyPrintingCompanion[UnassignmentCommonData] =
+    UnassignmentCommonData
+}
+
+object UnassignmentCommonData
+    extends VersioningCompanionContextMemoization[
+      UnassignmentCommonData,
+      HashOps,
+    ]
+    with PrettyPrintingCompanion[UnassignmentCommonData] {
+  override val name: String = "UnassignmentCommonData"
+
+  override protected val pretty: Pretty[UnassignmentCommonData] = prettyOfClass(
     param("submitter metadata", _.submitterMetadata),
     param("source synchronizer id", _.sourceSynchronizerId),
     param("source mediator group", _.sourceMediatorGroup),
@@ -193,21 +236,31 @@ final case class UnassignmentCommonData private (
     param("uuid", _.uuid),
     param("salt", _.salt),
   )
-}
-
-object UnassignmentCommonData
-    extends VersioningCompanionContextMemoization[
-      UnassignmentCommonData,
-      HashOps,
-    ] {
-  override val name: String = "UnassignmentCommonData"
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v34)(v30.UnassignmentCommonData)(
-      supportedProtoVersionMemoized(_)(fromProtoV30),
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(v30.UnassignmentCommonData)(
+      supportedProtoVersionMemoizedPVV(_)(fromProtoV30),
       _.toProtoV30,
-    )
+    ),
+    ProtoVersion(31) -> VersionedProtoCodec(ProtocolVersion.v38)(
+      v31.UnassignmentCommonData
+    )(
+      supportedProtoVersionMemoizedPVV(_)(fromProtoV31),
+      _.toProtoV31,
+    ),
   )
+
+  private[data] val maxSequencingTimeInvariant = EmptyOptionExactlyUntilExclusive[
+    UnassignmentCommonData,
+    UnassignmentCommonData.type,
+    CantonTimestamp,
+  ](
+    _.submitterMetadata.maxSequencingTime,
+    "submitterMetadata.maxSequencingTime",
+    protocolVersionRepresentativeFor(ProtocolVersion.v38),
+  )
+
+  override val invariants = Seq(maxSequencingTimeInvariant)
 
   def create(hashOps: HashOps)(
       salt: Salt,
@@ -229,6 +282,7 @@ object UnassignmentCommonData
   )(hashOps, protocolVersionRepresentativeFor(sourceProtocolVersion.value), None)
 
   private[this] def fromProtoV30(
+      pvv: ProtocolVersionValidation,
       hashOps: HashOps,
       unassignmentCommonDataP: v30.UnassignmentCommonData,
   )(
@@ -245,9 +299,84 @@ object UnassignmentCommonData
     ) = unassignmentCommonDataP
 
     for {
+      submitterMetadata <- ProtoConverter
+        .required("submitter_metadata", submitterMetadataPO)
+        .flatMap(ReassignmentSubmitterMetadata.fromProtoV30(pvv, _))
+      rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
+      unassignmentCommonData <- fromProto(
+        pvv,
+        hashOps,
+        saltP,
+        sourceSynchronizerP,
+        stakeholdersP,
+        reassigningParticipantUidsP,
+        uuidP,
+        sourceMediatorGroupP,
+        submitterMetadata,
+        rpv,
+      )(bytes)
+    } yield unassignmentCommonData
+  }
+
+  private[this] def fromProtoV31(
+      pvv: ProtocolVersionValidation,
+      hashOps: HashOps,
+      unassignmentCommonDataP: v31.UnassignmentCommonData,
+  )(
+      bytes: ByteString
+  ): ParsingResult[UnassignmentCommonData] = {
+    val v31.UnassignmentCommonData(
+      saltP,
+      sourceSynchronizerP,
+      stakeholdersP,
+      reassigningParticipantUidsP,
+      uuidP,
+      sourceMediatorGroupP,
+      submitterMetadataPO,
+    ) = unassignmentCommonDataP
+
+    for {
+      submitterMetadata <- ProtoConverter
+        .required("submitter_metadata", submitterMetadataPO)
+        .flatMap(ReassignmentSubmitterMetadata.fromProtoV31(pvv, _))
+      rpv <- protocolVersionRepresentativeFor(ProtoVersion(31))
+      unassignmentCommonData <- fromProto(
+        pvv,
+        hashOps,
+        saltP,
+        sourceSynchronizerP,
+        stakeholdersP,
+        reassigningParticipantUidsP,
+        uuidP,
+        sourceMediatorGroupP,
+        submitterMetadata,
+        rpv,
+      )(bytes)
+    } yield unassignmentCommonData
+  }
+
+  private[this] def fromProto(
+      pvv: ProtocolVersionValidation,
+      hashOps: HashOps,
+      saltP: Option[com.digitalasset.canton.crypto.v30.Salt],
+      sourceSynchronizerP: ProtoUnvalidatedString,
+      stakeholdersP: Option[v30.Stakeholders],
+      reassigningParticipantUidsP: ProtoUnvalidatedSeq[ProtoUnvalidatedString],
+      uuidP: ProtoUnvalidatedString,
+      sourceMediatorGroupP: Int,
+      submitterMetadata: ReassignmentSubmitterMetadata,
+      rpv: RepresentativeProtocolVersion[UnassignmentCommonData.type],
+  )(
+      bytes: ByteString
+  ): ParsingResult[UnassignmentCommonData] =
+    for {
       salt <- ProtoConverter.parseRequired(Salt.fromProtoV30, "salt", saltP)
-      sourceSynchronizerId <- PhysicalSynchronizerId
-        .fromProtoPrimitive(sourceSynchronizerP, "source_physical_synchronizer_id")
+      sourceSynchronizerId <- ProtoValidation
+        .validateThen(
+          sourceSynchronizerP,
+          "source_physical_synchronizer_id",
+          pvv,
+        )(PhysicalSynchronizerId.fromProtoPrimitive)
         .map(Source(_))
       sourceMediatorGroup <- ProtoConverter.parseNonNegativeInt(
         "source_mediator_group",
@@ -255,22 +384,23 @@ object UnassignmentCommonData
       )
 
       stakeholders <- ProtoConverter.parseRequired(
-        Stakeholders.fromProtoV30,
+        Stakeholders.fromProtoV30(pvv, _),
         "stakeholders",
         stakeholdersP,
       )
-      reassigningParticipants <- reassigningParticipantUidsP.traverse(uid =>
-        UniqueIdentifier
-          .fromProtoPrimitive(uid, "reassigning_participant_uids")
-          .map(ParticipantId(_))
+      reassigningParticipants <- ProtoValidation
+        .validateThen(
+          reassigningParticipantUidsP,
+          "reassigning_participant_uids",
+          pvv,
+          ProtoValidation.MaxCollectionSize,
+        )(
+          ParticipantId.fromProtoPrimitiveUid
+        )
+
+      uuid <- ProtoValidation.validateThen(uuidP, "uuid", pvv)(
+        ProtoConverter.UuidConverter.fromProtoPrimitive
       )
-
-      uuid <- ProtoConverter.UuidConverter.fromProtoPrimitive(uuidP)
-      submitterMetadata <- ProtoConverter
-        .required("submitter_metadata", submitterMetadataPO)
-        .flatMap(ReassignmentSubmitterMetadata.fromProtoV30)
-
-      rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
     } yield UnassignmentCommonData(
       salt,
       sourceSynchronizerId,
@@ -280,21 +410,18 @@ object UnassignmentCommonData
       uuid,
       submitterMetadata,
     )(hashOps, rpv, Some(bytes))
-  }
 }
 
 /** Aggregates the data of an unassignment request that is only sent to the involved participants
   */
 /** @param salt
   *   The salt used to blind the Merkle hash.
-  * @param contract
-  *   Contract being reassigned
+  * @param contracts
+  *   The contracts being reassigned
   * @param targetSynchronizerId
   *   The synchronizer to which the contract is reassigned.
   * @param targetTimestamp
   *   The timestamp of the topology on the target synchronizer to use for validations.
-  * @param targetProtocolVersion
-  *   Protocol version of the target synchronizer
   */
 final case class UnassignmentView private (
     override val salt: Salt,
@@ -323,15 +450,26 @@ final case class UnassignmentView private (
       salt = Some(salt.toProtoV30),
       targetPhysicalSynchronizerId = targetSynchronizerId.unwrap.toProtoPrimitive,
       targetTimestamp = targetTimestamp.unwrap.toProtoPrimitive,
-      contracts = contracts.contracts.map { reassign =>
-        v30.ActiveContract(
-          reassign.contract.encoded,
-          reassign.counter.toProtoPrimitive,
-        )
-      },
+      contracts = contracts.contracts.map(_.toProtoV30),
     )
 
-  override protected def pretty: Pretty[UnassignmentView] = prettyOfClass(
+  protected def toProtoV31: v31.UnassignmentView =
+    v31.UnassignmentView(
+      salt = Some(salt.toProtoV30),
+      targetPhysicalSynchronizerId = targetSynchronizerId.unwrap.toProtoPrimitive,
+      targetTimestamp = targetTimestamp.unwrap.toProtoPrimitive,
+      contracts = contracts.contracts.map(_.toProtoV31),
+    )
+
+  override def prettyCompanion: PrettyPrintingCompanion[UnassignmentView] = UnassignmentView
+}
+
+object UnassignmentView
+    extends VersioningCompanionContextMemoization[UnassignmentView, HashOps]
+    with PrettyPrintingCompanion[UnassignmentView] {
+  override val name: String = "UnassignmentView"
+
+  override protected val pretty: Pretty[UnassignmentView] = prettyOfClass(
     param("template ids", _.contracts.contracts.map(_.templateId).toSet),
     param("target synchronizer id", _.targetSynchronizerId),
     param("target timestamp", _.targetTimestamp),
@@ -341,16 +479,16 @@ final case class UnassignmentView private (
     ), // do not log contract details because it contains confidential data
     param("salt", _.salt),
   )
-}
-
-object UnassignmentView extends VersioningCompanionContextMemoization[UnassignmentView, HashOps] {
-  override val name: String = "UnassignmentView"
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v34)(v30.UnassignmentView)(
-      supportedProtoVersionMemoized(_)(fromProtoV30),
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(v30.UnassignmentView)(
+      supportedProtoVersionMemoizedPVV(_)(fromProtoV30),
       _.toProtoV30,
-    )
+    ),
+    ProtoVersion(31) -> VersionedProtoCodec(ProtocolVersion.v37)(v31.UnassignmentView)(
+      supportedProtoVersionMemoizedPVV(_)(fromProtoV31),
+      _.toProtoV31,
+    ),
   )
 
   def create(hashOps: HashOps)(
@@ -367,43 +505,36 @@ object UnassignmentView extends VersioningCompanionContextMemoization[Unassignme
       targetTimestamp,
     )(hashOps, protocolVersionRepresentativeFor(sourceProtocolVersion.unwrap), None)
 
-  private[this] def fromProtoV30(hashOps: HashOps, unassignmentViewP: v30.UnassignmentView)(
+  private[this] def fromProto[P](
+      pvv: ProtocolVersionValidation,
+      hashOps: HashOps,
+      protoVersion: ProtoVersion,
+      saltP: Option[com.digitalasset.canton.crypto.v30.Salt],
+      targetSynchronizerIdP: ProtoUnvalidatedString,
+      targetTimestampP: Long,
+      contractsP: ProtoUnvalidatedSeq[P],
+      parseContract: P => ParsingResult[ContractReassignment],
+  )(
       bytes: ByteString
-  ): ParsingResult[UnassignmentView] = {
-    val v30.UnassignmentView(
-      saltP,
-      targetSynchronizerIdP,
-      targetTimestampP,
-      contractsP,
-    ) = unassignmentViewP
-
+  ): ParsingResult[UnassignmentView] =
     for {
       salt <- ProtoConverter.parseRequired(Salt.fromProtoV30, "salt", saltP)
-      targetSynchronizerId <- PhysicalSynchronizerId.fromProtoPrimitive(
+      targetSynchronizerId <- ProtoValidation.validateThen(
         targetSynchronizerIdP,
         "targetPhysicalSynchronizerId",
-      )
+        pvv,
+      )(PhysicalSynchronizerId.fromProtoPrimitive)
       targetTimestamp <- CantonTimestamp.fromProtoPrimitive(targetTimestampP)
-      contracts <- contractsP
-        .traverse { case v30.ActiveContract(contractP, reassignmentCounterP) =>
-          ContractInstance
-            .decodeWithCreatedAt(contractP)
-            .leftMap(err => ContractDeserializationError(err))
-            .map(c =>
-              (
-                c,
-                Source(c.templateId.packageId),
-                Target(c.templateId.packageId),
-                ReassignmentCounter(reassignmentCounterP),
-              )
-            )
+      contracts <- ProtoValidation
+        .validateLengthThen(contractsP, "contracts", pvv, ProtoValidation.MaxCollectionSize) {
+          case (contractP, _) => parseContract(contractP)
         }
         .flatMap(
           ContractsReassignmentBatch
             .create(_)
             .leftMap(err => InvariantViolation(Some("contracts"), err.toString))
         )
-      rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
+      rpv <- protocolVersionRepresentativeFor(protoVersion)
     } yield UnassignmentView(
       salt,
       contracts,
@@ -415,7 +546,41 @@ object UnassignmentView extends VersioningCompanionContextMemoization[Unassignme
       Some(bytes),
     )
 
-  }
+  private[this] def fromProtoV30(
+      pvv: ProtocolVersionValidation,
+      hashOps: HashOps,
+      unassignmentViewP: v30.UnassignmentView,
+  )(
+      bytes: ByteString
+  ): ParsingResult[UnassignmentView] =
+    fromProto(
+      pvv,
+      hashOps,
+      ProtoVersion(30),
+      unassignmentViewP.salt,
+      unassignmentViewP.targetPhysicalSynchronizerId,
+      unassignmentViewP.targetTimestamp,
+      unassignmentViewP.contracts,
+      ContractReassignment.fromProtoV30,
+    )(bytes)
+
+  private[this] def fromProtoV31(
+      pvv: ProtocolVersionValidation,
+      hashOps: HashOps,
+      unassignmentViewP: v31.UnassignmentView,
+  )(
+      bytes: ByteString
+  ): ParsingResult[UnassignmentView] =
+    fromProto(
+      pvv,
+      hashOps,
+      ProtoVersion(31),
+      unassignmentViewP.salt,
+      unassignmentViewP.targetPhysicalSynchronizerId,
+      unassignmentViewP.targetTimestamp,
+      unassignmentViewP.contracts,
+      ContractReassignment.fromProtoV31(pvv),
+    )(bytes)
 }
 
 /** A fully unblinded [[UnassignmentViewTree]]
@@ -425,8 +590,7 @@ object UnassignmentView extends VersioningCompanionContextMemoization[Unassignme
   */
 final case class FullUnassignmentTree(tree: UnassignmentViewTree)
     extends FullReassignmentViewTree
-    with HasToByteString
-    with PrettyPrinting {
+    with HasToByteString {
   require(tree.isFullyUnblinded, "An unassignment request must be fully unblinded")
 
   protected[this] val commonData: UnassignmentCommonData = tree.commonData.tryUnwrap
@@ -455,12 +619,18 @@ final case class FullUnassignmentTree(tree: UnassignmentViewTree)
 
   override def rootHash: RootHash = tree.rootHash
 
-  override protected def pretty: Pretty[FullUnassignmentTree] = prettyOfClass(unnamedParam(_.tree))
+  override def prettyCompanion: PrettyPrintingCompanion[FullUnassignmentTree] =
+    FullUnassignmentTree
 
   override def toByteString: ByteString = tree.toByteString
 }
 
-object FullUnassignmentTree {
+object FullUnassignmentTree extends PrettyPrintingCompanion[FullUnassignmentTree] {
+
+  override protected val pretty: Pretty[FullUnassignmentTree] = prettyOfClass(
+    unnamedParam(_.tree)
+  )
+
   def fromByteString(
       crypto: CryptoPureApi,
       expectedProtocolVersion: Source[ProtocolVersionValidation],

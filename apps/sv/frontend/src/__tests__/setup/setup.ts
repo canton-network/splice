@@ -15,6 +15,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import crypto from 'crypto';
 import { SetupServer } from 'msw/node';
+import { toast } from 'sonner';
 import {
   setupIntersectionMocking,
   resetIntersectionMocking,
@@ -38,12 +39,13 @@ declare global {
 }
 
 export const svUrl: string = window.splice_config.services.sv.url;
-export const server: SetupServer = buildServer(svUrl);
+export const scanUrl: string = 'http://localhost:5012/api/scan';
+export const server: SetupServer = buildServer(svUrl, scanUrl);
 
 // Start server before all tests
 beforeAll(() => {
   setupIntersectionMocking(vi.fn);
-  server.listen({ onUnhandledRequest: 'error' });
+  server.listen({ onUnhandledFrame: 'error' });
 });
 
 //  Close server after all tests
@@ -56,5 +58,6 @@ afterAll(() => {
 afterEach(() => {
   server.resetHandlers();
   cleanup();
+  toast.dismiss();
   vi.useRealTimers();
 });

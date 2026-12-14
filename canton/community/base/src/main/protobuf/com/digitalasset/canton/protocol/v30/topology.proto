@@ -66,6 +66,8 @@ message Enums {
     // UNUSED in PV >= 34 - Was meant to tactically fix a bug in the external signing hash computation
     // in model conformance in PV 33
     PARTICIPANT_FEATURE_FLAG_PV33_EXTERNAL_SIGNING_LOCAL_CONTRACT_IN_SUBVIEW = 1;
+    // TODO(#37616): Remove when removing support for PV=36
+    // UNUSED in PV >= 37 - Multi-synchronizer is enabled without this flag
     // This flag indicates that the participant supports reassignments between synchronizers.
     PARTICIPANT_FEATURE_FLAG_ENABLE_MULTI_SYNCHRONIZER = 2;
   }
@@ -289,7 +291,7 @@ message PartyToParticipant {
 
   // which participants will host the party.
   // if threshold > 1, must be Confirmation or Observation.
-  // if all participants have Observation permission, the confirmation treshold is ignored, making the party
+  // if all participants have Observation permission, the confirmation threshold is ignored, making the party
   // a purely observing party.
   repeated HostingParticipant participants = 3;
 
@@ -299,7 +301,7 @@ message PartyToParticipant {
 
   // Contains protocol signing keys for the party used to authorize externally signed Daml transactions,
   // along with a signing threshold.
-  // The max number of keys is 20
+  // The max number of keys is the synchronizer's max_signing_keys_per_entity topology limit
   optional com.digitalasset.canton.crypto.v30.SigningKeysWithThreshold party_signing_keys = 6;
 }
 // [doc-entry-end: PartyToParticipant]
@@ -482,8 +484,8 @@ message SignedTopologyTransaction {
 message SignedTopologyTransactions {
   option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
 
-  // serialized signed topology transaction (protobuf bytestring)
-  repeated bytes signed_transaction = 1;
+  // serialized signed topology transactions (protobuf bytestring)
+  repeated bytes signed_transactions = 1;
 }
 
 /** Accepted topology transaction

@@ -46,12 +46,14 @@ abstract class AutomationService(
   protected final lazy val automationMetrics: AutomationMetrics =
     new AutomationMetrics(retryProvider.metricsFactory)(metricsContext)
 
+  private lazy val pollingClock: WallClock = new WallClock(timeouts, loggerFactory)
+
   /** Shared parameters for instantiating triggers. */
   protected def triggerContext: TriggerContext =
     TriggerContext(
       automationConfig,
       clock = clock,
-      pollingClock = new WallClock(timeouts, loggerFactory),
+      pollingClock = pollingClock,
       triggerEnabledSync = TriggerEnabledSynchronization.fromDomainTime(
         domainTimeSync
       ),
@@ -74,6 +76,25 @@ abstract class AutomationService(
   final protected def registerTrigger(trigger: Trigger): Unit = {
     registerService(trigger)
     val triggerName = identifyTriggerByName(trigger)
+    val metricTriggerName = trigger.getClass.getSimpleName
+    trigger match {
+      case _: TaskbasedTrigger[?] =>
+        val _ = automationMetrics.registerTriggerParallelismGauge(
+          metricTriggerName,
+          "taskbased",
+          automationConfig.parallelism.toLong,
+        )
+      case _ => ()
+    }
+    trigger match {
+      case _: PollingTrigger =>
+        val _ = automationMetrics.registerTriggerParallelismGauge(
+          metricTriggerName,
+          "polling",
+          1L,
+        )
+      case _ => ()
+    }
     if (companion.expectedTriggers.nonEmpty && !companion.expectedTriggers(triggerName))
       logger.warn(
         s"Registering unexpected trigger $triggerName; possibly missing from $companion's expectedTriggerClasses"
@@ -133,6 +154,10 @@ abstract class AutomationService(
       SyncCloseable(
         "Orchestrated services",
         LifeCycle.close(backgroundServices.get()*)(logger),
+      ),
+      SyncCloseable(
+        "Polling clock",
+        LifeCycle.close(pollingClock)(logger),
       ),
       SyncCloseable(
         "Automation metrics",

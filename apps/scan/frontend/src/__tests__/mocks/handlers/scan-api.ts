@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   validatorLicensesHandler,
+  dsoInfo,
   dsoInfoHandler,
 } from '@canton-network/splice-common-test-handlers';
 import { http, HttpHandler, HttpResponse } from 'msw';
@@ -12,10 +13,13 @@ import {
   LookupEntryByPartyResponse,
   GetOpenAndIssuingMiningRoundsResponse,
   FeatureSupportResponse,
+  ListDsoRulesVoteRequestsResponse,
+  ListVoteRequestByTrackingCidResponse,
+  LookupDsoRulesVoteRequestResponse,
 } from '@canton-network/scan-openapi';
 
 import { config } from '../../setup/config';
-import { getAmuletRulesResponse } from '../data';
+import { getAmuletRulesResponse, voteRequest } from '../data';
 import { Instrument } from '@canton-network/token-metadata-openapi';
 
 const amuletNameServiceAcronym = config.spliceInstanceNames.nameServiceNameAcronym;
@@ -28,6 +32,12 @@ export const buildScanMock = (baseScanUrl: string): HttpHandler[] => {
     }),
 
     dsoInfoHandler(scanUrl),
+    http.get(`${scanUrl}/v0/sv-info`, () => {
+      return HttpResponse.json({
+        sv_user: dsoInfo.sv_user,
+        sv_party_id: dsoInfo.sv_party_id,
+      });
+    }),
     http.get(`${scanUrl}/v0/dso-party-id`, () => {
       return HttpResponse.json<GetDsoPartyIdResponse>({
         dso_party_id: 'DSO::1220809612f787469c92b924ad1d32f1cbc0bdbd4eeda55a50469250bcf64b8becf2',
@@ -386,6 +396,26 @@ export const buildScanMock = (baseScanUrl: string): HttpHandler[] => {
       }
     ),
     validatorLicensesHandler(scanUrl),
+    http.get(`${scanUrl}/v0/admin/sv/voterequests`, () => {
+      return HttpResponse.json<ListDsoRulesVoteRequestsResponse>({
+        dso_rules_vote_requests: [voteRequest],
+      });
+    }),
+    http.post(`${scanUrl}/v0/voterequest`, () => {
+      return HttpResponse.json<ListVoteRequestByTrackingCidResponse>({
+        vote_requests: [voteRequest],
+      });
+    }),
+    http.get<{ id: string }, null, LookupDsoRulesVoteRequestResponse>(
+      `${scanUrl}/v0/voterequests/:id`,
+      ({ params }) => {
+        if (params.id === voteRequest.contract_id) {
+          return HttpResponse.json({ dso_rules_vote_request: voteRequest });
+        } else {
+          return new HttpResponse(null, { status: 404 });
+        }
+      }
+    ),
     http.all('*', ({ request }) => {
       console.error(`unhandled ${request.method} ${request.url}`);
     }),

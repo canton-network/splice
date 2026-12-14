@@ -72,8 +72,13 @@ class UnsupportedPackageVettingIntegrationTest
           } else c
         }(config)
       )
-      .addConfigTransforms((_, config) =>
-        ConfigTransforms.useDecentralizedSynchronizerSplitwell()(config)
+      .addConfigTransforms(
+        (_, config) => ConfigTransforms.useDecentralizedSynchronizerSplitwell()(config),
+        // We deliberately unvet the latest version so make sure downgrades are possible.
+        (_, config) =>
+          ConfigTransforms.updateAllSvAppFoundDsoConfigs_(
+            _.copy(initialSvOperationsSwitchOverTimes = None)
+          )(config),
       )
 
   "Unsupported vetted packages are automatically removed by the package vetting trigger for SV and validator" in {
@@ -155,14 +160,15 @@ class UnsupportedPackageVettingIntegrationTest
       val synchronizerId =
         sv1Backend.participantClient.synchronizers.list_connected().head.synchronizerId
 
+      // Downgrade to the minimum supported versions.
       val validatorDarsAbovePackageConfigVersion = Seq(
-        DarResources.wallet_0_1_18,
-        DarResources.walletPayments_0_1_17,
-        DarResources.amuletNameService_0_1_18,
-        DarResources.amulet_0_1_17,
+        DarResources.wallet_0_1_23,
+        DarResources.walletPayments_0_1_22,
+        DarResources.amuletNameService_0_1_23,
+        DarResources.amulet_0_1_22,
       )
       val svDarsAbovePackageConfigVersion = Seq(
-        DarResources.dsoGovernance_0_1_23
+        DarResources.dsoGovernance_0_1_28
       ) ++ validatorDarsAbovePackageConfigVersion
 
       clue("sv1 votes to downgrade to the previous package versions") {
@@ -171,12 +177,12 @@ class UnsupportedPackageVettingIntegrationTest
           AmuletConfigSchedule(amuletRules).getConfigAsOf(env.environment.clock.now)
 
         val downgradedPackageConfig = new PackageConfig(
-          DarResources.amulet_0_1_16.metadata.version.toString(),
-          DarResources.amuletNameService_0_1_17.metadata.version.toString(),
-          DarResources.dsoGovernance_0_1_22.metadata.version.toString(),
+          DarResources.amulet.minimumInitialization.metadata.version.toString(),
+          DarResources.amuletNameService.minimumInitialization.metadata.version.toString(),
+          DarResources.dsoGovernance.minimumInitialization.metadata.version.toString(),
           currentConfig.packageConfig.validatorLifecycle,
-          DarResources.wallet_0_1_17.metadata.version.toString(),
-          DarResources.walletPayments_0_1_16.metadata.version.toString(),
+          DarResources.wallet.minimumInitialization.metadata.version.toString(),
+          DarResources.walletPayments.minimumInitialization.metadata.version.toString(),
         )
         val newAmuletConfig = new AmuletConfig(
           currentConfig.transferConfig,
@@ -190,6 +196,10 @@ class UnsupportedPackageVettingIntegrationTest
           currentConfig.externalPartyConfigStateTickDuration,
           currentConfig.rewardConfig,
           currentConfig.transferPreapprovalBaseDuration,
+          currentConfig.developmentFundManagerBlacklist,
+          currentConfig.minDevelopmentFundMintingDelay,
+          currentConfig.amuletSwitchOverTimes,
+          currentConfig.governanceLockConfig,
         )
         setAmuletConfig(Seq((None, newAmuletConfig, currentConfig)))
       }
@@ -220,7 +230,7 @@ class UnsupportedPackageVettingIntegrationTest
           ) should contain noElementsOf validatorDarsAbovePackageConfigVersion.map(_.packageId)
         }
         eventually(40.seconds) {
-          alicesTapsWithPackageId(DarResources.amulet_0_1_16.packageId)
+          alicesTapsWithPackageId(DarResources.amulet.minimumInitialization.packageId)
         }
       }
   }

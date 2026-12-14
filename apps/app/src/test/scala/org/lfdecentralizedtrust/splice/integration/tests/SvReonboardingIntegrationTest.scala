@@ -1,7 +1,6 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
-import com.digitalasset.canton.admin.api.client.data.{NodeStatus, WaitingForId}
-import com.digitalasset.canton.config.{DbConfig, FullClientConfig}
+import com.digitalasset.canton.config.DbConfig
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.RequireTypes.{Port, PositiveInt}
 import com.digitalasset.canton.data.CantonTimestamp
@@ -34,14 +33,16 @@ import org.lfdecentralizedtrust.splice.sv.automation.singlesv.offboarding.{
   SvOffboardingMediatorTrigger,
   SvOffboardingSequencerTrigger,
 }
-import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SvBftSequencerPeerOffboardingTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.singlesv.{
+  LocalSequencerConnectionsTrigger,
+  SvBftSequencerPeerOffboardingTrigger,
+}
 import org.lfdecentralizedtrust.splice.util.{
   ProcessTestUtil,
   StandaloneCanton,
   TriggerTestUtil,
   WalletTestUtil,
 }
-import org.lfdecentralizedtrust.splice.validator.automation.ReconcileSequencerConnectionsTrigger
 import org.lfdecentralizedtrust.splice.validator.config.MigrateValidatorPartyConfig
 import org.scalatest.time.{Minute, Span}
 
@@ -143,7 +144,12 @@ class SvReonboardingIntegrationTest
                     adminApi = referenceValidatorConfig.adminApi
                       .copy(internalPort = Some(Port.tryCreate(27503))),
                     participantClient = ParticipantClientConfig(
-                      FullClientConfig(port = Port.tryCreate(27502)),
+                      referenceValidatorConfig.participantClient.adminApi.copy(
+                        clientConfig =
+                          referenceValidatorConfig.participantClient.adminApi.clientConfig.copy(
+                            port = Port.tryCreate(27502)
+                          )
+                      ),
                       referenceValidatorConfig.participantClient.ledgerApi.copy(
                         clientConfig =
                           referenceValidatorConfig.participantClient.ledgerApi.clientConfig.copy(
@@ -230,6 +236,8 @@ class SvReonboardingIntegrationTest
         (None, None, None, Some(sv4Backend)),
         logSuffix = "sv4-reonboarding",
         svs123 = false,
+        // required for dumping sv4's participant identities
+        enableKeyDownload = true,
       )() {
         startAllSync(
           (sv1Nodes ++ sv2Nodes ++ sv3Nodes ++ sv4Nodes)*
@@ -338,11 +346,10 @@ class SvReonboardingIntegrationTest
 
           TriggerTestUtil
             .setTriggersWithin(
-              triggersToPauseAtStart =
-                Seq(sv1ValidatorBackend, sv2ValidatorBackend, sv3ValidatorBackend).map(sv =>
-                  // prevent changing sync connection configs while offboarding to prevent having to re-submit topology transactions that get lost from the queue during reconnets
-                  sv.validatorAutomation.trigger[ReconcileSequencerConnectionsTrigger]
-                )
+              triggersToPauseAtStart = Seq(sv1Backend, sv2Backend, sv3Backend).map(sv =>
+                // Prevent reconnections during offboarding to avoid losing queued topology transactions.
+                sv.dsoAutomation.trigger[LocalSequencerConnectionsTrigger]
+              )
             ) {
               eventually(90.seconds) {
                 sv1Backend.getDsoInfo().dsoRules.payload.svs.keySet.asScala shouldBe Set(
@@ -409,7 +416,7 @@ class SvReonboardingIntegrationTest
       }
 
       withCantonSvNodes(
-        (None, None, None, Some(sv4Backend)),
+        (None, None, None, Some(sv4ReonboardBackend)),
         logSuffix = "sv4-reonboarding-new",
         svs123 = false,
         overrideSvDbsSuffix = Some("reonboard_new"),
@@ -421,11 +428,10 @@ class SvReonboardingIntegrationTest
       )() {
         // Canton is sloooooooooooooooooooooooooooooooow
         eventuallySucceeds(timeUntilSuccess = 120.seconds) {
-          inside(sv4ReonboardBackend.participantClientWithAdminToken.health.status) {
-            case NodeStatus.NotInitialized(active, waitingFor, _) =>
-              active should be(true)
-              waitingFor should be(Some(WaitingForId))
-          }
+          // Canton initializes this participant itself; what matters for
+          // re-onboarding is that it got a fresh namespace, not the old one.
+          val id = sv4ReonboardBackend.participantClientWithAdminToken.id
+          id.uid.namespace should not be sv4ParticipantDump.id.uid.namespace
         }
         better.files
           .File(dumpPath)
@@ -516,6 +522,8 @@ class SvReonboardingIntegrationTest
             new SRARC_GrantFeaturedAppRight(
               new DsoRules_GrantFeaturedAppRight(
                 sv4PartyNew.toProtoPrimitive,
+                java.util.Optional.empty(),
+                java.util.Optional.empty(),
                 java.util.Optional.empty(),
               )
             )

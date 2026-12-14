@@ -6,6 +6,7 @@ module Splice.ExternalPartyAmuletRules where
 
 import DA.Action
 import DA.Assert
+import DA.Fail
 import DA.Foldable (forA_)
 import DA.Optional
 import qualified DA.TextMap as TextMap
@@ -20,15 +21,22 @@ import Splice.Api.Token.AllocationInstructionV2 qualified as V2
 import Splice.Api.Token.TransferInstructionV2 qualified as V2
 import Splice.Api.Token.TransferEventsV2 qualified as TransferEventsV2
 import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
+import Splice.TokenStandard.Utils.Internal.Conversions (specialAccountOwnerStubV1)
 
 import Splice.Amulet
 import Splice.AmuletConfig (getTokenStandardMaxTTL)
+import Splice.Amulet.DedicatedSynchronizer (DedicatedSynchronizer, PaymasterTrafficPurchase(..), mkActivityWeightWithoutPaymasterFailure)
 import Splice.Amulet.TokenApiUtils
 import Splice.Amulet.TwoStepTransfer
 import Splice.AmuletAllocation as AmuletAllocationV1
 import Splice.AmuletAllocationV2 as AmuletAllocationV2
 import Splice.AmuletTransferInstruction
 import Splice.AmuletRules
+import Splice.GovernanceLock (assertInPast24Hours, lockManagerParty)
+import Splice.GovernanceLock.Request (governanceLock_transferFactoryV1_transferImpl)
+import Splice.DecentralizedSynchronizer (MemberTrafficPurchase(..), parseTrafficPurchaseMemo)
+import Splice.Round (OpenMiningRound(..))
+import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.Util
 
@@ -36,16 +44,16 @@ data ExternalPartyAmuletRules_ExpireAmuletAllocationInput = ExternalPartyAmuletR
   with
     allocationCid : ContractId AmuletAllocation
     expireLock : Bool
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 data ExternalPartyAmuletRules_ExpireAmuletAllocationsResult = ExternalPartyAmuletRules_ExpireAmuletAllocationsResult
   with
     results : [AmuletAllocation_DsoExpireResult]
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 data ExternalPartyAmuletRules_ExpireAmuletAllocationsV2Result = ExternalPartyAmuletRules_ExpireAmuletAllocationsV2Result {}
   -- intentionally no results to save storage space in Scan
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 -- | Rules contract that can be used in transactions that require signatures
 -- from an external party. This is intended to get archived and recreated as rarely as possible
@@ -84,7 +92,7 @@ template ExternalPartyAmuletRules
         forA_ cancellations $ \(allocCid, choiceArg) -> do
           -- prudent engineering: double-check the actors
           requireMatchExpected ("choiceArg.actors", choiceArg.actors) [dso]
-          alloc <- fetchCheckedInterface @V2.Allocation (ForDso with dso) allocCid
+          alloc <- fetchAmuletAllocation dso allocCid
           -- Only allow this call on expired allocations, so that it becomes safe to delegate it
           -- to any SV. Without this check a malicious SV could use this call to cancel any allocation
           -- that has the DSO party as the executor.
@@ -141,7 +149,9 @@ template ExternalPartyAmuletRules
         admin = dso
         meta = emptyMetadata
 
-      transferFactory_transferExtraObservers = transferFactoryV2_publicAsset_transferExtraObserversDefaultImpl
+      transferFactory_transferExtraObservers arg =
+        filter (\party -> party /= lockManagerParty && party /= trafficPurchaseReceiver && party /= specialAccountOwnerStubV1) $
+        transferFactoryV2_publicAsset_transferExtraObserversDefaultImpl arg
 
       transferFactory_transferImpl =
         transferFactoryV2_transferDefaultImplUsingV1 $ amulet_transferFactoryV1_transferImpl this
@@ -176,6 +186,9 @@ template ExternalPartyAmuletRules
         -- No filtering required, as Amulet does not use any per-account information
         -- for batch settlement. Preapprovals are only used for transfers.
         let getFilteredExtraArgs _allocView settleArg = pure settleArg.extraArgs
+        -- check the actors first, so that they are authorized to fetch the allocations
+        checkActors arg.actors [arg.settlement.executors]
+        forA_ arg.allocations $ \finalizedAlloc -> fetchAmuletAllocation dso finalizedAlloc.allocationCid
         settlementFactoryV2_settleBatchDefaultImpl getFilteredExtraArgs dso self arg
 
       settlementFactory_settleBatchExtraObservers =
@@ -191,13 +204,24 @@ template ExternalPartyAmuletRules
       eventLog_holdingsChangeImpl = eventLog_holdingsChangeDefaultImpl dso
 
 
+-- | Fetch an allocation and require it to be an Amulet allocation administered by the given DSO party.
+fetchAmuletAllocation : Party -> ContractId V2.Allocation -> Update V2.Allocation
+fetchAmuletAllocation dso allocCid = do
+  alloc <- fetchCheckedInterface (ForDso with dso) allocCid
+  case fromInterface @AmuletAllocationV2 alloc of
+    Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.admin) dso
+    None -> case fromInterface @AmuletAllocation alloc of
+      Some amuletAlloc -> requireMatchExpected ("allocation.admin", amuletAlloc.allocation.transferLeg.instrumentId.admin) dso
+      None -> fail ("Expected an Amulet allocation, but got " <> show allocCid)
+  pure alloc
+
 -- Legacy transfer commands
 ---------------------------
 
 data ExternalPartyAmuletRules_CreateTransferCommandResult = ExternalPartyAmuletRules_CreateTransferCommandResult
   with
     transferCommandCid : ContractId TransferCommand
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 -- | A contract tracking the number of completed TransferCommands per sender,
 -- which is used to determine the nonces used in TransferCommands for deduplication.
@@ -313,26 +337,36 @@ data TransferCommand_SendResult = TransferCommand_SendResult
     result : TransferCommandResult
     sender : Party -- Returned to simplify tx log parsing
     nonce : Int -- Returned to simplify tx log parsing
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 data TransferCommandResult
   = TransferCommandResultFailure with
       reason : InvalidTransferReason
   | TransferCommandResultSuccess with
       result : TransferResult
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 data TransferCommand_WithdrawResult = TransferCommand_WithdrawResult
   with
     sender : Party -- Returned to simplify tx log parsing
     nonce : Int -- Returned to simplify tx log parsing
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 data TransferCommand_ExpireResult = TransferCommand_ExpireResult
   with
     sender : Party -- Returned to simplify tx log parsing
     nonce : Int -- Returned to simplify tx log parsing
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
+
+
+-- Traffic purchases in token standard V1 compatibility mode
+-------------------------------------------------------------
+
+-- | Party used for traffic purchase via a V1 transfer
+trafficPurchaseReceiver : Party
+trafficPurchaseReceiver =
+  fromSomeNote "trafficPurchaseReceiver: invalid party" $
+  partyFromText "splice_traffic-manager::1220000000000000000000000000000000000000000000000000000000000000abcd"
 
 
 -- Token standard transfer factory
@@ -343,6 +377,8 @@ amulet_transferFactoryV1_transferImpl
   -> [Party]
   -> Api.Token.TransferInstructionV1.TransferFactory_Transfer
   -> Update Api.Token.TransferInstructionV1.TransferInstructionResult
+amulet_transferFactoryV1_transferImpl this actors arg | arg.transfer.receiver == lockManagerParty =
+  governanceLock_transferFactoryV1_transferImpl this.dso actors arg
 amulet_transferFactoryV1_transferImpl this actors arg = do
   let Api.Token.TransferInstructionV1.TransferFactory_Transfer {expectedAdmin, transfer, extraArgs} = arg
   let dso = this.dso
@@ -365,83 +401,170 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
   -- amount:
   require "Amount must be positive" (transfer.amount > 0.0)
   -- requestedAt:
-  assertDeadlineExceeded "transfer.requestedAt" transfer.requestedAt
+  assertInPast24Hours "transfer.requestedAt" transfer.requestedAt
   -- executeBefore: must be in the future, but not too far
   assertWithinDeadline "transfer.executeBefore" transfer.executeBefore
-  (_, configState) <- getExternalPartyConfigStateFromChoiceContext dso arg.extraArgs.context
+  (configStateCid, configState) <- getExternalPartyConfigStateFromChoiceContext dso arg.extraArgs.context
   let configAmulet = transferConfigAmuletFromExternalPartyConfigState configState
   let transferLifetime = transfer.executeBefore `subTime` transfer.requestedAt
   require' ("transferLifetime", transferLifetime) isLessOrEqualR
     ("tokenStandardMaxTTL", getTokenStandardMaxTTL configAmulet)
   -- inputHoldingCids: note that their detailed validation is done in the transfer itself
   require "At least one holding must be provided" (not $ null transfer.inputHoldingCids)
-  -- meta: no extra account information allowed, as Amulet only supports basic accounts
+  -- meta: no extra account information allowed, as Amulet only supports basic accounts and the CIP-112 burn account
   ensureNoAccountMeta "transfer" "sender" transfer.meta
-  ensureNoAccountMeta "transfer" "receiver" transfer.meta
+  unless (transfer.receiver == specialAccountOwnerStubV1) $
+    ensureNoAccountMeta "transfer" "receiver" transfer.meta
 
-  case optPreapprovalCid of
-    _ | transfer.receiver `elem` actors -> do
-      -- self-transfer or sender+receiver authorized
-      paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
-      inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-      result <- executeExternalPartyTransfer dso paymentContext Transfer with
-        sender = transfer.sender
-        provider = transfer.sender
-        inputs
-        outputs = [ TransferOutput with
-          receiver = transfer.receiver
-          amount = transfer.amount
-          receiverFeeRatio = 0.0
-          lock = None
-          meta = Some transfer.meta]
-        beneficiaries = None
-      pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-        senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
-        output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
-          receiverHoldingCids = createdAmuletToHolding <$> result.createdAmulets
-        meta = fromOptional emptyMetadata result.meta
+  if transfer.receiver == trafficPurchaseReceiver then do
+    purchaseMemo <- case parseTrafficPurchaseMemo (reasonFromMeta transfer.meta) of
+      Left err -> fail err
+      Right memo -> pure memo
+    trafficConfig <- case trafficPurchaseConfigFromConfigState configState of
+      None -> fail "The referenced ExternalPartyConfigState carries no traffic purchase configuration"
+      Some trafficConfig -> pure trafficConfig
+    paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
+    csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
+    require "Traffic price must be positive" (trafficConfig.trafficPrice > 0.0)
+    burnRewardPolicy <-
+      if purchaseMemo.forfeitValidatorRewardCoupon
+        then pure SkipValidatorRewardCoupon
+        else do
+          optOpenRoundCid <- lookupFromContextU @(ContractId OpenMiningRound) arg.extraArgs.context openRoundContextKey
+          openRoundCid <- case optOpenRoundCid of
+            None -> fail $
+              "Traffic purchase needs an OpenMiningRound under the choice context key " <> openRoundContextKey <>
+              " to issue the validator reward coupon; set forfeit-validator-reward-coupon=true in the memo to purchase without it"
+            Some cid -> pure cid
+          openRound <- fetchChecked (ForDso dso) openRoundCid
+          assertDeadlineExceeded "openRound.opensAt" openRound.opensAt
+          pure (IssueValidatorRewardCoupon openRound.round)
+    let trafficCostUsd = transfer.amount * csum.amuletPrice
+        trafficAmount = floor (trafficCostUsd * 1e6 / trafficConfig.trafficPrice)
+    -- The memo's synchronizer selects the kind of purchase, not the choice context, which one SV's
+    -- Scan provides. Only a paymaster's purchase for its dedicated synchronizer takes the dedicated
+    -- synchronizer from the choice context, and may give its activity weights in the memo.
+    optPaymasterTrafficPurchase <-
+      if purchaseMemo.synchronizerId `elem` trafficConfig.supportedSynchronizerIds
+        then do
+          when (isSome purchaseMemo.appActivityWeight || isSome purchaseMemo.assetActivityWeight) $
+            failWithStatus (mkActivityWeightWithoutPaymasterFailure purchaseMemo.appActivityWeight purchaseMemo.assetActivityWeight)
+          pure None
+        else do
+          optDedicatedSynchronizerCid <-
+            lookupFromContextU @(ContractId DedicatedSynchronizer) arg.extraArgs.context dedicatedSynchronizerContextKey
+          pure $ fmap
+            (\dedicatedSynchronizerCid -> PaymasterTrafficPurchase with
+              dedicatedSynchronizerCid
+              optAppActivityWeight = purchaseMemo.appActivityWeight
+              optAssetActivityWeight = purchaseMemo.assetActivityWeight)
+            optDedicatedSynchronizerCid
+    paymaster <- fetchOptPaymasterPurchaseReceipt dso trafficConfig transfer.sender purchaseMemo.synchronizerId trafficAmount optPaymasterTrafficPurchase
+    let purchase = MemberTrafficPurchase with
+          provider = transfer.sender
+          memberId = purchaseMemo.memberId
+          synchronizerId = purchaseMemo.synchronizerId
+          migrationId = purchaseMemo.migrationId
+          trafficAmount
+          paymaster
+    inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+    result <- buyMemberTraffic (toInterfaceContractId configStateCid) csum trafficConfig purchase
+      (transfer.amount, trafficCostUsd) inputs
+      burnRewardPolicy
+    pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+      senderChangeCids = toInterfaceContractId <$> optionalToList result.transferResult.senderChangeAmulet
+      output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+        receiverHoldingCids = []
+      meta = result.meta
+  else if transfer.receiver == specialAccountOwnerStubV1 then do
+    case checkCip112BurnReceiver transfer.meta of
+      Left err -> fail err
+      Right () -> pure ()
+    -- meta: apart from the burn memo, the reason must not look like the memo of another special transfer
+    unless (reasonFromMeta transfer.meta == cip112BurnMemo) $ do
+      require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
+      require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
+    paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
+    csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
+    inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+    -- no validator reward coupon, as it would allow minting the burned amount again
+    (result, meta) <- splitAndBurn' (toInterfaceContractId configStateCid) csum transfer.sender transfer.amount inputs
+      (cip112BurnReason transfer.meta)
+      SkipValidatorRewardCoupon
+    pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+      senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
+      output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+        receiverHoldingCids = []
+      meta
+  else do
+    -- meta: the reason must not look like a CIP memo, e.g. the memo of a governance lock
+    require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
+    -- meta: the reason must not look like a Splice memo, e.g. the memo of a traffic purchase
+    require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
 
-    None -> do
-      -- prepare a two-step transfer
-      let twoStepTransfer = standardTransferToTwoStepTransfer arg.transfer
-      let requestedAt = arg.transfer.requestedAt
-      paymentContext <- unfeaturedPaymentContextFromChoiceContext dso extraArgs.context
-      (lockedAmulet, senderChangeCids, meta) <- prepareTwoStepTransfer twoStepTransfer requestedAt arg.transfer.inputHoldingCids paymentContext
-      -- create the transfer instruction tracking this locked amulet
-      transferInstructionCid <- toInterfaceContractId <$> create AmuletTransferInstruction with
-        transfer = arg.transfer with
-          inputHoldingCids = [toInterfaceContractId lockedAmulet] -- report the locked holding backing the transfer
-        lockedAmulet
-      -- return result
-      pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-        senderChangeCids
-        output = Api.Token.TransferInstructionV1.TransferInstructionResult_Pending
-          with
-            transferInstructionCid
-        meta
-
-    Some preapprovalCid -> do
-      -- use a payment context with featuring so the preapproval provider can be featured
-      paymentContext <- externalPartyTransferFromChoiceContext dso extraArgs.context
-      -- execute a direct transfer
-      inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-      result <- exercise preapprovalCid TransferPreapproval_SendV2
-        with
+    case optPreapprovalCid of
+      _ | transfer.receiver `elem` actors -> do
+        -- self-transfer or sender+receiver authorized
+        paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
+        inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+        result <- executeExternalPartyTransfer dso paymentContext Transfer with
           sender = transfer.sender
-          context = paymentContext
+          provider = transfer.sender
           inputs
-          amount = transfer.amount
-          description =
-            -- TODO(tech-debt): remove this once we are sure everybody parses the metadata in the `TransferEventsV2.EventLog_HoldingsChange` and the reason field is no longer needed
-            TextMap.lookup reasonMetaKey transfer.meta.values
-          meta = Some transfer.meta
+          outputs = [ TransferOutput with
+            receiver = transfer.receiver
+            amount = transfer.amount
+            receiverFeeRatio = 0.0
+            lock = None
+            meta = Some transfer.meta]
+          beneficiaries = None
+        pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+          senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
+          output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+            receiverHoldingCids = createdAmuletToHolding <$> result.createdAmulets
+          meta = fromOptional emptyMetadata result.meta
 
-      -- return result
-      pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-        senderChangeCids = toInterfaceContractId <$> optionalToList result.result.senderChangeAmulet
-        output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
-          receiverHoldingCids = createdAmuletToHolding <$> result.result.createdAmulets
-        meta = result.meta
+      None -> do
+        -- prepare a two-step transfer
+        let twoStepTransfer = standardTransferToTwoStepTransfer arg.transfer
+        let requestedAt = arg.transfer.requestedAt
+        paymentContext <- unfeaturedPaymentContextFromChoiceContext dso extraArgs.context
+        (lockedAmulet, senderChangeCids, meta) <- prepareTwoStepTransfer twoStepTransfer requestedAt arg.transfer.inputHoldingCids paymentContext
+        -- create the transfer instruction tracking this locked amulet
+        transferInstructionCid <- toInterfaceContractId <$> create AmuletTransferInstruction with
+          transfer = arg.transfer with
+            inputHoldingCids = [toInterfaceContractId lockedAmulet] -- report the locked holding backing the transfer
+          lockedAmulet
+        -- return result
+        pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+          senderChangeCids
+          output = Api.Token.TransferInstructionV1.TransferInstructionResult_Pending
+            with
+              transferInstructionCid
+          meta
+
+      Some preapprovalCid -> do
+        -- use a payment context with featuring so the preapproval provider can be featured
+        paymentContext <- externalPartyTransferFromChoiceContext dso extraArgs.context
+        -- execute a direct transfer
+        inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+        result <- exercise preapprovalCid TransferPreapproval_SendV2
+          with
+            sender = transfer.sender
+            context = paymentContext
+            inputs
+            amount = transfer.amount
+            description =
+              -- TODO(tech-debt): remove this once we are sure everybody parses the metadata in the `TransferEventsV2.EventLog_HoldingsChange` and the reason field is no longer needed
+              TextMap.lookup reasonMetaKey transfer.meta.values
+            meta = Some transfer.meta
+
+        -- return result
+        pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+          senderChangeCids = toInterfaceContractId <$> optionalToList result.result.senderChangeAmulet
+          output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+            receiverHoldingCids = createdAmuletToHolding <$> result.result.createdAmulets
+          meta = result.meta
 
 
 -- Token standard allocation factories
@@ -492,7 +615,8 @@ amulet_allocationFactoryV2_allocateImplCore externalAmuletRules arg fundingAmoun
   -- == validate each field of the requested allocation
 
   -- settlement.executors: no check
-  -- settlement.id: no check
+  -- settlement.id: length is bounded
+  TextLimits.requireMaxLength "settlement.id" TextLimits.maxIdentifierLength settlement.id
   -- settlement.cid: no check
   -- settlement.meta: no check
 
@@ -515,7 +639,7 @@ amulet_allocationFactoryV2_allocateImplCore externalAmuletRules arg fundingAmoun
   ensureNoAccountMeta "allocation" "authorizer" allocation.meta
 
   -- arg.requestedAt (of the allocation instruction itself):
-  assertDeadlineExceeded "requestedAt" requestedAt
+  assertInPast24Hours "requestedAt" requestedAt
   -- arg.inputHoldingCids: validated by prepareTwoStepTransfer if funidng is required
   -- arg.extraArgs: no check other than what's done when retrieving reference data
   -- arg.actors: checked above

@@ -13,7 +13,7 @@ pod:
   annotations: {}
   labels: {}
 
-defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=8 -XX:ActiveProcessorCount=8 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof -Dpekko.http.server.idle-timeout=20m -Dpekko.http.client.idle-timeout=20m
+defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=8 -XX:ActiveProcessorCount=8 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof -Dpekko.http.server.idle-timeout=20m -Dpekko.http.client.idle-timeout=20m -XX:-UseBASE64Intrinsics
 resources:
   limits:
     memory: 8Gi
@@ -33,8 +33,12 @@ persistence:
   port: 5432
   user: cnadmin
   secretName: "postgres-secrets"
+  # Postgres role the charts connect as, including the pg-init containers (default cnadmin)
+  # user: cnadmin
+  # Database the pg-init container connects to in order to CREATE the target database (default cantonnet)
+  # bootstrapDatabaseName: cantonnet
   enablePgInitContainer: true
-  initImageName: "postgres:14"
+  initImageName: "postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
   # Optional: Provide raw strings to override the default Kubernetes secret injection.
 #  secretOverrides:
 #    postgresPassword: ""
@@ -46,6 +50,7 @@ pvc:
   volumeName: domain-migration-validator-pvc
   volumeStorageClass: standard-rwo
 
+# TODO(#8730) remove for 0.12.0
 useSequencerConnectionsFromScan: true
 
 failOnAppVersionMismatch: true
@@ -61,6 +66,9 @@ enableWallet: true
 
 # k8s tolerations for all deployed pods (optional)
 # tolerations:
+
+# k8s priorityClassName for all deployed pods (optional)
+# priorityClassName:
 
 spliceInstanceNames:
   networkName: # Please provide a value as provided in the docs
@@ -84,6 +92,9 @@ extraInitContainers: []
 ansWebUi:
   enabled: true
   imageName: "ans-web-ui"
+  # Optional: override the K8s secret name this component reads OIDC credentials from.
+  # Default: "splice-app-cns-ui-auth".
+  secretName: ""
   # Optional: Provide raw strings to override the default Kubernetes secret injection.
   # This is useful for integrating with external secret management tools.
   # Note: Ensure you have the appropriate mutating webhook/injector installed in your cluster.
@@ -93,6 +104,9 @@ ansWebUi:
 # set if validator-web-ui should be deployed
 validatorWebUi:
   enabled: true
+  # Optional: override the K8s secret name this component reads OIDC credentials from.
+  # Default: "splice-app-wallet-ui-auth".
+  secretName: ""
   # Optional: Provide raw strings to override the default Kubernetes secret injection.
   # This is useful for integrating with external secret management tools.
   # Note: Ensure you have the appropriate mutating webhook/injector installed in your cluster.
@@ -102,8 +116,13 @@ validatorWebUi:
 
 # set to true to disable auth (this is highly insecure)
 disableAuth: false
+# Required to be non-empty if disableAuth is true. If empty, all origins are allowed.
+allowedOrigins: []
 
 #auth:
+#  # Optional: override the K8s secret name the validator app reads ledger API credentials from.
+#  # Default: "splice-app-validator-ledger-api-auth".
+#  secretName: ""
 #  secretOverrides:
 #    ledgerApiUser: ""
 #    audience: ""
@@ -112,6 +131,12 @@ disableAuth: false
 #    clientId: ""
 #    clientSecret: ""
 #    scope: ""
+
+# Optional: override Deployment and Service names.
+appLabels:
+  validatorApp: ""   # default: "validator-app"
+  walletWebUi: ""    # default: "wallet-web-ui"
+  ansWebUi: ""       # default: "ans-web-ui"
 
 logLevel: DEBUG
 
@@ -134,3 +159,8 @@ securityContexts:
       security_context_profile: persistent_security_context
 
 # TODO(DACH-NY/canton-network-internal#5946) add static guards so that new charts don't forget to add security contexts.
+
+participantClient:
+  adminApi:
+    # set to true if participant admin API auth is disabled
+    disableAuth: false

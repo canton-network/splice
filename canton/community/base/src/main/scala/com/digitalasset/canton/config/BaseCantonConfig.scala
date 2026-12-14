@@ -3,6 +3,7 @@
 
 package com.digitalasset.canton.config
 
+import pureconfig.generic.ProductHint
 import pureconfig.{ConfigReader, ConfigWriter}
 
 /** Base config readers and writers used in different places
@@ -17,6 +18,10 @@ object BaseCantonConfig {
 
   object Readers {
 
+    // the great ux of pureconfig expects you to provide this ProductHint such that the created derivedReader fails on
+    // unknown keys
+    implicit def preventAllUnknownKeys[T]: ProductHint[T] = ProductHint[T](allowUnknownKeys = false)
+
     lazy implicit val batchAggregatorConfigReader: ConfigReader[BatchAggregatorConfig] = {
       implicit val batching: ConfigReader[BatchAggregatorConfig.Batching] =
         deriveReader[BatchAggregatorConfig.Batching]
@@ -24,9 +29,6 @@ object BaseCantonConfig {
         deriveReader[BatchAggregatorConfig.NoBatching]
       deriveReader[BatchAggregatorConfig]
     }
-
-    lazy implicit final val batchingReader: ConfigReader[BatchingConfig] =
-      deriveReader[BatchingConfig]
 
     lazy implicit final val connectionAllocationReader: ConfigReader[ConnectionAllocation] =
       deriveReader[ConnectionAllocation]
@@ -53,9 +55,6 @@ object BaseCantonConfig {
         deriveWriter[BatchAggregatorConfig.NoBatching]
       deriveWriter[BatchAggregatorConfig]
     }
-
-    lazy implicit final val batchingWriter: ConfigWriter[BatchingConfig] =
-      deriveWriter[BatchingConfig]
 
     lazy implicit final val connectionAllocationWriter: ConfigWriter[ConnectionAllocation] =
       deriveWriter[ConnectionAllocation]

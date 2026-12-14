@@ -5,6 +5,7 @@ package com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framewo
 
 import com.digitalasset.canton.ProtoDeserializationError
 import com.digitalasset.canton.crypto.Signature
+import com.digitalasset.canton.protocol.BftOrdererLimitsView
 import com.digitalasset.canton.serialization.ProtoConverter.{ParsingResult, parseRequired}
 import com.digitalasset.canton.serialization.ProtocolVersionedMemoizedEvidence
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.integration.canton.SupportedVersions
@@ -18,6 +19,7 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framewor
 }
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.availability.{
   BatchId,
+  OrderingBlock,
   ProofOfAvailability,
 }
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.ordering.{
@@ -31,12 +33,16 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framewor
   OrderingRequestBatch,
   SignedMessage,
 }
+import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.modules.Availability.RemoteDissemination.AvailabilityDeserializationContext
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.modules.dependencies.AvailabilityModuleDependencies
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.{Env, Module}
 import com.digitalasset.canton.synchronizer.sequencing.sequencer.bftordering.v30
 import com.digitalasset.canton.tracing.Traced
 import com.digitalasset.canton.version.*
 import com.google.protobuf.ByteString
+
+import java.time.Instant
+import scala.concurrent.duration.FiniteDuration
 
 object Availability {
 
@@ -137,40 +143,65 @@ object Availability {
         super[HasProtocolVersionedWrapper].toByteString
     }
 
-    object RemoteBatch extends VersioningCompanionContextMemoization[RemoteBatch, BftNodeId] {
+    /** Deserialization context for BFT orderer availability structures */
+    final case class AvailabilityDeserializationContext(
+        from: BftNodeId,
+        limits: BftOrdererLimitsView,
+    )
+
+    object RemoteBatch
+        extends VersioningCompanionContextMemoization[
+          RemoteBatch,
+          AvailabilityDeserializationContext,
+        ] {
 
       override def name: String = "RemoteBatch"
 
       override val versioningTable: VersioningTable =
         VersioningTable(
-          SupportedVersions.ProtoData -> {
-            VersionedProtoCodec(SupportedVersions.CantonProtocol)(v30.AvailabilityMessage)(
-              supportedProtoVersionMemoized(_)(RemoteBatch.fromProtoAvailabilityMessage),
+          SupportedVersions.ProtoData30 -> {
+            VersionedProtoCodec(SupportedVersions.CantonProtocol36)(v30.AvailabilityMessage)(
+              supportedProtoVersionMemoizedPVV(_)(fromProtoAvailabilityMessage),
               _.toProtoV30,
             )
           }
         )
 
-      def fromProtoAvailabilityMessage(from: BftNodeId, value: v30.AvailabilityMessage)(
+      private def fromProtoAvailabilityMessage(
+          pvv: ProtocolVersionValidation,
+          context: AvailabilityDeserializationContext,
+          value: v30.AvailabilityMessage,
+      )(
           bytes: ByteString
       ): ParsingResult[RemoteBatch] = for {
         protoStoreRequest <- value.message.storeRequest.toRight(
           ProtoDeserializationError.OtherError(s"Not a $name message")
         )
-        storeRequest <- fromProtoV30(from, protoStoreRequest)(bytes)
+        storeRequest <- fromProtoV30(pvv, context, protoStoreRequest)(bytes)
       } yield storeRequest
 
-      def fromProtoV30(from: BftNodeId, storeRequest: v30.StoreRequest)(
+      def fromProtoV30(
+          pvv: ProtocolVersionValidation,
+          context: AvailabilityDeserializationContext,
+          storeRequest: v30.StoreRequest,
+      )(
           bytes: ByteString
-      ): ParsingResult[RemoteBatch] =
+      ): ParsingResult[RemoteBatch] = {
+        val AvailabilityDeserializationContext(from, limits) = context
+
         for {
           id <- BatchId.fromProto(storeRequest.batchId)
-          batch <- parseRequired(OrderingRequestBatch.fromProtoV30, "batch", storeRequest.batch)
-          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData)
+          batch <- parseRequired(
+            OrderingRequestBatch.fromProtoV30(pvv, limits, _),
+            "batch",
+            storeRequest.batch,
+          )
+          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData30)
         } yield Availability.RemoteDissemination.RemoteBatch(id, batch, from)(
           rpv,
           deserializedFrom = Some(bytes),
         )
+      }
 
       def create(
           batchId: BatchId,
@@ -219,30 +250,35 @@ object Availability {
       override def name: String = "RemoteBatchAcknowledged"
 
       override val versioningTable: VersioningTable = VersioningTable(
-        SupportedVersions.ProtoData ->
-          VersionedProtoCodec(SupportedVersions.CantonProtocol)(v30.AvailabilityMessage)(
-            supportedProtoVersionMemoized(_)(RemoteBatchAcknowledged.fromAvailabilityMessage),
+        SupportedVersions.ProtoData30 ->
+          VersionedProtoCodec(SupportedVersions.CantonProtocol36)(v30.AvailabilityMessage)(
+            supportedProtoVersionMemoizedPVV(_)(RemoteBatchAcknowledged.fromAvailabilityMessage),
             _.toProtoV30,
           )
       )
 
-      def fromAvailabilityMessage(from: BftNodeId, value: v30.AvailabilityMessage)(
+      def fromAvailabilityMessage(
+          pvv: ProtocolVersionValidation,
+          from: BftNodeId,
+          value: v30.AvailabilityMessage,
+      )(
           bytes: ByteString
       ): ParsingResult[RemoteBatchAcknowledged] = for {
         protoStoreResponse <- value.message.storeResponse.toRight(
           ProtoDeserializationError.OtherError(s"Not a $name message")
         )
-        storeResponse <- fromProtoV30(from, protoStoreResponse)(bytes)
+        storeResponse <- fromProtoV30(pvv, from, protoStoreResponse)(bytes)
       } yield storeResponse
 
       def fromProtoV30(
+          pvv: ProtocolVersionValidation,
           from: BftNodeId,
           value: v30.StoreResponse,
       )(bytes: ByteString): ParsingResult[RemoteBatchAcknowledged] =
         for {
           id <- BatchId.fromProto(value.batchId)
-          signature <- Signature.fromProtoV30(value.getSignature)
-          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData)
+          signature <- Signature.fromProtoV30(pvv, value.getSignature)
+          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData30)
         } yield Availability.RemoteDissemination.RemoteBatchAcknowledged(id, from, signature)(
           rpv,
           deserializedFrom = Some(bytes),
@@ -279,6 +315,12 @@ object Availability {
 
     final case class FetchBlockData(block: OrderedBlockForOutput) extends LocalOutputFetch
 
+    final case class EarlyFetchBlockData(
+        blockNumber: BlockNumber,
+        originalLeader: BftNodeId,
+        block: OrderingBlock,
+    ) extends LocalOutputFetch
+
     final case class FetchedBlockDataFromStorage(
         request: BatchesRequest,
         result: AvailabilityStore.FetchBatchesResult,
@@ -289,15 +331,39 @@ object Availability {
         orderingMode: OrderingMode,
     ) extends LocalOutputFetch
 
-    final case class FetchRemoteBatchDataTimeout(batchId: BatchId, epochNumber: EpochNumber)
-        extends LocalOutputFetch
+    final case class FetchRemoteBatchDataTimeout(
+        nodesThatTimedOut: Seq[BftNodeId],
+        batchId: BatchId,
+        epochNumber: EpochNumber,
+        timeout: FiniteDuration,
+    ) extends LocalOutputFetch
 
     final case class AttemptedBatchDataLoadForNode(
         batchId: BatchId,
         batch: Option[OrderingRequestBatch],
     ) extends LocalOutputFetch
 
+    /** Result of asynchronously validating a batch fetched from a remote node (i.e. checking that
+      * its payload matches the requested `BatchId`). The (potentially expensive) hash computation
+      * is performed off the actor thread, and this message carries the outcome back so that the
+      * remaining, state-mutating handling runs on the actor thread.
+      */
+    final case class LocalFetchedBatchValidated(
+        signedBatchId: BatchId,
+        batch: OrderingRequestBatch,
+        from: BftNodeId,
+        computedBatchId: BatchId,
+        isValid: Boolean,
+        timeWeReceivedResponse: Instant,
+    ) extends LocalOutputFetch
+
     final case class FetchedBatchStored(batchId: BatchId) extends LocalOutputFetch
+
+    final case class PickedRecipientsForFetch(
+        chosenRecipients: Seq[BftNodeId],
+        batchId: BatchId,
+        instantWhenDidRequest: Instant,
+    ) extends LocalOutputFetch
   }
 
   object RemoteOutputFetch {
@@ -335,8 +401,8 @@ object Availability {
       override def name: String = "FetchRemoteBatchData"
 
       override val versioningTable: VersioningTable = VersioningTable(
-        SupportedVersions.ProtoData ->
-          VersionedProtoCodec(SupportedVersions.CantonProtocol)(v30.AvailabilityMessage)(
+        SupportedVersions.ProtoData30 ->
+          VersionedProtoCodec(SupportedVersions.CantonProtocol36)(v30.AvailabilityMessage)(
             supportedProtoVersionMemoized(_)(
               FetchRemoteBatchData.fromAvailabilityMessage
             ),
@@ -360,7 +426,7 @@ object Availability {
       )(bytes: ByteString): ParsingResult[FetchRemoteBatchData] =
         for {
           id <- BatchId.fromProto(value.batchId)
-          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData)
+          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData30)
           epochNumber = EpochNumber(value.epochNumber)
         } yield Availability.RemoteOutputFetch.FetchRemoteBatchData(
           id,
@@ -410,46 +476,50 @@ object Availability {
     object RemoteBatchDataFetched
         extends VersioningCompanionContextMemoization[
           RemoteBatchDataFetched,
-          BftNodeId,
+          AvailabilityDeserializationContext,
         ] {
 
       override def name: String = "RemoteBatchDataFetched"
 
       override val versioningTable: VersioningTable =
         VersioningTable(
-          SupportedVersions.ProtoData ->
-            VersionedProtoCodec(SupportedVersions.CantonProtocol)(v30.AvailabilityMessage)(
-              supportedProtoVersionMemoized(_)(RemoteBatchDataFetched.fromProtoAvailabilityMessage),
+          SupportedVersions.ProtoData30 ->
+            VersionedProtoCodec(SupportedVersions.CantonProtocol36)(v30.AvailabilityMessage)(
+              supportedProtoVersionMemoizedPVV(_)(fromProtoAvailabilityMessage),
               _.toProtoV30,
             )
         )
 
-      def fromProtoAvailabilityMessage(
-          from: BftNodeId,
+      private def fromProtoAvailabilityMessage(
+          pvv: ProtocolVersionValidation,
+          context: AvailabilityDeserializationContext,
           value: v30.AvailabilityMessage,
       )(bytes: ByteString): ParsingResult[RemoteBatchDataFetched] = for {
         protoRemoteBatchDataFetched <- value.message.batchResponse.toRight(
           ProtoDeserializationError.OtherError(s"Not a $name message")
         )
-        remoteBatchDataFetched <- fromProtoV30(from, protoRemoteBatchDataFetched)(bytes)
+        remoteBatchDataFetched <- fromProtoV30(pvv, context, protoRemoteBatchDataFetched)(bytes)
       } yield remoteBatchDataFetched
 
       def fromProtoV30(
-          from: BftNodeId,
+          pvv: ProtocolVersionValidation,
+          context: AvailabilityDeserializationContext,
           value: v30.BatchResponse,
-      )(bytes: ByteString): ParsingResult[RemoteBatchDataFetched] =
+      )(bytes: ByteString): ParsingResult[RemoteBatchDataFetched] = {
+        val AvailabilityDeserializationContext(from, limits) = context
+
         for {
           id <- BatchId.fromProto(value.batchId)
           batch <- value.batch match {
-            case Some(batch) =>
-              OrderingRequestBatch.fromProtoV30(batch)
+            case Some(batch) => OrderingRequestBatch.fromProtoV30(pvv, limits, batch)
             case None => Left(ProtoDeserializationError.FieldNotSet("batch"))
           }
-          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData)
+          rpv <- protocolVersionRepresentativeFor(SupportedVersions.ProtoData30)
         } yield Availability.RemoteOutputFetch.RemoteBatchDataFetched(from, id, batch)(
           rpv,
           deserializedFrom = Some(bytes),
         )
+      }
 
       def create(
           thisNode: BftNodeId,
@@ -473,7 +543,10 @@ object Availability {
         orderedBatchIds: Seq[BatchId] = Seq.empty,
     ) extends Consensus[E]
 
-    final case class UpdateTopologyDuringStateTransfer[E <: Env[E]](
+    // We always update Availability with the latest topology when transitioning epochs,
+    //  whether that is during normal consensus or state transfer, so that the topology is up-to-date
+    //  even if the node is blacklisted.
+    final case class UpdateTopology[E <: Env[E]](
         currentMembership: Membership,
         currentEpochNumber: EpochNumber,
         currentCryptoProvider: CryptoProvider[E],

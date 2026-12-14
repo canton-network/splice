@@ -5,6 +5,7 @@ package com.digitalasset.canton.participant.protocol
 
 import cats.data.EitherT
 import cats.implicits.toTraverseOps
+import cats.syntax.foldable.*
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.{
   CantonTimestamp,
@@ -13,33 +14,61 @@ import com.digitalasset.canton.data.{
   SynchronizerSuccessor,
 }
 import com.digitalasset.canton.discard.Implicits.DiscardOps
-import com.digitalasset.canton.ledger.participant.state.Update
+import com.digitalasset.canton.ledger.participant.state.Update.TopologyTransactionEffective.AuthorizationEvent
 import com.digitalasset.canton.ledger.participant.state.Update.TopologyTransactionEffective.AuthorizationEvent.{
   Added,
   Onboarding,
   Revoked,
 }
 import com.digitalasset.canton.ledger.participant.state.Update.TopologyTransactionEffective.TopologyEvent.PartyToParticipantAuthorization
-import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, UnlessShutdown}
+import com.digitalasset.canton.ledger.participant.state.{SynchronizerUpdate, Update}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.lifecycle.UnlessShutdown.AbortedDueToShutdown
+import com.digitalasset.canton.lifecycle.{
+  FlagCloseable,
+  FutureUnlessShutdown,
+  RunOnClosing,
+  UnlessShutdown,
+}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
-import com.digitalasset.canton.participant.admin.party.OnboardingClearanceScheduler
+import com.digitalasset.canton.participant.admin.party.{
+  OnboardingClearanceScheduler,
+  PartyReplicationTriggers,
+}
 import com.digitalasset.canton.participant.event.RecordOrderPublisher
+import com.digitalasset.canton.participant.ledger.api.LedgerApiIndexer
 import com.digitalasset.canton.participant.metrics.ParticipantMetrics
-import com.digitalasset.canton.participant.protocol.ParticipantTopologyTerminateProcessing.EventInfo
+import com.digitalasset.canton.participant.protocol.ParticipantTopologyTerminateProcessing.{
+  EventInfo,
+  relevantMappingsForEffectiveStateChanges,
+}
 import com.digitalasset.canton.participant.protocol.party.OnboardingClearanceOperation
 import com.digitalasset.canton.participant.protocol.party.OnboardingClearanceOperation.PendingOnboardingClearanceStore
+import com.digitalasset.canton.participant.store.SynchronizerConnectionConfigStore
 import com.digitalasset.canton.participant.synchronizer.PendingLsuOperation
 import com.digitalasset.canton.topology.processing.{EffectiveTime, SequencedTime}
+import com.digitalasset.canton.topology.store.StoredTopologyTransaction.PositiveStoredTopologyTransaction
 import com.digitalasset.canton.topology.store.TopologyStore.EffectiveStateChange
-import com.digitalasset.canton.topology.store.{TopologyStore, TopologyStoreId}
+import com.digitalasset.canton.topology.store.{
+  StoredTopologyTransactions,
+  TopologyStore,
+  TopologyStoreId,
+}
 import com.digitalasset.canton.topology.transaction.TopologyMapping
-import com.digitalasset.canton.topology.{ParticipantId, PartyId}
+import com.digitalasset.canton.topology.{ConfiguredPhysicalSynchronizerId, ParticipantId, PartyId}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.PekkoUtil.syntax.*
+import com.digitalasset.canton.util.Thereafter.syntax.ThereafterOps
 import com.digitalasset.canton.util.{ErrorUtil, MonadUtil}
-import com.digitalasset.canton.version.ProtocolVersion
-import com.digitalasset.canton.{SequencerCounter, topology}
+import com.digitalasset.canton.{LfPartyId, SequencerCounter, topology}
+import com.digitalasset.nonempty.NonEmpty
+import org.apache.pekko.stream.scaladsl.{Keep, Sink}
+import org.apache.pekko.stream.{KillSwitches, Materializer}
 
-import scala.concurrent.ExecutionContext
+import scala.concurrent.duration.*
+import scala.concurrent.{ExecutionContext, Future}
+import scala.math.Ordering.Implicits.*
+import scala.util.{Failure, Success}
 
 object ParticipantTopologyTerminateProcessing {
 
@@ -48,20 +77,31 @@ object ParticipantTopologyTerminateProcessing {
       event: Update.TopologyTransactionEffective,
       onboardingLocallyHostedParty: Boolean,
       clearingOnboardingLocallyHostedParty: Boolean,
-      abortingOnboardingLocallyHostedParty: Boolean,
+      revokingLocallyHostedParty: Boolean,
   )
+
+  lazy val relevantMappingsForEffectiveStateChanges: NonEmpty[Seq[TopologyMapping.Code]] =
+    NonEmpty(
+      Seq,
+      TopologyMapping.Code.PartyToParticipant,
+      TopologyMapping.Code.SynchronizerTrustCertificate,
+      TopologyMapping.Code.SynchronizerParametersState,
+    )
 }
 
 class ParticipantTopologyTerminateProcessing(
     recordOrderPublisher: RecordOrderPublisher,
+    ledgerApiIndexer: LedgerApiIndexer,
     store: TopologyStore[TopologyStoreId.SynchronizerStore],
     initialRecordTime: CantonTimestamp,
     participantId: ParticipantId,
     pauseSynchronizerIndexingDuringPartyReplication: Boolean,
     synchronizerPredecessor: Option[SynchronizerPredecessor],
     pendingLsuOperationsStore: PendingLsuOperation.Store,
+    synchronizerConnectionConfigStore: SynchronizerConnectionConfigStore,
     pendingOnboardingClearanceStore: PendingOnboardingClearanceStore,
     onboardingClearanceScheduler: OnboardingClearanceScheduler,
+    partyReplicationTriggersO: Option[PartyReplicationTriggers],
     metrics: ParticipantMetrics,
     override protected val loggerFactory: NamedLoggerFactory,
 ) extends topology.processing.TerminateProcessing
@@ -86,12 +126,7 @@ class ParticipantTopologyTerminateProcessing(
         effectiveStateChanges <- store.findEffectiveStateChanges(
           fromEffectiveInclusive = effectiveTime.value,
           onlyAtEffective = true,
-          filterTypes = Some(
-            Seq(
-              TopologyMapping.Code.PartyToParticipant,
-              TopologyMapping.Code.SynchronizerTrustCertificate,
-            )
-          ),
+          filterTypes = Some(relevantMappingsForEffectiveStateChanges),
         )
         _ = if (effectiveStateChanges.sizeIs > 1)
           logger.error(
@@ -99,10 +134,7 @@ class ParticipantTopologyTerminateProcessing(
           )
         events = effectiveStateChanges.headOption.flatMap(getNewEvents)
 
-        _ <-
-          if (store.protocolVersion >= ProtocolVersion.v35) {
-            events.traverse(processPartyHostingEvents)
-          } else { FutureUnlessShutdown.unit }
+        _ <- events.traverse(processPartyHostingEvents)
 
         _ <- FutureUnlessShutdown.lift(
           events
@@ -125,7 +157,9 @@ class ParticipantTopologyTerminateProcessing(
     *
     * When a party is onboarded, it records a pending operation and schedules a clearance task. When
     * the party is finally added (onboarding flag cleared), it removes the pending operation from
-    * the store. When a party is revoked (offboarded), it cleans up any aborted operations.
+    * the store. When a party is revoked (offboarded), it removes any pending operation, also one
+    * that `clear_party_onboarding_flag` records after the flag is cleared, so that a later import
+    * of the party can record its own.
     */
   private def processPartyHostingEvents(eventInfo: EventInfo)(implicit
       traceContext: TraceContext,
@@ -134,7 +168,7 @@ class ParticipantTopologyTerminateProcessing(
 
     val requiresProcessing = eventInfo.onboardingLocallyHostedParty ||
       eventInfo.clearingOnboardingLocallyHostedParty ||
-      eventInfo.abortingOnboardingLocallyHostedParty
+      eventInfo.revokingLocallyHostedParty
 
     if (requiresProcessing) {
       // Pre-filter: We only care about PartyToParticipantAuthorization on the local participant
@@ -233,12 +267,7 @@ class ParticipantTopologyTerminateProcessing(
 
           // After ensuring the update is persisted (if it was needed), request clearance
           persistOperationFus.map { _ =>
-            val onboardingEffectiveAt =
-              record.operation.onboardingEffectiveAt.getOrElse(effectiveAt)
-            onboardingClearanceScheduler.requestClearanceInBackground(
-              partyId,
-              onboardingEffectiveAt,
-            )
+            onboardingClearanceScheduler.requestClearanceInBackground(partyId, effectiveAt)
           }
       }
   }
@@ -272,11 +301,30 @@ class ParticipantTopologyTerminateProcessing(
 
     metrics.resetLsuStatus(successor.psid)
 
-    pendingLsuOperationsStore.delete(
-      psid,
-      PendingLsuOperation.operationKey,
-      PendingLsuOperation.operationName,
-    )
+    for {
+      _ <- pendingLsuOperationsStore.delete(
+        psid,
+        PendingLsuOperation.operationKey,
+        PendingLsuOperation.operationName,
+      )
+      validPsidO = successor.psid.parseAsPhysical.toOption
+      successorConnectionO = validPsidO.flatMap(validPsid =>
+        synchronizerConnectionConfigStore.get(validPsid).toOption
+      )
+      _ <- successorConnectionO.traverse_(connection =>
+        synchronizerConnectionConfigStore
+          .setStatus(
+            alias = connection.config.synchronizerAlias,
+            configuredPsid = ConfiguredPhysicalSynchronizerId(validPsidO),
+            status = SynchronizerConnectionConfigStore.Inactive,
+          )
+          .valueOr(err =>
+            ErrorUtil.invalidState(
+              s"Failed to set cancelled LSU synchronizer connection config status to Inactive for ${successor.psid}: $err"
+            )
+          )
+      )
+    } yield ()
   }
 
   private def scheduleEvent(
@@ -284,12 +332,36 @@ class ParticipantTopologyTerminateProcessing(
       sequencedTime: SequencedTime,
       sc: SequencerCounter,
       eventInfo: EventInfo,
-  )(implicit traceContext: TraceContext): UnlessShutdown[Unit] =
+  )(implicit traceContext: TraceContext): UnlessShutdown[Unit] = {
+    val flushPartyReplicationPublications =
+      partyReplicationTriggersO match {
+        case Some(partyReplicationTriggers)
+            if eventInfo.clearingOnboardingLocallyHostedParty && !pauseSynchronizerIndexingDuringPartyReplication =>
+          val onboardingParties = NonEmpty
+            .from(eventInfo.event.events.collect[LfPartyId] {
+              case PartyToParticipantAuthorization(party, _, AuthorizationEvent.Added(_)) => party
+            })
+            .getOrElse(ErrorUtil.invalidState("Expect at least one added party"))
+          logger.info(
+            s"Flushing activation changes before clearing onboarding flag at $sequencedTime with $effectiveTime on behalf of $onboardingParties with $eventInfo"
+          )
+          partyReplicationTriggers.flushContractActivationChangesToIndexer(
+            onboardingParties,
+            store.storeId.psid.logical,
+            effectiveTime,
+          )(_)
+
+        case Some(_) | None =>
+          (_: SynchronizerUpdate => FutureUnlessShutdown[Unit]) => FutureUnlessShutdown.unit
+      }
+
     (for {
       _ <- EitherT(
         recordOrderPublisher.scheduleFloatingEventPublication(
           timestamp = effectiveTime.value,
           eventFactory = _ => Some(eventInfo.event),
+          onScheduled = () => FutureUnlessShutdown.unit,
+          publishBefore = flushPartyReplicationPublications,
         )
       )
       _ <- EitherT(
@@ -313,6 +385,7 @@ class ParticipantTopologyTerminateProcessing(
           s"Cannot schedule topology event as record time is already at $invalidTime (publication with sequencer counter: $sc, sequenced time: $sequencedTime, effective time: $effectiveTime)"
         )
     }
+  }
 
   /** Scheduling missing events at synchronizer initialization.
     *
@@ -329,59 +402,166 @@ class ParticipantTopologyTerminateProcessing(
       topologyEventPublishedOnInitialRecordTime: Boolean,
       traceContextForSequencedEvent: CantonTimestamp => FutureUnlessShutdown[Option[TraceContext]],
       parallelism: PositiveInt,
+      flagCloseable: FlagCloseable,
   )(implicit
       traceContext: TraceContext,
       executionContext: ExecutionContext,
+      materializer: Materializer,
   ): FutureUnlessShutdown[Unit] = {
     logger.info(
       s"Fetching effective state changes after initial record time $initialRecordTime at synchronizer-startup for topology event recovery."
     )
+    val initialEffectiveTime = EffectiveTime(initialRecordTime)
     for {
       trustCertificateEffectiveTime <- store
         .findFirstTrustCertificateForParticipant(participantId)
         .map {
-          case Some(trustCertTx) => trustCertTx.validFrom.value
+          case Some(trustCertTx) => trustCertTx.validFrom
           case None =>
             ErrorUtil.invalidState(
               "Missing Trust Certificate topology transaction at initialization."
             )
         }
-      outstandingEffectiveChanges <- store.findEffectiveStateChanges(
-        fromEffectiveInclusive = initialRecordTime,
-        onlyAtEffective = false,
-        filterTypes = Some(
-          Seq(
-            TopologyMapping.Code.PartyToParticipant,
-            TopologyMapping.Code.SynchronizerTrustCertificate,
+      _ <-
+        if (initialEffectiveTime <= trustCertificateEffectiveTime) {
+          streamedSynchronizerOnboardingRecovery(
+            trustCertificateEffectiveTime = trustCertificateEffectiveTime,
+            parallelism = parallelism,
+            flagCloseable = flagCloseable,
+          ).flatMap(_ =>
+            protocolProcessingRecovery(
+              fromEffectiveInclusive = trustCertificateEffectiveTime.immediateSuccessor,
+              trustCertificateEffectiveTime = trustCertificateEffectiveTime,
+              // always publish as preceded by onboarding recovery - events fromEffectiveInclusive = trustCertificateEffectiveTime.immediateSuccessor must be unseen
+              topologyEventPublishedOnInitialRecordTime = false,
+              traceContextForSequencedEvent = traceContextForSequencedEvent,
+              parallelism = parallelism,
+            )
           )
-        ),
+        } else {
+          protocolProcessingRecovery(
+            fromEffectiveInclusive = initialEffectiveTime,
+            trustCertificateEffectiveTime = trustCertificateEffectiveTime,
+            topologyEventPublishedOnInitialRecordTime = topologyEventPublishedOnInitialRecordTime,
+            traceContextForSequencedEvent = traceContextForSequencedEvent,
+            parallelism = parallelism,
+          )
+        }
+    } yield ()
+  }
+
+  private def streamedSynchronizerOnboardingRecovery(
+      trustCertificateEffectiveTime: EffectiveTime,
+      parallelism: PositiveInt,
+      flagCloseable: FlagCloseable,
+  )(implicit
+      traceContext: TraceContext,
+      executionContext: ExecutionContext,
+      materializer: Materializer,
+  ): FutureUnlessShutdown[Unit] = {
+    logger.info(
+      s"Start streamed topology recovery for synchronizer onboarding from record time $initialRecordTime to record time $trustCertificateEffectiveTime"
+    )
+    val (ks, doneF) = store
+      .findEffectiveStateChangesAtTopologyInit(
+        // invariant: the first effective time is bigger than Genesis
+        fromExclusive = EffectiveTime(initialRecordTime),
+        toInclusive = trustCertificateEffectiveTime,
+        filterTypes = Some(relevantMappingsForEffectiveStateChanges),
+      )
+      .groupedAdjacentBy(_.sequenced)
+      .mapAsync(parallelism.value)(toTopologyUpdateForOnboardingTransactions)
+      .mapConcat(identity)
+      .statefulMapAsync(System.nanoTime()) { case (previousLogTime, topologyUpdate) =>
+        val now = System.nanoTime()
+        val newLogTime = if ((now - previousLogTime).nanos >= 10.seconds) {
+          logger.info(
+            s"Streaming topology recovery for synchronizer onboarding from:$initialRecordTime current:${topologyUpdate.recordTime} to:$trustCertificateEffectiveTime"
+          )
+          now
+        } else {
+          previousLogTime
+        }
+        ledgerApiIndexer
+          .enqueue(topologyUpdate)
+          .map(newLogTime -> _)
+          .failOnShutdownToAbortException("enqueue topology update to the indexer")
+      }
+      // the kill switch is triggered with abort, so it is placed at the end of the pipeline,
+      // to reflect that there is no intention to orderly "drain" the source.
+      .viaMat(KillSwitches.single)(Keep.right)
+      .toMat(Sink.ignore)(Keep.both)
+      .run()
+
+    val killSwitchHandle = flagCloseable.runOnOrAfterClose(new RunOnClosing {
+      override def name: String = "pull-streaming-onboarding-killswitch-on-close"
+      override def done: Boolean = false
+      override def run()(implicit traceContext: TraceContext): Unit =
+        UnlessShutdown.failOnShutdownToAbortException(Success(AbortedDueToShutdown), name) match {
+          case Failure(exception) => ks.abort(exception)
+          case Success(_) => ErrorUtil.invalidArgument("Unable to extract AbortException")
+        }
+    })
+
+    FutureUnlessShutdown
+      // recover the AbortedDueToShutdown exception thrown in findEffectiveStateChangesAtTopologyInit
+      .recoverFromAbortException(doneF)
+      .map(_ => ())
+      .thereafter { _ =>
+        killSwitchHandle.cancel().discard
+      }
+  }
+
+  private def toTopologyUpdateForOnboardingTransactions(
+      txBatch: Seq[PositiveStoredTopologyTransaction]
+  )(implicit
+      traceContext: TraceContext,
+      executionContext: ExecutionContext,
+  ): Future[Option[Update.TopologyTransactionEffective]] =
+    Future {
+      for {
+        effectiveTime <- txBatch.lastOption.map(_.validFrom)
+        sequencedTime <- txBatch.lastOption.map(_.sequenced)
+        eventInfo <- getNewEvents(
+          EffectiveStateChange(
+            effectiveTime = effectiveTime,
+            sequencedTime = sequencedTime,
+            before = StoredTopologyTransactions.empty,
+            after = StoredTopologyTransactions(txBatch),
+          )
+        )
+      } yield eventInfo.event
+    }
+
+  private def protocolProcessingRecovery(
+      fromEffectiveInclusive: EffectiveTime,
+      trustCertificateEffectiveTime: EffectiveTime,
+      topologyEventPublishedOnInitialRecordTime: Boolean,
+      traceContextForSequencedEvent: CantonTimestamp => FutureUnlessShutdown[Option[TraceContext]],
+      parallelism: PositiveInt,
+  )(implicit
+      traceContext: TraceContext,
+      executionContext: ExecutionContext,
+  ): FutureUnlessShutdown[Unit] =
+    for {
+      outstandingEffectiveChanges <- store.findEffectiveStateChanges(
+        fromEffectiveInclusive = fromEffectiveInclusive.value,
+        onlyAtEffective = false,
+        filterTypes = Some(relevantMappingsForEffectiveStateChanges),
       )
       eventFromEffectiveChangeWithInitializationTraceContext =
         (effectiveChange: EffectiveStateChange) =>
           getNewEvents(effectiveChange)
             .map(eventInfo => eventInfo.event -> effectiveChange.sequencedTime.value)
-      eventsFromBootstrapping = outstandingEffectiveChanges.view
-        .filter(change =>
-          // changes coming from bootstrapping (not a mistake, topology state initialization is happening for this bound - topology transaction will be emitted to new member which are sequenced after the trustCertificateEffectiveTime)
-          change.sequencedTime.value <= trustCertificateEffectiveTime &&
-            LogicalUpgradeTime
-              .canProcessKnowingPredecessor(synchronizerPredecessor, change.sequencedTime)
-        )
-        .flatMap(eventFromEffectiveChangeWithInitializationTraceContext)
-        .toVector
       eventsFromProcessingWithoutTraceContext = outstandingEffectiveChanges.view
         .filter(
-          // changes coming from topology processing
-          _.sequencedTime.value > trustCertificateEffectiveTime
-        )
-        .filter(
-          // all sequenced above initialRecordTime (if any) will be re-processed
-          _.sequencedTime.value <= initialRecordTime
+          // all sequenced above fromEffectiveInclusive (if any) will be re-processed
+          _.sequencedTime.value <= fromEffectiveInclusive.value
         )
         .flatMap(eventFromEffectiveChangeWithInitializationTraceContext)
         .toVector
       _ = logger.info(
-        s"Found ${eventsFromBootstrapping.size} outstanding events from synchronizer bootstrapping and ${eventsFromProcessingWithoutTraceContext.size} outstanding events from topology processing to process."
+        s"Found ${eventsFromProcessingWithoutTraceContext.size} outstanding events from topology processing to process."
       )
       _ = logger.info(
         s"Fetching trace-contexts for ${eventsFromProcessingWithoutTraceContext.size} topology-updates for topology event recovery."
@@ -391,25 +571,26 @@ class ParticipantTopologyTerminateProcessing(
       ) { case (event, sequencedTime) =>
         traceContextForSequencedEvent(sequencedTime).map {
           case Some(sourceEventTraceContext) =>
-            event.copy()(traceContext = sourceEventTraceContext) -> sequencedTime
+            event.copy(traceContext = sourceEventTraceContext) -> sequencedTime
 
           case None =>
-            logger.warn(
-              s"Cannot find trace context for sequenced time: $sequencedTime, using initialization trace context to schedule this event."
-            )
+            // for the events related to onboarding it is normal not to have the event in the SequencedEventStore
+            if (sequencedTime > trustCertificateEffectiveTime.value) {
+              logger.warn(
+                s"Cannot find trace context for sequenced time: $sequencedTime, using initialization trace context to schedule this event."
+              )
+            }
             event -> sequencedTime
         }
       }
-      allEvents = eventsFromBootstrapping ++ eventsFromProcessing
     } yield {
       logger.info(
-        s"Scheduling ${allEvents.size} topology events at synchronizer-startup."
+        s"Scheduling ${eventsFromProcessing.size} topology events at synchronizer-startup."
       )
-      allEvents.foreach(
+      eventsFromProcessing.foreach(
         scheduleEventAtRecovery(topologyEventPublishedOnInitialRecordTime)
       )
     }
-  }
 
   private def scheduleEventAtRecovery(
       topologyEventPublishedOnInitialRecordTime: Boolean
@@ -468,6 +649,7 @@ class ParticipantTopologyTerminateProcessing(
             onboardingLocalParty,
             clearingOnboardingLocalParty,
             revokingLocalParty,
+            genericTopologyEvents,
           ) =>
         EventInfo(
           Update.TopologyTransactionEffective(
@@ -475,10 +657,12 @@ class ParticipantTopologyTerminateProcessing(
             events = events,
             synchronizerId = psid.logical,
             effectiveTime = effectiveStateChange.effectiveTime.value,
+            genericTopologyEvents = genericTopologyEvents,
+            traceContext = traceContext,
           ),
           onboardingLocallyHostedParty = onboardingLocalParty,
           clearingOnboardingLocallyHostedParty = clearingOnboardingLocalParty,
-          abortingOnboardingLocallyHostedParty = revokingLocalParty,
+          revokingLocallyHostedParty = revokingLocalParty,
         )
     }
 }

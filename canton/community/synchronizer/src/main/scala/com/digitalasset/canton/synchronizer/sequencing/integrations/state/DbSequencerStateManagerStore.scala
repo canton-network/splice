@@ -7,11 +7,11 @@ import cats.implicits.toTraverseOps
 import cats.syntax.either.*
 import cats.syntax.functor.*
 import com.daml.nameof.NameOf.functionFullName
-import com.daml.nonempty.NonEmptyUtil
-import com.digitalasset.canton.config.{BatchingConfig, PositiveFiniteDuration, ProcessingTimeout}
+import com.digitalasset.canton.config.{PositiveFiniteDuration, ProcessingTimeout}
 import com.digitalasset.canton.crypto.Signature
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory}
 import com.digitalasset.canton.resource.{DbStorage, DbStore}
 import com.digitalasset.canton.sequencing.protocol.*
@@ -20,6 +20,7 @@ import com.digitalasset.canton.store.db.DbDeserializationException
 import com.digitalasset.canton.synchronizer.block.update.InFlightAggregations
 import com.digitalasset.canton.synchronizer.protocol.v30
 import com.digitalasset.canton.synchronizer.sequencer.*
+import com.digitalasset.canton.synchronizer.sequencer.config.SequencerBatchingConfig
 import com.digitalasset.canton.synchronizer.sequencer.store.{
   DbSequencerStorePruning,
   RegisteredMember,
@@ -30,6 +31,7 @@ import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.collection.MapsUtil
 import com.digitalasset.canton.util.{ErrorUtil, MonadUtil}
 import com.digitalasset.canton.version.*
+import com.digitalasset.nonempty.NonEmptyUtil
 import slick.jdbc.{GetResult, SetParameter}
 
 import scala.collection.immutable
@@ -44,7 +46,7 @@ class DbSequencerStateManagerStore(
     protocolVersion: ProtocolVersion,
     override protected val timeouts: ProcessingTimeout,
     override protected val loggerFactory: NamedLoggerFactory,
-    override protected val batchingConfig: BatchingConfig,
+    override protected val batchingConfig: SequencerBatchingConfig,
     sequencerStore: SequencerStore,
 )(implicit ec: ExecutionContext)
     extends SequencerStateManagerStore
@@ -86,7 +88,7 @@ class DbSequencerStateManagerStore(
       getResultByteArray: GetResult[Array[Byte]]
   ): GetResult[AggregationRule] = GetResult { r =>
     AggregationRule
-      .fromTrustedByteArray(protocolVersion, r.<<[Array[Byte]])
+      .fromTrustedByteArray(r.<<[Array[Byte]])
       .valueOr(err =>
         throw new DbDeserializationException(s"Failed to deserialize aggregation rule: $err")
       )
@@ -312,22 +314,23 @@ object DbSequencerStateManagerStore {
 
     override val versioningTable: VersioningTable = VersioningTable(
       ProtoVersion(30) -> VersionedProtoCodec.storage(
-        ReleaseProtocolVersion(ProtocolVersion.v34),
+        ReleaseProtocolVersion(ProtocolVersion.minimum),
         v30.AggregatedSignaturesOfSender,
       )(
-        supportedProtoVersion(_)(fromProtoV30),
+        supportedProtoVersionPVV(_)(fromProtoV30),
         _.toProtoV30,
       )
     )
 
     private def fromProtoV30(
-        proto: v30.AggregatedSignaturesOfSender
+        pvv: ProtocolVersionValidation,
+        proto: v30.AggregatedSignaturesOfSender,
     ): ParsingResult[AggregatedSignaturesOfSender] = {
       val v30.AggregatedSignaturesOfSender(sigsP) = proto
       for {
         sigs <- sigsP.traverse {
           case v30.AggregatedSignaturesOfSender.SignaturesForEnvelope(sigsForEnvelope) =>
-            sigsForEnvelope.traverse(Signature.fromProtoV30)
+            sigsForEnvelope.traverse(Signature.fromProtoV30(pvv, _))
         }
         rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
       } yield AggregatedSignaturesOfSender(sigs)(rpv)

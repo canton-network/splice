@@ -244,7 +244,6 @@ export const ActionView: React.FC<{
           </>
         );
       }
-      // TODO(#712): implement diffs for UpdateSvRewardWeight
       case 'SRARC_UpdateSvRewardWeight': {
         return (
           <>
@@ -263,6 +262,21 @@ export const ActionView: React.FC<{
                     {dsoAction.value.newRewardWeight}
                   </Typography>
                 ),
+              }}
+            />
+            {getConfirmationDialog(confirmationDialogProps, expiresAt)}
+          </>
+        );
+      }
+      case 'SRARC_CreateUnclaimedRewardsBurnInstruction': {
+        return (
+          <>
+            <ActionValueTable
+              actionType={actionType}
+              actionName={dsoAction.tag}
+              valuesMap={{
+                Amount: <Typography>{dsoAction.value.amount}</Typography>,
+                Reason: <Typography>{dsoAction.value.reason}</Typography>,
               }}
             />
             {getConfirmationDialog(confirmationDialogProps, expiresAt)}
@@ -565,7 +579,7 @@ const RemoveFutureConfigValueTable: React.FC<{
     return <p>no VoteRequest contractId is specified</p>;
   }
 
-  // TODO(DACH-NY/canton-network-node#15154): Implement config diffs of CRARC_RemoveFutureAmuletConfigSchedule action
+  // TODO(canton-network/splice#8540): Implement config diffs of CRARC_RemoveFutureAmuletConfigSchedule action
   return (
     <>
       {amuletConfigToCompareWith && (

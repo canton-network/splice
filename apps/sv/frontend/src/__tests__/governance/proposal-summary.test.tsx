@@ -16,6 +16,9 @@ const url = 'https://example.com';
 const summary = 'Summary of the proposal';
 const expiryDate = '2025-09-25 11:00';
 const effectiveDate = '2025-09-26 11:00';
+// vitest.global-setup.ts pins TZ=ETC/GMT-2 (UTC+2), so these render deterministically.
+const expiryDateFormatted = '2025-09-25 11:00 (UTC+02:00)';
+const effectiveDateFormatted = '2025-09-26 11:00 (UTC+02:00)';
 
 /** Shared labels for the post-rebase ProposalSummary / ProposalReviewField chrome. */
 const REVIEW_LABELS = {
@@ -36,7 +39,7 @@ function expectCommonReviewFields(actionName: string) {
   expect(screen.getByTestId('summary-title').textContent).toBe(REVIEW_LABELS.summary);
   expect(screen.getByTestId('summary-field').textContent).toBe(summary);
   expect(screen.getByTestId('expiryDate-title').textContent).toBe(REVIEW_LABELS.expiryDate);
-  expect(screen.getByTestId('expiryDate-field').textContent).toBe(expiryDate);
+  expect(screen.getByTestId('expiryDate-field').textContent).toBe(expiryDateFormatted);
   expect(screen.getByTestId('effectiveDate-title').textContent).toBe(REVIEW_LABELS.effectiveDate);
 }
 
@@ -60,7 +63,7 @@ describe('Review Proposal Component', () => {
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('offboardMember-title').textContent).toBe('Member');
     expect(screen.getByTestId('offboardMember-party-id-value').textContent).toBe(offboardMember);
@@ -113,7 +116,7 @@ describe('Review Proposal Component', () => {
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('svRewardWeightMember-title').textContent).toBe('Member');
     expect(screen.getByTestId('svRewardWeightMember-party-id-value').textContent).toBe(
@@ -142,20 +145,22 @@ describe('Review Proposal Component', () => {
         formType="grant-right"
         grantRight={provider}
         activityWeight={activityWeight}
+        appKind={''}
+        opsParties={[]}
         onEdit={() => {}}
         onSubmit={() => {}}
       />
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('grantRight-title').textContent).toBe('Provider Party ID');
     expect(screen.getByTestId('grantRight-party-id-value').textContent).toBe(provider);
     expect(screen.getByTestId('grantRight-party-id-copy-button')).toBeInTheDocument();
 
     expect(screen.getByTestId('grantRightActivityWeight-title').textContent).toBe(
-      'Activity Weight'
+      'App Composition Weight'
     );
     expect(screen.getByTestId('grantRightActivityWeight-field').textContent).toBe(activityWeight);
   });
@@ -181,7 +186,7 @@ describe('Review Proposal Component', () => {
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('revokeProviderPartyId-title').textContent).toBe('Provider Party ID');
     expect(screen.getByTestId('revokeProviderPartyId-party-id-value').textContent).toBe(
@@ -220,7 +225,7 @@ describe('Review Proposal Component', () => {
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('updateProviderPartyId-title').textContent).toBe('Provider Party ID');
     expect(screen.getByTestId('updateProviderPartyId-party-id-value').textContent).toBe(
@@ -240,6 +245,111 @@ describe('Review Proposal Component', () => {
     expect(screen.getByTestId('config-change-new-value').textContent).toBe(newActivityWeight);
 
     expect(screen.queryByTestId('updateReason-field')).not.toBeInTheDocument();
+  });
+
+  const registration = {
+    contractId: '00a1b2c3d4e5f6',
+    synchronizerId: 'dedicated::1220deadbeef',
+    fields: {
+      paymaster: 'paymaster::1220feedface',
+      maxAppActivityWeight: '1.0000000000',
+      maxAssetActivityWeight: '0.5000000000',
+    },
+  };
+
+  test('should render review proposal component for register dedicated synchronizer', () => {
+    const actionName = 'Register Dedicated Synchronizer';
+
+    render(
+      <ProposalSummary
+        actionName={actionName}
+        url={url}
+        summary={summary}
+        expiryDate={expiryDate}
+        effectiveDate={effectiveDate}
+        formType="register-synchronizer"
+        synchronizerId={registration.synchronizerId}
+        fields={{
+          ...registration.fields,
+          maxAppActivityWeight: '1.0',
+          maxAssetActivityWeight: '2.5',
+        }}
+        onEdit={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+
+    expectCommonReviewFields(actionName);
+    expect(screen.getByTestId('synchronizerId-field').textContent).toBe(
+      registration.synchronizerId
+    );
+    expect(screen.getByTestId('paymaster-party-id-value').textContent).toBe(
+      registration.fields.paymaster
+    );
+    expect(screen.getByTestId('maxAppActivityWeight-field').textContent).toBe('1.0');
+    expect(screen.getByTestId('maxAssetActivityWeight-field').textContent).toBe('2.5');
+  });
+
+  test('should render review proposal component for offboard dedicated synchronizer', () => {
+    const actionName = 'Offboard Dedicated Synchronizer';
+
+    render(
+      <ProposalSummary
+        actionName={actionName}
+        url={url}
+        summary={summary}
+        expiryDate={expiryDate}
+        effectiveDate={effectiveDate}
+        formType="archive-synchronizer-registration"
+        registration={registration}
+        onEdit={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+
+    expectCommonReviewFields(actionName);
+    expect(screen.getByTestId('synchronizerId-field').textContent).toBe(
+      registration.synchronizerId
+    );
+    expect(screen.getByTestId('paymaster-party-id-value').textContent).toBe(
+      registration.fields.paymaster
+    );
+    expect(screen.getByTestId('dedicatedSynchronizerCid-field').textContent).toBe(
+      registration.contractId
+    );
+    expect(screen.queryByTestId('registrationChanges-field')).not.toBeInTheDocument();
+  });
+
+  test('should render review proposal component for update dedicated synchronizer registration', () => {
+    const actionName = 'Update Dedicated Synchronizer Registration';
+
+    render(
+      <ProposalSummary
+        actionName={actionName}
+        url={url}
+        summary={summary}
+        expiryDate={expiryDate}
+        effectiveDate={effectiveDate}
+        formType="update-synchronizer-registration"
+        registration={registration}
+        newFields={{ ...registration.fields, maxAppActivityWeight: '2.5' }}
+        onEdit={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+
+    expectCommonReviewFields(actionName);
+    expect(screen.getByTestId('dedicatedSynchronizerCid-field').textContent).toBe(
+      registration.contractId
+    );
+    expect(screen.getByTestId('registrationChanges-title').textContent).toBe('Proposed Changes');
+    // Only the changed value is listed.
+    expect(screen.getAllByTestId('config-change')).toHaveLength(1);
+    expect(screen.getByTestId('config-change-field-label').textContent).toBe(
+      'Max App Activity Weight'
+    );
+    expect(screen.getByTestId('config-change-current-value').textContent).toBe('1.0');
+    expect(screen.getByTestId('config-change-new-value').textContent).toBe('2.5');
   });
 
   test('should render review proposal component for dso rules config', () => {
@@ -277,7 +387,7 @@ describe('Review Proposal Component', () => {
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('configChange-title').textContent).toBe(
       'Proposed Configuration Changes'
@@ -339,7 +449,7 @@ describe('Review Proposal Component', () => {
     );
 
     expectCommonReviewFields(actionName);
-    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDate);
+    expect(screen.getByTestId('effectiveDate-field').textContent).toBe(effectiveDateFormatted);
 
     expect(screen.getByTestId('configChange-title').textContent).toBe(
       'Proposed Configuration Changes'

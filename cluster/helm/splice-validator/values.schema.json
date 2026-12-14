@@ -22,11 +22,17 @@
     "serviceAccountName": {
       "type": "string"
     },
+    "automountServiceAccountToken": {
+      "type": "boolean"
+    },
     "ansWebUi": {
       "type": "object",
       "required": ["imageName"],
       "properties": {
         "imageName": {
+          "type": "string"
+        },
+        "secretName": {
           "type": "string"
         },
         "secretOverrides": {
@@ -59,11 +65,12 @@
             "trust-single",
             "bft",
             "bft-custom"
-          ]
+          ],
+          "description": "trust-single is deprecated for non-SV validators. Ignored for SV validators."
         },
         "url": {
           "type": "string",
-          "description": "Trusted sequencer Url."
+          "description": "Trusted sequencer Url. Deprecated for non-SV validators. Ignored for SV validators."
         },
         "svNames": {
           "type": "array",
@@ -146,6 +153,9 @@
         "enabled": {
           "type": "boolean"
         },
+        "secretName": {
+          "type": "string"
+        },
         "secretOverrides": {
           "type": "object",
           "properties": {
@@ -154,6 +164,53 @@
             },
             "url": {
               "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "appLabels": {
+      "type": "object",
+      "properties": {
+        "validatorApp": { "type": "string" },
+        "walletWebUi": { "type": "string" },
+        "ansWebUi": { "type": "string" }
+      }
+    },
+    "participantClient": {
+      "type": "object",
+      "description": "Configuration parameters for the participant client.",
+      "properties": {
+        "adminApi": {
+          "type": "object",
+          "properties": {
+            "disableAuth": {
+              "type": "boolean"
+            },
+            "auth": {
+              "type": "object",
+              "properties": {
+                "secretName": {
+                  "type": "string"
+                },
+                "secretOverrides": {
+                  "type": "object",
+                  "properties": {
+                    "audience": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "clientId": {
+                      "type": "string"
+                    },
+                    "clientSecret": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -362,6 +419,9 @@
             "secretName": {
               "type": "string"
             },
+            "bootstrapDatabaseName": {
+              "type": "string"
+            },
             "initImageName": {
               "type": "string"
             },
@@ -418,6 +478,9 @@
         "tolerations": {
           "type": "array"
         },
+        "priorityClassName": {
+          "type": "string"
+        },
         "auth": {
           "type": "object",
           "required": ["audience", "jwksUrl"],
@@ -430,6 +493,9 @@
               "type": "string",
               "pattern": "^http[s]?://.+$",
               "description": "The URL for the JWKS endpoint for the validator app API"
+            },
+            "secretName": {
+              "type": "string"
             },
             "secretOverrides": {
               "type": "object",
@@ -462,10 +528,16 @@
         "disableAuth": {
           "type": "boolean"
         },
+        "allowedOrigins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "if": {
           "properties": {
             "disableAuth": {
-              "const": "true"
+              "const": true
             }
           }
         },
@@ -481,7 +553,12 @@
           "type": "boolean"
         },
         "useSequencerConnectionsFromScan": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Deprecated for non-SV validators; use synchronizer instead. Ignored if synchronizer is set."
+        },
+        "decentralizedSynchronizerUrl": {
+          "type": "string",
+          "description": "Static sequencer URL, used if useSequencerConnectionsFromScan is false. Deprecated for non-SV validators; use synchronizer instead."
         },
         "extraDomains": {
           "type": "array",

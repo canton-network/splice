@@ -4,12 +4,12 @@
 package org.lfdecentralizedtrust.splice.config
 
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
-import com.digitalasset.canton.config.*
+import com.digitalasset.canton.config.{RateLimitersConfig as _, *}
 import org.lfdecentralizedtrust.splice.store.{ChoiceContextContractFetcher, HardLimit, Limit}
 
 final case class SpliceParametersConfig(
-    batching: BatchingConfig = BatchingConfig(),
-    caching: CachingConfigs = CachingConfigs(),
+    batching: SpliceNodeBatchingConfig = SpliceNodeBatchingConfig(),
+    caching: SpliceNodeCachingConfigs = SpliceNodeCachingConfigs(),
     spliceCachingConfigs: SpliceCachingConfigs = SpliceCachingConfigs(),
     contractFetchLedgerFallbackConfig: ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig =
       ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig(),
@@ -23,6 +23,7 @@ final case class SpliceParametersConfig(
     databaseDefaultLimit: NonNegativeInt = NonNegativeInt.tryCreate(Limit.DefaultMaxPageSize),
 ) extends LocalNodeParametersConfig {
   override def alphaVersionSupport: Boolean = false
+  override def devVersionSupport = false
 
   override def watchdog: Option[WatchdogConfig] = None
 

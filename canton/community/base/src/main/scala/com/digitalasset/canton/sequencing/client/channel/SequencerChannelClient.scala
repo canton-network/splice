@@ -8,6 +8,7 @@ import cats.syntax.either.*
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.crypto.SynchronizerCryptoClient
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{
   FlagCloseable,
   FutureUnlessShutdown,
@@ -22,6 +23,7 @@ import com.digitalasset.canton.sequencing.client.channel.endpoint.SequencerChann
 import com.digitalasset.canton.sequencing.protocol.channel.SequencerChannelId
 import com.digitalasset.canton.topology.{Member, SequencerId}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.MaxBytesToDecompress
 import io.grpc.Context.CancellableContext
 
 import scala.concurrent.ExecutionContext
@@ -57,10 +59,8 @@ final class SequencerChannelClient(
     * communication between them, that member "owns" the session key. The decision which member owns
     * the session key is taken by the client of the sequencer channel.
     *
-    * The session key is transferred to another member through public key encryption. The public key
-    * is determined by a timestamp that been agreed upon by the connecting members beforehand. This
-    * timestamp is expected to originate from a recent topology transaction that has already taken
-    * effect.
+    * The session key owner encrypts the session key to the other member and signs it, using the
+    * keys of each member's latest topology snapshot.
     *
     * @param sequencerId
     *   [[com.digitalasset.canton.topology.SequencerId]] of the sequencer to create the channel on
@@ -73,7 +73,7 @@ final class SequencerChannelClient(
     * @param isSessionKeyOwner
     *   Whether this member owns the session key
     * @param topologyTs
-    *   Timestamp that determines the public key encryption of the session key
+    *   Timestamp of the synchronizer parameters that limit the size of decompressed payloads
     * @param onSentMessage
     *   Message notification for testing only! None for production.
     */
@@ -85,7 +85,7 @@ final class SequencerChannelClient(
       isSessionKeyOwner: Boolean,
       topologyTs: CantonTimestamp,
       onSentMessage: Option[OnSentMessageForTesting] = None,
-  )(implicit traceContext: TraceContext): EitherT[UnlessShutdown, String, Unit] = {
+  )(implicit traceContext: TraceContext): EitherT[FutureUnlessShutdown, String, Unit] = {
 
     // Callback to remove channel tracking state and notify the processor of the channel close
     def closeChannelEndpoint(
@@ -95,44 +95,67 @@ final class SequencerChannelClient(
       processor.handleClose(s"Sequencer channel endpoint $channelId", closeReasonTry)
     }
 
-    EitherT(synchronizeWithClosingSync("connectToSequencerChannel") {
-      def mkEndpoint(
-          context: CancellableContext,
-          hasRunOnClosing: HasRunOnClosing,
-      ): SequencerChannelClientEndpoint =
-        new SequencerChannelClientEndpoint(
-          channelId,
-          member,
-          connectTo,
-          processor,
-          synchronizerCryptoApi,
-          isSessionKeyOwner,
-          topologyTs,
-          synchronizerParameters.protocolVersion,
-          context,
-          hasRunOnClosing,
-          timeouts,
-          loggerFactory
-            .append("sequencerId", sequencerId.uid.toString)
-            .append("channel", channelId.unwrap),
-          onSentMessage,
-        )
+    def connect(
+        maxBytesToDecompress: MaxBytesToDecompress
+    ): UnlessShutdown[Either[String, Unit]] =
+      synchronizeWithClosingSync("connectToSequencerChannel") {
+        def mkEndpoint(
+            context: CancellableContext,
+            hasRunOnClosing: HasRunOnClosing,
+        ): SequencerChannelClientEndpoint =
+          new SequencerChannelClientEndpoint(
+            channelId,
+            member,
+            connectTo,
+            processor,
+            synchronizerCryptoApi,
+            isSessionKeyOwner,
+            synchronizerParameters.protocolVersion,
+            maxBytesToDecompress,
+            context,
+            hasRunOnClosing,
+            timeouts,
+            loggerFactory
+              .append("sequencerId", sequencerId.uid.toString),
+            onSentMessage,
+          )
 
-      clientState.connectToSequencer(sequencerId, processor, mkEndpoint).map { endpoint =>
-        endpoint.closeReason.onComplete(closeChannelEndpoint)
+        clientState.connectToSequencer(sequencerId, processor, mkEndpoint).map { endpoint =>
+          endpoint.closeReason.onComplete(closeChannelEndpoint)
+        }
       }
-    })
+
+    for {
+      maxBytesToDecompress <- EitherT.right(maxBytesToDecompress(topologyTs))
+      _ <- EitherT(FutureUnlessShutdown.lift(connect(maxBytesToDecompress)))
+    } yield ()
   }
+
+  private def maxBytesToDecompress(timestamp: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[MaxBytesToDecompress] =
+    synchronizerCryptoApi
+      .snapshot(timestamp)
+      .flatMap(
+        _.ipsSnapshot
+          .findDynamicSynchronizerParametersOrDefault(synchronizerParameters.protocolVersion)
+          .map(parameters => MaxBytesToDecompress(parameters.maxRequestSize.value))
+      )
 
   /** Ping the sequencer to check if the sequencer with the provided SequencerId supports sequencer
     * channels.
+    *
+    * @param ignorePoolCapacityExhaustion
+    *   If true, a sequencer whose channel pool is currently full still counts as supporting
+    *   channels (the ping succeeds). If false, a full pool fails the ping, e.g. to avoid a
+    *   reconnect attempt that would be rejected anyway.
     */
-  def ping(sequencerId: SequencerId)(implicit
+  def ping(sequencerId: SequencerId, ignorePoolCapacityExhaustion: Boolean)(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, String, Unit] = for {
     transport <- EitherT.fromEither[FutureUnlessShutdown](clientState.transport(sequencerId))
-    _ <- transport.ping()
-  } yield ()
+    pingResult <- transport.ping(ignorePoolCapacityExhaustion)
+  } yield pingResult
 
   override protected def onClosed(): Unit = clientState.close()
 }

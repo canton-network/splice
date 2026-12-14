@@ -8,12 +8,11 @@ import cats.syntax.either.*
 import cats.syntax.foldable.*
 import cats.syntax.option.*
 import cats.syntax.traverse.*
-import com.daml.nonempty.NonEmpty
-import com.daml.nonempty.catsinstances.*
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.{CantonTimestamp, LogicalUpgradeTime}
 import com.digitalasset.canton.error.CantonBaseError
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.*
 import com.digitalasset.canton.sequencing.protocol.*
 import com.digitalasset.canton.sequencing.traffic.TrafficReceipt
@@ -32,12 +31,13 @@ import com.digitalasset.canton.time.{Clock, NonNegativeFiniteDuration}
 import com.digitalasset.canton.topology.Member
 import com.digitalasset.canton.tracing.BatchTracing.withTracedBatch
 import com.digitalasset.canton.tracing.{HasTraceContext, TraceContext, Traced}
-import com.digitalasset.canton.util.BatchN.MaximizeBatchSize
 import com.digitalasset.canton.util.EitherUtil.*
 import com.digitalasset.canton.util.PekkoUtil.WithKillSwitch
 import com.digitalasset.canton.util.PekkoUtil.syntax.*
+import com.digitalasset.canton.util.signalling.{EventSignaller, Notification}
 import com.digitalasset.canton.util.{BatchN, EitherTUtil, ErrorUtil}
 import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.*
@@ -90,28 +90,6 @@ sealed abstract class SequencerWriterException(message: String) extends RuntimeE
 final class SequencerOfflineException(instanceIndex: Int)
     extends SequencerWriterException(
       s"This sequencer (instance:$instanceIndex) has been marked as offline"
-    )
-
-/** We intentionally use an unsafe storage method for writing payloads to take advantage of a full
-  * connection pool for performance. However this means if a HA Sequencer Writer has lost its
-  * instance lock it may still attempt to write payloads while another Sequencer Writer is active
-  * with the same instance index. As we use this instance index to generate an (almost) conflict
-  * free payload id, in this circumstance there is a slim chance that we may attempt to write
-  * conflicting payloads with the same id. If we were using a simple idempotent write approach this
-  * could result in the active sequencer writing an event with a payload from the offline writer
-  * process (and not the payload it is expecting). This would be a terrible and difficult to
-  * diagnose corruption issue.
-  *
-  * If this exception is raised we currently just halt the writer and run crash recovery. This is
-  * slightly suboptimal as in the above scenario we may crash the active writer (if they were second
-  * to write a conflicting payload id). However this will be safe. We could optimise this by
-  * checking the active lock status and only halting if this is found to be false.
-  */
-final class ConflictingPayloadIdException(
-    payloadId: PayloadId,
-    conflictingInstanceDiscriminator: UUID,
-) extends SequencerWriterException(
-      s"We attempted to write a payload with an id that already exists [$payloadId] written by instance $conflictingInstanceDiscriminator"
     )
 
 /** A payload that we should have just stored now seems to be missing. */
@@ -192,11 +170,10 @@ object SequencerWriterSource {
       keepAliveInterval: Option[NonNegativeFiniteDuration],
       store: SequencerWriterStore,
       clock: Clock,
-      eventSignaller: EventSignaller,
+      eventSignaller: EventSignaller[SequencerMemberId, Unit],
       loggerFactory: NamedLoggerFactory,
       protocolVersion: ProtocolVersion,
       metrics: SequencerMetrics,
-      blockSequencerMode: Boolean,
       lsuSequencingBounds: Option[LsuSequencingBounds],
       drSequencingTimeUpperBound: Option[DisasterRecoverySequencingTimeUpperBound],
   )(implicit
@@ -211,10 +188,8 @@ object SequencerWriterSource {
       new PartitionedTimestampGenerator(clock, store.instanceIndex, totalNodeCount)
     val payloadIdGenerator =
       new PartitionedTimestampGenerator(clock, store.instanceIndex, totalNodeCount)
-    // when running an HA sequencer we typically rely on the lock based [[resource.DbStorageMulti]] to ensure that
-    // there are no other writers sharing the same instance index concurrently writing. however for performance reasons
-    // we in places forgo this and use a non-lock protected based "unsafe" methods. We then separately use a unique
-    // instance discriminator to check that our writes are conflict free (currently used solely for payloads).
+    // A unique discriminator for this writer stream instance, used when saving payloads (currently solely for
+    // payloads) so that payload writes can be attributed to the instance that made them.
     val instanceDiscriminator = UUID.randomUUID()
 
     // log this instance discriminator so in the exceptionally unlikely event that we actually hit conflicts we have
@@ -242,7 +217,6 @@ object SequencerWriterSource {
           store,
           instanceDiscriminator,
           loggerFactory,
-          blockSequencerMode,
         )
       )
       // Get rid of the WithKillSwitch wrapper here so we can inject keep alive messages below
@@ -270,8 +244,6 @@ object SequencerWriterSource {
           lsuSequencingBounds,
           drSequencingTimeUpperBound,
           loggerFactory,
-          protocolVersion,
-          blockSequencerMode,
         )
       )
       .async // async boundary after sequencing and writing events for better pipelining
@@ -283,7 +255,7 @@ object SequencerWriterSource {
           tracedRight.map {
             _.map { right =>
               BatchWritten(
-                left.value.notifies.union(right.notifies),
+                Notification.union(left.value.notifies, right.notifies),
                 left.value.latestTimestamp.max(right.latestTimestamp),
                 left.value.events ++ right.events,
               )
@@ -294,21 +266,17 @@ object SequencerWriterSource {
       .via(UpdateWatermarkFlow(store, logger, loggerFactory))
       .via(RecordWatermarkDelayMetricFlow(clock, metrics))
       .via(
-        // Buffer events in case of block sequencer single instance mode
-        if (blockSequencerMode) {
-          Flow[Traced[BatchWritten]].map { tracedBatchWritten =>
-            tracedBatchWritten.withTraceContext { _ => batchWritten =>
-              batchWritten.events.foreach { events =>
-                store.bufferEvents(events.map(_.map(_.id)))
-                events.foreach { event =>
-                  event.event.payloadO.foreach(store.bufferPayload(_)(event.traceContext))
-                }
+        // Buffer events, since there is a single writer instance
+        Flow[Traced[BatchWritten]].map { tracedBatchWritten =>
+          tracedBatchWritten.withTraceContext { _ => batchWritten =>
+            batchWritten.events.foreach { events =>
+              store.bufferEvents(events.map(_.map(_.id)))
+              events.foreach { event =>
+                event.event.payloadO.foreach(store.bufferPayload(_)(event.traceContext))
               }
             }
-            tracedBatchWritten
           }
-        } else {
-          Flow[Traced[BatchWritten]]
+          tracedBatchWritten
         }
       )
       .via(NotifyEventSignallerFlow(eventSignaller))
@@ -409,7 +377,6 @@ class SendEventGenerator(
           submission.messageId,
           finalRecipientIds,
           payload,
-          submission.topologyTimestamp,
           trafficReceiptO,
         )
       }
@@ -441,7 +408,6 @@ class SendEventGenerator(
               ReceiptStoreEvent(
                 senderId,
                 submission.messageId,
-                submission.topologyTimestamp,
                 traceContext,
                 deliverReceipt.trafficReceiptO,
               )
@@ -519,8 +485,6 @@ object SequenceWritesFlow {
       lsuSequencingBounds: Option[LsuSequencingBounds],
       drSequencingTimeUpperBound: Option[DisasterRecoverySequencingTimeUpperBound],
       loggerFactory: NamedLoggerFactory,
-      protocolVersion: ProtocolVersion,
-      blockSequencerMode: Boolean,
   )(implicit
       executionContext: ExecutionContext,
       errorLoggingContext: ErrorLoggingContext,
@@ -541,7 +505,7 @@ object SequenceWritesFlow {
             event
           })
         val notifies =
-          events.fold[WriteNotification](WriteNotification.NoTarget)(WriteNotification.forEvents(_))
+          events.fold[WriteNotification](Notification.noTarget)(WriteNotification.forEvents(_))
         for {
           // if this write batch had any events then save them
           _ <- events.fold(FutureUnlessShutdown.unit)(eventsWithPayload =>
@@ -563,22 +527,13 @@ object SequenceWritesFlow {
         // if we opt not to write the event as we're past the max-sequencing-time, just replace with a keep alive as we're still alive
         case Write.Event(event) =>
           val sequencingTimestamp =
-            if (blockSequencerMode)
-              event.blockSequencerTimestampO match {
-                case Some(blockSequencerTimestamp) => blockSequencerTimestamp
-                case None =>
-                  ErrorUtil.invalidState(
-                    "Did not find a blockSequencerTimestamp for an event in blocksequencer mode."
-                  )
-              }
-            else
-              event.blockSequencerTimestampO match {
-                case Some(_) =>
-                  ErrorUtil.invalidState(
-                    "Encountered a blockSequencerTimestamp for an event in non-blocksequencer mode."
-                  )
-                case None => eventTimestampGenerator.generateNext
-              }
+            event.blockSequencerTimestampO match {
+              case Some(blockSequencerTimestamp) => blockSequencerTimestamp
+              case None =>
+                ErrorUtil.invalidState(
+                  "Did not find a blockSequencerTimestamp for an event."
+                )
+            }
 
           sequenceEvent(sequencingTimestamp, event)
             .map(SequencedWrite.Event.apply)
@@ -648,47 +603,6 @@ object SequenceWritesFlow {
           case None => ().asRight
         }
 
-      def deliverErrorForInvalidTopologyTimestamp(
-          event: Presequenced[StoreEvent[BytesPayload]]
-      ): Presequenced[StoreEvent[BytesPayload]] =
-        event.map {
-          // we only do this validation for deliver events that specify a signing timestamp
-          case deliver @ DeliverStoreEvent(
-                sender,
-                messageId,
-                _,
-                _,
-                Some(topologyTimestamp),
-                _,
-                trafficReceiptO,
-              ) =>
-            // We only check that the signing timestamp is at most the assigned timestamp.
-            // The lower bound will be checked only when reading the event
-            // because only then we know the topology state at the signing timestamp,
-            // which we need to determine the dynamic synchronizer parameter sequencerSigningTolerance.
-            //
-            // Sequencer clients should set the signing timestamp only to timestamps that they have read from the
-            // synchronizer. In a setting with multiple sequencers, the SequencerReader delivers only events up to
-            // the lowest watermark of all sequencers. So even if the sequencer client sends a follow-up submission request
-            // to a different sequencer, this sequencer will assign a higher timestamp than the requested topology timestamp.
-            // So this check should only fail if the sequencer client violates this policy.
-            if (topologyTimestamp <= timestamp) deliver
-            else {
-              val reason = SequencerErrors
-                .TopologyTimestampAfterSequencingTimestamp(topologyTimestamp, timestamp)
-
-              DeliverErrorStoreEvent(
-                sender,
-                messageId,
-                reason.rpcStatusWithoutLoggingContext(),
-                protocolVersion,
-                event.traceContext,
-                trafficReceiptO,
-              )
-            }
-          case other => other
-        }
-
       def checkPayloadToEventMargin(
           presequencedEvent: Presequenced[StoreEvent[BytesPayload]]
       ): Either[CantonBaseError, Unit] =
@@ -718,8 +632,7 @@ object SequenceWritesFlow {
         _ <- checkMaxSequencingTime(presequencedEvent)
         _ <- checkSequencingTimeLowerBound(presequencedEvent)
         _ <- checkDrSequencingTimeUpperBound(presequencedEvent)
-        checkedEvent = deliverErrorForInvalidTopologyTimestamp(presequencedEvent)
-      } yield Sequenced(timestamp, checkedEvent.event, fromStore = false)
+      } yield Sequenced(timestamp, presequencedEvent.event, fromStore = false)
 
       resultE.tapLeft { error =>
         // log here as we don't have the trace context in the error itself
@@ -730,16 +643,13 @@ object SequenceWritesFlow {
     }
 
     val batching =
-      BatchN[WithKillSwitch[Write]](
-        writerConfig.eventWriteBatchMaxSize,
-        maxBatchCount =
-          // only block sequencers can write events parallel, because the sequencing had already happened at this point
-          if (blockSequencerMode) writerConfig.eventWriteMaxConcurrency
-          // in line with mapAsync(1) in non blocksequencer mode
-          else 1,
-        // for the sequencer, we'd rather optimize for writing fewer but fuller batches
-        catchUpMode = BatchN.MaximizeBatchSize,
-      )
+      // for the sequencer, we'd rather optimize for writing fewer but fuller batches
+      BatchN
+        .forMaxBatchSize[WithKillSwitch[Write]](
+          maxBatchSize = writerConfig.eventWriteBatchMaxSize,
+          // events can be written in parallel, because the sequencing had already happened at this point
+          maxBatchCount = writerConfig.eventWriteMaxConcurrency,
+        )
         .mapConcat { withKsWriteSeq =>
           NonEmpty.from(withKsWriteSeq.toSeq).map { nonEmptyBatch =>
             // Assume all WithKillSwitch in the batch result in the same cancelling behavior of the stream
@@ -750,14 +660,11 @@ object SequenceWritesFlow {
           }
         }
 
-    val storingEvents = if (blockSequencerMode) {
-      // we can write multiple events at the same time, because the sequencing had already happened at this point.
+    // we can write multiple events at the same time, because the sequencing had already happened at this point.
+    val storingEvents =
       batching.mapAsyncAndDrainUS(writerConfig.eventWriteMaxConcurrency)(batch =>
         sequenceWritesAndStoreEvents(batch)
       )
-    } else {
-      batching.mapAsyncAndDrainUS(1)(batch => sequenceWritesAndStoreEvents(batch))
-    }
     storingEvents
       .collect { case tew @ Traced(Some(ew)) => tew.map(_ => ew) }
       .named("sequenceAndWriteEvents")
@@ -775,7 +682,6 @@ object WritePayloadsFlow {
       store: SequencerWriterStore,
       instanceDiscriminator: UUID,
       loggerFactory: NamedLoggerFactory,
-      blockSequencerMode: Boolean,
   )(implicit
       namedLoggingContext: NamedLoggingContext,
       executionContext: ExecutionContext,
@@ -805,10 +711,8 @@ object WritePayloadsFlow {
               .from(payloads)
               .map(_.map(_.value))
               .traverse_(store.savePayloads(_, instanceDiscriminator))
-              .leftMap {
-                case SavePayloadsError.ConflictingPayloadId(id, conflictingInstance) =>
-                  new ConflictingPayloadIdException(id, conflictingInstance)
-                case SavePayloadsError.PayloadMissing(id) => new PayloadMissingException(id)
+              .leftMap { case SavePayloadsError.PayloadMissing(id) =>
+                new PayloadMissingException(id)
               }
               .map((_: Unit) => events)
           }
@@ -819,31 +723,21 @@ object WritePayloadsFlow {
     def extractPayload(
         event: WithKillSwitch[StoreEvent[BytesPayload]]
     ): Option[WithKillSwitch[BytesPayload]] = event.value match {
-      case DeliverStoreEvent(_, _, _, payload, _, _, _) => event.map(_ => payload).some
+      case DeliverStoreEvent(_, _, _, payload, _, _) => event.map(_ => payload).some
       case _other => None
     }
 
-    val batching = BatchN[WithKillSwitch[Presequenced[StoreEvent[BytesPayload]]]](
-      writerConfig.payloadWriteBatchMaxSize,
-      writerConfig.payloadWriteMaxConcurrency,
+    val batching = BatchN.forMaxBatchSize[WithKillSwitch[Presequenced[StoreEvent[BytesPayload]]]](
+      maxBatchSize = writerConfig.payloadWriteBatchMaxSize,
+      maxBatchCount = writerConfig.payloadWriteMaxConcurrency,
       // for the sequencer, we'd rather optimize for writing fewer but fuller batches
-      catchUpMode = MaximizeBatchSize,
     )
+    // the block sequencer MUST NOT reorder the events during processing, because the
+    // events are already in sequenced order and this order MUST be maintained.
     val writingPayloads =
-      if (blockSequencerMode) {
-        // the block sequencer MUST NOT reorder the events during processing, because the
-        // events are already in sequenced order and this order MUST be maintained.
-        batching.mapAsyncAndDrainUS(writerConfig.payloadWriteMaxConcurrency)(batch =>
-          writePayloads(batch.toSeq)
-        )
-      } else {
-        // the database sequencer is still allowed to reorder the events during processing,
-        // because the sequencing happens in a follow-up step.
-        batching
-          .mapAsyncUnorderedAndDrainUS(writerConfig.payloadWriteMaxConcurrency)(batch =>
-            writePayloads(batch.toSeq)
-          )
-      }
+      batching.mapAsyncAndDrainUS(writerConfig.payloadWriteMaxConcurrency)(batch =>
+        writePayloads(batch.toSeq)
+      )
     writingPayloads
       .mapConcat(identity)
       .named("writePayloads")
@@ -883,7 +777,7 @@ object UpdateWatermarkFlow {
 
 object NotifyEventSignallerFlow {
   def apply(
-      eventSignaller: EventSignaller
+      eventSignaller: EventSignaller[SequencerMemberId, Unit]
   ): Flow[Traced[BatchWritten], Traced[BatchWritten], NotUsed] =
     Flow[Traced[BatchWritten]].alsoTo(
       // `alsoTo` propagates backpressure coming from the sink, but backpressure shouldn't happen
@@ -894,9 +788,9 @@ object NotifyEventSignallerFlow {
         .addAttributes(Attributes.inputBuffer(1, 1))
         .map(_.value.notifies)
         // combine multiple event signals
-        .conflate(_ union _)
+        .conflate(Notification.union[SequencerMemberId])
         // this could also be dispatched in parallel
-        .map(eventSignaller.notifyOfLocalWrite)
+        .map(eventSignaller.notify(_, ()))
         .to(Sink.ignore)
     )
 

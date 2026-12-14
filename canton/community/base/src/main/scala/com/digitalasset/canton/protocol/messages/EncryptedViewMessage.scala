@@ -6,7 +6,6 @@ package com.digitalasset.canton.protocol.messages
 import cats.data.EitherT
 import cats.syntax.either.*
 import cats.syntax.traverse.*
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.crypto.*
 import com.digitalasset.canton.crypto.SyncCryptoError.SyncCryptoDecryptionError
 import com.digitalasset.canton.crypto.store.CryptoPrivateStoreError
@@ -14,10 +13,15 @@ import com.digitalasset.canton.crypto.store.CryptoPrivateStoreError.FailedToRead
 import com.digitalasset.canton.crypto.v30 as V30Crypto
 import com.digitalasset.canton.data.{ViewTree, ViewType}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.protocol.messages.EncryptedViewMessageError.SyncCryptoDecryptError
 import com.digitalasset.canton.protocol.messages.ProtocolMessage.ProtocolMessageContentCast
-import com.digitalasset.canton.protocol.{v30, v31, *}
+import com.digitalasset.canton.protocol.{v31, *}
 import com.digitalasset.canton.serialization.ProtoConverter.{ParsingResult, parseRequiredNonEmpty}
 import com.digitalasset.canton.serialization.{
   DefaultDeserializationError,
@@ -28,7 +32,9 @@ import com.digitalasset.canton.store.ConfirmationRequestSessionKeyStore
 import com.digitalasset.canton.topology.{ParticipantId, PhysicalSynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.*
+import com.digitalasset.canton.validation.{ProtoValidation, ValidationParam}
 import com.digitalasset.canton.version.*
+import com.digitalasset.nonempty.NonEmpty
 import com.google.protobuf.ByteString
 
 import scala.concurrent.ExecutionContext
@@ -133,8 +139,7 @@ object EncryptedView {
   ): Either[DecryptionError, View] =
     encryptionOps
       .decryptWith(encryptedViewTree, viewKey)(
-        CompressedView
-          .fromByteString[View](deserialize)(_, maxBytesToDecompress)
+        CompressedView.fromByteString[View](deserialize)(_, maxBytesToDecompress)
       )
       .map(_.value)
 }
@@ -147,10 +152,20 @@ final case class EncryptedMultipleViews[+VT <: ViewType](
     viewTrees: Encrypted[CompressedView[MultipleViewTrees[VT#View]]],
 ) {
   lazy val sizeHint: Int = viewTrees.ciphertext.size
+
+  /** Computes a deterministic identifier for the encrypted message by hashing its underlying
+    * ciphertext. This is only implemented for multiple-view encryption, as the new `CiphertextId`
+    * primitive is only used in PV`transparency`+, which are higher than PV35.
+    */
+  def computeCiphertextId(hashOps: HashOps): Hash =
+    hashOps.digest(
+      HashPurpose.CiphertextId,
+      viewTrees.ciphertext,
+    )
 }
 
 object EncryptedMultipleViews {
-  def compressed[VT <: ViewType](
+  def compressAndEncryptViews[VT <: ViewType](
       encryptionOps: EncryptionOps,
       viewKey: SymmetricKey,
       viewType: VT,
@@ -167,34 +182,65 @@ object EncryptedMultipleViews {
         (),
         EncryptionError.MaxViewSizeExceeded(size, maxBytesToDecompress.limit),
       )
-      encryptedViews <- encryptionOps.encryptSymmetricWith(CompressedView(multiView), viewKey)
+      encryptedViews <- encryptionOps.encryptSymmetricWith(
+        CompressedView(multiView),
+        viewKey,
+      )
     } yield EncryptedMultipleViews(viewType, encryptedViews)
   }
 
+  /** Parses the uncompressed view trees. The number of view trees is bounded by
+    * [[com.digitalasset.canton.protocol.TransactionProtocolLimits.maxViewsPerMessage]] from
+    * [[com.digitalasset.canton.version.ProtocolVersion.v38]].
+    */
+  private[messages] def deserializeViewTrees[View <: ViewTree with HasToByteString](
+      protocolVersion: ProtocolVersion,
+      limits: TransactionProtocolLimits,
+      deserialize: ByteString => Either[DeserializationError, View],
+  )(bytestring: ByteString): Either[DeserializationError, MultipleViewTrees[View]] =
+    ProtoConverter
+      .protoParser(v31.EncryptedMultipleViewsMessage.UncompressedViewTrees.parseFrom)(bytestring)
+      .leftMap(err => DefaultDeserializationError(err.message))
+      .flatMap { protoTrees =>
+        ProtoValidation
+          // Shares maxViewsPerMessage with view_hashes: one entry per view of the group, the
+          // number of views that have identical recipients in one transaction (see view_hashes
+          // below). No existing limit bounds that count on the receiver: maxTransactionRootViews
+          // is not enforced and maxTransactionSubViews is per root view and checked by the sender
+          // only.
+          .validateLength(
+            protoTrees.viewTrees,
+            "view_trees",
+            ProtocolVersionValidation.PV(protocolVersion),
+            ValidationParam(ProtocolVersion.v38 -> limits.maxViewsPerMessage),
+          )
+          .leftMap(err => DefaultDeserializationError(err.message))
+          .flatMap(_.traverse(deserialize))
+      }
+      .flatMap { viewTrees =>
+        NonEmpty
+          .from(viewTrees)
+          .toRight(
+            DefaultDeserializationError("An empty collection of view trees is not allowed")
+          )
+      }
+      .map(MultipleViewTrees.apply)
+
   def decrypt[View <: ViewTree with HasToByteString](
+      protocolVersion: ProtocolVersion,
       encryptionOps: EncryptionOps,
       viewKey: SymmetricKey,
       encryptedViewTrees: Encrypted[CompressedView[MultipleViewTrees[View]]],
   )(
       deserialize: ByteString => Either[DeserializationError, View],
       maxBytesToDecompress: MaxBytesToDecompress,
+      limits: TransactionProtocolLimits,
   ): Either[DecryptionError, MultipleViewTrees[View]] = {
 
     def deserializeMultiView(
         bytestring: ByteString
     ): Either[DeserializationError, MultipleViewTrees[View]] =
-      ProtoConverter
-        .protoParser(v31.EncryptedMultipleViewsMessage.UncompressedViewTrees.parseFrom)(bytestring)
-        .leftMap(err => DefaultDeserializationError(err.message))
-        .flatMap(protoTrees => protoTrees.viewTrees.traverse(deserialize))
-        .flatMap { viewTrees =>
-          NonEmpty
-            .from(viewTrees)
-            .toRight(
-              DefaultDeserializationError("An empty collection of view trees is not allowed")
-            )
-        }
-        .map(MultipleViewTrees.apply)
+      deserializeViewTrees(protocolVersion, limits, deserialize)(bytestring)
 
     encryptionOps
       .decryptWith(encryptedViewTrees, viewKey)(
@@ -214,7 +260,7 @@ object EncryptedMultipleViews {
   */
 final case class CompressedView[+V <: HasToByteString] private (value: V) extends HasToByteString {
   override def toByteString: ByteString =
-    ByteStringUtil.compressGzip(value.toByteString)
+    ByteStringUtil.compressZstd(value.toByteString)
 }
 
 object CompressedView {
@@ -228,7 +274,7 @@ object CompressedView {
       maxBytesToDecompress: MaxBytesToDecompress,
   ): Either[DeserializationError, CompressedView[V]] =
     ByteStringUtil
-      .decompressGzip(bytes, maxBytesLimit = maxBytesToDecompress)
+      .decompressZstd(bytes, maxBytesLimit = maxBytesToDecompress)
       .flatMap(deserialize)
       .map(CompressedView(_))
 }
@@ -236,100 +282,41 @@ object CompressedView {
 /** An encrypted view message. The view message is encrypted with a symmetric key derived from the
   * view's randomness.
   */
-sealed trait EncryptedViewMessage[+VT <: ViewType] extends UnsignedProtocolMessage {
-  def submittingParticipantSignature: Option[Signature]
-
-  def viewHashes: NonEmpty[Seq[ViewHash]]
-
-  /** Cast the type parameter to the given argument's [[com.digitalasset.canton.data.ViewType]]
-    * provided that the argument is the same as [[viewType]]
-    * @return
-    *   [[scala.None$]] if `desiredViewType` does not equal [[viewType]].
-    */
-  def select(desiredViewType: ViewType): Option[EncryptedViewMessage[desiredViewType.type]]
-
-  def viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]]
-
-  def viewEncryptionScheme: SymmetricKeyScheme
-
-  def viewType: VT
-
-  def encryptedSizeHint: Int
-}
-
-/** @param viewHash
-  *   Transaction view hash in plain text - included such that the recipient can prove to a 3rd
-  *   party that it has correctly decrypted the `viewTree`
-  * @param viewEncryptionKeyRandomness
-  *   the view encryption key, i.e., the symmetric key used to encrypt the view Encoding:
-  *   - For every informee participant of the view, the field should contain exactly one entry
-  *     containing the view encryption key, asymmetrically encrypted with the participant's
-  *     encryption key.
-  *   - The view key is encoded as SecureRandomness to have a portable representation.
-  *     [[com.digitalasset.canton.crypto.SynchronizerCryptoPureApi#createSymmetricKey]] is used to
-  *     derive the symmetric key.
-  */
-final case class EncryptedSingleViewMessage[+VT <: ViewType](
-    override val submittingParticipantSignature: Option[
-      Signature
-    ],
-    viewHash: ViewHash,
-    override val viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]],
-    encryptedView: EncryptedView[VT],
-    override val psid: PhysicalSynchronizerId,
-    override val viewEncryptionScheme: SymmetricKeyScheme,
+final case class EncryptedViewMessage[+VT <: ViewType](
+    encryptedViews: EncryptedMultipleViews[VT],
+    viewHashes: NonEmpty[Seq[ViewHash]],
+    viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]],
+    psid: PhysicalSynchronizerId,
+    viewEncryptionScheme: SymmetricKeyScheme,
+    submittingParticipantSignature: Option[Signature],
 )(
     override val representativeProtocolVersion: RepresentativeProtocolVersion[
-      EncryptedSingleViewMessage.type
+      EncryptedViewMessage.type
     ]
-) extends HasProtocolVersionedWrapper[EncryptedSingleViewMessage[ViewType]]
-    with EncryptedViewMessage[VT] {
+) extends UnsignedProtocolMessage
+    with HasProtocolVersionedWrapper[EncryptedViewMessage[ViewType]] {
 
-  override def viewHashes: NonEmpty[Seq[ViewHash]] = NonEmpty.mk(Seq, viewHash)
+  @transient override protected lazy val companionObj: EncryptedViewMessage.type =
+    EncryptedViewMessage
 
-  @transient override protected lazy val companionObj: EncryptedSingleViewMessage.type =
-    EncryptedSingleViewMessage
+  val viewType: VT = encryptedViews.viewType
 
-  override val viewType: VT = encryptedView.viewType
+  def encryptedSizeHint: Int = encryptedViews.sizeHint
 
-  override def encryptedSizeHint: Int = encryptedView.sizeHint
-
-  def copy[A <: ViewType](
-      submittingParticipantSignature: Option[Signature] = this.submittingParticipantSignature,
-      viewHash: ViewHash = this.viewHash,
-      viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]] =
-        this.viewEncryptionKeyRandomness,
-      encryptedView: EncryptedView[A] = this.encryptedView,
-      synchronizerId: PhysicalSynchronizerId = this.psid,
-      viewEncryptionScheme: SymmetricKeyScheme = this.viewEncryptionScheme,
-  ): EncryptedSingleViewMessage[A] = new EncryptedSingleViewMessage(
-    submittingParticipantSignature,
-    viewHash,
-    viewEncryptionKeyRandomness,
-    encryptedView,
-    synchronizerId,
-    viewEncryptionScheme,
-  )(representativeProtocolVersion)
-
-  private def toProtoV30: v30.EncryptedViewMessage = v30.EncryptedViewMessage(
-    viewTree = encryptedView.viewTree.ciphertext,
-    encryptionScheme = viewEncryptionScheme.toProtoEnum,
-    submittingParticipantSignature = submittingParticipantSignature.map(_.toProtoV30),
-    viewHash = viewHash.toProtoPrimitive,
-    sessionKeyLookup =
-      viewEncryptionKeyRandomness.map(EncryptedViewMessage.serializeEncryptedRandomness),
-    physicalSynchronizerId = psid.toProtoPrimitive,
-    viewType = viewType.toProtoEnum,
-  )
-
-  override def toProtoSomeEnvelopeContentV30: v30.EnvelopeContent.SomeEnvelopeContent =
-    v30.EnvelopeContent.SomeEnvelopeContent.EncryptedViewMessage(toProtoV30)
-
-  // Not implemented on purpose, this type does not exist for v31+
-  override def toProtoSomeEnvelopeContentV31: v31.EnvelopeContent.SomeEnvelopeContent =
-    throw new UnsupportedOperationException(
-      "Cannot serialize an EncryptedSingleViewMessage to proto version 31"
+  private def toProtoV32: v32.EncryptedMultipleViewsMessage =
+    v32.EncryptedMultipleViewsMessage(
+      compressedViewTrees = encryptedViews.viewTrees.ciphertext,
+      viewHashes = viewHashes.map(_.toProtoPrimitive),
+      encryptionScheme = viewEncryptionScheme.toProtoEnum,
+      submittingParticipantSignature = submittingParticipantSignature.map(_.toProtoV30),
+      sessionKeyLookup =
+        viewEncryptionKeyRandomness.map(EncryptedViewMessage.serializeEncryptedRandomness),
+      physicalSynchronizerId = psid.toProtoPrimitive,
+      viewType = viewType.toProtoEnum,
     )
+
+  override def toProtoSomeEnvelopeContentV32: v32.EnvelopeContent.SomeEnvelopeContent =
+    v32.EnvelopeContent.SomeEnvelopeContent.EncryptedMultipleViewsMessage(toProtoV32)
 
   /** Cast the type parameter to the given argument's [[com.digitalasset.canton.data.ViewType]]
     * provided that the argument is the same as [[viewType]]
@@ -337,24 +324,150 @@ final case class EncryptedSingleViewMessage[+VT <: ViewType](
     *   [[scala.None$]] if `desiredViewType` does not equal [[viewType]].
     */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  override def select(
+  def select(
       desiredViewType: ViewType
-  ): Option[EncryptedSingleViewMessage[desiredViewType.type]] =
+  ): Option[EncryptedViewMessage[desiredViewType.type]] =
     if (desiredViewType == viewType)
-      Some(this.asInstanceOf[EncryptedSingleViewMessage[desiredViewType.type]])
+      Some(this.asInstanceOf[EncryptedViewMessage[desiredViewType.type]])
     else None
 
-  override def pretty: Pretty[EncryptedSingleViewMessage.this.type] = prettyOfClass(
-    param("view hash", _.viewHash),
+  override def prettyCompanion: PrettyPrintingCompanion[EncryptedViewMessage[ViewType]] =
+    EncryptedViewMessage
+
+  def copy[A <: ViewType](
+      encryptedViews: EncryptedMultipleViews[A] = this.encryptedViews,
+      viewHashes: NonEmpty[Seq[ViewHash]] = this.viewHashes,
+      viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]] =
+        this.viewEncryptionKeyRandomness,
+      psid: PhysicalSynchronizerId = this.psid,
+      viewEncryptionScheme: SymmetricKeyScheme = this.viewEncryptionScheme,
+      submittingParticipantSignature: Option[Signature] = this.submittingParticipantSignature,
+  ): EncryptedViewMessage[A] = new EncryptedViewMessage(
+    encryptedViews,
+    viewHashes,
+    viewEncryptionKeyRandomness,
+    psid,
+    viewEncryptionScheme,
+    submittingParticipantSignature,
+  )(representativeProtocolVersion)
+
+}
+
+object EncryptedViewMessage
+    extends VersioningCompanionContext[EncryptedViewMessage[ViewType], TransactionProtocolLimits]
+    with PrettyPrintingCompanion[EncryptedViewMessage[ViewType]] {
+
+  override protected val pretty: Pretty[EncryptedViewMessage[ViewType]] = prettyOfClass(
+    param("view hashes", _.viewHashes),
     param("view type", _.viewType),
-    param("size", _.encryptedView.sizeHint),
+    param("size", _.encryptedViews.sizeHint),
     param("psid", _.psid),
     param("number of view keys", _.viewEncryptionKeyRandomness.size),
     param("view encryption scheme", _.viewEncryptionScheme),
   )
-}
 
-object EncryptedViewMessage {
+  val versioningTable: VersioningTable = VersioningTable(
+    ProtoVersion(32) -> VersionedProtoCodec(ProtocolVersion.minimum)(
+      v32.EncryptedMultipleViewsMessage
+    )(
+      supportedProtoVersionPVV(_)(EncryptedViewMessage.fromProtoV32),
+      _.toProtoV32,
+    )
+  )
+
+  def apply[VT <: ViewType](
+      encryptedViews: EncryptedMultipleViews[VT],
+      viewHashes: NonEmpty[Seq[ViewHash]],
+      viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]],
+      synchronizerId: PhysicalSynchronizerId,
+      viewEncryptionScheme: SymmetricKeyScheme,
+      submittingParticipantSignature: Option[Signature],
+      protocolVersion: ProtocolVersion,
+  ): EncryptedViewMessage[VT] = EncryptedViewMessage(
+    encryptedViews,
+    viewHashes,
+    viewEncryptionKeyRandomness,
+    synchronizerId,
+    viewEncryptionScheme,
+    submittingParticipantSignature,
+  )(protocolVersionRepresentativeFor(protocolVersion))
+
+  def fromProtoV32(
+      pvv: ProtocolVersionValidation,
+      limits: TransactionProtocolLimits,
+      encryptedViewMessageP: v32.EncryptedMultipleViewsMessage,
+  ): ParsingResult[EncryptedViewMessage[ViewType]] = {
+    val v32.EncryptedMultipleViewsMessage(
+      compressedViewTreesP,
+      viewHashesP,
+      encryptionSchemeP,
+      signatureP,
+      sessionKeyLookupP,
+      synchronizerIdP,
+      viewTypeP,
+    ) =
+      encryptedViewMessageP
+    for {
+      viewType <- ViewType.fromProtoEnum(viewTypeP)
+      viewEncryptionScheme <- SymmetricKeyScheme.fromProtoEnum(
+        encryptionSchemeP,
+        "encryptionScheme",
+      )
+
+      signature <- signatureP.traverse(Signature.fromProtoV30(pvv, _))
+      // Shares maxViewsPerMessage with view_trees: both lists have one entry per view of the group
+      // and the same length on honest senders (EncryptedViewMessageFactory.encryptGroupedViews
+      // builds viewHashes as viewTrees.map(_.viewHash)). The lengths can only be compared once the
+      // view trees are decrypted (ViewMessageDecrypterImplV2.decryptMessageWithRandomness does so
+      // from v38), so each list also gets the limit on its own here.
+      viewHashesSeqP <- ProtoValidation.validateLength(
+        viewHashesP,
+        "view_hashes",
+        pvv,
+        ValidationParam(ProtocolVersion.v38 -> limits.maxViewsPerMessage),
+      )
+      viewHashes <- parseRequiredNonEmpty(
+        ViewHash.fromProtoPrimitive,
+        "view_hashes",
+        viewHashesSeqP,
+      )
+
+      // Reuses maxRecipientsPerEnvelope instead of a dedicated limit: an honest sender puts one
+      // entry per informee participant of the view group
+      // (EncryptedViewMessageFactory.createRandomnessMap, a Map keyed by participant), and those
+      // participants are the recipients of the envelope that carries this message
+      // (Witnesses.toRecipients). sequencing.protocol.Recipients.fromProtoV30 bounds the distinct
+      // recipients of an envelope by maxRecipientsPerEnvelope (from PV37), so honest messages stay
+      // within it.
+      sessionKeyLookupSeqP <- ProtoValidation.validateLength(
+        sessionKeyLookupP,
+        "session_key_lookup",
+        pvv,
+        ValidationParam(ProtocolVersion.v38 -> limits.maxRecipientsPerEnvelope),
+      )
+      viewEncryptionKeyRandomness <- parseRequiredNonEmpty(
+        EncryptedViewMessage.deserializeEncryptedRandomness,
+        "session_key_lookup",
+        sessionKeyLookupSeqP,
+      )
+      synchronizerId <- ProtoValidation.validateThen(
+        synchronizerIdP,
+        "physical_synchronizer_id",
+        pvv,
+      )(PhysicalSynchronizerId.fromProtoPrimitive)
+      rpv <- protocolVersionRepresentativeFor(ProtoVersion(32))
+    } yield new EncryptedViewMessage(
+      EncryptedMultipleViews(viewType, Encrypted.fromByteString(compressedViewTreesP)),
+      viewHashes,
+      viewEncryptionKeyRandomness,
+      synchronizerId,
+      viewEncryptionScheme,
+      signature,
+    )(rpv)
+  }
+
+  override def name: String = "EncryptedMultipleViewsMessage"
+
   def decryptRandomness[VT <: ViewType](
       snapshot: SynchronizerSnapshotSyncCryptoApi,
       sessionKeyStore: ConfirmationRequestSessionKeyStore,
@@ -375,7 +488,6 @@ object EncryptedViewMessage {
           snapshot.ipsSnapshot.encryptionKeys(participantId)
         )
         .map(_.map(_.id).toSet)
-
       encryptedRandomnessForParticipant <- encrypted.viewEncryptionKeyRandomness
         .find(e => encryptionKeys.contains(e.encryptedFor))
         .toRight(
@@ -471,62 +583,19 @@ object EncryptedViewMessage {
         .map(_.parameters.maxRequestSize.value)
         .map(MaxBytesToDecompress(_))
 
-      result <- encrypted match {
-        case singleViewMessage: EncryptedSingleViewMessage[VT] =>
-          decryptSingleView(
-            pureCrypto,
-            singleViewMessage,
-            viewKey,
-            maxBytesToDecompress,
-          )(deserialize).map(view => MultipleViewTrees(NonEmpty.mk(Seq, view)))
-        case multipleViewsMessage: EncryptedMultipleViewsMessage[VT] =>
-          decryptMultipleViews(
-            pureCrypto,
-            multipleViewsMessage,
-            viewKey,
-            maxBytesToDecompress,
-          )(deserialize)
-      }
+      result <- decryptMultipleViews(
+        pureCrypto,
+        encrypted,
+        viewKey,
+        maxBytesToDecompress,
+      )(deserialize)
+
     } yield result
   }
 
-  private def decryptSingleView[VT <: ViewType](
-      pureCrypto: SynchronizerCryptoPureApi,
-      encrypted: EncryptedSingleViewMessage[VT],
-      viewKey: SymmetricKey,
-      maxBytesToDecompress: MaxBytesToDecompress,
-  )(
-      deserialize: ByteString => Either[
-        DeserializationError,
-        VT#View,
-      ]
-  )(implicit
-      ec: ExecutionContext
-  ): EitherT[FutureUnlessShutdown, EncryptedViewMessageError, VT#View] =
-    for {
-      decryptedView <- eitherT(
-        EncryptedView
-          .decrypt[VT#View](pureCrypto, viewKey, encrypted.encryptedView.viewTree)(
-            deserialize,
-            maxBytesToDecompress = maxBytesToDecompress,
-          )
-          .leftMap(EncryptedViewMessageError.SymmetricDecryptError.apply)
-      )
-      _ <- eitherT(
-        Either.cond(
-          decryptedView.psid == encrypted.psid,
-          (),
-          EncryptedViewMessageError.WrongSynchronizerIdsInEncryptedViewMessage(
-            encrypted.psid,
-            Set(decryptedView.psid),
-          ),
-        )
-      )
-    } yield decryptedView
-
   private def decryptMultipleViews[VT <: ViewType](
       pureCrypto: SynchronizerCryptoPureApi,
-      encrypted: EncryptedMultipleViewsMessage[VT],
+      encrypted: EncryptedViewMessage[VT],
       viewKey: SymmetricKey,
       maxBytesToDecompress: MaxBytesToDecompress,
   )(
@@ -540,9 +609,16 @@ object EncryptedViewMessage {
     for {
       decryptedMultiView <- eitherT(
         EncryptedMultipleViews
-          .decrypt(pureCrypto, viewKey, encrypted.encryptedViews.viewTrees)(
+          .decrypt(
+            pureCrypto.staticSynchronizerParameters.protocolVersion,
+            pureCrypto,
+            viewKey,
+            encrypted.encryptedViews.viewTrees,
+          )(
             deserialize,
             maxBytesToDecompress = maxBytesToDecompress,
+            limits =
+              pureCrypto.staticSynchronizerParameters.synchronizerLimits.transactionProtocolLimits,
           )
           .leftMap(EncryptedViewMessageError.SymmetricDecryptError.apply)
       )
@@ -615,86 +691,31 @@ object EncryptedViewMessage {
     }
 }
 
-object EncryptedSingleViewMessage
-    extends VersioningCompanion[EncryptedSingleViewMessage[ViewType]] {
+sealed trait EncryptedViewMessageError
+    extends Product
+    with Serializable
+    with PrettyPrintingFromCompanion {
 
-  val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v34)(v30.EncryptedViewMessage)(
-      supportedProtoVersion(_)(EncryptedSingleViewMessage.fromProto),
-      _.toProtoV30,
-    ),
-    ProtoVersion(31) -> UnsupportedProtoCodec(ProtocolVersion.v35),
-  )
-
-  def apply[VT <: ViewType](
-      submittingParticipantSignature: Option[Signature],
-      viewHash: ViewHash,
-      viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]],
-      encryptedView: EncryptedView[VT],
-      synchronizerId: PhysicalSynchronizerId,
-      viewEncryptionScheme: SymmetricKeyScheme,
-      protocolVersion: ProtocolVersion,
-  ): EncryptedSingleViewMessage[VT] = EncryptedSingleViewMessage(
-    submittingParticipantSignature,
-    viewHash,
-    viewEncryptionKeyRandomness,
-    encryptedView,
-    synchronizerId,
-    viewEncryptionScheme,
-  )(protocolVersionRepresentativeFor(protocolVersion))
-
-  def fromProto(
-      encryptedViewMessageP: v30.EncryptedViewMessage
-  ): ParsingResult[EncryptedSingleViewMessage[ViewType]] = {
-    val v30.EncryptedViewMessage(
-      viewTreeP,
-      encryptionSchemeP,
-      signatureP,
-      viewHashP,
-      sessionKeyLookupP,
-      synchronizerIdP,
-      viewTypeP,
-    ) =
-      encryptedViewMessageP
-    for {
-      viewType <- ViewType.fromProtoEnum(viewTypeP)
-      viewEncryptionScheme <- SymmetricKeyScheme.fromProtoEnum(
-        "encryptionScheme",
-        encryptionSchemeP,
-      )
-      signature <- signatureP.traverse(Signature.fromProtoV30)
-      viewTree = Encrypted.fromByteString[CompressedView[viewType.View]](viewTreeP)
-      encryptedView = EncryptedView(viewType)(viewTree)
-      viewHash <- ViewHash.fromProtoPrimitive(viewHashP)
-      viewEncryptionKeyRandomness <- parseRequiredNonEmpty(
-        EncryptedViewMessage.deserializeEncryptedRandomness,
-        "session key",
-        sessionKeyLookupP,
-      )
-      synchronizerId <- PhysicalSynchronizerId.fromProtoPrimitive(
-        synchronizerIdP,
-        "physical_synchronizer_id",
-      )
-      rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
-    } yield new EncryptedSingleViewMessage(
-      signature,
-      viewHash,
-      viewEncryptionKeyRandomness,
-      encryptedView,
-      synchronizerId,
-      viewEncryptionScheme,
-    )(rpv)
-  }
-
-  override def name: String = "EncryptedSingleViewMessage"
+  override def prettyCompanion: PrettyPrintingCompanion[EncryptedViewMessageError] =
+    EncryptedViewMessageError
 }
 
-sealed trait EncryptedViewMessageError extends Product with Serializable with PrettyPrinting {
+object EncryptedViewMessageError extends PrettyPrintingCompanion[EncryptedViewMessageError] {
 
-  override protected def pretty: Pretty[EncryptedViewMessageError.this.type] = adHocPrettyInstance
-}
+  override protected val pretty: Pretty[EncryptedViewMessageError] = adHocPrettyInstance
 
-object EncryptedViewMessageError {
+  final case class TransparencyCheckError(
+      err: String
+  ) extends EncryptedViewMessageError
+
+  final case class ViewHashesLengthMismatch(
+      numViewTrees: Int,
+      numViewHashes: Int,
+  ) extends EncryptedViewMessageError
+
+  final case class SyncCryptoEncryptError(
+      err: SyncCryptoError.SyncCryptoEncryptionError
+  ) extends EncryptedViewMessageError
 
   final case class SessionKeyCreationError(
       err: EncryptionKeyCreationError
@@ -705,7 +726,7 @@ object EncryptedViewMessageError {
   ) extends EncryptedViewMessageError
 
   final case class SyncCryptoDecryptError(
-      syncCryptoError: SyncCryptoError
+      err: SyncCryptoError.SyncCryptoDecryptionError
   ) extends EncryptedViewMessageError
 
   final case class SymmetricDecryptError(
@@ -734,164 +755,7 @@ object EncryptedViewMessageError {
   final case class InvalidContractIdInView(error: String) extends EncryptedViewMessageError
 
   final case class TooManyViews(error: String) extends EncryptedViewMessageError
-}
 
-final case class EncryptedMultipleViewsMessage[+VT <: ViewType](
-    encryptedViews: EncryptedMultipleViews[VT],
-    override val viewHashes: NonEmpty[Seq[ViewHash]],
-    override val viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]],
-    override val psid: PhysicalSynchronizerId,
-    override val viewEncryptionScheme: SymmetricKeyScheme,
-    override val submittingParticipantSignature: Option[Signature],
-)(
-    override val representativeProtocolVersion: RepresentativeProtocolVersion[
-      EncryptedMultipleViewsMessage.type
-    ]
-) extends HasProtocolVersionedWrapper[EncryptedMultipleViewsMessage[ViewType]]
-    with EncryptedViewMessage[VT] {
+  final case class InvalidSubviewReferenceError(error: String) extends EncryptedViewMessageError
 
-  @transient override protected lazy val companionObj: EncryptedMultipleViewsMessage.type =
-    EncryptedMultipleViewsMessage
-
-  override val viewType: VT = encryptedViews.viewType
-
-  override def encryptedSizeHint: Int = encryptedViews.sizeHint
-
-  private def toProtoV31: v31.EncryptedMultipleViewsMessage =
-    v31.EncryptedMultipleViewsMessage(
-      compressedViewTrees = encryptedViews.viewTrees.ciphertext,
-      viewHashes = viewHashes.map(_.toProtoPrimitive),
-      encryptionScheme = viewEncryptionScheme.toProtoEnum,
-      submittingParticipantSignature = submittingParticipantSignature.map(_.toProtoV30),
-      sessionKeyLookup =
-        viewEncryptionKeyRandomness.map(EncryptedViewMessage.serializeEncryptedRandomness),
-      physicalSynchronizerId = psid.toProtoPrimitive,
-      viewType = viewType.toProtoEnum,
-    )
-
-  // Not implemented on purpose, this type exists for 31+ only
-  override def toProtoSomeEnvelopeContentV30: v30.EnvelopeContent.SomeEnvelopeContent =
-    throw new UnsupportedOperationException(
-      "Cannot serialize an EncryptedMultipleViewsMessage to proto version 30"
-    )
-
-  override def toProtoSomeEnvelopeContentV31: v31.EnvelopeContent.SomeEnvelopeContent =
-    v31.EnvelopeContent.SomeEnvelopeContent.EncryptedMultipleViewsMessage(toProtoV31)
-
-  /** Cast the type parameter to the given argument's [[com.digitalasset.canton.data.ViewType]]
-    * provided that the argument is the same as [[viewType]]
-    * @return
-    *   [[scala.None$]] if `desiredViewType` does not equal [[viewType]].
-    */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  override def select(
-      desiredViewType: ViewType
-  ): Option[EncryptedMultipleViewsMessage[desiredViewType.type]] =
-    if (desiredViewType == viewType)
-      Some(this.asInstanceOf[EncryptedMultipleViewsMessage[desiredViewType.type]])
-    else None
-
-  override def pretty: Pretty[EncryptedMultipleViewsMessage.this.type] = prettyOfClass(
-    param("view hashes", _.viewHashes),
-    param("view type", _.viewType),
-    param("size", _.encryptedViews.sizeHint),
-    param("psid", _.psid),
-    param("number of view keys", _.viewEncryptionKeyRandomness.size),
-    param("view encryption scheme", _.viewEncryptionScheme),
-  )
-
-  def copy[A <: ViewType](
-      encryptedViews: EncryptedMultipleViews[A] = this.encryptedViews,
-      viewHashes: NonEmpty[Seq[ViewHash]] = this.viewHashes,
-      viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]] =
-        this.viewEncryptionKeyRandomness,
-      psid: PhysicalSynchronizerId = this.psid,
-      viewEncryptionScheme: SymmetricKeyScheme = this.viewEncryptionScheme,
-      submittingParticipantSignature: Option[Signature] = this.submittingParticipantSignature,
-  ): EncryptedMultipleViewsMessage[A] = new EncryptedMultipleViewsMessage(
-    encryptedViews,
-    viewHashes,
-    viewEncryptionKeyRandomness,
-    psid,
-    viewEncryptionScheme,
-    submittingParticipantSignature,
-  )(representativeProtocolVersion)
-}
-
-object EncryptedMultipleViewsMessage
-    extends VersioningCompanion[EncryptedMultipleViewsMessage[ViewType]] {
-
-  val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> UnsupportedProtoCodec(ProtocolVersion.v34),
-    ProtoVersion(31) -> VersionedProtoCodec(ProtocolVersion.v35)(v31.EncryptedMultipleViewsMessage)(
-      supportedProtoVersion(_)(EncryptedMultipleViewsMessage.fromProto),
-      _.toProtoV31,
-    ),
-  )
-
-  def apply[VT <: ViewType](
-      encryptedViews: EncryptedMultipleViews[VT],
-      viewHashes: NonEmpty[Seq[ViewHash]],
-      viewEncryptionKeyRandomness: NonEmpty[Seq[AsymmetricEncrypted[SecureRandomness]]],
-      synchronizerId: PhysicalSynchronizerId,
-      viewEncryptionScheme: SymmetricKeyScheme,
-      submittingParticipantSignature: Option[Signature],
-      protocolVersion: ProtocolVersion,
-  ): EncryptedMultipleViewsMessage[VT] = EncryptedMultipleViewsMessage(
-    encryptedViews,
-    viewHashes,
-    viewEncryptionKeyRandomness,
-    synchronizerId,
-    viewEncryptionScheme,
-    submittingParticipantSignature,
-  )(protocolVersionRepresentativeFor(protocolVersion))
-
-  def fromProto(
-      encryptedViewMessageP: v31.EncryptedMultipleViewsMessage
-  ): ParsingResult[EncryptedMultipleViewsMessage[ViewType]] = {
-    val v31.EncryptedMultipleViewsMessage(
-      compressedViewTreesP,
-      viewHashesP,
-      encryptionSchemeP,
-      signatureP,
-      sessionKeyLookupP,
-      synchronizerIdP,
-      viewTypeP,
-    ) =
-      encryptedViewMessageP
-    for {
-      viewType <- ViewType.fromProtoEnum(viewTypeP)
-      viewEncryptionScheme <- SymmetricKeyScheme.fromProtoEnum(
-        "encryptionScheme",
-        encryptionSchemeP,
-      )
-
-      signature <- signatureP.traverse(Signature.fromProtoV30)
-      viewHashes <- parseRequiredNonEmpty(
-        ViewHash.fromProtoPrimitive,
-        "view_hashes",
-        viewHashesP,
-      )
-
-      viewEncryptionKeyRandomness <- parseRequiredNonEmpty(
-        EncryptedViewMessage.deserializeEncryptedRandomness,
-        "session_key_lookup",
-        sessionKeyLookupP,
-      )
-      synchronizerId <- PhysicalSynchronizerId.fromProtoPrimitive(
-        synchronizerIdP,
-        "physical_synchronizer_id",
-      )
-      rpv <- protocolVersionRepresentativeFor(ProtoVersion(31))
-    } yield new EncryptedMultipleViewsMessage(
-      EncryptedMultipleViews(viewType, Encrypted.fromByteString(compressedViewTreesP)),
-      viewHashes,
-      viewEncryptionKeyRandomness,
-      synchronizerId,
-      viewEncryptionScheme,
-      signature,
-    )(rpv)
-  }
-
-  override def name: String = "EncryptedMultipleViewsMessage"
 }

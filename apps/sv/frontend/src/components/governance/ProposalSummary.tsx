@@ -1,10 +1,10 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Box, Typography } from '@mui/material';
+import { Alert, Box, Typography } from '@mui/material';
 import type { ReactNode } from 'react';
-import { MemberIdentifier } from '../beta';
-import { IDENTIFIER_COMPACT_MAX_WIDTH_PX } from '../beta/identifierStyles';
+import { MemberIdentifier } from '../ui';
+import { IDENTIFIER_COMPACT_MAX_WIDTH_PX } from '../ui/identifierStyles';
 import {
   EFFECTIVE_AT_LABEL,
   CREATE_PROPOSAL_LABEL_PROPOSAL_TYPE,
@@ -12,8 +12,16 @@ import {
   THRESHOLD_DEADLINE_LABEL,
   THRESHOLD_DEADLINE_SUBTITLE,
 } from '../../utils/constants';
+import type { ResolvedSynchronizerRegistration } from '../../hooks/useSynchronizerRegistrationPicker';
 import type { ConfigChange } from '../../utils/types';
+import {
+  RegistrationFields,
+  registrationChanges,
+  registrationFields,
+} from '../forms/registrationFields';
+import { formatDatetimeWithOffset } from '../../utils/dateFormat';
 import { ConfigValuesChanges } from './ConfigValuesChanges';
+import { OpsPartiesDiff, OpsPartiesDisplay } from './OpsPartiesDisplay';
 import { ProposalReviewField } from './ProposalReviewField';
 
 /** Figma review party IDs: Source Code Pro 14px + copy (node 4832:4323). */
@@ -56,6 +64,8 @@ type ProposalSummaryProps = BaseProposalSummaryProps &
         formType: 'grant-right';
         grantRight: string;
         activityWeight: string;
+        appKind: string;
+        opsParties: string[];
       }
     | {
         formType: 'revoke-right';
@@ -69,10 +79,28 @@ type ProposalSummaryProps = BaseProposalSummaryProps &
         jsonDiff?: ReactNode;
       }
     | {
+        formType: 'create-unclaimed-rewards-burn';
+        amount: string;
+      }
+    | {
         formType: 'create-unallocated-unclaimed-activity-record';
         beneficiary: string;
         amount: string;
         expiresAt: string;
+      }
+    | {
+        formType: 'register-synchronizer';
+        synchronizerId: string;
+        fields: RegistrationFields;
+      }
+    | {
+        formType: 'archive-synchronizer-registration';
+        registration: ResolvedSynchronizerRegistration;
+      }
+    | {
+        formType: 'update-synchronizer-registration';
+        registration: ResolvedSynchronizerRegistration;
+        newFields: RegistrationFields;
       }
     | {
         formType: 'update-right-weight';
@@ -80,6 +108,14 @@ type ProposalSummaryProps = BaseProposalSummaryProps &
         rightCid: string;
         currentActivityWeight: string;
         newActivityWeight: string;
+      }
+    | {
+        formType: 'amend-featured-app';
+        providerPartyId: string;
+        rightCid: string;
+        scalarChanges: ConfigChange[];
+        opsAdded: string[];
+        opsRemoved: string[];
       }
   );
 
@@ -164,8 +200,23 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
             />
             <ProposalReviewField
               id="grantRightActivityWeight"
-              label="Activity Weight"
+              label="App Composition Weight"
               value={props.activityWeight}
+            />
+            <ProposalReviewField
+              id="grantRightAppKind"
+              label="App Category"
+              value={props.appKind || 'Default (unset)'}
+            />
+            <ProposalReviewField
+              id="grantRightOpsParties"
+              label="App Operations Parties"
+              value={
+                <OpsPartiesDisplay
+                  parties={props.opsParties.filter(p => p.trim() !== '')}
+                  idPrefix="grant-review-ops"
+                />
+              }
             />
           </>
         )}
@@ -227,6 +278,44 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
           </>
         )}
 
+        {formType === 'amend-featured-app' && (
+          <>
+            <ProposalReviewField
+              id="amendProviderPartyId"
+              label="Provider Party ID"
+              value={
+                <ReviewPartyId
+                  partyId={props.providerPartyId}
+                  data-testid="amendProviderPartyId-party-id"
+                />
+              }
+            />
+            <ProposalReviewField
+              id="amendRight"
+              label="Featured Application Contract ID"
+              value={props.rightCid}
+            />
+            {props.scalarChanges.length > 0 && (
+              <ProposalReviewField
+                id="amendScalarChanges"
+                label="Proposed Changes"
+                value={<ConfigValuesChanges isSummaryView changes={props.scalarChanges} />}
+              />
+            )}
+            <ProposalReviewField
+              id="amendOpsParties"
+              label="Changes to App Operations Parties"
+              value={
+                <OpsPartiesDiff
+                  added={props.opsAdded}
+                  removed={props.opsRemoved}
+                  idPrefix="amend-review-ops"
+                />
+              }
+            />
+          </>
+        )}
+
         {formType === 'offboard' && (
           <ProposalReviewField
             id="offboardMember"
@@ -235,6 +324,82 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
               <ReviewPartyId partyId={props.offboardMember} data-testid="offboardMember-party-id" />
             }
           />
+        )}
+
+        {formType === 'register-synchronizer' && (
+          <>
+            <ProposalReviewField
+              id="synchronizerId"
+              label="Synchronizer ID"
+              value={props.synchronizerId}
+            />
+            <ProposalReviewField
+              id="paymaster"
+              label={registrationFields.paymaster.label}
+              value={
+                <ReviewPartyId partyId={props.fields.paymaster} data-testid="paymaster-party-id" />
+              }
+            />
+            <ProposalReviewField
+              id="maxAppActivityWeight"
+              label={registrationFields.maxAppActivityWeight.label}
+              value={props.fields.maxAppActivityWeight}
+            />
+            <ProposalReviewField
+              id="maxAssetActivityWeight"
+              label={registrationFields.maxAssetActivityWeight.label}
+              value={props.fields.maxAssetActivityWeight}
+            />
+          </>
+        )}
+
+        {(formType === 'archive-synchronizer-registration' ||
+          formType === 'update-synchronizer-registration') && (
+          <>
+            <ProposalReviewField
+              id="synchronizerId"
+              label="Synchronizer ID"
+              value={props.registration.synchronizerId}
+            />
+            <ProposalReviewField
+              id="paymaster"
+              label={registrationFields.paymaster.label}
+              value={
+                <ReviewPartyId
+                  partyId={props.registration.fields.paymaster}
+                  data-testid="paymaster-party-id"
+                />
+              }
+            />
+            <ProposalReviewField
+              id="dedicatedSynchronizerCid"
+              label="Registration Contract ID"
+              value={props.registration.contractId}
+            />
+          </>
+        )}
+
+        {formType === 'update-synchronizer-registration' && (
+          <ProposalReviewField
+            id="registrationChanges"
+            label="Proposed Changes"
+            value={
+              <ConfigValuesChanges
+                isSummaryView
+                changes={registrationChanges(props.registration.fields, props.newFields)}
+              />
+            }
+          />
+        )}
+
+        {formType === 'create-unclaimed-rewards-burn' && (
+          <>
+            <ProposalReviewField id="amount" label="Amount" value={props.amount} />
+            <Alert severity="warning" data-testid="unclaimed-rewards-burn-warning">
+              If this proposal is accepted, this amount will be permanently burned from the
+              unclaimed rewards pool.
+            </Alert>
+          </>
         )}
 
         {formType === 'create-unallocated-unclaimed-activity-record' && (
@@ -247,7 +412,11 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
               }
             />
             <ProposalReviewField id="amount" label="Amount" value={props.amount} />
-            <ProposalReviewField id="expiresAt" label="Must Mint Before" value={props.expiresAt} />
+            <ProposalReviewField
+              id="expiresAt"
+              label="Must Mint Before"
+              value={formatDatetimeWithOffset(props.expiresAt)}
+            />
           </>
         )}
 
@@ -255,13 +424,13 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
           id="expiryDate"
           label={THRESHOLD_DEADLINE_LABEL}
           subtitle={THRESHOLD_DEADLINE_SUBTITLE}
-          value={expiryDate}
+          value={formatDatetimeWithOffset(expiryDate)}
         />
 
         <ProposalReviewField
           id="effectiveDate"
           label={EFFECTIVE_AT_LABEL}
-          value={effectiveDate ? effectiveDate : 'Threshold'}
+          value={effectiveDate ? formatDatetimeWithOffset(effectiveDate) : 'Threshold'}
         />
 
         <ProposalReviewField id="summary" label="Proposal Summary" value={summary} />

@@ -6,6 +6,7 @@ package com.digitalasset.canton.synchronizer.sequencer.block.bftordering.binding
 import com.daml.metrics.api.MetricsContext
 import com.digitalasset.canton.crypto.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.serialization.ProtocolVersionedMemoizedEvidence
 import com.digitalasset.canton.synchronizer.metrics.BftOrderingMetrics
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.bindings.canton.topology.SequencerNodeId
@@ -33,6 +34,8 @@ class CantonCryptoProvider(
     metrics: BftOrderingMetrics,
 )(implicit ec: ExecutionContext)
     extends CryptoProvider[PekkoEnv] {
+
+  override val psid = cryptoApi.psid
 
   override def signHash(
       hash: Hash,
@@ -74,7 +77,7 @@ class CantonCryptoProvider(
             timeCrypto(
               metrics,
               FutureUnlessShutdown.outcomeF(
-                Future(hashForMessage(message, message.from, authenticatedMessageType))
+                Future(hashForMessage(message, message.from, authenticatedMessageType, psid))
               ),
               operationId = s"hash-$authenticatedMessageType",
             )

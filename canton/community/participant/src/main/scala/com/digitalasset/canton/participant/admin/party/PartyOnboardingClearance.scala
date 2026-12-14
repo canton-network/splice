@@ -9,14 +9,17 @@ import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.data.{CantonTimestamp, SynchronizerSuccessor}
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
-import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown}
+import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, UnlessShutdown}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging, TracedLogger}
 import com.digitalasset.canton.participant.admin.data.{
   FlagNotSet,
   FlagSet,
   PartyOnboardingFlagStatus,
 }
-import com.digitalasset.canton.participant.admin.party.PartyReplicationTopologyWorkflow.AuthorizeClearanceError
+import com.digitalasset.canton.participant.admin.party.PartyReplicationTopologyWorkflow.{
+  AuthorizeClearanceError,
+  partyToParticipantTopologyHeadO,
+}
 import com.digitalasset.canton.participant.protocol.party.OnboardingClearanceOperation
 import com.digitalasset.canton.participant.protocol.party.OnboardingClearanceOperation.PendingOnboardingClearanceStore
 import com.digitalasset.canton.topology.*
@@ -25,6 +28,7 @@ import com.digitalasset.canton.topology.processing.{
   SequencedTime,
   TopologyTransactionProcessingSubscriber,
 }
+import com.digitalasset.canton.topology.transaction.HostingParticipant.HostingState
 import com.digitalasset.canton.topology.transaction.SignedTopologyTransaction.GenericSignedTopologyTransaction
 import com.digitalasset.canton.topology.transaction.{PartyToParticipant, TopologyChangeOp}
 import com.digitalasset.canton.tracing.TraceContext
@@ -104,10 +108,10 @@ class OnboardingClearanceScheduler(
       lsuO: Option[(SynchronizerSuccessor, EffectiveTime)]
   )(implicit traceContext: TraceContext): Unit =
     lsuO match {
-      case Some((successor, upgradeTime)) =>
+      case Some((successor, _)) =>
         if (lsuAnnouncementLogged.compareAndSet(false, true)) {
           logger.info(
-            s"Onboarding flag clearances will be deferred or retried silently in the background because of announced LSU for $psid (successor: $successor, upgrade time: $upgradeTime)."
+            s"Onboarding flag clearances will be deferred or retried silently in the background because of announced LSU for $psid (successor: ${successor.psid}, upgrade time: ${successor.upgradeTime})."
           )
         }
       case None =>
@@ -125,34 +129,27 @@ class OnboardingClearanceScheduler(
       partyId: PartyId
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, OnboardingClearanceScheduler.ClearanceAttemptError, Unit] = {
-    import com.digitalasset.canton.version.ProtocolVersion
-
-    if (psid.protocolVersion >= ProtocolVersion.v35) {
-      EitherT(
-        pendingClearancesStore
-          .get(
-            psid.logical,
-            operationKey = OnboardingClearanceOperation.operationKey(partyId),
-            operationName = OnboardingClearanceOperation.operationName,
-          )
-          .value
-          .map {
-            case None =>
-              logger.info(
-                s"Aborting onboarding flag clearance because no pending onboarding clearance record found for $partyId."
-              )
-              // Actively remove the task as requested
-              pendingClearances.remove(partyId).discard
-              Left(OnboardingClearanceScheduler.ClearanceAttemptError.NoPendingClearanceRecord)
-            case Some(_) =>
-              Right(())
-          }
-      )
-    } else {
-      EitherT.rightT[FutureUnlessShutdown, OnboardingClearanceScheduler.ClearanceAttemptError](())
-    }
-  }
+  ): EitherT[FutureUnlessShutdown, OnboardingClearanceScheduler.ClearanceAttemptError, Unit] =
+    EitherT(
+      pendingClearancesStore
+        .get(
+          psid.logical,
+          operationKey = OnboardingClearanceOperation.operationKey(partyId),
+          operationName = OnboardingClearanceOperation.operationName,
+        )
+        .value
+        .map {
+          case None =>
+            logger.info(
+              s"Stopping the onboarding flag clearance for $partyId: its pending clearance record is gone, as the flag is cleared or this participant no longer hosts the party."
+            )
+            // Actively remove the task as requested
+            pendingClearances.remove(partyId).discard
+            Left(OnboardingClearanceScheduler.ClearanceAttemptError.NoPendingClearanceRecord)
+          case Some(_) =>
+            Right(())
+        }
+    )
 
   /** Attempts to clear the party's onboarding flag.
     *
@@ -178,7 +175,8 @@ class OnboardingClearanceScheduler(
     * @return
     *   A `FutureUnlessShutdown` yielding:
     *   - `Right(FlagNotSet)` if the flag is or was already cleared.
-    *   - `Right(FlagSet(safeTime))` if the flag is set and clearance is scheduled for `safeTime`.
+    *   - `Right(FlagSet(safeTime))` if the flag is set and clearance is scheduled for the first
+    *     time after `safeTime`.
     *   - `Left(String)` if a precondition fails or an authorization error occurs.
     *
     * @note
@@ -190,9 +188,8 @@ class OnboardingClearanceScheduler(
     *   1. Idempotency: Relies on `schedule()` to ensure only one task is scheduled per party. Safe
     *      to be called repeatedly (e.g., during crash recovery) as subsequent calls for the same
     *      party will be ignored if a task is already pending.
-    *   1. Persistence (PV35+): For protocol versions 35 and higher, a pending clearance record for
-    *      the party must exist in the store. If no record is found, the operation is aborted and
-    *      the pending task is actively removed.
+    *   1. Persistence: A pending clearance record for the party must exist in the store. If no
+    *      record is found, the operation is aborted and the pending task is actively removed.
     */
   private[participant] def requestClearance(
       partyId: PartyId,
@@ -209,8 +206,8 @@ class OnboardingClearanceScheduler(
       _ = logLsuAnnouncedOnce(lsuO)
 
       outcome <- lsuO match {
-        case Some((_, upgradeTime)) =>
-          val safeTime = upgradeTime.immediateSuccessor.value
+        case Some((successor, _)) =>
+          val safeTime = successor.upgradeTime.immediateSuccessor
 
           logger.debug(
             s"Deferring synchronous clearance for $partyId to the background loop until safe time $safeTime due to active LSU."
@@ -225,14 +222,7 @@ class OnboardingClearanceScheduler(
         case None =>
           for {
             _ <- ensureClearanceRecordExists(partyId).leftMap(_.message)
-            res <- topologyWorkflow
-              .authorizeClearingOnboardingFlag(
-                partyId,
-                participantId,
-                onboardingEffectiveAt,
-                context,
-              )
-              .leftMap(_.message)
+            res <- authorizeClearance(partyId, onboardingEffectiveAt, context).leftMap(_.message)
           } yield res
       }
     } yield {
@@ -275,9 +265,8 @@ class OnboardingClearanceScheduler(
     *   1. Idempotency: Relies on `schedule()` to ensure only one task is scheduled per party. Safe
     *      to be called repeatedly (e.g., during crash recovery) as subsequent calls for the same
     *      party will be ignored if a task is already pending.
-    *   1. Persistence (PV35+): For protocol versions 35 and higher, a pending clearance record for
-    *      the party must exist in the store. If no record is found, the operation is aborted and
-    *      the pending task is actively removed.
+    *   1. Persistence: A pending clearance record for the party must exist in the store. If no
+    *      record is found, the operation is aborted and the pending task is actively removed.
     */
   private[participant] def requestClearanceInBackground(
       partyId: PartyId,
@@ -362,37 +351,36 @@ class OnboardingClearanceScheduler(
       _ = logLsuAnnouncedOnce(lsuO)
 
       _ <- lsuO match {
-        case Some((successor, upgradeTime)) =>
+        case Some((successor, _)) =>
           // Silent Retry: This triggers the active polling of the Backoff retry policy,
           // ensuring we catch an early cancellation of the LSU.
           EitherT.leftT[FutureUnlessShutdown, Unit](
-            OnboardingClearanceScheduler.ClearanceAttemptError.LsuAnnounced(
-              successor,
-              upgradeTime,
-            ): OnboardingClearanceScheduler.ClearanceAttemptError
+            OnboardingClearanceScheduler.ClearanceAttemptError
+              .LsuAnnounced(successor): OnboardingClearanceScheduler.ClearanceAttemptError
           )
         case None =>
           // Check the store before allowing the workflow to proceed
           ensureClearanceRecordExists(partyId)
       }
 
-      outcome <- topologyWorkflow
-        .authorizeClearingOnboardingFlag(
-          partyId,
-          participantId,
-          onboardingEffectiveAt,
-          context,
-        )
+      outcome <- authorizeClearance(partyId, onboardingEffectiveAt, context)
         .leftMap(err =>
           OnboardingClearanceScheduler.ClearanceAttemptError
             .WorkflowError(err): OnboardingClearanceScheduler.ClearanceAttemptError
         )
-    } yield outcome
+    } yield (outcome, context.timeTracker.latestTime)
 
     attempt
-      .map { outcome =>
-        // Success: Handle outcome and map to Right(()) to break the retry loop
+      .subflatMap { case (outcome, latestTime) =>
         handleClearanceSuccess(partyId, onboardingEffectiveAt, outcome)
+        outcome match {
+          // Past the safe time, the workflow has proposed the clearance. Another change of the
+          // party's mapping can take its serial first and get it rejected, so attempt again until
+          // the flag is cleared.
+          case FlagSet(safeTime) if latestTime.exists(_ > safeTime) =>
+            Left(OnboardingClearanceScheduler.ClearanceAttemptError.AwaitingClearance(safeTime))
+          case _ => Right(())
+        }
       }
       .recover {
         case err @ OnboardingClearanceScheduler.ClearanceAttemptError.WorkflowError(
@@ -408,7 +396,8 @@ class OnboardingClearanceScheduler(
           ()
       }
       .leftMap {
-        case err @ OnboardingClearanceScheduler.ClearanceAttemptError.LsuAnnounced(_, _) =>
+        case err @ (_: OnboardingClearanceScheduler.ClearanceAttemptError.LsuAnnounced |
+            _: OnboardingClearanceScheduler.ClearanceAttemptError.AwaitingClearance) =>
           // Return the pure marker so our ExceptionRetryPolicy catches it and silences the loop log
           err
         case err =>
@@ -417,6 +406,45 @@ class OnboardingClearanceScheduler(
           err // Transient error: Trigger retry normally
       }
   }
+
+  /** Asks the workflow to clear the party's onboarding flag. Once this participant is active for
+    * the party, also deletes the party's pending clearance record: clearing the flag deletes it,
+    * but a clearance requested afterwards writes it again. `FlagNotSet` alone does not show that
+    * the flag is cleared, as the workflow also returns it before observing a synchronizer time.
+    */
+  private def authorizeClearance(
+      partyId: PartyId,
+      onboardingEffectiveAt: EffectiveTime,
+      context: PartyReplicationTopologyWorkflow.SynchronizerTopologyContext,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, AuthorizeClearanceError, PartyOnboardingFlagStatus] =
+    for {
+      outcome <- topologyWorkflow.authorizeClearingOnboardingFlag(
+        partyId,
+        participantId,
+        onboardingEffectiveAt,
+        context,
+      )
+      _ <- EitherT.liftF[FutureUnlessShutdown, AuthorizeClearanceError, Unit](
+        if (outcome == FlagNotSet)
+          partyToParticipantTopologyHeadO(partyId, context.topologyStore).flatMap { headO =>
+            val isActive = headO.exists(
+              _.mapping.participants.exists(p =>
+                p.participantId == participantId && p.state == HostingState.Active
+              )
+            )
+            if (isActive)
+              pendingClearancesStore.delete(
+                psid.logical,
+                OnboardingClearanceOperation.operationKey(partyId),
+                OnboardingClearanceOperation.operationName,
+              )
+            else FutureUnlessShutdown.unit
+          }
+        else FutureUnlessShutdown.unit
+      )
+    } yield outcome
 
   /** Centralized handling of successful clearance outcomes. */
   private def handleClearanceSuccess(
@@ -469,8 +497,11 @@ class OnboardingClearanceScheduler(
         )
 
       case Right(context) =>
-        // The trigger relies strictly on the earliestClearanceTime provided by the task.
-        val triggerTime = task.earliestClearanceTime
+        // The clearance is safe only once a time after earliestClearanceTime has been observed
+        // (PartyReplicationTopologyWorkflow.authorizeClearingOnboardingFlag). An attempt at
+        // earliestClearanceTime itself would report the same time again, which schedules no
+        // further trigger.
+        val triggerTime = task.earliestClearanceTime.immediateSuccessor
 
         val tickFuture =
           context.timeTracker.awaitTick(triggerTime).getOrElse {
@@ -629,10 +660,9 @@ object OnboardingClearanceScheduler {
     def message: String
   }
   object ClearanceAttemptError {
-    final case class LsuAnnounced(successor: SynchronizerSuccessor, upgradeTime: EffectiveTime)
-        extends ClearanceAttemptError {
+    final case class LsuAnnounced(successor: SynchronizerSuccessor) extends ClearanceAttemptError {
       override def message: String =
-        s"Synchronizer upgrade announced for $successor at $upgradeTime"
+        s"Synchronizer upgrade announced for ${successor.psid} at ${successor.upgradeTime}"
     }
     final case object NoPendingClearanceRecord extends ClearanceAttemptError {
       override def message: String = "No pending clearance record found"
@@ -643,10 +673,14 @@ object OnboardingClearanceScheduler {
     final case class SynchronizerNotAvailable(reason: String) extends ClearanceAttemptError {
       override def message: String = reason
     }
+    final case class AwaitingClearance(safeTime: CantonTimestamp) extends ClearanceAttemptError {
+      override def message: String =
+        s"Awaiting the clearance proposed after the safe time $safeTime"
+    }
   }
 
-  /** Custom retry policy that delegates to the default, but suppresses log spam for normal LSU
-    * background operations.
+  /** Custom retry policy that delegates to the default, but suppresses log spam for the expected
+    * waits: for an announced LSU, and for a proposed clearance to become effective.
     */
   val ClearanceExceptionRetryPolicy: ExceptionRetryPolicy = new ExceptionRetryPolicy {
     override protected def determineExceptionErrorKind(
@@ -656,7 +690,13 @@ object OnboardingClearanceScheduler {
       ErrorKind.UnknownErrorKind
 
     override def retryLogLevel(outcome: Try[Any]): Option[Level] = outcome match {
-      case Success(Left(ClearanceAttemptError.LsuAnnounced(_, _))) =>
+      case Success(
+            UnlessShutdown.Outcome(
+              Left(
+                _: ClearanceAttemptError.LsuAnnounced | _: ClearanceAttemptError.AwaitingClearance
+              )
+            )
+          ) =>
         // By returning TRACE/DEBUG here, we instruct Canton's RetryWithDelay engine
         // to not emit the "Retrying after X delay" INFO/WARN messages for this expected condition.
         Some(Level.DEBUG)

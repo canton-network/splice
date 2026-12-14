@@ -16,7 +16,7 @@ import com.digitalasset.canton.admin.api.client.commands.{
   TopologyAdminCommands,
 }
 import com.digitalasset.canton.admin.api.client.data.{ListPartiesResult, PartyOnboardingFlagStatus}
-import com.digitalasset.canton.admin.participant.v30.ExportPartyAcsResponse
+import com.digitalasset.canton.admin.participant.v30.{ExportPartyAcsResponse, GetRemoteAcsResponse}
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeLong, PositiveInt}
 import com.digitalasset.canton.config.{ConsoleCommandTimeout, NonNegativeDuration}
 import com.digitalasset.canton.console.commands.TopologyTxFiltering.{
@@ -34,25 +34,31 @@ import com.digitalasset.canton.console.{
   Helpful,
   ParticipantReference,
 }
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.grpc.OutputFileStreamObserver
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.admin.data.{
+  AcsReplicationStatus,
   ContractImportMode,
+  ImportPartyAcsForceFlag,
   PartyReplicationStatus,
   RepresentativePackageIdOverride,
 }
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.topology.*
+import com.digitalasset.canton.topology.admin.grpc.BaseWriteRequest
 import com.digitalasset.canton.topology.transaction.*
+import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
+import com.digitalasset.canton.version.ReleaseVersion
 import com.digitalasset.canton.{LedgerParticipantId, SynchronizerAlias, config}
 import com.google.common.annotations.VisibleForTesting
 import io.grpc.Context
 
-import java.io.FileInputStream
 import java.time.Instant
 import java.util.UUID
+import scala.concurrent.ExecutionContext
 
 class PartiesAdministrationGroup(
     runner: AdminCommandRunner,
@@ -114,6 +120,7 @@ class ParticipantPartiesAdministrationGroup(
     with FeatureFlagFilter {
 
   private def timeouts: ConsoleCommandTimeout = consoleEnvironment.commandTimeouts
+  private implicit def ec: ExecutionContext = consoleEnvironment.environment.executionContext
 
   @Help.Summary("List parties hosted by this participant")
   @Help.Description(
@@ -410,33 +417,59 @@ class ParticipantPartiesAdministrationGroup(
       .list(synchronizerId, filterParty = partyId.filterString)
       .maxByOption(_.context.serial)
     val nextSerial = currentTransaction
-      .map(_.context.serial.increment)
-
-    reference
-      .adminCommand(
-        TopologyAdminCommands.Write.Propose(
-          mapping = PartyToParticipant.create(
-            partyId,
-            PositiveInt.one,
-            Seq(
-              HostingParticipant(
-                participantId,
-                ParticipantPermission.Submission,
-              )
-            ),
-            partySigningKeysWithThreshold =
-              currentTransaction.flatMap(_.item.partySigningKeysWithThreshold),
-          ),
-          // let the topology service determine the appropriate keys to use
-          signedBy = Seq.empty,
-          serial = nextSerial,
-          store = synchronizerId,
-          mustFullyAuthorize = true,
-          change = TopologyChangeOp.Replace,
-          forceChanges = ForceFlags.none,
-          waitToBecomeEffective = synchronize,
+      .map(
+        _.context.serial.increment.getOrElse(
+          consoleEnvironment.raiseError("PartyToParticipant max serial reached")
         )
       )
+
+    // The command rewrites this participant's entry to Active. A Nominated or Freezing entry must
+    // move forward only through an explicit hosting state change, so the command fails instead.
+    val checkOwnEntryCanHost = currentTransaction
+      .flatMap(_.item.participants.find(_.participantId == participantId))
+      .map(_.state)
+      .filterNot(_.canHost)
+      .map(state =>
+        s"This participant's hosting state for party $partyId is $state. Enabling the party would rewrite it to Active."
+      )
+      .toLeft(())
+
+    for {
+      _ <- ConsoleCommandResult.fromEither(checkOwnEntryCanHost)
+      nodeStatus <- reference.adminCommand(
+        ParticipantAdminCommands.Health.ParticipantStatusCommand()
+      )
+      result <- reference
+        .adminCommand(
+          TopologyAdminCommands.Write.Propose(
+            baseRequest = BaseWriteRequest(
+              clientVersion = Some(ReleaseVersion.current)
+            ),
+            mapping = PartyToParticipant.create(
+              partyId,
+              PositiveInt.one,
+              Seq(
+                HostingParticipant(
+                  participantId,
+                  ParticipantPermission.Submission,
+                )
+              ),
+              partySigningKeysWithThreshold =
+                currentTransaction.flatMap(_.item.partySigningKeysWithThreshold),
+            ),
+            // let the topology service determine the appropriate keys to use
+            signedBy = Seq.empty,
+            serial = nextSerial,
+            store = synchronizerId,
+            mustFullyAuthorize = true,
+            change = TopologyChangeOp.Replace,
+            forceChanges = ForceFlags.none,
+            waitToBecomeEffective = synchronize,
+            serverVersion = nodeStatus.releaseVersion,
+            protocolVersion = None,
+          )
+        )
+    } yield result
   }
 
   @Help.Summary("Disable party on participant")
@@ -521,17 +554,19 @@ class ParticipantPartiesAdministrationGroup(
       serial: PositiveInt,
       participantPermission: ParticipantPermission,
   ): String = check(FeatureFlag.Preview) {
-    consoleEnvironment.run {
-      reference.adminCommand(
-        ParticipantAdminCommands.PartyManagement.AddPartyWithAcsAsync(
-          new java.io.File(importFilePath),
-          party,
-          synchronizerId,
-          sourceParticipant,
-          serial,
-          participantPermission,
+    TraceContext.withNewTraceContext("add_party_with_acs_async") { implicit traceContext =>
+      consoleEnvironment.run {
+        reference.adminCommand(
+          ParticipantAdminCommands.PartyManagement.AddPartyWithAcsAsync(
+            new java.io.File(importFilePath),
+            party,
+            synchronizerId,
+            sourceParticipant,
+            serial,
+            participantPermission,
+          )
         )
-      )
+      }
     }
   }
 
@@ -546,6 +581,22 @@ class ParticipantPartiesAdministrationGroup(
       consoleEnvironment.run {
         reference.adminCommand(
           ParticipantAdminCommands.PartyManagement.GetAddPartyStatus(addPartyRequestId)
+        )
+      }
+    }
+
+  @Help.Summary("Obtain status on a pending ACS replication", FeatureFlag.Preview)
+  @Help.Description(
+    """Retrieve status information on an ACS replication previously triggered either via
+      |the `add_party_async` or `get_remote_acs`
+      |endpoint by specifying the previously returned request id parameter.
+      """
+  )
+  def get_acs_replication_status(acsReplicationRequestId: String): AcsReplicationStatus =
+    check(FeatureFlag.Preview) {
+      consoleEnvironment.run {
+        reference.adminCommand(
+          ParticipantAdminCommands.PartyManagement.GetAcsReplicationStatus(acsReplicationRequestId)
         )
       }
     }
@@ -769,8 +820,10 @@ class ParticipantPartiesAdministrationGroup(
       |authorized by both the party itself and the target participant via
       |party-to-participant topology transactions.
       |
-      |This command will fail if the party has not yet been activated on the target
-      |participant.
+      |This command is only meant for party replication. It cannot export the ACS of a
+      |party that is already hosted on the target participant (for example, the exporting
+      |participant itself, or a party onboarded before `beginOffsetExclusive`). To export
+      |the ACS of a party without replicating it, use `repair.export_acs` instead.
       |
       |Upon successful completion, the command writes a GZIP-compressed ACS snapshot
       |file. While designed to work in tandem with the `import_party_acs` command, the
@@ -781,10 +834,14 @@ class ParticipantPartiesAdministrationGroup(
       |- party: The party being replicated, it must already be active on the target
       |  participant.
       |- synchronizerId: Restricts the export to the given synchronizer.
-      |- targetParticipantId: Unique identifier of the target participant where the
-      |  party will be replicated.
+      |- targetParticipantId: Unique identifier of the target participant where the party
+      |  will be replicated. Restricts the export to contracts not already known to
+      |  the target participant.
       |- beginOffsetExclusive: Exclusive ledger offset used as a starting point to find
-      |  the party's activation on the target participant.
+      |  the party's activation on the target participant. Must strictly predate the
+      |  party-to-participant topology transaction that onboards the party on the target
+      |  participant; otherwise the command waits for an activation that never comes and
+      |  fails after `waitForActivationTimeout`.
       |- exportFilePath: The path denoting the file where the ACS snapshot will be
       |  stored. Defaults to "canton-acs-export.gz" when undefined.
       |- waitForActivationTimeout: The maximum duration the service will wait to find
@@ -857,7 +914,8 @@ class ParticipantPartiesAdministrationGroup(
       |  synchronizer will not be imported (ignored).
       |- party: The party being replicated. When present, this will schedule the
       |  onboarding flag clearance once the participant (re)connects with the
-      |  synchronizer.
+      |  synchronizer. If this participant is Freezing for the party, it first moves
+      |  from Freezing to Onboarding once it (re)connects.
       |- importFilePath: The path denoting the file from where the ACS snapshot will
       |  be read. Defaults to "canton-acs-export.gz" when undefined.
       |- workflowIdPrefix: Sets a custom prefix for the workflow ID to easily identify
@@ -866,9 +924,16 @@ class ParticipantPartiesAdministrationGroup(
       |- contractImportMode: Choose between `Validation` (default, validates that
       |  contract IDs comply with the scheme associated to the synchronizer where the
       |  contracts are assigned), or `Accept` the contracts as they are (if you know
-      |  what you are doing).
+      |  what you are doing). Must be `Validation` if this participant is Freezing for
+      |  `party`.
       |- representativePackageIdOverride: Defines override mappings for assigning
       |  representative package IDs to contracts upon ACS import.
+      |- forceFlags: Overrides of safety checks (`ImportPartyAcsForceFlag`). With `party`
+      |  set, the import is rejected once this participant has processed events past the
+      |  party's activation on it, because it may have processed archivals or unassignments
+      |  of contracts in the snapshot since then. `AllowImportAfterActivation` imports
+      |  anyway; only use it if no contract in the snapshot has been archived or unassigned
+      |  since the activation. Defaults to none.
       """
   )
   def import_party_acs(
@@ -879,18 +944,22 @@ class ParticipantPartiesAdministrationGroup(
       contractImportMode: ContractImportMode = ContractImportMode.Validation,
       representativePackageIdOverride: RepresentativePackageIdOverride =
         RepresentativePackageIdOverride.NoOverride,
+      forceFlags: Set[ImportPartyAcsForceFlag] = Set.empty,
   ): Unit =
-    consoleEnvironment.run {
-      reference.adminCommand(
-        ParticipantAdminCommands.PartyManagement.ImportPartyAcs(
-          new FileInputStream(new java.io.File(importFilePath)),
-          synchronizerId,
-          if (workflowIdPrefix.nonEmpty) workflowIdPrefix else s"import-${UUID.randomUUID}",
-          contractImportMode,
-          representativePackageIdOverride,
-          party,
+    TraceContext.withNewTraceContext("import_party_acs") { implicit traceContext =>
+      consoleEnvironment.run {
+        reference.adminCommand(
+          ParticipantAdminCommands.PartyManagement.ImportPartyAcs(
+            new java.io.FileInputStream(importFilePath),
+            synchronizerId,
+            if (workflowIdPrefix.nonEmpty) workflowIdPrefix else s"import-${UUID.randomUUID}",
+            contractImportMode,
+            representativePackageIdOverride,
+            party,
+            forceFlags = forceFlags,
+          )
         )
-      )
+      }
     }
 
   @Help.Summary(
@@ -952,6 +1021,105 @@ class ParticipantPartiesAdministrationGroup(
       )
     }
 
+  @Help.Summary(
+    "Retrieves the ACS for a given party from another, remote participant"
+  )
+  @Help.Description(
+    """This command retrieves the ACS for a given party from the specified source participant
+      |and the specified synchronizer via the target participant to which this request is
+      |addressed returning the ACS to the caller.
+      |
+      |Restricts the retrieval to contracts not already known to the target participant due to
+      |shared stakeholders hosted by the target participant.
+      |
+      |The command uses the specified `asOf` time to determine the precise state of the ACS to
+      |retrieve from the source participant. The target participant must be listed as a hosting
+      |participant at the `asOf` time.
+      |
+      |Upon successful completion, the command writes a GZIP-compressed ACS snapshot
+      |file. While designed to work in tandem with the `import_party_acs` command, the
+      |resulting file is a standard ACS snapshot that can also be used with other
+      |compatible commands (such as `repair.import_acs`).
+      |
+      |Re-invoking the command with the same arguments while a previous invocation has not
+      |completed restarts the remote read from scratch
+      |(reusing an existing sequencer channel agreement if available),
+      |and the previous invocation fails. The snapshot is first written to a temporary file and
+      |only copied to `getRemoteAcsFilePath` once the command completes successfully.
+      |
+      |Parameters:
+      |- parties: The parties whose ACS is being read remotely. For now exactly one party
+      |  must be specified, but the command may allow multiple parties in the future.
+      |- synchronizerId: Restricts the remote read to the given synchronizer.
+      |- sourceParticipantId: Unique source participant identifier from which the ACS
+      |  will be retrieved.
+      |- asOf: The timestamp at which the ACS snapshot is remotely read.
+      |- getRemoteAcsFilePath: The path denoting the file where the ACS snapshot will be
+      |  stored. Defaults to "canton-remote-acs.gz" when undefined.
+      |- timeout: A timeout for this operation to complete.
+      """
+  )
+  def get_remote_acs(
+      parties: Seq[PartyId],
+      synchronizerId: SynchronizerId,
+      sourceParticipantId: ParticipantId,
+      asOf: CantonTimestamp,
+      getRemoteAcsFilePath: String = "canton-remote-acs.gz",
+      timeout: config.NonNegativeDuration = timeouts.unbounded,
+  ): Unit =
+    consoleEnvironment.run {
+      val targetFile = File(getRemoteAcsFilePath)
+      // Each invocation writes to its own temporary file, so that concurrent invocations
+      // targeting the same path cannot corrupt or delete each other's snapshot.
+      File.temporaryFile(prefix = "canton-remote-acs-", suffix = ".gz") { tempFile =>
+        val responseObserver =
+          new OutputFileStreamObserver[GetRemoteAcsResponse](tempFile, _.chunk)
+
+        def call: ConsoleCommandResult[Context.CancellableContext] =
+          reference.adminCommand(
+            ParticipantAdminCommands.PartyManagement.GetRemoteAcs(
+              parties,
+              synchronizerId,
+              sourceParticipantId,
+              asOf,
+              responseObserver,
+            )
+          )
+
+        processResult(
+          call,
+          responseObserver.result,
+          timeout,
+          request = "get remote acs",
+        ).map(_ => tempFile.copyTo(targetFile, overwrite = true).discard)
+      }
+
+    }
+
+  @Help.Summary(
+    "Looks up the timestamp as of which a party as been marked as `Freezing`"
+  )
+  @Help.Description(
+    """This command determines the point in time at which the specified party freezing state
+      |has started to become effective on the local participant and specified synchronizer.
+      |
+      |The party must still be in the freezing state for the command to return the freezing
+      |timestamp.
+      |
+      |Parameters:
+      |- party: The party whose freezing hosting state is to be looked up.
+      |- synchronizerId: The synchronizer in which to look for the freezing hosting state.
+      """
+  )
+  def get_party_freezing_time(
+      party: PartyId,
+      synchronizerId: SynchronizerId,
+  ): CantonTimestamp =
+    consoleEnvironment.run {
+      reference.adminCommand(
+        ParticipantAdminCommands.PartyManagement.GetPartyFreezingTime(party, synchronizerId)
+      )
+    }
 }
 
 private[canton] object PartiesAdministration {
@@ -975,7 +1143,10 @@ private[canton] object PartiesAdministration {
     )(implicit consoleEnvironment: ConsoleEnvironment): Either[String, Unit] =
       for {
         _ <- retryE(
-          hostingParticipant.ledger_api.parties.list().map(_.party).contains(partyId),
+          hostingParticipant.ledger_api.parties
+            .list(filterParty = partyId.filterString.take(185))
+            .map(_.party)
+            .contains(partyId),
           show"The party $partyId never appeared on the ledger API server",
         )
 

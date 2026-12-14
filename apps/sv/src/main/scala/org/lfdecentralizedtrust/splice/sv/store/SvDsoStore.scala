@@ -3,10 +3,12 @@
 
 package org.lfdecentralizedtrust.splice.sv.store
 
+import com.digitalasset.canton.tracing.TraceContext
 import cats.implicits.toTraverseOps
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import org.lfdecentralizedtrust.splice.automation.MultiDomainExpiredContractTrigger.ListExpiredContracts
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
+  FeaturedAppRight,
   UnclaimedDevelopmentFundCoupon,
   UnclaimedReward,
 }
@@ -48,11 +50,12 @@ import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.{Member, ParticipantId, PartyId, SynchronizerId}
-import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.util.ShowUtil.*
 import io.grpc.Status
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppConfigUpdateInstruction
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.{ExecutionContext, Future}
@@ -200,12 +203,12 @@ trait SvDsoStore
 
   /** List amulets that are expired and can never be used as transfer input. */
   def listExpiredAmulets(
-      ignoredPartiesStore: Option[IgnoredPartiesStore] = None
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[splice.amulet.Amulet.ContractId, splice.amulet.Amulet]
 
   /** List amulet transfer instructions that are expired */
   def listExpiredAmuletTransferInstructions(
-      ignoredPartiesStore: Option[IgnoredPartiesStore] = None
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
     splice.amulettransferinstruction.AmuletTransferInstruction.ContractId,
     splice.amulettransferinstruction.AmuletTransferInstruction,
@@ -213,7 +216,7 @@ trait SvDsoStore
 
   /** List amulet allocations that are expired */
   def listExpiredAmuletAllocations(
-      ignoredPartiesStore: Option[IgnoredPartiesStore] = None
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
     splice.amuletallocation.AmuletAllocation.ContractId,
     splice.amuletallocation.AmuletAllocation,
@@ -221,7 +224,7 @@ trait SvDsoStore
 
   /** List amulet allocations V2 that are expired */
   def listExpiredAmuletAllocationsV2(
-      ignoredParties: Set[PartyId]
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
     splice.amuletallocationv2.AmuletAllocationV2.ContractId,
     splice.amuletallocationv2.AmuletAllocationV2,
@@ -229,7 +232,7 @@ trait SvDsoStore
 
   /** List locked amulets that are expired and can never be used as transfer input. */
   def listLockedExpiredAmulets(
-      ignoredPartiesStore: Option[IgnoredPartiesStore] = None
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet]
 
   def listExpiredVoteRequests(): ListExpiredContracts[VoteRequest.ContractId, VoteRequest] =
@@ -282,7 +285,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -308,7 +311,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -351,7 +354,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[
@@ -365,7 +368,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[
@@ -418,7 +421,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -442,13 +445,12 @@ trait SvDsoStore
   final def getExpiredCouponsInBatchesPerRoundAndCouponType(
       domain: SynchronizerId,
       enableExpireValidatorFaucet: Boolean,
-      ignoredPartiesStore: Option[IgnoredPartiesStore] = None,
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None,
       batchSize: Limit = PageLimit.tryCreate(100),
       numBatches: Limit = PageLimit.tryCreate(100),
   )(implicit
       tc: TraceContext
   ): Future[Seq[ExpiredRewardCouponsBatch]] = {
-    val ignoredExpiredRewardsPartyIds = ignoredPartiesStore.fold(Set.empty[PartyId])(_.getAll)
     def associateRoundContractWithBatch[T](
         batches: Seq[SvDsoStore.RoundBatch[T]],
         roundMap: Map[
@@ -466,13 +468,13 @@ trait SvDsoStore
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       validatorRewardGroups <- listValidatorRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       validatorFaucetGroups <-
         if (enableExpireValidatorFaucet)
@@ -480,7 +482,7 @@ trait SvDsoStore
             domain,
             batchSize = batchSize,
             numBatches = numBatches,
-            ignoredExpiredRewardsPartyIds,
+            unavailablePartiesStore,
           )
         else Future.successful(Seq.empty)
       validatorLivenessActivityRecordGroups <-
@@ -488,13 +490,13 @@ trait SvDsoStore
           domain,
           batchSize = batchSize,
           numBatches = numBatches,
-          ignoredExpiredRewardsPartyIds,
+          unavailablePartiesStore,
         )
       svRewardCouponGroups <- listSvRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       roundNumbers =
         (appRewardGroups ++ validatorRewardGroups ++ validatorFaucetGroups ++ validatorLivenessActivityRecordGroups ++ svRewardCouponGroups)
@@ -599,6 +601,15 @@ trait SvDsoStore
     splice.amulet.RewardCouponV2.ContractId,
     splice.amulet.RewardCouponV2,
   ]]]
+
+  /** Returns a random sample of up to `limit` `FeaturedAppConfigUpdateInstruction`,
+    * drawn from an arbitrary (unordered) subset of up to 1000 contracts.
+    * Only instructions whose provider has an active FeaturedAppRight,
+    * each paired with that right's contract ID are fetched.
+    */
+  def listFeaturedAppConfigUpdateInstructionSample(
+      limit: Limit = defaultLimit
+  )(implicit tc: TraceContext): Future[Seq[SvDsoStore.FeaturedAppConfigUpdateInstructionWithRight]]
 
   /** Returns the histogram for the remaining age (i.e., difference between now and the
     * contract creation time) of all active RewardCouponV2 contracts.
@@ -753,20 +764,63 @@ trait SvDsoStore
       : ListExpiredContracts[so.SvOnboardingConfirmed.ContractId, so.SvOnboardingConfirmed] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(so.SvOnboardingConfirmed.COMPANION)
 
-  def listExpiredAnsEntries(ignoredPartiesStore: Option[IgnoredPartiesStore]): ListExpiredContracts[
+  def listExpiredVestingLocks(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.governancelock.GovernanceLock.ContractId,
+    splice.governancelock.GovernanceLock,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.governancelock.GovernanceLock.COMPANION,
+      unavailablePartiesStore,
+      // TODO(canton-network/splice-sv-fa-locking#76): Make sure custom
+      // controllers parties are listed here as well when they are implemented
+      // in Daml.
+      ignoredPartyFields = Seq("owner"),
+    )
+
+  /** List lock transfer proposals that are past their `expiresAt`.
+    *
+    * Implemented in `DbSvDsoStore` rather than through
+    * `listExpiredFromPayloadExpiry`, whose `ignoredPartyFields` resolves a
+    * single JSON level. The parties to skip are nested: the sender is at
+    * `transfer.source.owner` and the receiver at `transfer.receiver`.
+    */
+  def listExpiredGovernanceLockTransfers(
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
+  ): ListExpiredContracts[
+    splice.governancelock.transfer.GovernanceLockTransfer.ContractId,
+    splice.governancelock.transfer.GovernanceLockTransfer,
+  ]
+
+  /** List substitution proposals that are past their `expiresAt`.
+    *
+    * Implemented in `DbSvDsoStore` because the lock owner is nested at
+    * `target.owner`, which `ignoredPartyFields` cannot reach.
+    */
+  def listExpiredGovernanceLockSubstitutions(
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
+  ): ListExpiredContracts[
+    splice.governancelock.substitution.GovernanceLockSubstitution.ContractId,
+    splice.governancelock.substitution.GovernanceLockSubstitution,
+  ]
+
+  def listExpiredAnsEntries(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
     splice.ans.AnsEntry.ContractId,
     splice.ans.AnsEntry,
   ] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(
       splice.ans.AnsEntry.COMPANION,
-      ignoredPartiesStore,
+      unavailablePartiesStore,
       ignoredPartyFields = Seq("user"),
     )
 
   def listExpiredAnsSubscriptions(
       now: CantonTimestamp,
       limit: Limit = defaultLimit,
-      ignoredPartiesStore: Option[IgnoredPartiesStore],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit tc: TraceContext): Future[Seq[SvDsoStore.IdleAnsSubscription]]
 
   def listExpiredUnallocatedUnclaimedActivityRecord: ListExpiredContracts[
@@ -774,6 +828,24 @@ trait SvDsoStore
     UnallocatedUnclaimedActivityRecord,
   ] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(UnallocatedUnclaimedActivityRecord.COMPANION)
+
+  final def listUnclaimedRewardsBurnInstructions(
+      limit: Limit
+  )(implicit tc: TraceContext): Future[Seq[Contract[
+    splice.dso.instruction.UnclaimedRewardsBurnInstruction.ContractId,
+    splice.dso.instruction.UnclaimedRewardsBurnInstruction,
+  ]]] =
+    multiDomainAcsStore
+      .listContracts(splice.dso.instruction.UnclaimedRewardsBurnInstruction.COMPANION, limit)
+      .map(_.map(_.contract))
+
+  def listExpiredUnclaimedRewardsBurnInstructions: ListExpiredContracts[
+    splice.dso.instruction.UnclaimedRewardsBurnInstruction.ContractId,
+    splice.dso.instruction.UnclaimedRewardsBurnInstruction,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.dso.instruction.UnclaimedRewardsBurnInstruction.COMPANION
+    )
 
   def listExpiredUnclaimedActivityRecord: ListExpiredContracts[
     splice.amulet.UnclaimedActivityRecord.ContractId,
@@ -792,11 +864,20 @@ trait SvDsoStore
     )
 
   def listExpiredRewardCouponsV2(
-      ignoredPartiesStore: Option[IgnoredPartiesStore] = None
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
     splice.amulet.RewardCouponV2.ContractId,
     splice.amulet.RewardCouponV2,
   ]
+
+  /** Lists all expired `FeaturedAppConfigUpdateInstruction` contracts, regardless of whether their
+    * provider has a `FeaturedAppRight`.
+    */
+  def listExpiredFeaturedAppConfigUpdateInstruction: ListExpiredContracts[
+    FeaturedAppConfigUpdateInstruction.ContractId,
+    FeaturedAppConfigUpdateInstruction,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(FeaturedAppConfigUpdateInstruction.COMPANION)
 
   /** Does a random sample of coupon providers from the set of coupons where 'providerIsObserver' is false.
     * Returns only the parties, not the coupons, to keep the query index-only.
@@ -888,8 +969,27 @@ trait SvDsoStore
       )
     } yield unclaimedRewards map (_.contract)
 
-  def listMemberTrafficContracts(memberId: Member, synchronizerId: SynchronizerId, limit: Limit)(
-      implicit tc: TraceContext
+  def listMemberTrafficContracts(
+      memberId: StoreMemberId,
+      synchronizerId: SynchronizerId,
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
+  ): Future[
+    Seq[Contract[
+      splice.decentralizedsynchronizer.MemberTraffic.ContractId,
+      splice.decentralizedsynchronizer.MemberTraffic,
+    ]]
+  ]
+
+  /** List the MemberTraffic contracts of the paymaster purchases for the given dedicated
+    * synchronizer, see [[SvDsoStore.isPaymasterTraffic]].
+    */
+  def listPaymasterTrafficContracts(
+      synchronizerId: SynchronizerId,
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
   ): Future[
     Seq[Contract[
       splice.decentralizedsynchronizer.MemberTraffic.ContractId,
@@ -951,8 +1051,8 @@ trait SvDsoStore
       tc: TraceContext
   ): Future[Seq[Contract[ValidatorLicense.ContractId, ValidatorLicense]]]
 
-  def getTotalPurchasedMemberTraffic(memberId: Member, synchronizerId: SynchronizerId)(implicit
-      tc: TraceContext
+  def getTotalPurchasedMemberTraffic(memberId: StoreMemberId, synchronizerId: SynchronizerId)(
+      implicit tc: TraceContext
   ): Future[Long]
 
   def lookupVoteByThisSvAndVoteRequestWithOffset(
@@ -1037,6 +1137,13 @@ trait SvDsoStore
     ]
   ]
 
+  def listProvisionalGovernanceLocksWithFeaturedAppRightSample(
+      unavailablePartiesStore: Option[UnavailablePartiesStore] = None
+  ): ListExpiredContracts[
+    splice.governancelock.GovernanceLock.ContractId,
+    splice.governancelock.GovernanceLock,
+  ]
+
   def lookupFeaturedAppRight(
       providerPartyId: PartyId
   )(implicit
@@ -1047,6 +1154,26 @@ trait SvDsoStore
     ]
   ] =
     lookupFeaturedAppRightWithOffset(providerPartyId).map(_.value)
+
+  /** Every active registration of a dedicated synchronizer id, ordered by contract id.
+    * Usually one, but the ledger does not prevent duplicates. There are only a few
+    * registrations, so they are filtered here rather than through an index column.
+    */
+  final def listSynchronizerRegistrations(
+      synchronizerId: String,
+      limit: Limit = defaultLimit,
+  )(implicit tc: TraceContext): Future[Seq[ContractWithState[
+    splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.ContractId,
+    splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer,
+  ]]] =
+    for {
+      registrations <- multiDomainAcsStore.listContracts(
+        splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.COMPANION,
+        limit,
+      )
+    } yield registrations
+      .filter(_.payload.synchronizerId == synchronizerId)
+      .sortBy(_.contractId.contractId)
 
   def getDsoTransferContextForRound(round: Round)(implicit
       tc: TraceContext
@@ -1108,14 +1235,14 @@ trait SvDsoStore
   ]
 
   def listExpiredTransferPreapprovals(
-      ignoredPartiesStore: Option[IgnoredPartiesStore]
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
   ): ListExpiredContracts[
     splice.amuletrules.TransferPreapproval.ContractId,
     splice.amuletrules.TransferPreapproval,
   ] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(
       splice.amuletrules.TransferPreapproval.COMPANION,
-      ignoredPartiesStore,
+      unavailablePartiesStore,
       ignoredPartyFields = Seq("receiver", "provider"),
     )
 
@@ -1171,7 +1298,7 @@ trait SvDsoStore
   /** Whether there are more than the given number of featured app activity markers. */
   def featuredAppActivityMarkerCountAboveOrEqualTo(
       threshold: Int,
-      ignoredPartiesStore: Option[IgnoredPartiesStore],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Boolean]
@@ -1180,7 +1307,7 @@ trait SvDsoStore
       contractIdHashLbIncl: Int,
       contractIdHashUbIncl: Int,
       limit: Int,
-      ignoredPartiesStore: Option[IgnoredPartiesStore],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit tc: TraceContext): Future[Seq[Contract[
     splice.amulet.FeaturedAppActivityMarker.ContractId,
     splice.amulet.FeaturedAppActivityMarker,
@@ -1193,6 +1320,10 @@ trait SvDsoStore
     splice.ans.amuletconversionratefeed.AmuletConversionRateFeed,
   ]]]
 
+  def listFeaturedAppRightsForParties(
+      appParties: Seq[PartyId],
+      limit: Limit = defaultLimit,
+  )(implicit tc: TraceContext): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]]
 }
 
 object SvDsoStore {
@@ -1202,6 +1333,7 @@ object SvDsoStore {
       loggerFactory: NamedLoggerFactory,
       retryProvider: RetryProvider,
       migrationId: Long,
+      synchronizerId: SynchronizerId,
       participantId: ParticipantId,
       ingestionConfig: IngestionConfig,
       defaultLimit: Limit,
@@ -1210,19 +1342,28 @@ object SvDsoStore {
       ec: ExecutionContext,
       templateJsonDecoder: TemplateJsonDecoder,
       closeContext: CloseContext,
-  ): SvDsoStore = {
-    new DbSvDsoStore(
+      tc: TraceContext,
+  ): Future[SvDsoStore] = {
+    DbSvDsoStore.create(
       key,
       storage,
       loggerFactory,
       retryProvider,
       migrationId,
+      synchronizerId,
       participantId,
       ingestionConfig,
       acsStoreDescriptorUserVersion,
       defaultLimit = defaultLimit,
     )
   }
+
+  /** Whether the MemberTraffic is from a paymaster's purchase for a registered dedicated
+    * synchronizer. The purchase has no member, and since a registered synchronizer has no
+    * migrations, its migration id is always 0.
+    */
+  def isPaymasterTraffic(traffic: splice.decentralizedsynchronizer.MemberTraffic): Boolean =
+    traffic.memberId.isEmpty && traffic.migrationId == 0L
 
   /** Contract filter of an sv acs store for a specific acs party. */
   def contractFilter(
@@ -1289,6 +1430,17 @@ object SvDsoStore {
           requesterName = Some(contract.payload.requester),
           voteRequestTrackingCid =
             Some(contract.payload.trackingCid.toScala.getOrElse(contract.contractId)),
+        )
+      },
+      mkFilter(FeaturedAppConfigUpdateInstruction.COMPANION)(
+        co => co.payload.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsTbarV1_1(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
         )
       },
       mkFilter(splice.dsorules.DsoRules.COMPANION)(co => co.payload.dso == dso)(
@@ -1403,12 +1555,7 @@ object SvDsoStore {
           rewardWeight = Some(contract.payload.weight),
         )
       },
-      mkFilter(splice.amulet.RewardCouponV2.COMPANION)(
-        co => co.payload.dso == dso,
-        versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) => pkgVersionSupport.supportsTrafficBasedAppRewards(Seq(dsoParty), now)(tc)
-        },
-      ) { contract =>
+      mkFilter(splice.amulet.RewardCouponV2.COMPANION)(co => co.payload.dso == dso) { contract =>
         DsoAcsStoreRowData(
           contract,
           rewardRound = Some(contract.payload.round.number),
@@ -1418,22 +1565,16 @@ object SvDsoStore {
           rewardBeneficiaryIsObserver = Some(contract.payload.providerIsObserver),
         )
       },
-      mkFilter(splice.amulet.rewardaccountingv2.CalculateRewardsV2.COMPANION)(
-        co => co.payload.dso == dso,
-        versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) => pkgVersionSupport.supportsTrafficBasedAppRewards(Seq(dsoParty), now)(tc)
-        },
+      mkFilter(splice.amulet.rewardaccountingv2.CalculateRewardsV2.COMPANION)(co =>
+        co.payload.dso == dso
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
           miningRound = Some(contract.payload.round.number),
         )
       },
-      mkFilter(splice.amulet.rewardaccountingv2.ProcessRewardsV2.COMPANION)(
-        co => co.payload.dso == dso,
-        versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) => pkgVersionSupport.supportsTrafficBasedAppRewards(Seq(dsoParty), now)(tc)
-        },
+      mkFilter(splice.amulet.rewardaccountingv2.ProcessRewardsV2.COMPANION)(co =>
+        co.payload.dso == dso
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
@@ -1476,7 +1617,9 @@ object SvDsoStore {
         )
       },
       mkFilter(splice.decentralizedsynchronizer.MemberTraffic.COMPANION)(vt =>
-        vt.payload.dso == dso && vt.payload.migrationId == domainMigrationId
+        vt.payload.dso == dso && (vt.payload.migrationId == domainMigrationId ||
+          // so that the DSO merges a paymaster's contracts on every migration
+          isPaymasterTraffic(vt.payload))
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
@@ -1486,12 +1629,20 @@ object SvDsoStore {
               // we ignore cases where the member id is invalid instead of throwing an exception
               // to avoid killing the entire ingestion pipeline as a result
               _ => None,
-              Some(_),
+              member => Some(StoreMemberId(member)),
             ),
-          memberTrafficDomain = Some(SynchronizerId.tryFromString(contract.payload.synchronizerId)),
+          // as for the member id, we ignore an invalid synchronizer id, e.g., a registered
+          // synchronizer's malformed id, instead of killing the ingestion pipeline
+          memberTrafficDomain = SynchronizerId.fromString(contract.payload.synchronizerId).toOption,
           totalTrafficPurchased = Some(contract.payload.totalPurchased),
         )
       },
+      mkFilter(splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.COMPANION)(
+        co => co.payload.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsDedicatedSynchronizers(Seq(dsoParty), now)(tc)
+        },
+      )(DsoAcsStoreRowData(_)),
       mkFilter(splice.ans.AnsRules.COMPANION)(co => co.payload.dso == dso)(DsoAcsStoreRowData(_)),
       mkFilter(splice.ans.AnsEntry.COMPANION)(co => co.payload.dso == dso) { contract =>
         DsoAcsStoreRowData(
@@ -1533,7 +1684,6 @@ object SvDsoStore {
             Some(Timestamp.assertFromInstant(contract.payload.nextPaymentDueAt)),
         )
       },
-      // TODO (DACH-NY/canton-network-node#8782) revisit if it makes sense
       mkFilter(sub.TerminatedSubscription.COMPANION)(co =>
         co.payload.subscriptionData.dso == dso && co.payload.subscriptionData.provider == dso
       ) { contract =>
@@ -1579,6 +1729,17 @@ object SvDsoStore {
           contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
         )
       },
+      mkFilter(splice.dso.instruction.UnclaimedRewardsBurnInstruction.COMPANION)(
+        co => co.payload.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsUnclaimedRewardsBurn(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
       mkFilter(splice.amulet.UnclaimedActivityRecord.COMPANION)(co => co.payload.dso == dso) {
         contract =>
           DsoAcsStoreRowData(
@@ -1609,24 +1770,16 @@ object SvDsoStore {
             contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
           )
       },
-      mkFilter(splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION)(
-        co => co.payload.dso == dso,
-        versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) =>
-            pkgVersionSupport.supports24hSubmissionDelay(Seq(dsoParty), Seq(dsoParty), now)(tc)
-        },
+      mkFilter(splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION)(co =>
+        co.payload.dso == dso
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
           miningRound = Some(contract.payload.holdingFeesOpenRoundNumber.number),
         )
       },
-      mkFilter(splice.dsorules.BootstrapExternalPartyConfigStateInstruction.COMPANION)(
-        co => co.payload.dso == dso,
-        versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) =>
-            pkgVersionSupport.supports24hSubmissionDelay(Seq(dsoParty), Seq(dsoParty), now)(tc)
-        },
+      mkFilter(splice.dsorules.BootstrapExternalPartyConfigStateInstruction.COMPANION)(co =>
+        co.payload.dso == dso
       ) {
         DsoAcsStoreRowData(_)
       },
@@ -1650,16 +1803,55 @@ object SvDsoStore {
             Some(Timestamp.assertFromInstant(contract.payload.allocation.settlement.settleBefore)),
         )
       },
-      mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(
-        co => co.payload.allocation.admin == dso,
+      mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(co =>
+        co.payload.allocation.admin == dso
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.governancelock.GovernanceLock.COMPANION)(
+        co => co.payload.dso == dso,
         versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) =>
-            pkgVersionSupport
-              .supportsAmuletAllocationV2(Seq(dsoParty), now)(tc)
+          (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        val expiresAt = GovernanceLockUtil
+          .getVestingLockSpecification(contract.payload)
+          .map(v => Timestamp.assertFromInstant(v.endTime))
+        val (lockType, lockSubject) =
+          GovernanceLockUtil.governanceLockTypeAndSubject(contract.payload)
+        DsoAcsStoreRowData(
+          contract,
+          governanceLockType = Some(lockType.storeValue),
+          governanceLockSubject = Some(lockSubject),
+          contractExpiresAt = expiresAt,
+        )
+      },
+      mkFilter(splice.governancelock.transfer.GovernanceLockTransfer.COMPANION)(
+        co => co.payload.source.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(dsoParty), now)(tc)
         },
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.governancelock.substitution.GovernanceLockSubstitution.COMPANION)(
+        co => co.payload.target.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        val (lockType, lockSubject) =
+          GovernanceLockUtil.specificationTypeAndSubject(contract.payload.target.specification)
+        DsoAcsStoreRowData(
+          contract,
+          governanceLockType = Some(lockType.storeValue),
+          governanceLockSubject = Some(lockSubject),
           contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
         )
       },
@@ -1686,10 +1878,26 @@ object SvDsoStore {
       prettyOfClass(param("state", _.state), param("context", _.context))
   }
 
+  case class FeaturedAppConfigUpdateInstructionWithRight(
+      instruction: AssignedContract[
+        FeaturedAppConfigUpdateInstruction.ContractId,
+        FeaturedAppConfigUpdateInstruction,
+      ],
+      featuredAppRightCid: splice.amulet.FeaturedAppRight.ContractId,
+  ) extends PrettyPrinting {
+
+    override def pretty: Pretty[this.type] =
+      prettyOfClass(
+        param("instruction", _.instruction),
+        param("featuredAppRightCid", _.featuredAppRightCid.contractId.singleQuoted),
+      )
+  }
+
   case class RoundBatch[+T](
       roundNumber: Long,
       batch: Seq[T],
   )
+
 }
 
 case class ExpiredRewardCouponsBatch(

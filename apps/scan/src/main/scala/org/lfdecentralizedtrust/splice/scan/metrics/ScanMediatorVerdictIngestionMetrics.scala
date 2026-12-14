@@ -49,6 +49,16 @@ class ScanMediatorVerdictIngestionMetrics(metricsFactory: LabeledMetricsFactory)
       )
     )(MetricsContext.Empty)
 
+  val maxBatchSize: Gauge[Int] =
+    metricsFactory.gauge(
+      MetricInfo(
+        name = prefix :+ "max_batch_size",
+        summary = "Configured maximum number of verdicts ingested in a batch",
+        qualification = Saturation,
+      ),
+      initial = 0,
+    )(MetricsContext.Empty)
+
   val noEventAtTimestampsCount: Meter = metricsFactory.meter(
     MetricInfo(
       name = prefix :+ "no_event_at_timestamps_count",
@@ -59,5 +69,6 @@ class ScanMediatorVerdictIngestionMetrics(metricsFactory: LabeledMetricsFactory)
 
   override def close(): Unit = {
     lastIngestedRecordTime.close()
+    maxBatchSize.close()
   }
 }

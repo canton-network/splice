@@ -6,7 +6,10 @@ import type {
   AmuletRules_ActionRequiringConfirmation,
   DsoRules_ActionRequiringConfirmation,
   DsoRules_CloseVoteRequestResult,
+  DsoRules_CreateFeaturedAppConfigUpdateInstruction,
+  DsoRules_RegisterSynchronizer,
   DsoRules_SetConfig,
+  DsoRules_UpdateSynchronizerRegistration,
   DsoRulesConfig,
   SvInfo,
   Vote,
@@ -14,13 +17,15 @@ import type {
   VoteRequestOutcome,
 } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import type { DsoInfo } from '@canton-network/splice-common-frontend';
-import { type Contract, dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
+import { type Contract } from '@canton-network/splice-common-frontend-utils';
 import dayjs, { type Dayjs } from 'dayjs';
 import type {
   AmuletRulesConfigProposal,
   ConfigChange,
   ConfigFormData,
   DsoRulesConfigProposal,
+  FeatureAppConfigUpdateEntry,
+  FeatureAppConfigUpdateProposal,
   FeatureAppProposal,
   OffBoardMemberProposal,
   PendingConfigFieldInfo,
@@ -31,13 +36,22 @@ import type {
   UnclaimedActivityRecordProposal,
   UnfeatureAppProposal,
   UpdateFeatureAppProposal,
+  RegisterSynchronizerProposal,
+  ArchiveSynchronizerRegistrationProposal,
+  UpdateSynchronizerRegistrationProposal,
   UpdateSvRewardWeightProposal,
   YourVoteStatus,
 } from '../utils/types';
 import { buildAmuletConfigChanges } from './buildAmuletConfigChanges';
 import { buildDsoConfigChanges } from './buildDsoConfigChanges';
+import {
+  switchOverEntriesToConfigValue,
+  type SwitchOverEntry,
+} from '../components/forms/formValidators';
 import { AmuletRules_SetConfig } from '@daml.js/splice-amulet/lib/Splice/AmuletRules';
 import { AmuletConfig } from '@daml.js/splice-amulet/lib/Splice/AmuletConfig';
+import { FeaturedAppConfig, FeaturedAppKind } from '@daml.js/splice-amulet/lib/Splice/Amulet';
+import { DEFAULT_APP_ACTIVITY_WEIGHT } from './constants';
 import { Optional } from '@daml/types';
 
 export const actionTagToTitle = (amuletName: string): Record<SupportedActionTag, string> => ({
@@ -47,9 +61,14 @@ export const actionTagToTitle = (amuletName: string): Record<SupportedActionTag,
   SRARC_OffboardSv: 'Offboard Member',
   SRARC_RevokeFeaturedAppRight: 'Unfeature Application',
   SRARC_CreateUnallocatedUnclaimedActivityRecord: 'Create Unclaimed Activity Record',
+  SRARC_CreateUnclaimedRewardsBurnInstruction: 'Burn Unclaimed Rewards',
   SRARC_SetConfig: 'Set Decentralized Synchronizer Operations (DSO) Rules Configuration',
   SRARC_UpdateSvRewardWeight: 'Update Super Validator Reward Weight',
+  SRARC_RegisterSynchronizer: 'Register Dedicated Synchronizer',
+  SRARC_ArchiveSynchronizerRegistration: 'Offboard Dedicated Synchronizer',
+  SRARC_UpdateSynchronizerRegistration: 'Update Dedicated Synchronizer Registration',
   SRARC_UpdateFeaturedAppRight: 'Update Featured Application',
+  SRARC_CreateFeaturedAppConfigUpdateInstruction: 'Update Featured Application Metadata',
 });
 
 export const createProposalActions: {
@@ -59,7 +78,10 @@ export const createProposalActions: {
   { name: 'Offboard Member', value: 'SRARC_OffboardSv' },
   { name: 'Feature Application', value: 'SRARC_GrantFeaturedAppRight' },
   { name: 'Unfeature Application', value: 'SRARC_RevokeFeaturedAppRight' },
-  { name: 'Update Featured Application', value: 'SRARC_UpdateFeaturedAppRight' },
+  {
+    name: 'Update Featured Application Metadata',
+    value: 'SRARC_CreateFeaturedAppConfigUpdateInstruction',
+  },
   {
     name: 'Set Decentralized Synchronizer Operations (DSO) Rules Configuration',
     value: 'SRARC_SetConfig',
@@ -68,8 +90,15 @@ export const createProposalActions: {
     name: 'Create Unclaimed Activity Record',
     value: 'SRARC_CreateUnallocatedUnclaimedActivityRecord',
   },
+  { name: 'Burn Unclaimed Rewards', value: 'SRARC_CreateUnclaimedRewardsBurnInstruction' },
   { name: 'Set Amulet Rules Configuration', value: 'CRARC_SetConfig' },
   { name: 'Update Super Validator Reward Weight', value: 'SRARC_UpdateSvRewardWeight' },
+  { name: 'Register Dedicated Synchronizer', value: 'SRARC_RegisterSynchronizer' },
+  { name: 'Offboard Dedicated Synchronizer', value: 'SRARC_ArchiveSynchronizerRegistration' },
+  {
+    name: 'Update Dedicated Synchronizer Registration',
+    value: 'SRARC_UpdateSynchronizerRegistration',
+  },
 ];
 
 export const getVoteResultStatus = (
@@ -165,11 +194,9 @@ export function buildVoteHistoryData(
             getGovernanceActionTag(vr.request.action) as SupportedActionTag
           ],
         description: vr.request.reason.body,
-        votingThresholdDeadline: dayjs(vr.request.voteBefore).format(dateTimeFormatISO),
+        votingThresholdDeadline: vr.request.voteBefore,
         voteTakesEffect:
-          (vr.outcome.tag === 'VRO_Accepted' &&
-            dayjs(vr.outcome.value.effectiveAt).format(dateTimeFormatISO)) ||
-          dayjs(vr.completedAt).format(dateTimeFormatISO),
+          (vr.outcome.tag === 'VRO_Accepted' && vr.outcome.value.effectiveAt) || vr.completedAt,
         yourVote: computeYourVote(votes, svPartyId),
         status: getVoteResultStatus(vr.outcome),
         voteStats: computeVoteStats(votes),
@@ -185,6 +212,14 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
     switch (dsoAction.tag) {
       case 'SRARC_OffboardSv':
         return createOffboardMemberProposal(dsoAction.value.sv);
+      case 'SRARC_RegisterSynchronizer':
+        return createRegisterSynchronizerProposal(dsoAction.value);
+      case 'SRARC_ArchiveSynchronizerRegistration':
+        return createArchiveSynchronizerRegistrationProposal(
+          dsoAction.value.dedicatedSynchronizerCid
+        );
+      case 'SRARC_UpdateSynchronizerRegistration':
+        return createUpdateSynchronizerRegistrationProposal(dsoAction.value);
       case 'SRARC_UpdateSvRewardWeight': {
         const allSvInfos = dsoInfo?.dsoRules.payload.svs.entriesArray() || [];
         const svToUpdate = dsoAction.value.svParty;
@@ -196,6 +231,8 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
           formatBasisPoints(dsoAction.value.newRewardWeight)
         );
       }
+      case 'SRARC_CreateUnclaimedRewardsBurnInstruction':
+        return { amount: dsoAction.value.amount };
       case 'SRARC_CreateUnallocatedUnclaimedActivityRecord':
         return createUnallocatedUnclaimedActivityRecordProposal(
           dsoAction.value.beneficiary,
@@ -205,7 +242,9 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
       case 'SRARC_GrantFeaturedAppRight':
         return createGrantFeatureAppProposal(
           dsoAction.value.provider,
-          dsoAction.value.activityWeight ?? ''
+          dsoAction.value.activityWeight ?? '',
+          dsoAction.value.appKind ?? '',
+          dsoAction.value.opsParties ?? []
         );
       case 'SRARC_RevokeFeaturedAppRight':
         return createRevokeFeatureAppProposal(dsoAction.value.rightCid);
@@ -216,6 +255,8 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
         );
       case 'SRARC_SetConfig':
         return createDsoRulesConfigProposal(dsoAction.value.baseConfig, dsoAction.value.newConfig);
+      case 'SRARC_CreateFeaturedAppConfigUpdateInstruction':
+        return createFeatureAppConfigUpdateProposal(dsoAction.value.updates);
     }
   } else if (action.tag === 'ARC_AmuletRules') {
     const amuletAction = action.value.amuletRulesAction;
@@ -235,11 +276,15 @@ function createOffboardMemberProposal(memberToOffboard: string): OffBoardMemberP
 
 function createGrantFeatureAppProposal(
   provider: string,
-  activityWeight: string
+  activityWeight: string,
+  appKind: string,
+  opsParties: string[]
 ): FeatureAppProposal {
   return {
     provider: provider,
     activityWeight: activityWeight,
+    appKind: appKind,
+    opsParties: opsParties,
   };
 }
 
@@ -250,9 +295,46 @@ function createUpdateFeatureAppProposal(
   return { rightContractId, newActivityWeight };
 }
 
+// Map the choice `updates` (Tuple2 _1=provider, _2=FeaturedAppRight_UpdateConfig) into the
+// UI proposal: one entry per provider with scalar changes + opsParties added/removed.
+function createFeatureAppConfigUpdateProposal(
+  updates: DsoRules_CreateFeaturedAppConfigUpdateInstruction['updates']
+): FeatureAppConfigUpdateProposal {
+  return {
+    updates: updates.map(({ _1: provider, _2: update }) =>
+      buildFeaturedAppConfigUpdateEntry(provider, update.baseConfig, update.newConfig)
+    ),
+  };
+}
+
 function createRevokeFeatureAppProposal(rightContractId: string): UnfeatureAppProposal {
   return {
     rightContractId: rightContractId,
+  };
+}
+
+function createRegisterSynchronizerProposal(
+  register: DsoRules_RegisterSynchronizer
+): RegisterSynchronizerProposal {
+  return {
+    synchronizerId: register.synchronizerId,
+    ...register.config,
+  };
+}
+
+function createArchiveSynchronizerRegistrationProposal(
+  dedicatedSynchronizerCid: string
+): ArchiveSynchronizerRegistrationProposal {
+  return { dedicatedSynchronizerCid };
+}
+
+function createUpdateSynchronizerRegistrationProposal({
+  dedicatedSynchronizerCid,
+  update,
+}: DsoRules_UpdateSynchronizerRegistration): UpdateSynchronizerRegistrationProposal {
+  return {
+    dedicatedSynchronizerCid,
+    newFields: update.newConfig,
   };
 }
 
@@ -349,6 +431,24 @@ export function configFormDataToConfigChanges(
     : changes;
 }
 
+/**
+ * Mirror the switch-over map editor's entries into the config field of the given
+ * name, so switch-over times participate in {@link configFormDataToConfigChanges}
+ * like any other config field (change detection, review summary, reconstruction).
+ * The entries slice remains the editable source of truth; this derives the flat
+ * config value from it at read time.
+ */
+export function withSwitchOverConfigValue(
+  config: ConfigFormData,
+  fieldName: string,
+  entries: SwitchOverEntry[]
+): ConfigFormData {
+  return {
+    ...config,
+    [fieldName]: { fieldName, value: switchOverEntriesToConfigValue(entries) },
+  };
+}
+
 export function formatBasisPoints(value: string): string {
   if (!value) return '';
   const padded = value.padStart(5, '0');
@@ -364,6 +464,126 @@ export function getSvRewardWeight(svs: [string, SvInfo][], svPartyId: string): s
 
 export function activityWeightToOptional(weight: string): string | null {
   return weight.trim() === '' ? null : weight;
+}
+
+// appKind: '' (blank select) encodes the DAML default (None → FAK_Basic).
+export function appKindToOptional(kind: string): FeaturedAppKind | null {
+  return kind === '' ? null : (kind as FeaturedAppKind);
+}
+
+// opsParties mapper. Empty (after trimming blank rows) → None: canonicalize empty to None
+// everywhere so a None-vs-[] mismatch never reaches DAML patchScalar (raw Optional equality).
+// Dedup is the validator's job (validateOpsParties), not the mapper's.
+export function opsPartiesToOptional(parties: string[]): string[] | null {
+  const cleaned = parties.map(p => p.trim()).filter(p => p !== '');
+  return cleaned.length === 0 ? null : cleaned;
+}
+
+// Presentational list diff: on-ledger the opsParties change is a whole-list replacement
+// (patchScalar); added/removed is only how we display base→next. Caller passes cleaned lists.
+export function diffOpsParties(
+  base: string[],
+  next: string[]
+): { added: string[]; removed: string[] } {
+  const baseSet = new Set(base);
+  const nextSet = new Set(next);
+  return {
+    added: next.filter(p => !baseSet.has(p)),
+    removed: base.filter(p => !nextSet.has(p)),
+  };
+}
+
+// Friendly display labels for the FeaturedAppKind constructors; the raw DAML
+// names (FAK_Basic, …) leak internals, so mirror how proposal actions are labeled.
+const APP_KIND_LABELS: Record<string, string> = {
+  FAK_Basic: 'Basic Featured App',
+  FAK_AssetMoving: 'Featured Asset-Moving App',
+  FAK_Asset: 'Featured Asset',
+};
+
+// Label shown for an unset (None) appKind in change/diff displays.
+// DAML default is FAK_Basic (Amulet.daml `defaultAppKind`).
+const APP_KIND_DEFAULT_LABEL = 'Default (unset)';
+
+// Display label for an appKind value; '' (None) → the DAML default.
+export function appKindLabel(kind: string): string {
+  return kind === '' ? APP_KIND_DEFAULT_LABEL : (APP_KIND_LABELS[kind] ?? kind);
+}
+
+// Select options for the appKind field. No explicit "unset" option: an empty
+// field value (None) renders as the field placeholder (see SelectField), so the
+// dropdown lists only the concrete kinds.
+export function appKindSelectOptions(): { key: string; value: string }[] {
+  return FeaturedAppKind.keys.map(k => ({ key: appKindLabel(k), value: k }));
+}
+
+// Build the UI-facing view of a single provider's config amendment: scalar
+// changes (appKind / activityWeight) as ConfigChange rows (only changed fields), and the
+// opsParties change as added/removed party lists. Shared by the review summary and the
+// vote-request details section so both render identically.
+export function buildFeaturedAppConfigUpdateEntry(
+  provider: string,
+  baseConfig: FeaturedAppConfig,
+  newConfig: FeaturedAppConfig
+): FeatureAppConfigUpdateEntry {
+  const scalarChanges: ConfigChange[] = [];
+
+  const baseKind = baseConfig.appKind ?? '';
+  const newKind = newConfig.appKind ?? '';
+  if (baseKind !== newKind) {
+    scalarChanges.push({
+      fieldName: 'appKind',
+      label: 'App Category',
+      currentValue: appKindLabel(baseKind),
+      newValue: appKindLabel(newKind),
+    });
+  }
+
+  const baseWeight = baseConfig.activityWeight ?? '';
+  const newWeight = newConfig.activityWeight ?? '';
+  if (baseWeight !== newWeight) {
+    scalarChanges.push({
+      fieldName: 'activityWeight',
+      label: 'App Composition Weight',
+      currentValue: baseWeight || DEFAULT_APP_ACTIVITY_WEIGHT,
+      newValue: newWeight || DEFAULT_APP_ACTIVITY_WEIGHT,
+    });
+  }
+
+  const { added, removed } = diffOpsParties(
+    baseConfig.opsParties ?? [],
+    newConfig.opsParties ?? []
+  );
+  return { provider, scalarChanges, opsAdded: added, opsRemoved: removed };
+}
+
+// Collect all opsParties referenced by in-flight (pending) vote requests — both
+// SRARC_GrantFeaturedAppRight (opsParties) and SRARC_CreateFeaturedAppConfigUpdateInstruction
+// (updates[].newConfig.opsParties). Used by the grant/amend forms to warn (non-blocking) when
+// the author picks an opsParty already pending in another vote.
+export function extractInFlightOpsParties(
+  proposals: Contract<VoteRequest>[] | undefined
+): string[] {
+  if (!proposals?.length) {
+    return [];
+  }
+
+  const result: string[] = [];
+  for (const proposal of proposals) {
+    const action = proposal.payload.action;
+    if (action.tag !== 'ARC_DsoRules') {
+      continue;
+    }
+    const dsoAction = action.value.dsoAction;
+    if (dsoAction.tag === 'SRARC_GrantFeaturedAppRight') {
+      result.push(...(dsoAction.value.opsParties ?? []));
+    } else if (dsoAction.tag === 'SRARC_CreateFeaturedAppConfigUpdateInstruction') {
+      for (const update of dsoAction.value.updates) {
+        result.push(...(update._2.newConfig.opsParties ?? []));
+      }
+    }
+  }
+  return result;
 }
 
 export function buildPendingConfigFields(
@@ -388,7 +608,7 @@ export function buildPendingConfigFields(
         pendingValue: change.newValue as string,
         proposalCid: proposal.contractId,
         effectiveDate: proposal.payload.targetEffectiveAt
-          ? dayjs(proposal.payload.targetEffectiveAt).format(dateTimeFormatISO)
+          ? proposal.payload.targetEffectiveAt
           : 'Threshold',
       }));
     });
@@ -417,7 +637,7 @@ export function buildAmuletRulesPendingConfigFields(
         pendingValue: change.newValue as string,
         proposalCid: proposal.contractId,
         effectiveDate: proposal.payload.targetEffectiveAt
-          ? dayjs(proposal.payload.targetEffectiveAt).format(dateTimeFormatISO)
+          ? proposal.payload.targetEffectiveAt
           : 'Threshold',
       }));
     });

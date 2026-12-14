@@ -55,6 +55,10 @@ spec:
           value: {{ .Values.persistence.port | quote }}
         - name: CANTON_PARTICIPANT_POSTGRES_SCHEMA
           value: {{ .Values.persistence.schema }}
+        {{- with .Values.persistence.user }}
+        - name: CANTON_PARTICIPANT_POSTGRES_USER
+          value: {{ . | quote }}
+        {{- end }}
         - name: CANTON_PARTICIPANT_POSTGRES_PASSWORD
           {{- if ((.Values.persistence).secretOverrides).postgresPassword }}
           value: {{ .Values.persistence.secretOverrides.postgresPassword | quote }}
@@ -91,6 +95,12 @@ spec:
               type = unsafe-jwt-hmac-256
               target-audience = "https://ledger_api.example.com"
               secret = "unsafe"
+            }, {
+              # The validator API's audience without auth. The Wallet Gateway issues its users a
+              # single token, which the Portfolio UI uses for both the ledger API and the validator API.
+              type = unsafe-jwt-hmac-256
+              target-audience = "https://validator.example.com"
+              secret = "unsafe"
             }]
         {{- else }}
         - name: CANTON_PARTICIPANT_ADMIN_USER_NAME
@@ -99,6 +109,65 @@ spec:
           value: {{ .Values.auth.jwksUrl }}
         - name: AUTH_TARGET_AUDIENCE
           value: {{ .Values.auth.targetAudience }}
+        {{- end }}
+        {{- if .Values.enableKeyDownload }}
+        - name: ADDITIONAL_CONFIG_ENABLE_KEY_DOWNLOAD
+          value: canton.parameters.enable-key-download = yes
+        {{- end }}
+        {{- if .Values.enableRepairCommands }}
+        - name: ADDITIONAL_CONFIG_ENABLE_REPAIR_COMMANDS
+          value: canton.features.enable-repair-commands = yes
+        {{- end }}
+        {{- if .Values.httpHealthProbes }}
+        - name: ADDITIONAL_CONFIG_HTTP_HEALTH_SERVER
+          value: canton.participants.participant.monitoring.http-health-server.port = 5071
+        {{- end }}
+        - name: CANTON_PARTICIPANT_IDENTIFIER
+          value: {{ .Values.nodeIdentifier | quote }}
+        {{- if not .Values.enableAutoInit }}
+        # `identity = null` first: Canton merges config files, so without it the
+        # auto-init `identity.identifier` would survive and be rejected.
+        - name: ADDITIONAL_CONFIG_MANUAL_INIT
+          value: |
+            canton.participants.participant.init.identity = null
+            canton.participants.participant.init.identity = { type = manual }
+            canton.participants.participant.init.generate-topology-transactions-and-keys = false
+        {{- end }}
+        {{- if or .Values.disableAuth .Values.adminApi.disableAuth }}
+        - name: ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH
+          value: canton.participants.participant.admin-api.auth-services=[]
+        {{- else}}
+        - name: SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL
+          value: {{ .Values.adminApi.auth.jwksUrl }}
+        - name: SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE
+          value: {{ .Values.adminApi.auth.targetAudience }}
+        - name: SPLICE_PARTICIPANT_ADMIN_API_USER
+          value: {{ .Values.adminApi.auth.user }}
+        - name: ADDITIONAL_CONFIG_ADMIN_API_USERS
+          value: |
+            {{- range .Values.adminApi.auth.additionalUsers }}
+            _admin_api_users += {
+              user-id = "{{ . }}"
+              allowed-services = ${_default_admin_api_user_allowed_services}
+            }
+            {{- end }}
+        {{- end}}
+        {{- if and (not (or .Values.disableAuth .Values.adminApi.disableAuth)) .Values.enableTopologyKeyMonitorAccess }}
+        - name: ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS
+          value: |
+            canton.participants.participant.admin-api.auth-services += {
+              type = jwt-rs-256-crt
+              certificate = "/app/topology-key-monitor-access/publicKey"
+              target-audience = "topology-key-monitor-admin-api"
+              users = [{
+                user-id = "topology-key-monitor"
+                allowed-services = [
+                  "com.digitalasset.canton.topology.admin.v30.TopologyManagerReadService",
+                  "com.digitalasset.canton.admin.participant.v30.SynchronizerConnectivityService",
+                  "com.digitalasset.canton.connection.v30.ApiInfoService"
+                ]
+              }]
+            }
         {{- end }}
         {{- include "splice-util-lib.additional-env-vars" .Values.additionalEnvVars | indent 8}}
         {{- include "splice-util-lib.log-level" .Values | indent 8}}
@@ -117,16 +186,28 @@ spec:
           protocol: TCP
         {{- if .Values.enableHealthProbes }}
         livenessProbe:
+          {{- if .Values.httpHealthProbes }}
+          httpGet:
+            path: /health/live
+            port: 5071
+          {{- else }}
           grpc:
             port: 5061
             service: liveness
+          {{- end }}
           initialDelaySeconds: {{ .Values.livenessProbeInitialDelaySeconds | default 600 }}
           periodSeconds: 60
           failureThreshold: 5
           timeoutSeconds: 10
         readinessProbe:
+          {{- if .Values.httpHealthProbes }}
+          httpGet:
+            path: /health/ready
+            port: 5071
+          {{- else }}
           grpc:
             port: 5061
+          {{- end }}
           initialDelaySeconds: 5
           periodSeconds: 5
           failureThreshold: 3
@@ -154,6 +235,11 @@ spec:
         {{- if .Values.pvc }}
           - name: participant-volume
             mountPath: /persistent-data
+        {{- end }}
+        {{- if and (not (or .Values.disableAuth .Values.adminApi.disableAuth)) .Values.enableTopologyKeyMonitorAccess }}
+          - name: topology-key-monitor-access
+            mountPath: /app/topology-key-monitor-access
+            readOnly: true
         {{- end }}
       {{- if or (.Values.persistence.enablePgInitContainer) (.Values.extraInitContainers) }}
       initContainers:
@@ -186,7 +272,7 @@ spec:
               {{- end }}
               DB_TO_CREATE='{{ .Values.persistence.databaseName }}'
 
-              until db_exists=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username=cnadmin --dbname=cantonnet -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_TO_CREATE}'" 2>&1); do
+              until db_exists=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username={{ .Values.persistence.user | default "cnadmin" }} --dbname={{ .Values.persistence.bootstrapDatabaseName | default "cantonnet" }} -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_TO_CREATE}'" 2>&1); do
                 echo "trying to connect to postgres, last error: ${db_exists}";
                 sleep 2;
               done
@@ -195,7 +281,7 @@ spec:
                 echo "Database ${DB_TO_CREATE} already exists. Done."
               else
                 {{- if $conflictCheck }}
-                existing=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username=cnadmin --dbname=cantonnet -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'participant%'" | paste -sd ', ' -)
+                existing=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username={{ .Values.persistence.user | default "cnadmin" }} --dbname={{ .Values.persistence.bootstrapDatabaseName | default "cantonnet" }} -tAc "SELECT datname FROM pg_database WHERE datname LIKE 'participant%'" | paste -sd ', ' -)
                 if [ -n "${existing}" ]; then
                   echo "ERROR: Refusing to create participant database '${DB_TO_CREATE}' because the following participant database(s) already exist: ${existing}." >&2
                   echo "       A participant database should only be created during a fresh deployment. Please double-check that this is intended and not a misconfiguration." >&2
@@ -203,7 +289,7 @@ spec:
                   exit 1
                 fi
                 {{- end }}
-                until errmsg=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username=cnadmin --dbname=cantonnet -c "create database ${DB_TO_CREATE}" 2>&1); do
+                until errmsg=$(psql -h {{ .Values.persistence.host }} -p {{ .Values.persistence.port }} --username={{ .Values.persistence.user | default "cnadmin" }} --dbname={{ .Values.persistence.bootstrapDatabaseName | default "cantonnet" }} -c "create database ${DB_TO_CREATE}" 2>&1); do
                   if [[ ${errmsg} == *"already exists"* ]]; then
                     echo "Database ${DB_TO_CREATE} already exists. Done."
                     break
@@ -217,6 +303,9 @@ spec:
         {{- if .Values.extraInitContainers }}
         {{ .Values.extraInitContainers | toYaml | nindent 8 }}
         {{- end }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -249,6 +338,11 @@ spec:
         - name: participant-volume
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-participant-pvc
+        {{- end }}
+        {{- if and (not (or .Values.disableAuth .Values.adminApi.disableAuth)) .Values.enableTopologyKeyMonitorAccess }}
+        - name: topology-key-monitor-access
+          configMap:
+            name: topology-key-monitor-admin-api-token-public-key
         {{- end }}
 ---
 {{-  if .Values.pvc }}
@@ -304,5 +398,5 @@ data:
 {{ .Files.Get "files/logback.xml" | indent 4 }}
 ---
 {{- if .Values.enablePostgresMetrics }}
-{{- include "splice-util-lib.postgres-metrics" (dict "persistence" .Values.persistence "namespace" .Release.Namespace "nodeSelector" .Values.nodeSelector "affinity" .Values.affinity "tolerations" .Values.tolerations "serviceAccountName" .Values.serviceAccountName ) }}
+{{- include "splice-util-lib.postgres-metrics" (dict "persistence" .Values.persistence "namespace" .Release.Namespace "nodeSelector" .Values.nodeSelector "affinity" .Values.affinity "tolerations" .Values.tolerations "priorityClassName" .Values.priorityClassName "serviceAccountName" .Values.serviceAccountName ) }}
 {{- end}}

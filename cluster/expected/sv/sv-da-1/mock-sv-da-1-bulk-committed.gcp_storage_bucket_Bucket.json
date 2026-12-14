@@ -1,0 +1,14 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "location": "europe-west6",
+    "name": "mock-sv-da-1-bulk-committed",
+    "softDeletePolicy": {
+      "retentionDurationSeconds": 7776000
+    }
+  },
+  "name": "mock-sv-da-1-bulk-committed",
+  "provider": "",
+  "type": "gcp:storage/bucket:Bucket"
+}

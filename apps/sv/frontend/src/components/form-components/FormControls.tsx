@@ -8,19 +8,24 @@ import {
   createProposalSubmitButtonSx,
 } from '../../constants/formButtonStyles';
 import { useFormContext } from '../../hooks/formContext';
+import { useCanSubmitProposal } from '../../hooks/useProposalMutation';
 import { useNavigate } from 'react-router';
 import { CancelProposalDialog } from '../governance/CancelProposalDialog';
 
 export interface FormControlsProps {
   showConfirmation?: boolean;
   onEdit: () => void;
+  disabled?: boolean;
 }
 
 export const FormControls: React.FC<FormControlsProps> = props => {
-  const { showConfirmation, onEdit } = props;
+  const { showConfirmation, onEdit, disabled } = props;
   const form = useFormContext();
   const navigate = useNavigate();
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  // The review step is still reachable when proposals cannot be submitted.
+  const canSubmitProposal = useCanSubmitProposal();
+  const submissionUnavailable = !!showConfirmation && !canSubmitProposal;
 
   const submitTitle = showConfirmation ? 'Submit Proposal' : 'Review Proposal';
   const cancelTitle = showConfirmation ? 'Edit Proposal' : 'Cancel';
@@ -66,7 +71,7 @@ export const FormControls: React.FC<FormControlsProps> = props => {
             <Button
               disableElevation
               type="submit"
-              disabled={!canSubmit || isSubmitting}
+              disabled={!canSubmit || isSubmitting || disabled || submissionUnavailable}
               id="submit-button"
               data-testid="submit-button"
               sx={createProposalSubmitButtonSx}

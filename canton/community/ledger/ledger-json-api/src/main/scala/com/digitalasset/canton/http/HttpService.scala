@@ -3,12 +3,15 @@
 
 package com.digitalasset.canton.http
 
+import cats.data.EitherT
+import cats.implicits.*
 import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.daml.ledger.resources.{Resource, ResourceContext, ResourceOwner}
 import com.daml.logging.LoggingContextOf
 import com.daml.metrics.api.MetricHandle.Gauge.CloseableGauge
 import com.daml.ports.{Port, PortFiles}
 import com.daml.tls.{
+  RevocationCheckingTrustManagerFactory,
   ServerAuthRequirementConfig,
   TlsClientCertificate,
   TlsClientConfig,
@@ -16,7 +19,7 @@ import com.daml.tls.{
   TlsVersion,
 }
 import com.digitalasset.canton.auth.AuthInterceptor
-import com.digitalasset.canton.config.ApiLoggingConfig
+import com.digitalasset.canton.config.{ApiLoggingConfig, ServerConfig}
 import com.digitalasset.canton.http.HttpService.HttpServiceHandle
 import com.digitalasset.canton.http.json.v2.V2Routes
 import com.digitalasset.canton.http.metrics.{HttpApiMetrics, HttpMetricsInterceptor}
@@ -42,14 +45,14 @@ import org.apache.pekko.http.scaladsl.server.{PathMatcher, Route}
 import org.apache.pekko.http.scaladsl.settings.ServerSettings
 import org.apache.pekko.http.scaladsl.{ConnectionContext, Http, HttpsConnectionContext}
 import org.apache.pekko.stream.Materializer
-import scalaz.*
-import scalaz.Scalaz.*
 
 import java.io.InputStream
 import java.nio.file.{Files, Path}
-import java.security.{Key, KeyStore}
-import javax.net.ssl.SSLContext
+import java.security.cert.{Certificate, CertificateFactory}
+import java.security.{Key, KeyStore, SecureRandom}
+import javax.net.ssl.{KeyManagerFactory, SSLContext, TrustManagerFactory}
 import scala.concurrent.Future
+import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
 @SuppressWarnings(Array("com.digitalasset.canton.DirectGrpcServiceInvocation"))
@@ -59,6 +62,7 @@ class HttpService(
     channel: Channel,
     packageSyncService: PackageSyncService,
     packagePreferenceBackend: PackagePreferenceBackend,
+    trafficEnforcementEnabled: Boolean,
     apiLoggingConfig: ApiLoggingConfig,
     val loggerFactory: NamedLoggerFactory,
 )(implicit
@@ -79,7 +83,7 @@ class HttpService(
     val DummyUserId: UserId = UserId("HTTP-JSON-API-Gateway")
 
     val clientConfig = LedgerClientConfiguration(
-      userId = UserId.unwrap(DummyUserId),
+      userId = DummyUserId.unwrap,
       commandClient = CommandClientConfiguration.default,
     )
 
@@ -107,19 +111,29 @@ class HttpService(
       ledgerClient: DamlLedgerClient,
       healthService: HealthService,
   )(implicit context: ResourceContext): Future[ServerBinding] = {
+    // Bounds both HTTP request bodies and every single inbound websocket message
+    val maxInboundMessageSize: Long = startSettings.maxInboundMessageSize
+      .getOrElse(ServerConfig.defaultMaxInboundMessageSize)
+      .unwrap
+      .toLong
     val settings: ServerSettings = ServerSettings(asys)
       .withTransparentHeadRequests(true)
       .mapTimeouts(_.withRequestTimeout(startSettings.requestTimeout))
+      .mapParserSettings(_.withMaxContentLength(maxInboundMessageSize))
 
     implicit val wsConfig = startSettings.websocketConfig.getOrElse(WebsocketConfig())
+    implicit val serverRequestTimeout: ServerRequestTimeout = ServerRequestTimeout(
+      startSettings.requestTimeout
+    )
 
     val bindingEt: EitherT[Future, HttpService.Error, ServerBinding] =
       for {
-        _ <- eitherT(Future.successful(\/-(ledgerClient)))
+        _ <- eitherT(Future.successful(Right(ledgerClient)))
 
         v2Routes = V2Routes(
           ledgerClient,
           metadataServiceEnabled = startSettings.damlDefinitionsServiceEnabled,
+          trafficEnforcementEnabled = trafficEnforcementEnabled,
           packageSyncService,
           packagePreferenceBackend,
           mat.executionContext,
@@ -145,6 +159,12 @@ class HttpService(
           }
           .getOrElse(allEndpoints)
 
+        timeoutAwareEndpoints = RequestTimeoutDirective(
+          WebSocketMessageSizeLimit(maxInboundMessageSize)(prefixedEndpoints),
+          startSettings.clientRequestTimeout.lowerBound,
+          startSettings.clientRequestTimeout.upperBound,
+        )
+
         binding <- liftET[HttpService.Error] {
           val serverBuilder = Http()
             .newServerAt(startSettings.address, startSettings.port.unwrap)
@@ -155,18 +175,20 @@ class HttpService(
               logger.info(s"Enabling HTTPS with $config")
               serverBuilder.enableHttps(HttpService.httpsConnectionContext(config)(logger))
             }
-            .bind(prefixedEndpoints)
+            .bind(timeoutAwareEndpoints)
         }
 
         _ <- either(
-          startSettings.portFile.cata(f => HttpService.createPortFile(f, binding), \/-(()))
+          startSettings.portFile.fold[Either[HttpService.Error, Unit]](Right(()))(f =>
+            HttpService.createPortFile(f, binding)
+          )
         ): ET[Unit]
 
       } yield binding
 
-    (bindingEt.run: Future[HttpService.Error \/ ServerBinding]).flatMap {
-      case -\/(error) => Future.failed(new RuntimeException(error.message))
-      case \/-(binding) => Future.successful(binding)
+    (bindingEt.value: Future[Either[HttpService.Error, ServerBinding]]).flatMap {
+      case Left(error) => Future.failed(new RuntimeException(error.message))
+      case Right(binding) => Future.successful(binding)
     }
   }
 
@@ -183,14 +205,14 @@ object HttpService extends NoTracing {
   private[http] def createPortFile(
       file: Path,
       binding: org.apache.pekko.http.scaladsl.Http.ServerBinding,
-  ): HttpService.Error \/ Unit = {
+  ): Either[HttpService.Error, Unit] = {
     import com.digitalasset.canton.http.util.ErrorOps.*
     PortFiles.write(file, Port(binding.localAddress.getPort)).liftErr(Error.apply)
   }
 
   def buildSSLContext(config: TlsServerConfig): SSLContext = {
     val serverKeyStore = buildKeyStore(config)
-    buildSSLContext(serverKeyStore)
+    buildSSLContext(serverKeyStore, serverTrustManagerFactory(config, serverKeyStore))
   }
 
   def buildSSLContext(config: TlsClientConfig): SSLContext = {
@@ -198,15 +220,29 @@ object HttpService extends NoTracing {
     buildSSLContext(keyStore)
   }
 
-  def buildSSLContext(keyStore: KeyStore): SSLContext = {
-    import java.security.SecureRandom
-    import javax.net.ssl.{KeyManagerFactory, SSLContext, TrustManagerFactory}
+  def buildSSLContext(keyStore: KeyStore): SSLContext =
+    buildSSLContext(keyStore, buildTrustManagerFactory(keyStore))
 
-    val keyManagerFactory = KeyManagerFactory.getInstance("SunX509")
-    keyManagerFactory.init(keyStore, emptyPassword)
+  /** Trust managers used to verify client certificates. If certificate revocation checking is
+    * enabled and client certificates are requested, the check is scoped to this SSL context (see
+    * [[com.daml.tls.RevocationCheckingTrustManagerFactory]]), also when no trust collection is
+    * configured. Otherwise, if no trust collection is configured, the trust anchors of the JVM
+    * default trust store are used.
+    */
+  private[http] def serverTrustManagerFactory(
+      config: TlsServerConfig,
+      serverKeyStore: KeyStore,
+  ): TrustManagerFactory =
+    if (config.checkClientCertRevocation)
+      RevocationCheckingTrustManagerFactory(config.trustCollectionFile)
+    else if (config.trustCollectionFile.isEmpty) defaultTrustManagerFactory()
+    else buildTrustManagerFactory(serverKeyStore)
 
-    val trustManagerFactory = TrustManagerFactory.getInstance("SunX509")
-    trustManagerFactory.init(keyStore)
+  private def buildSSLContext(
+      keyStore: KeyStore,
+      trustManagerFactory: TrustManagerFactory,
+  ): SSLContext = {
+    val keyManagerFactory = buildKeyManagerFactory(keyStore)
 
     val context = SSLContext.getInstance("TLS")
     context.init(
@@ -215,6 +251,36 @@ object HttpService extends NoTracing {
       new SecureRandom,
     )
     context
+  }
+
+  /** Uses the PKIX (a.k.a. "NewSunX509") key manager, which, unlike the legacy "SunX509" one,
+    * selects the certificate to present based on the negotiated algorithm constraints and the
+    * certificate's key usage, extended key usage and validity.
+    */
+  private[http] def buildKeyManagerFactory(keyStore: KeyStore): KeyManagerFactory = {
+    val keyManagerFactory = KeyManagerFactory.getInstance("PKIX")
+    keyManagerFactory.init(keyStore, emptyPassword)
+    keyManagerFactory
+  }
+
+  /** Uses the PKIX trust manager, which performs full RFC 5280 certification path validation
+    * (including name constraints). The legacy "SunX509" trust manager only performs simplified
+    * chain validation and, for example, ignores name constraints of intermediate CAs.
+    */
+  private[http] def buildTrustManagerFactory(keyStore: KeyStore): TrustManagerFactory = {
+    val trustManagerFactory = TrustManagerFactory.getInstance("PKIX")
+    trustManagerFactory.init(keyStore)
+    trustManagerFactory
+  }
+
+  /** PKIX trust manager backed by the JVM default trust store. Used on the server side when no
+    * trust collection is configured, consistent with the gRPC Ledger API server.
+    */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def defaultTrustManagerFactory(): TrustManagerFactory = {
+    val trustManagerFactory = TrustManagerFactory.getInstance("PKIX")
+    trustManagerFactory.init(null: KeyStore)
+    trustManagerFactory
   }
 
   private def httpsConnectionContext(
@@ -261,9 +327,7 @@ object HttpService extends NoTracing {
   private def buildKeyStore(config: TlsServerConfig): KeyStore = buildKeyStore(
     config.certChainFile.pemStream,
     config.privateKeyFile.pemFile.unwrap.toPath,
-    config.trustCollectionFile
-      .getOrElse(sys.error("unexpected empty value for trustCollectionFile"))
-      .pemStream,
+    config.trustCollectionFile.map(_.pemStream),
   )
 
   private def buildKeyStore(config: TlsClientConfig): KeyStore = {
@@ -284,25 +348,33 @@ object HttpService extends NoTracing {
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def emptyPassword: Null = null
 
-  private def buildKeyStore(
+  private[http] def buildKeyStore(
       certFile: InputStream,
       privateKeyFile: Path,
       caCertFile: InputStream,
+  ): KeyStore = buildKeyStore(certFile, privateKeyFile, Some(caCertFile))
+
+  /** @param caCertFileO
+    *   trusted CA certificate. If absent, the key store contains no trusted certificate entries.
+    */
+  private def buildKeyStore(
+      certFile: InputStream,
+      privateKeyFile: Path,
+      caCertFileO: Option[InputStream],
   ): KeyStore = {
-    import java.security.cert.CertificateFactory
     val alias = "key" // This can be anything as long as it's consistent.
 
     val cf = CertificateFactory.getInstance("X.509")
-    val cert = Using.resource(certFile)(cf.generateCertificate(_))
-    val caCert = Using.resource(caCertFile)(cf.generateCertificate(_))
+    val certs = Using.resource(certFile) { stream =>
+      cf.generateCertificates(stream).asScala.toArray[Certificate]
+    }
+    val caCertO = caCertFileO.map(Using.resource(_)(cf.generateCertificate(_)))
     val privateKey = loadPrivateKey(privateKeyFile)
 
     val keyStore = KeyStore.getInstance("PKCS12")
     keyStore.load(emptyLoadStoreParameter)
-    keyStore.setCertificateEntry(alias, cert)
-    keyStore.setCertificateEntry(alias, caCert)
-    keyStore.setKeyEntry(alias, privateKey, emptyPassword, Array(cert, caCert))
-    keyStore.setCertificateEntry("trusted-ca", caCert)
+    keyStore.setKeyEntry(alias, privateKey, emptyPassword, certs)
+    caCertO.foreach(keyStore.setCertificateEntry("trusted-ca", _))
     keyStore
   }
 

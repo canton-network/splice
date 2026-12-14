@@ -7,31 +7,41 @@ import cats.data.EitherT
 import cats.syntax.either.*
 import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.daml.metrics.api.MetricsContext
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.SequencerAlias
-import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
+import com.digitalasset.canton.config.RequireTypes.{NonNegativeDouble, NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.health.{
   AtomicHealthComponent,
   ComponentHealthState,
   HealthQuasiComponent,
 }
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{
   FlagCloseable,
   FutureUnlessShutdown,
+  HasCloseContext,
   HasRunOnClosing,
   OnShutdownRunner,
 }
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.logging.{NamedLogging, TracedLogger}
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.protocol.StaticSynchronizerParameters
 import com.digitalasset.canton.sequencing.client.pool.Connection.ConnectionConfig
-import com.digitalasset.canton.sequencing.{GrpcSequencerConnection, SequencerConnections}
+import com.digitalasset.canton.sequencing.{
+  GrpcSequencerConnection,
+  SequencerConnectionPenaltyConfig,
+  SequencerConnections,
+}
 import com.digitalasset.canton.time.NonNegativeFiniteDuration
 import com.digitalasset.canton.topology.client.TopologySnapshot
 import com.digitalasset.canton.topology.{PhysicalSynchronizerId, SequencerId}
 import com.digitalasset.canton.tracing.{TraceContext, TracingConfig}
 import com.digitalasset.canton.util.MonadUtil
+import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
 import org.apache.pekko.stream.Materializer
 
@@ -64,7 +74,7 @@ import scala.concurrent.{ExecutionContext, ExecutionContextExecutor}
   * ID will be determined by consensus once trust-threshold-many connections (to different logical
   * sequencers) report the same synchronizer.
   */
-trait SequencerConnectionPool extends FlagCloseable with NamedLogging {
+trait SequencerConnectionPool extends FlagCloseable with HasCloseContext with NamedLogging {
   import SequencerConnectionPool.*
 
   /** Return the synchronizer ID to which the connections in the pool are connected. Empty if the
@@ -119,7 +129,10 @@ trait SequencerConnectionPool extends FlagCloseable with NamedLogging {
   /** Obtain a number of connections from the pool. The set of returned connections has the
     * following properties:
     *   - it contains at most one connection per sequencer ID
-    *   - the sequencer IDs represented are picked at random at every call
+    *   - the sequencer IDs represented are those with the lowest penalties (see
+    *     `SequencerConnection.increasePenalty`), with ties broken at random at every call
+    *   - if the penalties are disabled in the configuration, the sequencer IDs are chosen at random
+    *     at every call
     *   - it may contain less than the requested number of connections if the current pool contents
     *     cannot satisfy the requirements
     *   - it excludes connections for sequencer IDs provided in `excluded`
@@ -150,19 +163,20 @@ trait SequencerConnectionPool extends FlagCloseable with NamedLogging {
   def metricsContext: MetricsContext
 
   /** Determine whether the connection pool can still reach the given threshold, ignoring the
-    * `ignored` connections and considering an additional `extraUndecided` number of undecided
-    * connections.
+    * `ignored` sequencer IDs.
     */
   def isThresholdStillReachable(
       threshold: PositiveInt,
-      ignored: Set[ConnectionConfig] = Set.empty,
-      extraUndecided: NonNegativeInt = NonNegativeInt.zero,
+      ignored: Set[SequencerId] = Set.empty,
   )(implicit
       traceContext: TraceContext
   ): Either[SequencerConnectionPoolError.ThresholdUnreachableError, Unit]
 
   @VisibleForTesting
   def contents: Map[SequencerId, Set[SequencerConnection]]
+
+  @VisibleForTesting
+  def connectionPenalties: Map[SequencerId, NonNegativeDouble]
 }
 
 object SequencerConnectionPool {
@@ -177,11 +191,18 @@ object SequencerConnectionPool {
     *   number of connections in the pool goes below the threshold, the pool's health will
     *   transition to `degraded` (or `failed` if it reaches 0).
     * @param minRestartConnectionDelay
-    *   The minimum duration after which a failed connection is restarted.
+    *   Initial delay before a failed sequencer connection is restarted.
     * @param maxRestartConnectionDelay
-    *   The maximum duration after which a failed connection is restarted.
+    *   Maximum delay before a failed sequencer connection is restarted. The delay doubles at every
+    *   restart up to this value, and goes back to `min_restart_delay` once a connection has stayed
+    *   validated for at least [[minStableConnectionDuration]].
+    * @param minStableConnectionDuration
+    *   Minimum duration a sequencer connection must stay validated for its restart delay to go back
+    *   to [[minRestartConnectionDelay]] when it fails.
     * @param warnConnectionValidationDelay
     *   The duration after which a warning is issued if a started connection still fails validation.
+    * @param sequencerConnectionPenaltyConfig
+    *   Configuration for the sequencer penalty mechanism.
     * @param expectedPsidO
     *   If provided, defines the synchronizer to which the connections are expected to connect. If
     *   empty, the synchronizer will be determined as soon as [[trustThreshold]]-many connections
@@ -192,20 +213,16 @@ object SequencerConnectionPool {
       trustThreshold: PositiveInt,
       minRestartConnectionDelay: NonNegativeFiniteDuration,
       maxRestartConnectionDelay: NonNegativeFiniteDuration,
+      minStableConnectionDuration: NonNegativeFiniteDuration,
       warnConnectionValidationDelay: NonNegativeFiniteDuration,
+      sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig,
       expectedPsidO: Option[PhysicalSynchronizerId] = None,
-  ) extends PrettyPrinting {
+  ) extends PrettyPrintingFromCompanion {
     // TODO(i24780): when persisting, use com.digitalasset.canton.version.Invariant machinery for validation
     import SequencerConnectionPoolConfig.*
 
-    override protected def pretty: Pretty[SequencerConnectionPoolConfig] = prettyOfClass(
-      param("connections", _.connections),
-      param("trustThreshold", _.trustThreshold),
-      param("minRestartConnectionDelay", _.minRestartConnectionDelay),
-      param("maxRestartConnectionDelay", _.maxRestartConnectionDelay),
-      param("warnConnectionValidationDelay", _.warnConnectionValidationDelay),
-      paramIfDefined("expectedPsidO", _.expectedPsidO),
-    )
+    override def prettyCompanion: PrettyPrintingCompanion[SequencerConnectionPoolConfig] =
+      SequencerConnectionPoolConfig
 
     def validate: Either[SequencerConnectionPoolError.InvalidConfigurationError, Unit] = {
       val (names, endpoints) = connections.map(conn => conn.name -> conn.endpoint).unzip
@@ -253,12 +270,29 @@ object SequencerConnectionPool {
     }
   }
 
-  object SequencerConnectionPoolConfig {
+  object SequencerConnectionPoolConfig
+      extends PrettyPrintingCompanion[SequencerConnectionPoolConfig] {
+    override protected val pretty: Pretty[SequencerConnectionPoolConfig] = prettyOfClass(
+      param("connections", _.connections),
+      param("trustThreshold", _.trustThreshold),
+      param("minRestartConnectionDelay", _.minRestartConnectionDelay),
+      param("maxRestartConnectionDelay", _.maxRestartConnectionDelay),
+      param("minStableConnectionDuration", _.minStableConnectionDuration),
+      param("warnConnectionValidationDelay", _.warnConnectionValidationDelay),
+      param("sequencerConnectionPenaltyConfig", _.sequencerConnectionPenaltyConfig),
+      paramIfDefined("expectedPsidO", _.expectedPsidO),
+    )
+
     private[sequencing] final case class ChangedConnections(
         added: Set[ConnectionConfig],
         removed: Set[ConnectionConfig],
-    ) extends PrettyPrinting {
-      override protected def pretty: Pretty[ChangedConnections] = prettyOfClass(
+    ) extends PrettyPrintingFromCompanion {
+      override def prettyCompanion: PrettyPrintingCompanion[ChangedConnections] =
+        ChangedConnections
+    }
+    private[sequencing] object ChangedConnections
+        extends PrettyPrintingCompanion[ChangedConnections] {
+      override protected val pretty: Pretty[ChangedConnections] = prettyOfClass(
         param("added", _.added),
         param("removed", _.removed),
       )
@@ -308,8 +342,11 @@ object SequencerConnectionPool {
           sequencerConnections.sequencerConnectionPoolDelays.minRestartDelay,
         maxRestartConnectionDelay =
           sequencerConnections.sequencerConnectionPoolDelays.maxRestartDelay,
+        minStableConnectionDuration =
+          sequencerConnections.sequencerConnectionPoolDelays.minStableDuration,
         warnConnectionValidationDelay =
           sequencerConnections.sequencerConnectionPoolDelays.warnValidationDelay,
+        sequencerConnectionPenaltyConfig = sequencerConnections.sequencerConnectionPenaltyConfig,
       )
     }
 
@@ -343,7 +380,8 @@ object SequencerConnectionPool {
   object SequencerConnectionPoolError {
     final case class InvalidConfigurationError(error: String) extends SequencerConnectionPoolError
     final case class TimeoutError(error: String) extends SequencerConnectionPoolError
-    final case class ThresholdUnreachableError(error: String) extends SequencerConnectionPoolError
+    final case class ThresholdUnreachableError(error: String, nbRemaining: Int)
+        extends SequencerConnectionPoolError
   }
 }
 

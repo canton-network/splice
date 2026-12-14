@@ -9,7 +9,7 @@ import com.digitalasset.canton.logging.TracedLogger
 import org.lfdecentralizedtrust.splice.automation.TriggerContext
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
-  AcsSnapshot,
+  AcsSnapshotInfo,
   IncrementalAcsSnapshot,
   IncrementalAcsSnapshotTable,
 }
@@ -19,6 +19,7 @@ import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerBase.RetrieveTaskForMigrationResult
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfig
+import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
 import org.lfdecentralizedtrust.splice.store.HistoryMetrics.AcsSnapshotsMetrics
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -27,6 +28,8 @@ class AcsSnapshotTrigger(
     store: AcsSnapshotStore,
     updateHistory: UpdateHistory,
     storageConfig: ScanStorageConfig,
+    perAcsSnapshotTablesEnabled: Boolean,
+    historyReadiness: HistoryReadiness,
     override protected val context: TriggerContext,
 )(implicit
     ec: ExecutionContext,
@@ -35,7 +38,11 @@ class AcsSnapshotTrigger(
 ) extends AcsSnapshotTriggerBase(store, updateHistory, context) {
 
   override val snapshotTable: IncrementalAcsSnapshotTable =
-    AcsSnapshotStore.IncrementalAcsSnapshotTable.Next
+    if (perAcsSnapshotTablesEnabled) {
+      AcsSnapshotStore.IncrementalAcsSnapshotTable.NextV2
+    } else {
+      AcsSnapshotStore.IncrementalAcsSnapshotTable.Next
+    }
 
   override val snapshotMetrics: AcsSnapshotsMetrics = new HistoryMetrics(context.metricsFactory)(
     MetricsContext.Empty
@@ -51,7 +58,7 @@ class AcsSnapshotTrigger(
       AcsSnapshotTrigger
         .retrieveTaskForCurrentMigration(
           migrationId = store.currentMigrationId,
-          isHistoryBackfilled = updateHistory.isHistoryBackfilled,
+          mayStart = historyReadiness.acsSnapshotsMayStart(_),
           getLastIngestedRecordTime = getLastIngestedRecordTime,
           getIncrementalSnapshot = () => getIncrementalSnapshot(),
           getLatestSnapshot = getLatestSnapshot,
@@ -69,10 +76,10 @@ object AcsSnapshotTrigger {
 
   def retrieveTaskForCurrentMigration(
       migrationId: Long,
-      isHistoryBackfilled: (Long) => Future[Boolean],
+      mayStart: (Long) => Future[Boolean],
       getLastIngestedRecordTime: (Long) => Option[CantonTimestamp],
       getIncrementalSnapshot: () => Future[Option[IncrementalAcsSnapshot]],
-      getLatestSnapshot: (Long) => Future[Option[AcsSnapshot]],
+      getLatestSnapshot: (Long) => Future[Option[AcsSnapshotInfo]],
       getMinRecordTime: (Long) => Future[Option[CantonTimestamp]],
       storageConfig: ScanStorageConfig,
       updateInterval: java.time.Duration,
@@ -84,7 +91,7 @@ object AcsSnapshotTrigger {
     AcsSnapshotTriggerBase
       .retrieveTaskForMigration(
         migrationId = migrationId,
-        isHistoryBackfilled = isHistoryBackfilled,
+        mayStart = mayStart,
         getIncrementalSnapshot = getIncrementalSnapshot,
         getLatestSnapshot = getLatestSnapshot,
         getMinRecordTime = getMinRecordTime,

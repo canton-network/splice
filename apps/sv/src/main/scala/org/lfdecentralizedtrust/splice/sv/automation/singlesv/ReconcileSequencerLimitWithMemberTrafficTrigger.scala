@@ -22,6 +22,7 @@ import org.lfdecentralizedtrust.splice.environment.{
   SynchronizerNodeService,
 }
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologySnapshot
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
 import org.lfdecentralizedtrust.splice.util.AssignedContract
@@ -60,10 +61,15 @@ class ReconcileSequencerLimitWithMemberTrafficTrigger(
     Member
       .fromProtoPrimitive_(memberTraffic.payload.memberId)
       .fold(
-        err => {
-          // Skip contracts with invalid member ids
-          Future.successful(TaskSuccess(s"Skipping MemberTraffic with invalid memberId: ${err}"))
-        },
+        err =>
+          if (SvDsoStore.isPaymasterTraffic(memberTraffic.payload))
+            // A paymaster pays for a dedicated synchronizer as a whole, not for a sequencer member.
+            Future.successful(
+              TaskSuccess("Skipping a paymaster's MemberTraffic, which has no sequencer member")
+            )
+          else
+            // Skip contracts with invalid member ids
+            Future.successful(TaskSuccess(s"Skipping MemberTraffic with invalid memberId: ${err}")),
         memberId => {
           val synchronizerId = SynchronizerId.tryFromString(memberTraffic.payload.synchronizerId)
           synchronizerNodeService.sequencerAdminConnection().flatMap { sequencerAdminConnection =>
@@ -137,7 +143,8 @@ class ReconcileSequencerLimitWithMemberTrafficTrigger(
       case Some(trafficState) =>
         for {
           // Compute new extra traffic limit
-          totalPurchasedTraffic <- store.getTotalPurchasedMemberTraffic(memberId, synchronizerId)
+          totalPurchasedTraffic <- store
+            .getTotalPurchasedMemberTraffic(StoreMemberId(memberId), synchronizerId)
           newExtraTrafficLimit = NonNegativeLong
             .tryCreate(trafficLimitOffset + totalPurchasedTraffic)
 

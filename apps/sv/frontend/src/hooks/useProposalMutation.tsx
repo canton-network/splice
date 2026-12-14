@@ -5,22 +5,29 @@ import { useNavigate } from 'react-router';
 import { useMutation, UseMutationResult } from '@tanstack/react-query';
 import { ProposalMutationArgs } from '../utils/types';
 import dayjs from 'dayjs';
-import { useSvAdminClient } from '../contexts/SvAdminServiceContext';
+import { useOptionalSvAdminClient } from '../contexts/SvAdminServiceContext';
 import { useDsoInfos } from '../contexts/SvContext';
 import { toast } from 'sonner';
+
+// TODO(#8298): in dApp mode, request the vote through the delegation; until then the create
+// forms can be filled in and reviewed there, but not submitted.
+export const useCanSubmitProposal: () => boolean = () => useOptionalSvAdminClient() !== undefined;
 
 export const useProposalMutation: () => UseMutationResult<
   void,
   Error,
   ProposalMutationArgs
 > = () => {
-  const { createVoteRequest } = useSvAdminClient();
+  const svAdminClient = useOptionalSvAdminClient();
   const dsoInfosQuery = useDsoInfos();
   const requester = dsoInfosQuery.data?.svPartyId!;
   const navigate = useNavigate();
 
   return useMutation({
     mutationFn: async (arg: ProposalMutationArgs) => {
+      if (!svAdminClient) {
+        throw new Error('Proposals cannot be submitted in dApp mode yet');
+      }
       const { formData, action } = arg;
 
       const isConfigProposal = 'config' in formData;
@@ -41,7 +48,14 @@ export const useProposalMutation: () => UseMutationResult<
           ? undefined
           : dayjs(formEffectiveDate.effectiveDate).toDate();
 
-      return createVoteRequest(requester, action, url, summary, expiryDate, effectiveDate);
+      return svAdminClient.createVoteRequest(
+        requester,
+        action,
+        url,
+        summary,
+        expiryDate,
+        effectiveDate
+      );
     },
 
     onSuccess: () => {

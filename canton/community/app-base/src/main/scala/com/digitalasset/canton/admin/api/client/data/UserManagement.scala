@@ -66,8 +66,11 @@ final case class UserRights(
     executeAs: Set[PartyId],
     readAsAnyParty: Boolean,
     executeAsAnyParty: Boolean,
+    actAsAnyParty: Boolean,
     participantAdmin: Boolean,
     identityProviderAdmin: Boolean,
+    debitTrafficFrom: Set[String],
+    debitTrafficFromAnyAccount: Boolean,
 )
 object UserRights {
   def fromProtoV0(
@@ -83,8 +86,11 @@ object UserRights {
             executeAs = Set(),
             readAsAnyParty = false,
             executeAsAnyParty = false,
+            actAsAnyParty = false,
             participantAdmin = false,
             identityProviderAdmin = false,
+            debitTrafficFrom = Set(),
+            debitTrafficFromAnyAccount = false,
           )
         ) {
           case (acc, Kind.Empty) => acc
@@ -99,6 +105,11 @@ object UserRights {
             acc.copy(identityProviderAdmin = true)
           case (acc, Kind.CanReadAsAnyParty(_)) => acc.copy(readAsAnyParty = true)
           case (acc, Kind.CanExecuteAsAnyParty(_)) => acc.copy(executeAsAnyParty = true)
+          case (acc, Kind.CanActAsAnyParty(_)) => acc.copy(actAsAnyParty = true)
+          case (acc, Kind.CanDebitTrafficFrom(value)) =>
+            acc.copy(debitTrafficFrom = acc.debitTrafficFrom + value.accountId)
+          case (acc, Kind.CanDebitTrafficFromAnyAccount(_)) =>
+            acc.copy(debitTrafficFromAnyAccount = true)
         }
     )
 }

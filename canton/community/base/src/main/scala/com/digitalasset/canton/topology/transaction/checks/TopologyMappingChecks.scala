@@ -7,10 +7,10 @@ import cats.data.EitherT
 import cats.instances.order.*
 import cats.syntax.bifunctor.*
 import cats.syntax.either.*
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.{EncryptionPublicKey, KeyPurpose, SigningPublicKey}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.protocol.{
   DynamicSynchronizerParameters,
@@ -21,17 +21,22 @@ import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.cache.TopologyStateLookup
 import com.digitalasset.canton.topology.processing.EffectiveTime
 import com.digitalasset.canton.topology.store.*
-import com.digitalasset.canton.topology.store.TopologyTransactionRejection.RequiredMapping as RequiredMappingRejection
 import com.digitalasset.canton.topology.store.TopologyTransactionRejection.RequiredMapping.{
   LsuSequencerSuccessorInvalidSuccessorPsid,
   NoLsuAnnounced,
+}
+import com.digitalasset.canton.topology.store.TopologyTransactionRejection.{
+  RequiredMapping,
+  RequiredMapping as RequiredMappingRejection,
 }
 import com.digitalasset.canton.topology.transaction.*
 import com.digitalasset.canton.topology.transaction.SignedTopologyTransaction.GenericSignedTopologyTransaction
 import com.digitalasset.canton.topology.transaction.TopologyChangeOp.Remove
 import com.digitalasset.canton.topology.transaction.TopologyMapping.Code
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.{EitherTUtil, ErrorUtil, MonadUtil}
+import com.digitalasset.canton.util.{EitherTUtil, ErrorUtil, LoggerUtil, MonadUtil}
+import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
 
 import scala.concurrent.ExecutionContext
@@ -60,6 +65,47 @@ object TopologyMappingChecks {
         )
       )
   }
+
+  private[checks] final case class HostingStateMove(
+      participantId: ParticipantId,
+      from: HostingParticipant.HostingState,
+      to: HostingParticipant.HostingState,
+  ) {
+    def describe: String = s"$participantId: $from -> $to"
+  }
+
+  /** The participants whose hosting state moves backward in the order Nominated < Freezing <
+    * Onboarding < Active. Skipping states is a forward move; a restart is a removal followed by a
+    * new nomination.
+    */
+  private[checks] def backwardHostingStateMoves(
+      toValidate: PartyToParticipant,
+      inStore: Option[PartyToParticipant],
+  ): Seq[HostingStateMove] = {
+    val previousStates = inStore.toList
+      .flatMap(_.participants)
+      .map(p => p.participantId -> p.state)
+      .toMap
+    toValidate.participants.flatMap(p =>
+      previousStates
+        .get(p.participantId)
+        .filter(_ > p.state)
+        .map(HostingStateMove(p.participantId, _, p.state))
+    )
+  }
+
+  private[checks] def rejectHostingStateMoves(
+      partyId: PartyId,
+      moves: Seq[HostingStateMove],
+  ): Either[TopologyTransactionRejection, Unit] =
+    Either.cond(
+      moves.isEmpty,
+      (),
+      RequiredMappingRejection.InvalidTopologyMapping(
+        s"Invalid hosting state transitions for party $partyId: " +
+          moves.map(_.describe).mkString(", ")
+      ),
+    )
 
 }
 
@@ -168,6 +214,7 @@ abstract class TopologyMappingChecksWithStateLookup(
   */
 class RequiredTopologyMappingChecks(
     parameters: Option[StaticSynchronizerParameters],
+    protocolVersion: ProtocolVersion,
     stateLookup: TopologyStateLookup,
     loggerFactory: NamedLoggerFactory,
 )(implicit
@@ -198,6 +245,15 @@ class RequiredTopologyMappingChecks(
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] = {
+    inStore.foreach { stored =>
+      if (stored.mapping.code != toValidate.mapping.code) {
+        val msg =
+          s"Validating topology transaction's code ${toValidate.mapping.code} differs from in-store transaction's code ${stored.mapping.code}"
+        if (protocolVersion > ProtocolVersion.v37) ErrorUtil.invalidArgument(msg)
+        else logger.error(msg)
+      }
+    }
+
     // Allow removal of root certificates even without prior existing positive transaction
     // This makes it possible to block a namespace from being used in an authorizing position in any topology mapping.
     lazy val isRootCertificateRemoval =
@@ -217,7 +273,7 @@ class RequiredTopologyMappingChecks(
 
     def mappingMismatch(expected: TopologyMapping): Boolean = (toValidate.mapping, expected) match {
       // When removing the synchronizer trust certificate, no need to mandate that the removal mapping has the same
-      // feature flags..
+      // feature flags.
       case (
             removeCertificate: SynchronizerTrustCertificate,
             inStoreCertificate: SynchronizerTrustCertificate,
@@ -240,138 +296,142 @@ class RequiredTopologyMappingChecks(
         .toLeft(())
     )
 
-    lazy val checkOpt = (toValidate.mapping.code, inStore.map(_.mapping.code)) match {
-      case (Code.SynchronizerTrustCertificate, None | Some(Code.SynchronizerTrustCertificate)) =>
-        val checkReplace = toValidate
-          .select[TopologyChangeOp.Replace, SynchronizerTrustCertificate]
-          .map(
-            checkSynchronizerTrustCertificateReplace(
-              effective,
-              _,
-              inStore.flatMap(_.selectMapping[SynchronizerTrustCertificate]),
+    def checkOpt = if (
+      protocolVersion <= ProtocolVersion.v37 &&
+      inStore.exists(_.mapping.code != toValidate.mapping.code)
+    ) None
+    else
+      toValidate.mapping.code match {
+        case Code.SynchronizerTrustCertificate =>
+          toValidate
+            .select[TopologyChangeOp.Replace, SynchronizerTrustCertificate]
+            .map(
+              checkSynchronizerTrustCertificateReplace(
+                effective,
+                _,
+                inStore.flatMap(_.selectMapping[SynchronizerTrustCertificate]),
+              )
             )
-          )
 
-        checkReplace
-
-      case (Code.PartyToParticipant, None | Some(Code.PartyToParticipant)) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, PartyToParticipant]
-          .map(
-            checkPartyToParticipant(
-              effective,
-              _,
-              inStore.flatMap(_.select[TopologyChangeOp.Replace, PartyToParticipant]),
+        case Code.PartyToParticipant =>
+          toValidate
+            .select[TopologyChangeOp.Replace, PartyToParticipant]
+            .map(
+              checkPartyToParticipant(
+                effective,
+                _,
+                inStore.flatMap(_.select[TopologyChangeOp.Replace, PartyToParticipant]),
+              )
             )
-          )
 
-      case (Code.OwnerToKeyMapping, None | Some(Code.OwnerToKeyMapping)) =>
-        val checkReplace = toValidate
-          .select[TopologyChangeOp.Replace, OwnerToKeyMapping]
-          .map(
-            checkOwnerToKeyMappingReplace(_, inStore.flatMap(_.selectMapping[OwnerToKeyMapping]))
-          )
-
-        val checkRemove = toValidate
-          .select[TopologyChangeOp.Remove, OwnerToKeyMapping]
-          .map(
-            checkOwnerToKeyMappingRemove(effective, _)
-          )
-
-        checkReplace.orElse(checkRemove)
-
-      case (Code.MediatorSynchronizerState, None | Some(Code.MediatorSynchronizerState)) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, MediatorSynchronizerState]
-          .map(
-            checkMediatorSynchronizerStateReplace(
-              effective,
-              _,
-              inStore.flatMap(_.select[TopologyChangeOp.Replace, MediatorSynchronizerState]),
-              relaxChecksForBackwardsCompatibility,
+        case Code.OwnerToKeyMapping =>
+          val checkReplace = toValidate
+            .select[TopologyChangeOp.Replace, OwnerToKeyMapping]
+            .map(
+              checkOwnerToKeyMappingReplace(
+                _,
+                inStore.flatMap(_.selectMapping[OwnerToKeyMapping]),
+              )
             )
-          )
 
-      case (Code.SequencerSynchronizerState, None | Some(Code.SequencerSynchronizerState)) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, SequencerSynchronizerState]
-          .map(
-            checkSequencerSynchronizerStateReplace(
-              effective,
-              _,
-              inStore.flatMap(_.select[TopologyChangeOp.Replace, SequencerSynchronizerState]),
-              relaxChecksForBackwardsCompatibility,
+          val checkRemove = toValidate
+            .select[TopologyChangeOp.Remove, OwnerToKeyMapping]
+            .map(
+              checkOwnerToKeyMappingRemove(effective, _)
             )
-          )
 
-      case (
-            Code.DecentralizedNamespaceDefinition,
-            None | Some(Code.DecentralizedNamespaceDefinition),
-          ) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, DecentralizedNamespaceDefinition]
-          .map(
-            checkDecentralizedNamespaceDefinitionReplace(
-              effective,
-              _,
-              inStore.flatMap(_.select[TopologyChangeOp, DecentralizedNamespaceDefinition]),
+          checkReplace.orElse(checkRemove)
+
+        case Code.MediatorSynchronizerState =>
+          toValidate
+            .select[TopologyChangeOp.Replace, MediatorSynchronizerState]
+            .map(
+              checkMediatorSynchronizerStateReplace(
+                effective,
+                _,
+                inStore.flatMap(_.select[TopologyChangeOp.Replace, MediatorSynchronizerState]),
+                relaxChecksForBackwardsCompatibility,
+              )
             )
-          )
 
-      case (
-            Code.NamespaceDelegation,
-            None | Some(Code.NamespaceDelegation),
-          ) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, NamespaceDelegation]
-          .map(
-            checkNamespaceDelegationReplace(
-              effective,
-              _,
-              inStore.flatMap(_.select[TopologyChangeOp.Remove, NamespaceDelegation]),
-              relaxChecksForBackwardsCompatibility,
+        case Code.SequencerSynchronizerState =>
+          toValidate
+            .select[TopologyChangeOp.Replace, SequencerSynchronizerState]
+            .map(
+              checkSequencerSynchronizerStateReplace(
+                effective,
+                _,
+                inStore.flatMap(_.select[TopologyChangeOp.Replace, SequencerSynchronizerState]),
+                relaxChecksForBackwardsCompatibility,
+              )
             )
-          )
 
-      case (Code.SynchronizerParametersState, None | Some(Code.SynchronizerParametersState)) =>
-        toValidate
-          .select[TopologyChangeOp.Remove, SynchronizerParametersState]
-          .map(_ =>
-            EitherT.leftT[FutureUnlessShutdown, Unit](
-              RequiredMappingRejection
-                .CannotRemoveMapping(Code.SynchronizerParametersState): TopologyTransactionRejection
+        case Code.DecentralizedNamespaceDefinition =>
+          toValidate
+            .select[TopologyChangeOp.Replace, DecentralizedNamespaceDefinition]
+            .map(
+              checkDecentralizedNamespaceDefinitionReplace(
+                effective,
+                _,
+                inStore.flatMap(_.select[TopologyChangeOp, DecentralizedNamespaceDefinition]),
+              )
             )
-          )
 
-      case (
-            Code.LsuAnnouncement,
-            None | Some(Code.LsuAnnouncement),
-          ) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, LsuAnnouncement]
-          .map(
-            checkLsuAnnouncement(
-              effective,
-              _,
-              inStore.flatMap(_.selectMapping[LsuAnnouncement]),
+        case Code.NamespaceDelegation =>
+          toValidate
+            .select[TopologyChangeOp.Replace, NamespaceDelegation]
+            .map(
+              checkNamespaceDelegationReplace(
+                effective,
+                _,
+                inStore.flatMap(_.select[TopologyChangeOp.Remove, NamespaceDelegation]),
+                relaxChecksForBackwardsCompatibility,
+              )
             )
-          )
 
-      case (
-            Code.LsuSequencerConnectionSuccessor,
-            None | Some(Code.LsuSequencerConnectionSuccessor),
-          ) =>
-        toValidate
-          .select[TopologyChangeOp.Replace, LsuSequencerConnectionSuccessor]
-          .map(checkLsuSequencerSuccessor(effective, _))
+        case Code.SynchronizerParametersState =>
+          toValidate
+            .select[TopologyChangeOp.Remove, SynchronizerParametersState]
+            .map(_ =>
+              EitherT.leftT[FutureUnlessShutdown, Unit](
+                RequiredMappingRejection.CannotRemoveMapping(
+                  Code.SynchronizerParametersState
+                ): TopologyTransactionRejection
+              )
+            )
 
-      case _otherwise => None
+        case Code.LsuAnnouncement =>
+          toValidate
+            .select[TopologyChangeOp.Replace, LsuAnnouncement]
+            .map(
+              checkLsuAnnouncement(
+                effective,
+                _,
+                inStore.flatMap(_.selectMapping[LsuAnnouncement]),
+              )
+            )
+
+        case Code.LsuSequencerConnectionSuccessor =>
+          toValidate
+            .select[TopologyChangeOp.Replace, LsuSequencerConnectionSuccessor]
+            .map(checkLsuSequencerSuccessor(effective, _))
+
+        case Code.OwnerToKeyMapping | Code.PartyToKeyMapping |
+            Code.ParticipantSynchronizerPermission | Code.PartyHostingLimits |
+            Code.SequencingParametersState | Code.VettedPackages =>
+          None
+      }
+
+    val checkKeyCount = (toValidate.operation, toValidate.mapping) match {
+      case (TopologyChangeOp.Replace, keyMapping: KeyMapping) => checkKeyMappingKeyCount(keyMapping)
+      case _ => EitherTUtil.unitUS[TopologyTransactionRejection]
     }
 
     for {
       _ <- checkFirstIsNotRemove
       _ <- checkReplaceIsNotMaxSerial
       _ <- checkRemoveDoesNotChangeMapping
+      _ <- checkKeyCount
       _ <- checkNoAnnouncedLsu(effective, toValidate)
       _ <- checkOpt.getOrElse(EitherTUtil.unitUS)
     } yield ()
@@ -400,7 +460,7 @@ class RequiredTopologyMappingChecks(
         announcements = NonEmpty.from(
           results.flatMap(
             _.selectMapping[LsuAnnouncement]
-              .filter(_.mapping.successorSynchronizerId > psid)
+              .filter(_.mapping.successorSynchronizerId > psid.opaque)
           ) // past upgrades are irrelevant
         )
         _ <- announcements match {
@@ -454,17 +514,21 @@ class RequiredTopologyMappingChecks(
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] = {
-    // Checks if the participant is allowed to submit its synchronizer trust certificate
+    // Checks if the participant is allowed to submit or update its synchronizer trust certificate
     val participantId = toValidate.mapping.participantId
+
+    val hasAlreadyBeenOnboarded = inStore.nonEmpty && protocolVersion > ProtocolVersion.v37
 
     def loadOnboardingRestriction()
         : EitherT[FutureUnlessShutdown, TopologyTransactionRejection, OnboardingRestriction] =
       loadSynchronizerParameters(effective, toValidate.mapping.synchronizerId)
         .map(_.onboardingRestriction)
 
-    def checkSynchronizerIsNotLocked(restriction: OnboardingRestriction) =
+    def checkSynchronizerIsNotLockedForOnboarding(
+        restriction: OnboardingRestriction
+    ): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] =
       EitherTUtil.condUnitET[FutureUnlessShutdown](
-        restriction.isOpen, {
+        restriction.isOpen || hasAlreadyBeenOnboarded, {
           logger.info(
             s"Synchronizer is locked at $effective. Rejecting onboarding of new participant ${toValidate.mapping}"
           )
@@ -482,8 +546,8 @@ class RequiredTopologyMappingChecks(
       // using the flags to check for restrictions instead of == UnrestrictedOpen to be more
       // future proof in case we will add additional restrictions in the future and would miss a case,
       // because there is no exhaustiveness check without full pattern matching
-      if (restrictions.isUnrestricted && restrictions.isOpen) {
-        // No further checks to be done. any participant can join the synchronizer
+      if (restrictions.isUnrestricted && restrictions.isOpen || hasAlreadyBeenOnboarded) {
+        // No further checks to be done. any participant can join the synchronizer or update their synchronizer trust certificate
         EitherTUtil.unitUS
       } else if (restrictions.isRestricted && restrictions.isOpen) {
         // Only participants with explicit permission may join the synchronizer
@@ -525,12 +589,12 @@ class RequiredTopologyMappingChecks(
         }
       } else {
         EitherT.leftT(
-          RequiredMappingRejection
-            .OnboardingRestrictionInPlace(participantId, restrictions, None)
+          RequiredMappingRejection.OnboardingRestrictionInPlace(participantId, restrictions, None)
         )
       }
 
-    def checkPartyIdDoesntExist() = for {
+    def checkPartyIdDoesntExist()
+        : EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] = for {
       ptps <- loadFromStoreByUid(
         effective,
         Set(Code.PartyToParticipant),
@@ -553,14 +617,16 @@ class RequiredTopologyMappingChecks(
       }
     } yield ()
 
-    def checkParticipantDoesNotRejoin() = EitherTUtil.condUnitET[FutureUnlessShutdown](
-      inStore.forall(_.operation != TopologyChangeOp.Remove),
-      RequiredMappingRejection.ParticipantCannotRejoinSynchronizer(
-        toValidate.mapping.participantId
-      ),
-    )
+    def checkParticipantDoesNotRejoin()
+        : EitherT[FutureUnlessShutdown, RequiredMapping.ParticipantCannotRejoinSynchronizer, Unit] =
+      EitherTUtil.condUnitET[FutureUnlessShutdown](
+        inStore.forall(_.operation != TopologyChangeOp.Remove),
+        RequiredMappingRejection.ParticipantCannotRejoinSynchronizer(
+          toValidate.mapping.participantId
+        ),
+      )
 
-    def participantHasKeys() =
+    def participantHasKeys(): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] =
       checkNewSynchronizerMembersHaveKeys(
         effective,
         newMembers = Set(participantId),
@@ -571,16 +637,24 @@ class RequiredTopologyMappingChecks(
       _ <- checkParticipantDoesNotRejoin()
       _ <- checkPartyIdDoesntExist()
       restriction <- loadOnboardingRestriction()
-      _ <- checkSynchronizerIsNotLocked(restriction)
+      _ <- checkSynchronizerIsNotLockedForOnboarding(restriction)
       _ <- checkParticipantIsNotRestricted(restriction)
       _ <- participantHasKeys()
     } yield ()
   }
 
   /** Checks the following:
-    *   - threshold is less than or equal to the number of confirming participants
+    *   - a party with the uid of a participant on the synchronizer (one with a DTC) is an explicit
+    *     admin party allocation: hosted by that participant only, with Submission permission and
+    *     threshold 1
     *   - new participants have a valid DTC
     *   - new participants have an OTK (valid keys are checked as part of OTK checks)
+    *   - from pv=37 on, no participant's hosting state moves backward, except Active -> Onboarding
+    *     if the mapping in the store and the proposal are `v30`
+    *
+    * Apart from the admin party case, it accepts any threshold. Only the node that creates the
+    * transaction checks it, in
+    * `TopologyManager.checkConfirmingThresholdIsNotAboveNumberOfHostingNodes`.
     */
   private def checkPartyToParticipant(
       effective: EffectiveTime,
@@ -664,11 +738,84 @@ class RequiredTopologyMappingChecks(
         )
       } yield ()
 
+    def validateDuplicates =
+      for {
+        _ <- noDuplicates(
+          toValidate.mapping.participants.map(_.participantId),
+          "participants",
+          ProtocolVersion.v36,
+        )
+      } yield ()
+
+    def isV30(
+        transaction: SignedTopologyTransaction[TopologyChangeOp.Replace, PartyToParticipant]
+    ): Boolean = transaction.transaction.isEquivalentTo(ProtocolVersion.v36)
+
+    /* Gated on pv=37: older protocol versions accept Active -> Onboarding, and rejecting it there
+     * would make new nodes reject valid transactions when validating the initial topology snapshot.
+     *
+     * From pv=37 on, Active -> Onboarding, the only backward move that `v30` can express, is still
+     * accepted if the mapping in the store and the proposal are `v30`. `v30` clients keep working,
+     * and a node that replays a pv=36 history, e.g. after an LSU, accepts what pv=36 accepted.
+     * These moves are logged so that they can be counted. The submitting node rejects them in
+     * OptionalTopologyMappingChecks.
+     *
+     * Keep this exception after support for pv=36 is dropped: later successors and joining members
+     * replay the same history.
+     */
+    def checkNoBackwardHostingStateMovesFromPv37()
+        : EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] =
+      if (protocolVersion >= ProtocolVersion.v37) {
+        val betweenV30Transactions = isV30(toValidate) && inStore.exists(isV30)
+        val (acceptedForBackwardCompatibility, rejected) = TopologyMappingChecks
+          .backwardHostingStateMoves(mapping, inStore.map(_.mapping))
+          .partition(move =>
+            betweenV30Transactions &&
+              move.from == HostingParticipant.HostingState.Active &&
+              move.to == HostingParticipant.HostingState.Onboarding
+          )
+        EitherT
+          .fromEither[FutureUnlessShutdown](
+            TopologyMappingChecks.rejectHostingStateMoves(mapping.partyId, rejected)
+          )
+          .map(_ =>
+            if (acceptedForBackwardCompatibility.nonEmpty)
+              logger.info(
+                s"Accepting v30 transaction ${toValidate.hash} for backward compatibility, although it moves hosting states backward for party ${mapping.partyId}: ${acceptedForBackwardCompatibility.map(_.describe).mkString(", ")}"
+              )
+          )
+      } else EitherTUtil.unitUS
+
     for {
+      _ <- validateDuplicates
+      _ <- checkNoBackwardHostingStateMovesFromPv37()
       _ <- checkParticipants()
       _ <- checkIsNotSelfSignedWithARevokedRootNSDKey()
     } yield ()
 
+  }
+
+  /** Rejects a key mapping with more keys than its deserialization accepts on this synchronizer. */
+  private def checkKeyMappingKeyCount(
+      mapping: KeyMapping
+  ): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] = {
+    val maxKeysO = parameters.flatMap { params =>
+      KeyMapping
+        .maxKeys(params.synchronizerLimits.topologyLimits.maxSigningKeysPerEntity)
+        .forProtocolVersion(protocolVersion)
+    }
+    maxKeysO match {
+      case Some(maxKeys) =>
+        EitherTUtil.condUnitET[FutureUnlessShutdown][TopologyTransactionRejection](
+          mapping.mappedKeys.sizeIs <= maxKeys.unwrap,
+          RequiredMappingRejection.InvalidTopologyMapping(
+            s"At most $maxKeys key(s) can be specified, got ${mapping.mappedKeys.size}."
+          ),
+        )
+      // Only the node bootstrap validates without synchronizer parameters, on namespace
+      // delegations that carry no key count
+      case None => EitherTUtil.unitUS
+    }
   }
 
   /** Validate that OTK is no longer used by a synchronizer member */
@@ -824,7 +971,6 @@ class RequiredTopologyMappingChecks(
     val newMediators = (toValidate.mapping.allMediatorsInGroup.toSet -- inStore.toList.flatMap(
       _.mapping.allMediatorsInGroup
     )).map(identity[Member])
-
     def checkMediatorNotAlreadyAssignedToOtherGroup() =
       for {
         result <- loadFromStoreByUid(
@@ -860,6 +1006,12 @@ class RequiredTopologyMappingChecks(
     )
 
     for {
+      _ <- noDuplicatesActiveOrObservers(
+        toValidate.mapping.active,
+        toValidate.mapping.observers,
+        toValidate.mapping.threshold,
+        ProtocolVersion.v36,
+      )
       _ <- notAlreadyAssignedET
       _ <- allNewHaveKeysET
     } yield ()
@@ -879,11 +1031,19 @@ class RequiredTopologyMappingChecks(
       _.mapping.allSequencers
     )).map(identity[Member])
 
-    checkNewSynchronizerMembersHaveKeys(
-      effectiveTime,
-      newMembers = newSequencers,
-      relaxChecksForBackwardsCompatibility: Boolean,
-    )
+    for {
+      _ <- noDuplicatesActiveOrObservers(
+        toValidate.mapping.active,
+        toValidate.mapping.observers,
+        toValidate.mapping.threshold,
+        ProtocolVersion.v36,
+      )
+      _ <- checkNewSynchronizerMembersHaveKeys(
+        effectiveTime,
+        newMembers = newSequencers,
+        relaxChecksForBackwardsCompatibility: Boolean,
+      )
+    } yield ()
 
   }
 
@@ -1043,7 +1203,19 @@ class RequiredTopologyMappingChecks(
           upgradeTime = toValidate.mapping.upgradeTime,
         ),
       )
-
+      _ <- stateLookup.synchronizerId.fold(EitherTUtil.unitUS[TopologyTransactionRejection]) {
+        currentPsid =>
+          EitherTUtil.condUnitET[FutureUnlessShutdown][TopologyTransactionRejection](
+            !LsuAnnouncement.isForbiddenProtocolVersionDowngrade(
+              current = currentPsid,
+              successor = toValidate.mapping.successorSynchronizerId,
+            ),
+            RequiredMappingRejection.LsuProtocolVersionDowngrade(
+              successorSynchronizerId = toValidate.mapping.successorSynchronizerId,
+              currentSynchronizerId = currentPsid,
+            ),
+          )
+      }
     } yield ()
 
   private def checkLsuSequencerSuccessor(
@@ -1121,8 +1293,6 @@ class RequiredTopologyMappingChecks(
           participant.permission == ParticipantPermission.Submission
       )
 
-    // technically we don't need to check for threshold == 1, because we already require that there is only a single participant
-    // and the threshold may not exceed the number of participants. this is checked in PartyToParticipant.create
     val threshold1 = ptp.threshold == PositiveInt.one
 
     EitherTUtil.condUnitET[FutureUnlessShutdown](
@@ -1131,16 +1301,58 @@ class RequiredTopologyMappingChecks(
     )
   }
 
+  private def noDuplicatesActiveOrObservers[T](
+      active: Seq[T],
+      observers: Seq[T],
+      threshold: PositiveInt,
+      minimumProtocolVersion: ProtocolVersion,
+  ): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] =
+    for {
+      _ <- noDuplicates(active, "active", minimumProtocolVersion)
+      _ <- noDuplicates(observers, "observers", minimumProtocolVersion)
+      _ <- noDuplicates(active ++ observers, "across active and observers", minimumProtocolVersion)
+      _ <- EitherTUtil.condUnitET[FutureUnlessShutdown](
+        active.sizeIs >= threshold.value,
+        TopologyTransactionRejection.RequiredMapping.InvalidTopologyMapping(
+          s"Threshold $threshold is larger than num active ${active.length}"
+        ): TopologyTransactionRejection,
+      )
+    } yield ()
+
+  /** Method to check whether some entries in Seq are duplicates */
+  private def noDuplicates[T](
+      seq: Seq[T],
+      description: String,
+      minimumProtocolVersion: ProtocolVersion,
+  ): EitherT[FutureUnlessShutdown, TopologyTransactionRejection, Unit] =
+    if (protocolVersion < minimumProtocolVersion) EitherTUtil.unitUS
+    else {
+      val (_, duplicates) = seq.foldLeft((Set.empty[T], Seq.empty[T])) {
+        case ((seen, duplicate), item) =>
+          if (seen.contains(item) && !duplicate.contains(item))
+            (seen, item +: duplicate)
+          else (seen + item, duplicate)
+      }
+      EitherTUtil.condUnitET[FutureUnlessShutdown](
+        duplicates.isEmpty,
+        TopologyTransactionRejection.RequiredMapping.InvalidTopologyMapping(
+          s"Duplicate $description ids: ${LoggerUtil.limitForLogging(duplicates.map(_.toString).sorted)}"
+        ),
+      )
+    }
+
 }
 
 object RequiredTopologyMappingChecks {
   def apply(
       parameters: Option[StaticSynchronizerParameters],
+      protocolVersion: ProtocolVersion,
       stateLookup: TopologyStateLookup,
       loggerFactory: NamedLoggerFactory,
   )(implicit executionContext: ExecutionContext): RequiredTopologyMappingChecks =
     new RequiredTopologyMappingChecks(
       parameters,
+      protocolVersion,
       stateLookup,
       loggerFactory,
     )

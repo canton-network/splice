@@ -4,8 +4,6 @@
 package com.digitalasset.canton.sequencing.channel
 
 import com.digitalasset.canton.ProtoDeserializationError
-import com.digitalasset.canton.crypto.AsymmetricEncrypted
-import com.digitalasset.canton.protocol.ProtocolSymmetricKey
 import com.digitalasset.canton.sequencer.api.v30
 import com.digitalasset.canton.sequencer.api.v30.ConnectToSequencerChannelRequest.Request as v30_ChannelRequest
 import com.digitalasset.canton.sequencing.protocol.channel.{
@@ -44,10 +42,10 @@ object ConnectToSequencerChannelRequest
 
   val versioningTable: VersioningTable = VersioningTable(
     ProtoVersion(-1) -> UnsupportedProtoCodec(),
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.dev)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.sequencerChannel)(
       v30.ConnectToSequencerChannelRequest
     )(
-      supportedProtoVersion(_)(fromProtoV30),
+      supportedProtoVersionPVV(_)(fromProtoV30),
       _.toProtoV30,
     ),
   )
@@ -80,15 +78,18 @@ object ConnectToSequencerChannelRequest
   }
   object Request {
     def fromProtoV30(
-        request: v30_ChannelRequest
+        pvv: ProtocolVersionValidation,
+        request: v30_ChannelRequest,
     ): ParsingResult[Request] =
       request match {
         case v30_ChannelRequest.Empty =>
           Left(ProtoDeserializationError.FieldNotSet("request"))
         case v30_ChannelRequest.Metadata(metadataP) =>
-          SequencerChannelMetadata.fromProtoV30(metadataP).map(Metadata.apply)
+          SequencerChannelMetadata
+            .fromProtoV30(pvv, metadataP)
+            .map(Metadata.apply)
         case v30_ChannelRequest.SessionKey(keyP) =>
-          SequencerChannelSessionKey.fromProtoV30(keyP).map(SessionKey.apply)
+          SequencerChannelSessionKey.fromProtoV30(pvv, keyP).map(SessionKey.apply)
         case v30_ChannelRequest.SessionKeyAcknowledgement(encrypted) =>
           SequencerChannelSessionKeyAck.fromProtoV30(encrypted).map(SessionKeyAck.apply)
         case v30_ChannelRequest.Payload(payload) =>
@@ -129,11 +130,11 @@ object ConnectToSequencerChannelRequest
       ConnectToSequencerChannelRequest.protocolVersionRepresentativeFor(protocolVersion)
     )
 
-  def sessionKey(key: AsymmetricEncrypted[ProtocolSymmetricKey], protocolVersion: ProtocolVersion)(
-      implicit traceContext: TraceContext
+  def sessionKey(sessionKey: SequencerChannelSessionKey, protocolVersion: ProtocolVersion)(implicit
+      traceContext: TraceContext
   ): ConnectToSequencerChannelRequest =
     ConnectToSequencerChannelRequest(
-      SessionKey(SequencerChannelSessionKey(key, protocolVersion)),
+      SessionKey(sessionKey),
       traceContext,
     )(ConnectToSequencerChannelRequest.protocolVersionRepresentativeFor(protocolVersion))
 
@@ -146,11 +147,12 @@ object ConnectToSequencerChannelRequest
     )(ConnectToSequencerChannelRequest.protocolVersionRepresentativeFor(protocolVersion))
 
   def fromProtoV30(
-      connectRequest: v30.ConnectToSequencerChannelRequest
+      pvv: ProtocolVersionValidation,
+      connectRequest: v30.ConnectToSequencerChannelRequest,
   ): ParsingResult[ConnectToSequencerChannelRequest] = {
     val v30.ConnectToSequencerChannelRequest(requestP, traceContextP) = connectRequest
     for {
-      request <- Request.fromProtoV30(requestP)
+      request <- Request.fromProtoV30(pvv, requestP)
       traceContext <- SerializableTraceContext.fromProtoV30Opt(traceContextP).map(_.unwrap)
       rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
     } yield ConnectToSequencerChannelRequest(request, traceContext)(rpv)

@@ -35,13 +35,17 @@ import Splice.Api.Token.HoldingV2 (Holding, Account)
 --
 -- The `executors` MUST ensure that the triple of `(id, cid, meta)` is unique
 -- across settlements.
+--
+-- Wallets MUST copy the `SettlementInfo` verbatim from the settlement request
+-- when creating an allocation, including the order of the `executors` and all
+-- `meta` entries. Registries MAY require an exact match to settle the allocation.
 data SettlementInfo = SettlementInfo
   with
     executors : [Party]
       -- ^ The parties that are responsible for executing the settlement and
       -- guarantee atomic settlement across asset admins.
     id : Text
-      -- ^ Textual identifier of the settlement.
+      -- ^ Textual identifier of the settlement. MUST be at most 255 characters long.
     cid : Optional AnyContractId
       -- ^ Optional contract-id based identifier of the settlement.
       --
@@ -50,13 +54,14 @@ data SettlementInfo = SettlementInfo
       -- representation being only known after transactions have been prepared.
     meta : Metadata
       -- ^ Additional metadata to identify the settlement, used for extensibility.
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 -- | A specification of a transfer of holdings between two parties for the
 -- purpose of a settlement, which often requires the atomic execution of multiple legs.
 data TransferLeg = TransferLeg with
     transferLegId : Text
-      -- ^ An identifier for the transfer leg.
+      -- ^ An identifier for the transfer leg, unique among the legs settled together.
+      -- MUST be at most 255 characters long.
     sender : Account
       -- ^ The sender of the transfer.
     receiver : Account
@@ -67,7 +72,7 @@ data TransferLeg = TransferLeg with
       -- ^ The instrument identifier used by the instrument admin.
     meta : Metadata
       -- ^ Additional metadata about the transfer leg, used for extensibility.
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Serializable)
 
 -- | A side of a transfer.
 data TransferSide
@@ -75,12 +80,12 @@ data TransferSide
     -- ^ The outbound side of a transfer, i.e., the sending of assets.
   | ReceiverSide
     -- ^ The inbound direction, i.e., the receipt of assets.
-  deriving (Show, Ord, Eq)
+  deriving (Show, Ord, Eq, Serializable)
 
 -- | A side of a transfer leg, which is what allocations authorize.
 data TransferLegSide = TransferLegSide with
     transferLegId : Text
-      -- ^ An identifier for the transfer leg.
+      -- ^ An identifier for the transfer leg. MUST be at most 255 characters long.
     side : TransferSide
       -- ^ The side of the transfer that this leg refers to.
     otherside : Account
@@ -93,7 +98,7 @@ data TransferLegSide = TransferLegSide with
       -- ^ The instrument identifier used by the instrument admin.
     meta : Metadata
       -- ^ Additional metadata about the transfer leg, used for extensibility.
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Serializable)
 
 -- | An approval by the authorizer to receive or send assets as part of
 -- settlement.
@@ -105,6 +110,10 @@ data AllocationSpecification = AllocationSpecification with
       -- ^ The account authorizing the transfers as part of the settlement.
     transferLegSides : [TransferLegSide]
       -- ^ The sides of transfer legs authorized by this allocation.
+      --
+      -- Wallets MUST copy the transfer leg sides verbatim from the transfer
+      -- legs of the settlement request, including their `meta` entries.
+      -- Registries MAY require an exact match to settle the allocation.
     settlementDeadline : Optional Time
       -- ^ The executors' and authorizer's agreed time-to-live for the allocation.
       --
@@ -113,7 +122,10 @@ data AllocationSpecification = AllocationSpecification with
     nextIterationFunding : Optional (TextMap.TextMap Decimal)
       -- ^ Amounts reserved for funding the next settlement iteration.
       --
-      -- Amounts are keyed by instrument id and MUST be positive.
+      -- Amounts are keyed by instrument id and MUST be non-negative.
+      -- An amount of `0.0` can be used when the authorizer expects net incoming
+      -- transfers of that instrument in the next iteration, and thus does not
+      -- need to reserve any funding for it.
       --
       -- Setting this to `None` indicates that iterated settlement is disabled,
       -- and the allocation can only be settled once with exactly its specified
@@ -136,7 +148,7 @@ data AllocationSpecification = AllocationSpecification with
     meta : Metadata
       -- ^ Additional metadata for the allocation specification, which can be used
       -- to store information about an allocation used in iterated settlement.
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 -- | Actions available on an allocation.
 data AllocationAction
@@ -147,7 +159,7 @@ data AllocationAction
       AA_Custom with
         id : Text
           -- ^ Identifier of the action. Namespaced analogously to metadata keys.
-    deriving (Show, Eq, Ord)
+    deriving (Show, Eq, Ord, Serializable)
 
 -- | View of a contract representing a ready-to-settle allocation.
 data AllocationView = AllocationView with
@@ -196,7 +208,7 @@ data AllocationView = AllocationView with
       -- will require appropriate, registry-specific delegation contracts to be in place.
     meta : Metadata
       -- ^ Additional metadata specific to the allocation, used for extensibility.
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 
 -- Allocation
@@ -215,7 +227,7 @@ data FinalizedAllocation = FinalizedAllocation with
       -- ^ The funding to reserve for the next settlement iteration.
       --
       -- This MUST NOT be set unless iterated settlement was enabled by the allocation's authorizer.
-  deriving (Show, Eq)
+  deriving (Show, Eq, Serializable)
 
 -- | A contract representing the approval of the authorizer to send or receive
 -- the net amount of assets of the transfer legs as part of a settlement where
@@ -342,7 +354,7 @@ data AllocationResult = AllocationResult with
       -- keyed by their `instrumentId.id`.
     meta : Metadata
       -- ^ Additional metadata specific to the settlement, used for extensibility.
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 -- | The output of changing the state of an allocation.
 data AllocationResult_Output
@@ -360,7 +372,7 @@ data AllocationResult_Output
       -- ^ The result of the `Allocation_Cancel` choice  when fully authorized.
   | AllocationResult_Withdrawn
       -- ^ The result of the `Allocation_Withdraw` choice when fully authorized.
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 
 -- Settlement Factory
@@ -373,7 +385,7 @@ data SettlementFactoryView = SettlementFactoryView with
       -- for which this settlement factory can be used.
     meta : Metadata
       -- ^ Additional metadata specific to the settlement factory, used for extensibility.
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 -- | A settlement factory enables the net settlement of a batch of allocations
 -- for the same instrument admin.
@@ -399,7 +411,8 @@ interface SettlementFactory where
         -- ^ The transfers that are to be executed as part of the settlement.
         --
         -- There MUST be at least one transfer leg. All transfer legs MUST have the
-        -- same instrument admin as the one of the factory.
+        -- same instrument admin as the one of the factory. Their transfer leg ids
+        -- MUST be unique.
       allocations : [FinalizedAllocation]
         -- ^ Allocations to settle.
         --
@@ -413,7 +426,9 @@ interface SettlementFactory where
         -- To minimize the risk of allocations being settled in the wrong
         -- context, implementations MUST ensure that:
         --
-        --  - the allocations were created for the `settlement` being settled
+        --  - the allocations were created for the `settlement` being settled,
+        --    which implementations MAY check by requiring an exact match of
+        --    the allocations' `settlement`
         --  - the transfer legs of the allocations authorize both send and
         --    receipt for the transfers specified in `transferLegs`
         --  - the `transferLegs` cover exactly the transfers authorized by the
@@ -451,4 +466,4 @@ data SettlementFactory_SettleBatchResult = SettlementFactory_SettleBatchResult w
       -- In the same order as the `allocations` in the choice arguments.
     meta : Metadata
       -- ^ Additional metadata specific to the batch settlement, used for extensibility.
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)

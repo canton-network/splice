@@ -11,22 +11,32 @@ import com.daml.ledger.api.v2.interactive.interactive_submission_service.Hashing
 import com.daml.metrics.OpenTelemetryOnDemandMetricsReader
 import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.opentelemetry.OpenTelemetryMetricsFactory
-import com.digitalasset.canton.concurrent.{DirectExecutionContext, FutureSupervisor, Threading}
+import com.digitalasset.canton.concurrent.DirectExecutionContext.directExecutionContext
+import com.digitalasset.canton.concurrent.{FutureSupervisor, Threading}
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.config.{DefaultProcessingTimeouts, ProcessingTimeout}
 import com.digitalasset.canton.crypto.provider.symbolic.SymbolicCryptoProvider
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, UnlessShutdown}
 import com.digitalasset.canton.logging.{LogEntry, NamedLogging, SuppressingLogger, SuppressionRule}
 import com.digitalasset.canton.protocol.{
   DynamicSynchronizerParameters,
   StaticSynchronizerParameters,
+  SynchronizerLimits,
+  TopologyLimitsView,
+  TransactionProtocolLimits,
 }
+import com.digitalasset.canton.scalatest.{ScalaFuturesWithPatience, ScalatestEssentials}
+import com.digitalasset.canton.sequencing.HandlerResult
+import com.digitalasset.canton.sequencing.protocol.DecompressionPolicy
 import com.digitalasset.canton.telemetry.ConfiguredOpenTelemetry
 import com.digitalasset.canton.time.{NonNegativeFiniteDuration, WallClock}
+import com.digitalasset.canton.topology.transaction.TopologyTransactionDeserializationContext
 import com.digitalasset.canton.topology.{PartyKind, PhysicalSynchronizerId, SynchronizerId}
 import com.digitalasset.canton.tracing.{NoReportingTracerProvider, TraceContext, W3CTraceContext}
 import com.digitalasset.canton.util.FutureInstances.*
+import com.digitalasset.canton.util.LoggerUtil.roundDurationForHumans
 import com.digitalasset.canton.util.Thereafter.syntax.*
 import com.digitalasset.canton.util.{CheckedT, MaxBytesToDecompress}
 import com.digitalasset.canton.version.{
@@ -35,27 +45,28 @@ import com.digitalasset.canton.version.{
   ProtocolVersionValidation,
   ReleaseProtocolVersion,
 }
+import com.typesafe.scalalogging.Logger
 import io.opentelemetry.api.trace.Tracer
 import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.metrics.SdkMeterProvider
 import io.opentelemetry.sdk.trace.SdkTracerProvider
-import org.mockito.{ArgumentMatchers, ArgumentMatchersSugar}
+import org.mockito.ArgumentMatchers
 import org.scalacheck.Test
 import org.scalactic.source.Position
 import org.scalactic.{Prettifier, source}
-import org.scalatest.concurrent.{Eventually, PatienceConfiguration, ScalaFutures}
+import org.scalatest.*
+import org.scalatest.concurrent.{Eventually, PatienceConfiguration}
 import org.scalatest.exceptions.TestFailedException
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.matchers.should.Matchers.*
 import org.scalatest.prop.TableDrivenPropertyChecks
 import org.scalatest.time.{Millis, Seconds, Span}
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.scalatest.{Assertion, *}
 import org.scalatestplus.scalacheck.CheckerAsserting
 import org.slf4j.bridge.SLF4JBridgeHandler
-import org.slf4j.event.Level
 import org.typelevel.discipline.Laws
 
+import scala.annotation.{nowarn, tailrec}
 import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Future}
 import scala.language.implicitConversions
@@ -63,36 +74,32 @@ import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 import scala.util.{Failure, Success, Try}
 
-trait ScalaFuturesWithPatience extends ScalaFutures {
-
-  /** Increase default timeout when evaluating futures.
-    */
-  implicit val defaultPatience: PatienceConfig =
-    PatienceConfig(timeout = Span(5, Seconds), interval = Span(20, Millis))
-}
-
 /** Tests' essentials disaggregated from scalatest's traits.
   */
-trait TestEssentials
-    extends ScalaFuturesWithPatience
-    // There are many MockitoSugar implementations, but only this one is not deprecated and
-    // supports when, verify, ...
-    with org.mockito.MockitoSugar
-    with ArgumentMatchersSugar
-    with NamedLogging {
+trait TestEssentials extends ScalatestEssentials with NamedLogging {
 
   protected def defaultMaxBytesToDecompress: MaxBytesToDecompress =
     BaseTest.defaultMaxBytesToDecompress
+
+  protected def defaultDecompressionPolicy: DecompressionPolicy =
+    BaseTest.defaultDecompressionPolicy
 
   protected def timeouts: ProcessingTimeout = DefaultProcessingTimeouts.testing
 
   protected lazy val testedProtocolVersion: ProtocolVersion = BaseTest.testedProtocolVersion
   protected lazy val testedProtocolVersionValidation: ProtocolVersionValidation =
     BaseTest.testedProtocolVersionValidation
+  protected lazy val testedTopologyTransactionContext: TopologyTransactionDeserializationContext =
+    BaseTest.testedTopologyTransactionContext
+  protected lazy val testedSynchronizerLimits: SynchronizerLimits =
+    BaseTest.testedSynchronizerLimits
+  protected lazy val testedTopologyLimits: TopologyLimitsView = BaseTest.testedTopologyLimits
   protected lazy val testedReleaseProtocolVersion: ReleaseProtocolVersion =
     BaseTest.testedReleaseProtocolVersion
   protected lazy val defaultStaticSynchronizerParameters: StaticSynchronizerParameters =
     BaseTest.defaultStaticSynchronizerParameters
+  protected lazy val testedTransactionLimits: TransactionProtocolLimits =
+    BaseTest.testedTransactionLimits
 
   protected implicit lazy val testedHashingSchemeVersion: HashingSchemeVersion =
     HashingSchemeVersion.getHashingSchemeVersionsForProtocolVersion(testedProtocolVersion).last1
@@ -113,9 +120,9 @@ trait TestEssentials
   protected lazy val nonEmptyTraceContext2: TraceContext =
     W3CTraceContext("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01").toTraceContext
 
-  // increase default patience from 5s to 20s to account for noisy CI neighbours
+  // increase default patience from 5s to 60s to account for noisy CI neighbours
   implicit override val defaultPatience: PatienceConfig =
-    PatienceConfig(timeout = Span(20, Seconds), interval = Span(25, Millis))
+    PatienceConfig(timeout = Span(60, Seconds), interval = Span(25, Millis))
 
   // when mocking methods touching transactions it's very common to need to mock the traceContext as a an additional argument list
   def anyTraceContext: TraceContext = ArgumentMatchers.any[TraceContext]()
@@ -132,12 +139,6 @@ trait TestEssentials
     SLF4JBridgeHandler.removeHandlersForRootLogger()
     SLF4JBridgeHandler.install()
   }
-
-  /** Execution context for running "quick" computations. As there are many implementations of
-    * DirectExecutionContext, this is provided as a convenience field, so that tests don't have to
-    * deal with imports.
-    */
-  lazy val directExecutionContext: ExecutionContext = DirectExecutionContext(noTracingLogger)
 
   implicit def enrichSuppressingLogger(
       loggerFactory: SuppressingLogger
@@ -178,11 +179,6 @@ trait FutureHelpers extends Assertions with ScalaFuturesWithPatience { self =>
       optionTAssertion: OptionT[Future, Assertion]
   )(implicit ec: ExecutionContext, pos: source.Position): Future[Assertion] =
     optionTAssertion.getOrElse(fail(s"Unexpected None value"))
-
-  implicit def futureUnlessShutdownAssertionOfOptionTAssertion(
-      optionTAssertion: OptionT[FutureUnlessShutdown, Assertion]
-  )(implicit ec: ExecutionContext, pos: source.Position): Future[Assertion] =
-    optionTAssertion.getOrElse(fail(s"Unexpected None value")).failOnShutdown("shutdown")
 
   /** Converts an EitherT into a Future, failing in case of a [[scala.Left$]]. */
   def valueOrFail[F[_], A, B](e: EitherT[F, A, B])(
@@ -322,7 +318,7 @@ trait FutureHelpers extends Assertions with ScalaFuturesWithPatience { self =>
     def futureValueUS(timeout: PatienceConfiguration.Timeout)(implicit pos: Position): A =
       fut.unwrap.futureValue(timeout).onShutdown(fail("Unexpected shutdown"))
     def succeedOnFutureCompleteOrShutdown(implicit pos: Position): Unit =
-      fut.succeedOnFutureCompleteOrShutdown(PatienceConfiguration.Timeout(defaultPatience.timeout))(
+      succeedOnFutureCompleteOrShutdown(PatienceConfiguration.Timeout(defaultPatience.timeout))(
         pos
       )
     def succeedOnFutureCompleteOrShutdown(timeout: PatienceConfiguration.Timeout)(implicit
@@ -338,6 +334,11 @@ trait FutureHelpers extends Assertions with ScalaFuturesWithPatience { self =>
       us.onShutdown(fail(s"Unexpected shutdown"))
   }
 
+  implicit class UnthrottledHandlerResultSyntax(handlerResult: HandlerResult) {
+    @nowarn("msg=side-effecting nullary methods are discouraged")
+    def handlerResultValue: Unit =
+      handlerResult.futureValueUS.unwrap.futureValueUS.future.futureValueUS
+  }
 }
 
 /** Base traits for tests. Makes syntactic sugar and logging available.
@@ -355,6 +356,8 @@ trait BaseTest
     with AppendedClues
     with TimestampHelpers
     with FutureHelpers { self =>
+
+  implicit val prettifier: Prettifier = org.scalactic.PrettyPrettifier.prettifier
 
   /** A metrics factory constructed from an OpenTelemetryOnDemandMetricsReader which allows to make
     * assertion on the content of the metrics registry.
@@ -419,15 +422,6 @@ trait BaseTest
         throw ex
     }
   }
-
-  /** Suppressed failed clue messages to make our log-checker happy when using clues within an eventually. */
-  def suppressFailedClues[T](loggerFactory: SuppressingLogger)(expr: => T): T =
-    loggerFactory.assertEventuallyLogsSeq(SuppressionRule.Level(Level.ERROR))(
-      expr,
-      logEntries =>
-        forAll(logEntries)(logEntry => logEntry.message should startWith("Failed: clue")),
-    )
-
   def clueFUS[T](
       message: String
   )(expr: => FutureUnlessShutdown[T])(implicit ec: ExecutionContext): FutureUnlessShutdown[T] = {
@@ -462,29 +456,14 @@ trait BaseTest
       timeUntilSuccess: FiniteDuration = 20.seconds,
       maxPollInterval: FiniteDuration = 5.seconds,
       retryOnTestFailuresOnly: Boolean = true,
+      logElapsed: Option[String] = None,
   )(testCode: => T): T =
     BaseTest.eventually(
       timeUntilSuccess,
       maxPollInterval,
-      retryOnTestFailuresOnly = retryOnTestFailuresOnly,
+      retryOnTestFailuresOnly,
+      logElapsed.map(noTracingLogger -> _),
     )(testCode)
-
-  /** Keeps evaluating `testCode` until it succeeds or a timeout occurs.
-    */
-  def eventuallySucceeds[T](
-      timeUntilSuccess: FiniteDuration = 20.seconds,
-      maxPollInterval: FiniteDuration = 5.seconds,
-      suppressErrors: Boolean = true,
-  )(testCode: => T): T = {
-    eventually(timeUntilSuccess, maxPollInterval) {
-      try {
-        if (suppressErrors) loggerFactory.suppressErrors(testCode) else testCode
-      } catch {
-        case e: TestFailedException => throw e
-        case NonFatal(e) => fail(e)
-      }
-    }
-  }
 
   /** Keeps evaluating `testCode` until it fails or a timeout occurs.
     * @return
@@ -500,7 +479,7 @@ trait BaseTest
   ): T = BaseTest.always(durationOfSuccess, pollIntervalMs)(testCode)
 
   def eventuallyForever[T](
-      timeUntilSuccess: FiniteDuration = 2.seconds,
+      timeUntilSuccess: FiniteDuration = 20.seconds,
       durationOfSuccess: FiniteDuration = 2.seconds,
       pollIntervalMs: Long = 10,
   )(testCode: => T): T =
@@ -539,6 +518,7 @@ trait BaseTest
   lazy val SubViewsAssetV1Path: String = BaseTest.SubViewsAssetV1Path
   lazy val SubViewsAssetV2Path: String = BaseTest.SubViewsAssetV2Path
   lazy val SubViewsMainV1Path: String = BaseTest.SubViewsMainV1Path
+  lazy val TransactionLimitsPath: String = BaseTest.TransactionLimitsPath
 
   implicit class RichSynchronizerId(val id: SynchronizerId) {
     def toPhysical: PhysicalSynchronizerId =
@@ -550,7 +530,7 @@ trait BaseTest
     id.map(_.logical)
 }
 
-object BaseTest {
+object BaseTest extends EitherValues {
   val DefaultEventuallyTimeUntilSuccess: FiniteDuration = 20.seconds
 
   implicit class RichSynchronizerIdO(val id: SynchronizerId) {
@@ -600,68 +580,102 @@ object BaseTest {
     * @throws java.lang.IllegalArgumentException
     *   if `timeUntilSuccess` is negative
     */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Var",
-      "org.wartremover.warts.While",
-      "org.wartremover.warts.Return",
-    )
-  )
+  @SuppressWarnings(Array("org.wartremover.warts.TryPartial"))
   def eventually[T](
       timeUntilSuccess: FiniteDuration = DefaultEventuallyTimeUntilSuccess,
       maxPollInterval: FiniteDuration = 100.millis,
       retryOnTestFailuresOnly: Boolean = true,
+      logElapsed: Option[(Logger, String)] = None,
   )(testCode: => T): T = {
     require(
       timeUntilSuccess >= Duration.Zero,
       s"The timeout must not be negative, but is $timeUntilSuccess",
     )
-    val deadline = timeUntilSuccess.fromNow
-    var sleepMs = 10L min (maxPollInterval.toMillis / 10L)
-    def sleep(): Unit = {
-      val timeLeft = deadline.timeLeft.toMillis max 0
+
+    val start = System.nanoTime()
+    val deadline = start + timeUntilSuccess.toNanos
+    def deadlineTimeLeft: FiniteDuration =
+      Duration.fromNanos(deadline - System.nanoTime())
+    def hasTimeLeft: Boolean =
+      deadline - System.nanoTime() >= 0
+    def timeElapsed: String =
+      roundDurationForHumans(Duration.fromNanos(System.nanoTime() - start))
+
+    def sleep(sleepMs: Long): Long = {
+      val timeLeft = deadlineTimeLeft.toMillis max 0
       Threading.sleep(sleepMs min timeLeft)
-      sleepMs = (sleepMs * 2) min maxPollInterval.toMillis
+      (sleepMs * 2) min maxPollInterval.toMillis
     }
-    while (deadline.hasTimeLeft()) {
-      try {
-        return testCode
-      } catch {
-        case _: TestFailedException =>
-          sleep()
-        case _: Throwable if !retryOnTestFailuresOnly =>
-          sleep()
+
+    @tailrec def go(sleepMs: Long): T = {
+      val result = Try(testCode)
+      result match {
+        case Success(value) =>
+          logElapsed.foreach { case (theLogger, msg) =>
+            theLogger.debug(s"$msg succeeded after $timeElapsed")
+          }
+          value
+        case Failure(ex) =>
+          val retry = !retryOnTestFailuresOnly || ex.isInstanceOf[TestFailedException]
+          if (retry && hasTimeLeft) {
+            logElapsed.foreach { case (theLogger, msg) =>
+              theLogger.debug(s"$msg failed, there will be a retry in $sleepMs ms")
+            }
+
+            val nextSleepMs = sleep(sleepMs)
+            go(nextSleepMs)
+          } else {
+            logElapsed.foreach { case (theLogger, msg) =>
+              theLogger.debug(s"$msg failed after $timeElapsed")
+            }
+            throw ex
+          }
       }
     }
-    testCode // try one last time and throw exception, if assertion keeps failing
+
+    go(sleepMs = 1L)
   }
 
   // Uses SymbolicCrypto for the configured crypto schemes
   lazy val defaultStaticSynchronizerParameters: StaticSynchronizerParameters =
     defaultStaticSynchronizerParametersWith()
 
+  lazy val testedSynchronizerLimits: SynchronizerLimits =
+    defaultStaticSynchronizerParameters.synchronizerLimits
+
+  lazy val testedTransactionLimits: TransactionProtocolLimits =
+    testedSynchronizerLimits.transactionProtocolLimits
+
   def defaultStaticSynchronizerParametersWith(
       topologyChangeDelay: NonNegativeFiniteDuration =
         StaticSynchronizerParameters.defaultTopologyChangeDelay,
+      enableTransparencyChecks: Boolean = false,
       protocolVersion: ProtocolVersion = testedProtocolVersion,
+      synchronizerLimits: SynchronizerLimits = SynchronizerLimits.default,
   ): StaticSynchronizerParameters =
-    StaticSynchronizerParameters(
-      requiredSigningSpecs = SymbolicCryptoProvider.supportedSigningSpecs,
-      requiredEncryptionSpecs = SymbolicCryptoProvider.supportedEncryptionSpecs,
-      requiredSymmetricKeySchemes = SymbolicCryptoProvider.supportedSymmetricKeySchemes,
-      requiredHashAlgorithms = SymbolicCryptoProvider.supportedHashAlgorithms,
-      requiredCryptoKeyFormats = SymbolicCryptoProvider.supportedCryptoKeyFormats,
-      requiredSignatureFormats = SymbolicCryptoProvider.supportedSignatureFormats,
-      topologyChangeDelay = topologyChangeDelay,
-      enableTransparencyChecks = false,
-      protocolVersion = protocolVersion,
-      serial = NonNegativeInt.zero,
-    )
+    StaticSynchronizerParameters
+      .create(
+        requiredSigningSpecs = SymbolicCryptoProvider.supportedSigningSpecs,
+        requiredEncryptionSpecs = SymbolicCryptoProvider.supportedEncryptionSpecs,
+        requiredSymmetricKeySchemes = SymbolicCryptoProvider.supportedSymmetricKeySchemes,
+        requiredHashAlgorithms = SymbolicCryptoProvider.supportedHashAlgorithms,
+        requiredCryptoKeyFormats = SymbolicCryptoProvider.supportedCryptoKeyFormats,
+        requiredSignatureFormats = SymbolicCryptoProvider.supportedSignatureFormats,
+        topologyChangeDelay = topologyChangeDelay,
+        enableTransparencyChecks = enableTransparencyChecks,
+        protocolVersion = protocolVersion,
+        serial = NonNegativeInt.zero,
+        // Used to set protocol limits during testing
+        synchronizerLimits = synchronizerLimits,
+      )
+      .value
 
   lazy val defaultMaxBytesToDecompress: MaxBytesToDecompress = MaxBytesToDecompress(
-    // TODO(i29003): Define our own param for this.
     DynamicSynchronizerParameters.defaultMaxRequestSize.value
   )
+
+  lazy val defaultDecompressionPolicy: DecompressionPolicy =
+    DecompressionPolicy.PerEnvelope(defaultMaxBytesToDecompress)
 
   sealed trait UnsupportedExternalPartyTest
   object UnsupportedExternalPartyTest {
@@ -673,20 +687,28 @@ object BaseTest {
     case object CommandTracking extends UnsupportedExternalPartyTest
     // TODO(i30256): Synchronizer routing for external parties
     case object MultiSynchronizerParties extends UnsupportedExternalPartyTest
-    // TODO(i32169): NUCK Support for external parties
-    case object NuckSupport extends UnsupportedExternalPartyTest
+    // TODO(i32963): Support malicious nodes for external parties
+    case object UsesMaliciousNode extends UnsupportedExternalPartyTest
+
   }
 
   lazy val testedProtocolVersion: ProtocolVersion = ProtocolVersion.forSynchronizer
 
-  def testedPartiesKind(hashingSchemeVersion: HashingSchemeVersion): PartyKind = sys.env
-    .get("CANTON_TEST_EXTERNAL_PARTIES")
-    .filter(_ == "true")
-    .map[PartyKind](_ => PartyKind.External(hashingSchemeVersion))
-    .getOrElse[PartyKind](PartyKind.Local)
+  /** True when the test run is configured for external parties. */
+  val cantonTestExternalParties: Boolean =
+    sys.env.get("CANTON_TEST_EXTERNAL_PARTIES").contains("true")
+
+  def testedPartiesKind(hashingSchemeVersion: HashingSchemeVersion): PartyKind =
+    if (cantonTestExternalParties) PartyKind.External(hashingSchemeVersion)
+    else PartyKind.Local
 
   lazy val testedProtocolVersionValidation: ProtocolVersionValidation =
     ProtocolVersionValidation(testedProtocolVersion)
+
+  lazy val testedTopologyTransactionContext: TopologyTransactionDeserializationContext =
+    TopologyTransactionDeserializationContext(testedTopologyLimits)
+
+  lazy val testedTopologyLimits: TopologyLimitsView = testedSynchronizerLimits.topologyLimitsView
 
   lazy val testedReleaseProtocolVersion: ReleaseProtocolVersion = ReleaseProtocolVersion(
     testedProtocolVersion
@@ -697,6 +719,7 @@ object BaseTest {
   lazy val CantonTestsLF23Path: String = getResourcePath("CantonTestsLF23-1.0.0.dar")
   lazy val CantonLfDev: String = getResourcePath("CantonLfDev-1.0.0.dar")
   lazy val CantonLfV21: String = getResourcePath("CantonLfV21-1.0.0.dar")
+  lazy val ExternalCallTestPath: String = getResourcePath("ExternalCallTest-1.0.0.dar")
   lazy val PerformanceTestPath: String = getResourcePath("PerformanceTest.dar")
   // TODO(#25385): Deduplicate these upgrading test DARs
   lazy val FooV1Path: String = getResourcePath("foo-0.0.1.dar")
@@ -718,6 +741,7 @@ object BaseTest {
   lazy val SubViewsAssetV2Path: String = getResourcePath("sub-views-asset-2.0.0.dar")
   lazy val SubViewsMainV1Path: String = getResourcePath("sub-views-main-1.0.0.dar")
   lazy val UniversalPath: String = getResourcePath("universal.dar")
+  lazy val TransactionLimitsPath: String = getResourcePath("TransactionLimitTests-1.0.0.dar")
 
   def getResourcePath(name: String): String =
     Option(getClass.getClassLoader.getResource(name))
@@ -736,7 +760,7 @@ object BaseTest {
             fail(s"An exception of type $c was expected, but no exception was thrown.")
           case Failure(c(t)) => Success(assertion(t))
           case Failure(t) => fail(s"Exception has wrong type. Expected type: $c.", t)
-        }(loggerFactory.directExecutionContext),
+        }(directExecutionContext),
         loggerFactory.checkLogsInternalError(assertion),
       )
 
@@ -755,7 +779,7 @@ object BaseTest {
               fail(s"An exception of type $c was expected, but instead a value was returned: $x")
             case Failure(c(t)) => Success(UnlessShutdown.Outcome(assertion(t)))
             case Failure(t) => fail(s"Exception has wrong type. Expected type: $c.", t)
-          }(loggerFactory.directExecutionContext),
+          }(directExecutionContext),
           loggerFactory.checkLogsInternalError(assertion),
         )
       } yield ()
@@ -819,7 +843,7 @@ object BaseTest {
 
 }
 
-trait BaseTestWordSpec extends BaseTest with AnyWordSpecLike {
+trait BaseTestWordSpec extends BaseTest with AnyWordSpecLike with ProtocolVersionSuiteChecks {
   def checkAllLaws(name: String, ruleSet: Laws#RuleSet)(implicit position: Position): Unit =
     for ((id, prop) <- ruleSet.all.properties) {
       (name + "." + id) in {

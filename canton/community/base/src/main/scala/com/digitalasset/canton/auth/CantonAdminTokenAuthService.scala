@@ -25,7 +25,7 @@ class CantonAdminTokenAuthService(
   override def decodeToken(
       authToken: Option[String],
       serviceName: String,
-  )(implicit traceContext: TraceContext): Future[ClaimSet] = {
+  )(implicit traceContext: TraceContext): Future[AuthService.Result] = {
     val bearerTokenRegex = "Bearer (.*)".r
     val authTokenOpt = for {
       authKey <- authToken
@@ -42,13 +42,18 @@ class CantonAdminTokenAuthService(
     else
       adminParty.map(ClaimActAsParty.apply).toList
 
-  private val adminClaim = Option.when(adminTokenConfig.adminClaim)(ClaimAdmin).toList
+  private val adminClaim = Option
+    .when(adminTokenConfig.adminClaim)(ClaimAdmin :: ClaimApiArea.admin)
+    .toList
+    .flatten
 
   private val permit = Future.successful(
-    ClaimSet.Claims.Empty.copy(
-      claims = List[Claim](ClaimPublic) ++ partyClaim ++ adminClaim
+    AuthService.Result(
+      ClaimSet.Claims.Empty.copy(
+        claims = ClaimApiArea.user ++ partyClaim ++ adminClaim
+      )
     )
   )
 
-  private val deny = Future.successful(ClaimSet.Unauthenticated: ClaimSet)
+  private val deny = Future.successful(AuthService.Result(ClaimSet.Unauthenticated))
 }

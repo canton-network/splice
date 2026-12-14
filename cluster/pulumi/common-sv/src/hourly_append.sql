@@ -4,22 +4,15 @@ BEGIN
   DECLARE max_available_timestamp TIMESTAMP;
   DECLARE max_closed_timestamp TIMESTAMP;
 
-  -- 1. Check if production table exists; if not, create shell table
-  IF NOT EXISTS (
-    SELECT 1 
-    FROM {{prodInfoSchema}}
-    WHERE table_name = '{{tableName}}'
-  ) THEN
-    CREATE TABLE {{prodTable}}
-    PARTITION BY record_date AS 
-    SELECT 
-      *, 
-      {{recordDateExpr}} AS record_date
-    FROM {{stagingTable}} AS staging
-    WHERE 1 = 0;
-  END IF;
+  {{createProdTable}}
 
-  -- 2. Create central watermark tracking table using INT64 (microseconds)
+  {{checkProdSchema}}
+
+  -- 2. Create central watermark tracking table using INT64 (microseconds).
+  -- It is append-only: each append adds a row and the watermark of a
+  -- table is its MAX(last_watermark_time). The appends of all tables run
+  -- at the same minute, and concurrent UPDATEs of this table fail with
+  -- "Could not serialize access", where concurrent INSERTs don't.
   CREATE TABLE IF NOT EXISTS {{watermarksTable}} (
     table_name STRING,
     last_watermark_time INT64
@@ -63,8 +56,8 @@ BEGIN
 
   -- 6. Filter incremental data with Primary Key Deduplication & Partition Pruning
   CREATE TEMP TABLE temp_incremental AS (
-    SELECT 
-      staging.*, 
+    SELECT
+      {{stagingColumns}},
       {{recordDateExpr}} AS record_date
     FROM {{stagingTable}} AS staging
     WHERE (
@@ -84,16 +77,29 @@ BEGIN
     ) = 1
   );
 
-  -- 7. Perform append and update watermark if valid new records exist
-  IF EXISTS (SELECT 1 FROM temp_incremental) THEN
-    
-    INSERT INTO {{prodTable}}
-    SELECT * FROM temp_incremental;
+  -- 7. Perform append and advance watermark if valid new records exist,
+  -- in one transaction: if the script fails after appending, e.g. on
+  -- the watermark, the append must not be committed, or the next run
+  -- appends the same rows again
+  BEGIN TRANSACTION;
 
-    UPDATE {{watermarksTable}}
-    SET last_watermark_time = UNIX_MICROS(max_closed_timestamp)
-    WHERE table_name = '{{tableName}}'
-    AND last_watermark_time < UNIX_MICROS(max_closed_timestamp);
+  IF EXISTS (SELECT 1 FROM temp_incremental) THEN
+
+    -- by column name: columns added to production since it was
+    -- created come after record_date
+    INSERT INTO {{prodTable}} (
+      {{columns}},
+      record_date
+    )
+    SELECT
+      {{columns}},
+      record_date
+    FROM temp_incremental;
+
+    INSERT INTO {{watermarksTable}} (table_name, last_watermark_time)
+    VALUES ('{{tableName}}', UNIX_MICROS(max_closed_timestamp));
 
   END IF;
+
+  COMMIT TRANSACTION;
 END;

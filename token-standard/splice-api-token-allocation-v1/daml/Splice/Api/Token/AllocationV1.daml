@@ -17,6 +17,7 @@ import Splice.Api.Token.HoldingV1 (Holding, InstrumentId)
 data Reference = Reference with
     id : Text
       -- ^ The key that identifies the data. Can be set to the empty string if the contract-id is provided and is sufficient.
+      -- MUST be at most 255 characters long.
     cid : Optional AnyContractId
       -- ^ Optional contract-id to use for referring to contracts.
       --
@@ -71,6 +72,7 @@ data AllocationSpecification = AllocationSpecification with
       -- ^ The settlement for whose execution the assets are being allocated.
     transferLegId : Text
       -- ^ A unique identifer for the transfer leg within the settlement.
+      -- MUST be at most 255 characters long.
     transferLeg : TransferLeg
       -- ^ The transfer for which the assets are being allocated.
   deriving (Show, Eq)

@@ -6,9 +6,16 @@
     "imageRepo",
     "participantAdminUserNameFrom",
     "persistence",
-    "imageName"
+    "imageName",
+    "nodeIdentifier",
+    "enableAutoInit",
+    "enableTopologyKeyMonitorAccess"
   ],
   "properties": {
+    "nodeIdentifier": {
+      "type": "string",
+      "minLength": 1
+    },
     "securityContexts": {
       "type": ["object"],
       "properties": {
@@ -33,6 +40,9 @@
     "serviceAccountName": {
       "type": "string"
     },
+    "automountServiceAccountToken": {
+      "type": "boolean"
+    },
     "imageRepo": {
       "type": "string"
     },
@@ -55,6 +65,9 @@
       "type": "object"
     },
     "enableHealthProbes": {
+      "type": "boolean"
+    },
+    "httpHealthProbes": {
       "type": "boolean"
     },
     "enablePostgresMetrics": {
@@ -91,6 +104,12 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 65535
+        },
+        "bootstrapDatabaseName": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
         },
         "initImageName": {
           "type": "string"
@@ -155,10 +174,19 @@
     "disableAuth": {
       "type": "boolean"
     },
+    "enableKeyDownload": {
+      "type": "boolean"
+    },
+    "enableAutoInit": {
+      "type": "boolean"
+    },
+    "enableRepairCommands": {
+      "type": "boolean"
+    },
     "if": {
       "properties": {
         "disableAuth": {
-          "const": "true"
+          "const": true
         }
       }
     },
@@ -212,11 +240,84 @@
     "tolerations": {
       "type": "array"
     },
+    "priorityClassName": {
+      "type": "string"
+    },
     "nodeSelector": {
       "type": "object"
     },
     "affinity": {
       "type": "object"
+    },
+    "adminApi": {
+      "type": "object",
+      "description": "Configuration parameters for the participant Admin API",
+      "properties": {
+        "disableAuth": {
+          "type": "boolean"
+        },
+        "auth": {
+          "type": "object",
+          "required": ["jwksUrl", "targetAudience", "user"],
+          "properties": {
+            "jwksUrl": {
+              "type": "string"
+            },
+            "targetAudience": {
+              "type": "string"
+            },
+            "user": {
+              "type": "string"
+            },
+            "additionalUsers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "enableTopologyKeyMonitorAccess": {
+      "type": "boolean"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["disableAuth"],
+            "properties": {
+              "disableAuth": {
+                "const": true
+              }
+            }
+          },
+          {
+            "required": ["adminApi"],
+            "properties": {
+              "adminApi": {
+                "required": ["disableAuth"],
+                "properties": {
+                  "disableAuth": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "else": {
+        "required": ["adminApi"],
+        "properties": {
+          "adminApi": {
+            "required": ["auth"]
+          }
+        }
+      }
+    }
+  ]
 }

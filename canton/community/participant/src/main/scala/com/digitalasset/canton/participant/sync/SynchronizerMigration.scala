@@ -10,13 +10,12 @@ import cats.syntax.foldable.*
 import cats.syntax.functor.*
 import cats.syntax.traverse.*
 import com.daml.nameof.NameOf.functionFullName
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.base.error.{ErrorCategory, ErrorCode, Explanation}
 import com.digitalasset.canton.SynchronizerAlias
-import com.digitalasset.canton.common.sequencer.grpc.SequencerInfoLoader
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.error.{CantonError, ContextualizedCantonError, ParentCantonError}
-import com.digitalasset.canton.lifecycle.{CloseContext, FlagCloseable, FutureUnlessShutdown}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown}
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.admin.inspection.SyncStateInspection
 import com.digitalasset.canton.participant.admin.inspection.SyncStateInspection.{
@@ -24,7 +23,11 @@ import com.digitalasset.canton.participant.admin.inspection.SyncStateInspection.
   SyncStateInspectionError,
 }
 import com.digitalasset.canton.participant.admin.repair.RepairService
-import com.digitalasset.canton.participant.store.SynchronizerConnectionConfigStore
+import com.digitalasset.canton.participant.commitment.AcsCommitmentProcessorManager
+import com.digitalasset.canton.participant.store.{
+  StoredSynchronizerConnectionConfig,
+  SynchronizerConnectionConfigStore,
+}
 import com.digitalasset.canton.participant.sync.SyncServiceError.{
   MigrationErrors,
   SyncServiceUnknownSynchronizer,
@@ -36,20 +39,20 @@ import com.digitalasset.canton.participant.sync.SynchronizerMigrationError.Inval
 import com.digitalasset.canton.participant.synchronizer.{
   SynchronizerAliasManager,
   SynchronizerConnectionConfig,
-  SynchronizerRegistryError,
   SynchronizerRegistryHelpers,
 }
-import com.digitalasset.canton.sequencing.SequencerConnectionValidation
 import com.digitalasset.canton.topology.{
   ConfiguredPhysicalSynchronizerId,
   KnownPhysicalSynchronizerId,
   PhysicalSynchronizerId,
   SynchronizerId,
+  UnknownPhysicalSynchronizerId,
 }
 import com.digitalasset.canton.tracing.{TraceContext, Traced}
 import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
 import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.canton.util.{MonadUtil, ReassignmentTag, SameReassignmentType}
+import com.digitalasset.nonempty.NonEmpty
 
 import scala.concurrent.ExecutionContext
 
@@ -63,6 +66,7 @@ sealed trait SynchronizerMigrationError
   */
 class SynchronizerMigration(
     aliasManager: SynchronizerAliasManager,
+    connectionsManager: SynchronizerConnectionsManager,
     synchronizerConnectionConfigStore: SynchronizerConnectionConfigStore,
     inspection: SyncStateInspection,
     repair: RepairService,
@@ -71,7 +75,6 @@ class SynchronizerMigration(
       SynchronizerMigrationError,
       Unit,
     ],
-    sequencerInfoLoader: SequencerInfoLoader,
     override val timeouts: ProcessingTimeout,
     override val loggerFactory: NamedLoggerFactory,
 )(implicit executionContext: ExecutionContext)
@@ -116,21 +119,16 @@ class SynchronizerMigration(
         .getAllFor(source.unwrap)
         .fold(
           err => SourceSynchronizerIdUnknown(err.alias).asLeft,
-          connections => {
-            if (connections.isEmpty)
-              InvalidArgument.UnknownSourceSynchronizer(source).asLeft
-            else {
-              connections.filter(_.status.canMigrateFrom) match {
-                case Nil => InvalidSynchronizerConfigStatuses(source, Nil).asLeft
-                case Seq(connection) => connection.asRight
-                case other =>
-                  InvalidSynchronizerConfigStatuses(
-                    source,
-                    other.map(c => (c.configuredPsid, c.status)),
-                  ).asLeft
-              }
-            }
-          },
+          connections =>
+            connections.filter(_.status.canMigrateFrom) match {
+              case Nil => InvalidSynchronizerConfigStatuses(source, Nil).asLeft
+              case Seq(connection) => connection.asRight
+              case other =>
+                InvalidSynchronizerConfigStatuses(
+                  source,
+                  other.map(c => (c.configuredPsid, c.status)),
+                ).asLeft
+            },
         )
 
       sourceConnection <- EitherT.fromEither[FutureUnlessShutdown](sourceConnectionE).map(Source(_))
@@ -178,6 +176,32 @@ class SynchronizerMigration(
       )
   }
 
+  /** Target connection, if registered, with or without its physical synchronizer id. */
+  private def lookupTargetConfig(
+      target: Target[SynchronizerConnectionConfig],
+      targetPsid: Target[PhysicalSynchronizerId],
+  ): Option[Target[StoredSynchronizerConnectionConfig]] = {
+    val alias = target.unwrap.synchronizerAlias
+    synchronizerConnectionConfigStore
+      .get(alias, KnownPhysicalSynchronizerId(targetPsid.unwrap))
+      .orElse(synchronizerConnectionConfigStore.get(alias, UnknownPhysicalSynchronizerId))
+      .toOption
+      .map(Target(_))
+  }
+
+  /** Sets the physical synchronizer id of a target connection registered without a handshake. */
+  private def setTargetPsidIfUnknown(
+      targetConfig: Target[StoredSynchronizerConnectionConfig],
+      targetPsid: Target[PhysicalSynchronizerId],
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, SynchronizerMigrationError, Unit] =
+    if (targetConfig.unwrap.configuredPsid == UnknownPhysicalSynchronizerId)
+      synchronizerConnectionConfigStore
+        .setPhysicalSynchronizerId(targetConfig.unwrap.config.synchronizerAlias, targetPsid.unwrap)
+        .leftMap[SynchronizerMigrationError](err => InternalError.Generic(err.toString))
+    else EitherT.rightT[FutureUnlessShutdown, SynchronizerMigrationError](())
+
   /** Checks whether the migration is possible:
     *   - Participant needs to be disconnected from both synchronizers.
     *   - No in-flight submission (except if `force = true`)
@@ -192,34 +216,17 @@ class SynchronizerMigration(
   ): EitherT[
     FutureUnlessShutdown,
     SyncServiceError,
-    Target[SequencerInfoLoader.SequencerAggregatedInfo],
+    Target[PhysicalSynchronizerId],
   ] =
     for {
-      targetSynchronizerInfo <- target.traverse(synchronizerConnectionConfig =>
-        synchronizeWithClosing(functionFullName)(
-          sequencerInfoLoader
-            .loadAndAggregateSequencerEndpoints(
-              synchronizerConnectionConfig.synchronizerAlias,
-              synchronizerConnectionConfig.psid,
-              synchronizerConnectionConfig.sequencerConnections,
-              SequencerConnectionValidation.Active,
-            )(traceContext, CloseContext(this))
-            .leftMap[SyncServiceError] { err =>
-              val error = SynchronizerRegistryError.ConnectionErrors.FailedToConnectToSequencer
-                .Error(SynchronizerRegistryError.fromSequencerInfoLoaderError(err).cause)
-              SyncServiceError
-                .SyncServiceFailedSynchronizerConnection(
-                  synchronizerConnectionConfig.synchronizerAlias,
-                  error,
-                )
-            }
-        )
+      targetPsid <- target.traverse(synchronizerConnectionConfig =>
+        connectionsManager.getPsid(synchronizerConnectionConfig)
       )
       _ <- synchronizeWithClosing(functionFullName)(
         aliasManager
           .processHandshake(
             target.unwrap.synchronizerAlias,
-            targetSynchronizerInfo.unwrap.psid,
+            targetPsid.unwrap,
           )
           .leftMap(SynchronizerRegistryHelpers.fromSynchronizerAliasManagerError)
           .leftMap[SyncServiceError](err =>
@@ -253,7 +260,7 @@ class SynchronizerMigration(
                 .Error(source.unwrap),
             )
             .leftWiden[SyncServiceError]
-    } yield targetSynchronizerInfo
+    } yield targetPsid
 
   /** Count all in-flight transactions for the given alias. To be on the safe side, we sum over all
     * physical instances.
@@ -277,6 +284,8 @@ class SynchronizerMigration(
       source: Source[SynchronizerAlias],
       target: Target[SynchronizerConnectionConfig],
       targetPsid: Target[PhysicalSynchronizerId],
+      forceRepairWhenTopologyTransactionAtLedgerEnd: Boolean,
+      commitmentProcessorManager: AcsCommitmentProcessorManager,
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SynchronizerMigrationError, Unit] = {
@@ -289,45 +298,50 @@ class SynchronizerMigration(
       for {
         // check that the request makes sense
         sourcePsid <- checkMigrationRequest(source, target, targetPsid.map(_.logical))
+
+        // stop the commitment pipeline for the source synchronizer
+        _ = sourcePsid.unwrap.toOption.foreach { source =>
+          commitmentProcessorManager.closePipelineForSynchronizer(source.logical)
+        }
+
         // check if the target alias already exists.
-        targetStatusO = target.traverse(config =>
-          synchronizerConnectionConfigStore
-            .get(config.synchronizerAlias, KnownPhysicalSynchronizerId(targetPsid.unwrap))
-            .toOption
-            .map(_.status)
-        )
+        targetConfigO = lookupTargetConfig(target, targetPsid)
         // check if we are already active on the target synchronizer
-        _ <- targetStatusO.fold {
+        _ <- targetConfigO.fold {
           // synchronizer not yet configured, add the configuration
           registerNewSynchronizer(target, targetPsid.value)
-        } { targetStatus =>
+        } { targetConfig =>
+          val targetStatus = targetConfig.map(_.status)
           logger.debug(s"Checking status of target synchronizer ${target.unwrap.synchronizerAlias}")
-          EitherT.fromEither[FutureUnlessShutdown](
-            for {
-              // check target status
-              _ <- Either.cond(
-                targetStatus.unwrap.canMigrateTo,
-                (),
-                InvalidArgument.InvalidSynchronizerConfigStatus(
-                  target.map(_.synchronizerAlias),
-                  targetStatus,
-                ),
-              )
-              // check stored alias if it exists
-              _ <- aliasManager.synchronizerIdForAlias(target.unwrap.synchronizerAlias).traverse_ {
-                storedSynchronizerId =>
-                  Either.cond(
-                    targetPsid.unwrap.logical == storedSynchronizerId,
-                    (),
-                    InvalidArgument.ExpectedSynchronizerIdsDiffer(
-                      target.map(_.synchronizerAlias),
-                      storedSynchronizerId,
-                      targetPsid.map(_.logical),
-                    ),
-                  )
-              }
-            } yield ()
-          )
+          EitherT
+            .fromEither[FutureUnlessShutdown](
+              for {
+                // check target status
+                _ <- Either.cond(
+                  targetStatus.unwrap.canMigrateTo,
+                  (),
+                  InvalidArgument.InvalidSynchronizerConfigStatus(
+                    target.map(_.synchronizerAlias),
+                    targetStatus,
+                  ),
+                )
+                // check stored alias if it exists
+                _ <- aliasManager
+                  .synchronizerIdForAlias(target.unwrap.synchronizerAlias)
+                  .traverse_ { storedSynchronizerId =>
+                    Either.cond(
+                      targetPsid.unwrap.logical == storedSynchronizerId,
+                      (),
+                      InvalidArgument.ExpectedSynchronizerIdsDiffer(
+                        target.map(_.synchronizerAlias),
+                        storedSynchronizerId,
+                        targetPsid.map(_.logical),
+                      ),
+                    )
+                  }
+              } yield ()
+            )
+            .flatMap(_ => setTargetPsidIfUnknown(targetConfig, targetPsid))
         }
         _ <- updateSynchronizerStatus(
           target.map(_.synchronizerAlias),
@@ -346,7 +360,12 @@ class SynchronizerMigration(
       sourcePsid <- synchronizeWithClosing(functionFullName)(prepare())
       sourceLsid <- source.traverse(getSynchronizerId(_))
       _ <- prepareSynchronizerConnection(Traced(target.unwrap.synchronizerAlias))
-      _ <- migrateContracts(source, sourceLsid, targetPsid.map(_.logical))
+      _ <- migrateContracts(
+        source,
+        sourceLsid,
+        targetPsid.map(_.logical),
+        forceRepairWhenTopologyTransactionAtLedgerEnd,
+      )
       _ <- updateSynchronizerStatus(
         target.map(_.synchronizerAlias),
         targetPsid.map(KnownPhysicalSynchronizerId(_): ConfiguredPhysicalSynchronizerId),
@@ -377,6 +396,7 @@ class SynchronizerMigration(
       sourceAlias: Source[SynchronizerAlias],
       source: Source[SynchronizerId],
       target: Target[SynchronizerId],
+      forceRepairWhenTopologyTransactionAtLedgerEnd: Boolean,
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SynchronizerMigrationError, Unit] =
@@ -403,6 +423,7 @@ class SynchronizerMigration(
               source,
               target,
               skipInactive = true,
+              forceRepairWhenTopologyTransactionAtLedgerEnd,
             )
           )
             .leftMap[SynchronizerMigrationError](

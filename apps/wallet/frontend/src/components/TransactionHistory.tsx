@@ -11,7 +11,7 @@ import {
   updateIdFromEventId,
 } from '@canton-network/splice-common-frontend';
 import BigNumber from 'bignumber.js';
-import formatISO from 'date-fns/formatISO';
+import { formatISO } from 'date-fns';
 
 import {
   AccountBalanceWallet,
@@ -67,8 +67,8 @@ const TransactionHistory: React.FC = () => {
   const pagedTransactions = txQuery.data ? txQuery.data.pages : [];
 
   return (
-    <Stack mt={4} spacing={4} direction="column" justifyContent="center" id="tx-history">
-      <Typography mt={6} variant="h4">
+    <Stack spacing={4} direction="column" id="tx-history" sx={{ mt: 4, justifyContent: 'center' }}>
+      <Typography variant="h4" sx={{ mt: 6 }}>
         Transaction History
       </Typography>
       {isLoading ? (
@@ -211,7 +211,7 @@ const TransactionIconAction: React.FC<TransactionIconInfoProps> = ({
   }
 
   return (
-    <Stack direction="row" alignItems="center">
+    <Stack direction="row" sx={{ alignItems: 'center' }}>
       <Icon sx={{ marginRight: '16px' }} fontSize="small">
         {icon}
       </Icon>
@@ -267,7 +267,6 @@ const TransactionSubtypeText: React.FC<{ transaction: Transaction; primaryPartyI
       // ExtraTrafficPurchase
       text = 'Extra Traffic Purchase';
       break;
-    // TODO(DACH-NY/canton-network-node#14568): Add frontend tests for the transfer pre-approval tx subtypes
     case 'AmuletRules_CreateTransferPreapproval':
       // TransferPreapprovalCreated
       text = 'Transfer Preapproval Created';
@@ -362,7 +361,6 @@ const TransactionSubtypeText: React.FC<{ transaction: Transaction; primaryPartyI
       break;
     case 'TransferFactory_Transfer': {
       const transfer = toTransfer(transaction);
-      // TODO(DACH-NY/canton-network-node#19607) Improve display
       const target =
         primaryPartyId == transfer.transferInstructionReceiver
           ? `from ${shortenPartyId(transfer.senderId)}`

@@ -37,16 +37,38 @@ import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.CloseVoteRequestTrigger
-import org.lfdecentralizedtrust.splice.util.{Codec, TriggerTestUtil}
+import org.lfdecentralizedtrust.splice.util.{Codec, VoteResultsV1TestUtil, TriggerTestUtil}
 
 import com.digitalasset.canton.console.CommandFailure
 
 import java.util.Optional
 import scala.collection.parallel.CollectionConverters.seqIsParallelizable
+import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.MapHasAsScala
 import scala.jdk.OptionConverters.*
 
-class SvStateManagementIntegrationTest extends SvIntegrationTestBase with TriggerTestUtil {
+class SvStateManagementIntegrationTest
+    extends SvIntegrationTestBase
+    with TriggerTestUtil
+    with VoteResultsV1TestUtil {
+
+  private def checkVoteResultsFromVotesStore()(implicit env: SpliceTestConsoleEnvironment): Unit =
+    clue("The votes store serves the same vote results as the txlog") {
+      val scans = Seq(sv1ScanBackend, sv2ScanBackend)
+      clue("Wait for the votes stores, as the v1 vote results endpoint is unavailable until then") {
+        eventually(timeUntilSuccess = 1.minute) {
+          scans.foreach { scan =>
+            withClue(s"${scan.name} votes store backfilling and transcoding are complete") {
+              scan.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+              scan.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
+            }
+          }
+        }
+      }
+      eventually() {
+        checkVoteResultsV1(scans) should not be empty
+      }
+    }
 
   override protected def runTokenStandardCliSanityCheck: Boolean = false
 
@@ -101,6 +123,17 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
       _ => {
         val voteRequest = sv1Backend.listVoteRequests().loneElement
         sv1Backend.lookupVoteRequest(voteRequest.contractId) shouldBe voteRequest
+        withClue("Scan serves the open vote request, with its created event blob:") {
+          val fromScan = Seq(
+            sv1ScanBackend.listVoteRequestsV1().loneElement,
+            sv1ScanBackend.lookupVoteRequestV1(voteRequest.contractId).value,
+          )
+          fromScan.foreach { scanVoteRequest =>
+            scanVoteRequest.contractId shouldBe voteRequest.contractId
+            scanVoteRequest.payload shouldBe voteRequest.payload
+            scanVoteRequest.createdEventBlob.isEmpty shouldBe false
+          }
+        }
         voteRequest
       },
     )
@@ -118,6 +151,10 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
       "vote request has been rejected because the majority of the votes are negative",
       _ => {
         sv1Backend.listVoteRequests() shouldBe empty withClue "VoteRequests"
+        withClue("Scan no longer serves the closed vote request:") {
+          sv1ScanBackend.listVoteRequestsV1() shouldBe empty
+          sv1ScanBackend.lookupVoteRequestV1(voteRequest.contractId) shouldBe None
+        }
 
         sv1Backend
           .listVoteRequestResults(VoteResultsFilters(accepted = Some(false)), 1)
@@ -130,6 +167,7 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
         ) shouldBe 1L withClue "vote result count"
       },
     )
+    checkVoteResultsFromVotesStore()
   }
 
   "VoteRequest expires with no definitive outcome." in { implicit env =>
@@ -150,7 +188,7 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
         sv1Backend.listVoteRequests().loneElement
       },
     )
-    actAndCheck(
+    actAndCheck(timeUntilSuccess = 40.seconds)(
       "A number of SVs less than the required number of voters cast a vote",
       Seq(sv1Backend, sv2Backend).par.foreach { sv =>
         sv.castVote(
@@ -171,6 +209,7 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
           .outcome shouldBe a[VRO_Expired]
       },
     )
+    checkVoteResultsFromVotesStore()
   }
 
   "VoteRequest expires with a definitive outcome." in { implicit env =>
@@ -212,6 +251,7 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
           .outcome shouldBe a[VRO_Rejected]
       },
     )
+    checkVoteResultsFromVotesStore()
   }
 
   "SVs can update their AmuletPriceVote contracts" in { implicit env =>
@@ -397,6 +437,7 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
           sv1Backend.getDsoInfo().dsoRules.payload.config.nextScheduledSynchronizerUpgrade,
           sv1Backend.getDsoInfo().dsoRules.payload.config.voteCooldownTime,
           sv1Backend.getDsoInfo().dsoRules.payload.config.nextScheduledLogicalSynchronizerUpgrade,
+          sv1Backend.getDsoInfo().dsoRules.payload.config.svOperationsSwitchOverTimes,
         )
 
         val action: ActionRequiringConfirmation =
@@ -436,6 +477,13 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
           .payload
           .config
           .numUnclaimedRewardsThreshold shouldBe initialNumUnclaimedRewardsThreshold
+        withClue("Scan serves the current vote request contract under its tracking id:") {
+          val current = sv1ScanBackend.lookupVoteRequestV1(voteRequestCid).value
+          current.contractId should not be voteRequestCid
+          current.payload.trackingCid.toScala shouldBe Some(voteRequestCid)
+          current.payload.votes should have size 2
+          sv1ScanBackend.listVoteRequestsV1().map(_.contractId) should contain(current.contractId)
+        }
       },
     )
 
@@ -506,6 +554,10 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
       initialConfig.externalPartyConfigStateTickDuration,
       initialConfig.rewardConfig,
       initialConfig.transferPreapprovalBaseDuration,
+      initialConfig.developmentFundManagerBlacklist,
+      initialConfig.minDevelopmentFundMintingDelay,
+      initialConfig.amuletSwitchOverTimes,
+      initialConfig.governanceLockConfig,
     )
 
     val (_, voteRequestCid) = actAndCheck(
@@ -603,6 +655,7 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
         )
       }
     }
+    checkVoteResultsFromVotesStore()
 
   }
 
@@ -675,6 +728,8 @@ class SvStateManagementIntegrationTest extends SvIntegrationTestBase with Trigge
   "Vote requests expire" in { implicit env =>
     clue("Initialize DSO with 2 SVs") {
       startAllSync(
+        // sv1's scan is required for sv2's onboarding
+        sv1ScanBackend,
         sv1Backend,
         sv2Backend,
       )

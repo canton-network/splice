@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.sv.onboarding
 
 import cats.implicits.{catsSyntaxApplicativeError, toTraverseOps}
+import com.digitalasset.canton.admin.api.client.data.NodeStatus
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
@@ -11,12 +12,11 @@ import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.util.ShowUtil.*
+import io.grpc.Status
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.{
-  LegacySequencerConfig,
   MediatorConfig,
   PhysicalSynchronizerNodeConfig,
   ScanConfig,
-  SequencerConfig,
   SequencerConnectionConfig,
   SequencerIdentityConfig,
   SynchronizerNodeConfig,
@@ -34,7 +34,7 @@ import org.lfdecentralizedtrust.splice.sv.onboarding.SynchronizerNodeReconciler.
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
 import org.lfdecentralizedtrust.splice.sv.util.SvUtil
-import org.lfdecentralizedtrust.splice.sv.util.SvUtil.{LocalMediatorConfig, LocalSequencerConfig}
+import org.lfdecentralizedtrust.splice.sv.util.SvUtil.LocalMediatorConfig
 import org.lfdecentralizedtrust.splice.util.PrettyInstances.*
 
 import java.lang
@@ -46,64 +46,46 @@ import scala.jdk.OptionConverters.{RichOption, RichOptional}
 class SynchronizerNodeReconciler(
     dsoStore: SvDsoStore,
     connection: SpliceLedgerConnection,
-    versionSupport: PackageVersionSupport,
     clock: Clock,
     retryProvider: RetryProvider,
     val loggerFactory: NamedLoggerFactory,
-    migrationId: Long,
     scanConfig: SvScanConfig,
+    packageVersionSupport: PackageVersionSupport,
 ) extends NamedLogging {
 
   private val svParty = dsoStore.key.svParty
   private val dsoParty = dsoStore.key.dsoParty
 
   def reconcileSynchronizerNodeConfigIfRequired(
-      synchronizerNodes: Option[LocalSynchronizerNodes[LocalSynchronizerNode]],
+      synchronizerNodes: LocalSynchronizerNodes[LocalSynchronizerNode],
       synchronizerId: SynchronizerId,
       state: SynchronizerNodeState,
   )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Unit] = {
-    val currentNode = synchronizerNodes.map(_.current)
+    val currentNode = synchronizerNodes.current
     def setConfigIfRequired() = for {
-      localSequencerConfig <- SvUtil.getSequencerConfig(currentNode, migrationId)
-      localMediatorConfig <- SvUtil.getMediatorConfig(currentNode)
+      localSequencerConfig <- SvUtil.getSequencerConfig(Some(currentNode))
+      localMediatorConfig <- SvUtil.getMediatorConfig(Some(currentNode))
       localScanConfig = java.util.Optional.of(new ScanConfig(scanConfig.publicUrl.toString()))
       rulesAndState <- dsoStore.getDsoRulesWithSvNodeState(svParty)
       nodeState = rulesAndState.svNodeState.payload
-      // TODO(DACH-NY/canton-network-node#4901): do not use default, but reconcile all configured domains
       synchronizerNodeConfig = nodeState.state.synchronizerNodes.asScala
         .get(synchronizerId.toProtoPrimitive)
-      sequencerConfig = synchronizerNodeConfig.flatMap(_.sequencer.toScala)
       existingSequencerIdentityConfig = synchronizerNodeConfig.flatMap(_.sequencerIdentity.toScala)
       mediatorConfig = synchronizerNodeConfig.flatMap(_.mediator.toScala)
       existingScanConfig = synchronizerNodeConfig.flatMap(_.scan.toScala).toJava
-      existingSequencerConfig = sequencerConfig.map(c =>
-        LocalSequencerConfig(c.sequencerId, c.url, c.migrationId)
-      )
       existingMediatorConfig = mediatorConfig.map(c => LocalMediatorConfig(c.mediatorId))
-      existingLegacySequencerConfig = synchronizerNodeConfig.flatMap(
-        _.legacySequencerConfig.toScala
-      )
       shouldMarkSequencerAsOnboarded = state match {
         case SynchronizerNodeState.OnboardedAfterDelay |
             SynchronizerNodeState.OnboardedImmediately =>
           existingSequencerIdentityConfig
             .flatMap(_.availableAfter.toScala)
-            .orElse(sequencerConfig.flatMap(_.availableAfter.toScala))
             .isEmpty
         case SynchronizerNodeState.Onboarding(_) =>
           false
       }
-      updatedSequencerConfigUpdate =
-        updateLegacySequencerConfig(
-          existingLegacySequencerConfig
-        )
-      _ = ensureSequencerUrlIsDifferentWhenSynchronizerUpgraded(
-        existingSequencerConfig,
-        localSequencerConfig,
-      )
       existingPhysicalSynchronizers = synchronizerNodeConfig.flatMap(
         _.physicalSynchronizers.toScala
       )
@@ -113,13 +95,17 @@ class SynchronizerNodeReconciler(
         scalaExistingPhysicalSynchronizers,
         state,
       )
+      sequencerIdentityChanged = existingSequencerIdentityConfig.map(
+        _.sequencerId
+      ) != localSequencerConfig.map(
+        _.sequencerId
+      )
       _ <-
         if (
-          existingSequencerConfig != localSequencerConfig ||
+          sequencerIdentityChanged ||
           existingMediatorConfig != localMediatorConfig ||
           existingScanConfig != localScanConfig ||
           shouldMarkSequencerAsOnboarded ||
-          updatedSequencerConfigUpdate.isRight ||
           scalaExistingPhysicalSynchronizers != localPhysicalSynchronizers
         ) {
           def setConfig(
@@ -128,29 +114,33 @@ class SynchronizerNodeReconciler(
               nodeConfig: SynchronizerNodeConfig,
           )(implicit tc: TraceContext) = {
             logger.info(show"Setting domain node config to $nodeConfig")
-            val cmd = rulesAndState.dsoRules.exercise(
-              _.exerciseDsoRules_SetSynchronizerNodeConfig(
-                svParty.toProtoPrimitive,
-                synchronizerId.toProtoPrimitive,
-                nodeConfig,
-                rulesAndState.svNodeState.contractId,
+            for {
+              otherSvNodeStateCids <- SynchronizerNodeConfigClient.otherSvNodeStateCids(
+                dsoStore,
+                svParty,
+                packageVersionSupport,
+                clock.now,
               )
-            )
-            connection
-              .submit(Seq(svParty), Seq(dsoParty), cmd)
-              .noDedup
-              .yieldResult()
+              cmd = rulesAndState.dsoRules.exercise(
+                _.exerciseDsoRules_SetSynchronizerNodeConfig(
+                  svParty.toProtoPrimitive,
+                  synchronizerId.toProtoPrimitive,
+                  nodeConfig,
+                  rulesAndState.svNodeState.contractId,
+                  otherSvNodeStateCids.cids,
+                )
+              )
+              _ <- connection
+                .submit(Seq(svParty), Seq(dsoParty), cmd)
+                .noDedup
+                .withPreferredPackage(otherSvNodeStateCids.preferredPackageIds)
+                .yieldResult()
+            } yield ()
           }
 
           val sequencerAvailableAfter: Option[Instant] = localSequencerConfig.flatMap { _ =>
             val sequencerAvailabilityDelay =
-              currentNode
-                .map(_.sequencerAvailabilityDelay)
-                .getOrElse(
-                  sys.error(
-                    "synchronizerNode is not expected to be empty."
-                  )
-                )
+              currentNode.sequencerAvailabilityDelay
             state match {
               case SynchronizerNodeState.OnboardedAfterDelay =>
                 Some(clock.now.toInstant.plus(sequencerAvailabilityDelay))
@@ -161,38 +151,23 @@ class SynchronizerNodeReconciler(
             }
           }
 
-          // When physical synchronizers with sequencerIdentity is supported,
-          // prefer setting sequencerIdentity over the legacy sequencer field.
           val sequencerIdentityConfig: java.util.Optional[SequencerIdentityConfig] =
-            if (localPhysicalSynchronizers.isDefined) {
-              localSequencerConfig
-                .map(c =>
-                  new SequencerIdentityConfig(
-                    c.sequencerId,
-                    existingSequencerIdentityConfig
-                      .flatMap(_.availableAfter.toScala)
-                      .orElse(sequencerAvailableAfter)
-                      .toJava,
-                  )
+            localSequencerConfig
+              .map(c =>
+                new SequencerIdentityConfig(
+                  c.sequencerId,
+                  existingSequencerIdentityConfig
+                    .flatMap(_.availableAfter.toScala)
+                    .orElse(sequencerAvailableAfter)
+                    .toJava,
                 )
-                .toJava
-            } else {
-              synchronizerNodeConfig.flatMap(_.sequencerIdentity.toScala).toJava
-            }
+              )
+              .toJava
 
           val nodeConfig = new SynchronizerNodeConfig(
             synchronizerNodeConfig.map(_.cometBft).getOrElse(SvUtil.emptyCometBftConfig),
-            localSequencerConfig.map { c =>
-              new SequencerConfig(
-                c.migrationId,
-                c.sequencerId,
-                c.url,
-                sequencerConfig
-                  .flatMap(_.availableAfter.toScala)
-                  .orElse(sequencerAvailableAfter)
-                  .toJava,
-              )
-            }.toJava,
+            // deprecated in favor of the sequencerIdentityConfig and physicalSynchronizers
+            None.toJava,
             localMediatorConfig
               .map(c =>
                 new MediatorConfig(
@@ -201,13 +176,14 @@ class SynchronizerNodeReconciler(
               )
               .toJava,
             localScanConfig,
-            updatedSequencerConfigUpdate.getOrElse(existingLegacySequencerConfig).toJava,
+            // deprecated legacy sequencer config
+            None.toJava,
             sequencerIdentityConfig,
             localPhysicalSynchronizers
               .map(_.asJava)
               .toJava,
           )
-          setConfig(synchronizerId, rulesAndState, nodeConfig)
+          setConfig(synchronizerId.logical, rulesAndState, nodeConfig)
         } else {
           logger.info(s"Not setting domain node config because it is the same as the existing one.")
           Future.unit
@@ -225,78 +201,100 @@ class SynchronizerNodeReconciler(
   }
 
   private[onboarding] def buildPhysicalSynchronizers(
-      synchronizerNodes: Option[LocalSynchronizerNodes[LocalSynchronizerNode]],
+      synchronizerNodes: LocalSynchronizerNodes[LocalSynchronizerNode],
       existingState: Option[Map[lang.Long, PhysicalSynchronizerNodeConfig]],
       state: SynchronizerNodeState,
   )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Option[Map[lang.Long, PhysicalSynchronizerNodeConfig]]] = {
-    versionSupport
-      .supportsPhysicalSynchronizers(Seq(svParty, dsoParty), clock.now)
-      .map(_.supported)
-      .flatMap { hasSupport =>
-        if (hasSupport) {
-          val currentEntryFuture =
-            synchronizerNodes.map(_.current).traverse { currentNode =>
-              val serialOverride = state match {
-                case SynchronizerNodeState.OnboardedAfterDelay => None
-                case SynchronizerNodeState.OnboardedImmediately => None
-                case SynchronizerNodeState.Onboarding(serial) => Some(serial)
-              }
-              buildNodeConfig(currentNode, serialOverride)
-            }
+    val currentEntryFuture = {
+      val currentNode = synchronizerNodes.current
+      val serialOverride = state match {
+        case SynchronizerNodeState.OnboardedAfterDelay => None
+        case SynchronizerNodeState.OnboardedImmediately => None
+        case SynchronizerNodeState.Onboarding(serial) => Some(serial)
+      }
+      buildNodeConfig(currentNode, serialOverride)
+    }
 
-          val legacyEntryFuture =
-            synchronizerNodes.flatMap(_.legacy).traverse { legacyNode =>
-              buildNodeConfig(legacyNode)
-            }
+    val legacyEntryFuture =
+      synchronizerNodes.legacy.traverse(legacyNode => buildLegacyNodeConfig(legacyNode))
 
-          val additionalLegacyEntriesFuture =
-            MonadUtil.sequentialTraverse(synchronizerNodes.toList.flatMap(_.additionalLegacy)) {
-              legacyNode =>
-                buildNodeConfig(legacyNode)
-            }
-
-          val successorEntryFuture =
-            synchronizerNodes.flatMap(_.successor).flatTraverse { successorNode =>
-              successorNode.sequencerAdminConnection
-                .isNodeInitialized()
-                .attemptT
-                .foldF(
-                  failure =>
-                    currentEntryFuture.map(_.flatMap { case (currentSyncSerial, _) =>
-                      val existingSuccessors =
-                        existingState.map(_.view.filterKeys(_ > currentSyncSerial).toSeq)
-                      logger.info(
-                        s"Failed to get successor status, will keep state with serial > than $currentSyncSerial: $existingSuccessors",
-                        failure,
-                      )
-                      existingSuccessors
-                    }),
-                  {
-                    case true =>
-                      buildNodeConfig(successorNode).map(config => Some(Seq(config)))
-                    case false =>
-                      Future.successful(None)
-                  },
-                )
-            }
-
-          for {
-            currentEntry <- currentEntryFuture
-            legacyEntry <- legacyEntryFuture
-            successorEntry <- successorEntryFuture
-            additionalLegacyEntries <- additionalLegacyEntriesFuture
-          } yield {
-            Some(
-              (legacyEntry.toList ++ currentEntry.toList ++ successorEntry.toList.flatten ++ additionalLegacyEntries).toMap
-            )
-          }
-        } else Future.successful(None)
+    val additionalLegacyEntriesFuture =
+      MonadUtil.sequentialTraverse(synchronizerNodes.additionalLegacy.toList) { legacyNode =>
+        buildLegacyNodeConfig(legacyNode)
       }
 
+    val successorEntryFuture =
+      synchronizerNodes.successor.flatTraverse { successorNode =>
+        successorNode.sequencerAdminConnection
+          .isNodeInitialized()
+          .attemptT
+          .foldF(
+            failure =>
+              currentEntryFuture.map { case (currentSyncSerial, _) =>
+                val existingSuccessors =
+                  existingState.map(_.view.filterKeys(_ > currentSyncSerial).toSeq)
+                logger.info(
+                  s"Failed to get successor status, will keep state with serial > than $currentSyncSerial: $existingSuccessors",
+                  failure,
+                )
+                existingSuccessors
+              },
+            {
+              case true =>
+                buildNodeConfig(successorNode).map(config => Some(Seq(config)))
+              case false =>
+                Future.successful(None)
+            },
+          )
+      }
+
+    for {
+      currentEntry <- currentEntryFuture
+      legacyEntry <- legacyEntryFuture
+      successorEntry <- successorEntryFuture
+      additionalLegacyEntries <- additionalLegacyEntriesFuture
+    } yield {
+      val entries =
+        legacyEntry.toList ++ List(
+          currentEntry
+        ) ++ successorEntry.toList.flatten ++ additionalLegacyEntries
+      val urlToSerials = entries
+        .groupMap { case (_, config) =>
+          config.sequencer.toScala.map(_.url)
+        } { case (serial, _) => serial }
+      urlToSerials.foreach { case (url, serials) =>
+        if (serials.distinct.sizeIs > 1) {
+          sys.error(
+            s"Different serials ${serials.distinct} are configured with the same sequencer url $url"
+          )
+        }
+      }
+      Some(entries.toMap)
+    }
   }
+
+  private def buildLegacyNodeConfig(
+      node: LocalSynchronizerNode
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[(lang.Long, PhysicalSynchronizerNodeConfig)] =
+    node.sequencerAdminConnection.getStatusWithoutRetries.flatMap {
+      case NodeStatus.NotInitialized(_, _, _) =>
+        Future.failed(
+          Status.INVALID_ARGUMENT
+            .withDescription(
+              s"The legacy synchronizer node with sequencer ${node.sequencerExternalPublicUrl} is configured, but its sequencer was never initialized. " +
+                "An SV onboarded after the synchronizer upgrade must not configure legacy synchronizer nodes: " +
+                "remove it from local-synchronizer-nodes.legacy or local-synchronizer-nodes.additional-legacy in the SV app configuration."
+            )
+            .asRuntimeException()
+        )
+      case NodeStatus.Success(_) | NodeStatus.Failure(_) => buildNodeConfig(node)
+    }
 
   private def buildNodeConfig(
       node: LocalSynchronizerNode,
@@ -323,33 +321,6 @@ class SynchronizerNodeReconciler(
     }
   }
 
-  private def ensureSequencerUrlIsDifferentWhenSynchronizerUpgraded(
-      existingSequencerConfigOpt: Option[LocalSequencerConfig],
-      sequencerConfigOpt: Option[LocalSequencerConfig],
-  ): Unit = {
-    if (
-      existingSequencerConfigOpt.exists { existingSequencerConfig =>
-        sequencerConfigOpt.exists(sequencerConfig =>
-          existingSequencerConfig.migrationId != sequencerConfig.migrationId &&
-            existingSequencerConfig.url == sequencerConfig.url
-        )
-      }
-    )
-      sys.error("Sequencer URL must be different when domain is upgraded.")
-  }
-  private def updateLegacySequencerConfig(
-      existingLegacySequencerConfig: Option[LegacySequencerConfig]
-  )(implicit
-      tc: TraceContext
-  ): Either[Unit, Option[LegacySequencerConfig]] =
-    if (existingLegacySequencerConfig.isDefined) {
-      logger.info(
-        s"removing existing legacy sequencer config as there is no expected legacy migration id"
-      )
-      Right(None)
-    } else {
-      Left(())
-    }
 }
 
 object SynchronizerNodeReconciler {

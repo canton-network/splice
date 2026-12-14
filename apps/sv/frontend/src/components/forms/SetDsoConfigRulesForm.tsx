@@ -13,11 +13,12 @@ import {
 import { dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
 import { Alert, Box, Typography } from '@mui/material';
 import dayjs from 'dayjs';
-import { useMemo, useState } from 'react';
+import { JSX, useMemo, useState } from 'react';
 import { useDsoInfos } from '../../contexts/SvContext';
 import { useListDsoRulesVoteRequests } from '../../hooks';
 import { useAppForm } from '../../hooks/form';
 import { useProposalMutation } from '../../hooks/useProposalMutation';
+import { useDappModeConfig } from '../../utils';
 import { buildDsoConfigChanges } from '../../utils/buildDsoConfigChanges';
 import { buildDsoRulesConfigFromChanges } from '../../utils/buildDsoRulesConfigFromChanges';
 import {
@@ -40,6 +41,7 @@ import {
   configFormDataToConfigChanges,
   createProposalActions,
   getInitialExpiration,
+  withSwitchOverConfigValue,
 } from '../../utils/governance';
 import type { CommonProposalFormData, ConfigFormData } from '../../utils/types';
 import { EffectiveDateField } from '../form-components/EffectiveDateField';
@@ -55,11 +57,17 @@ import {
   validateNextScheduledLogicalSynchronizerUpgrade,
   validateSummary,
   validateUrl,
+  SwitchOverEntry,
 } from './formValidators';
+import { SwitchOverTimesField } from '../form-components/SwitchOverTimesField';
 
 export type SetDsoConfigCompleteFormData = {
   common: CommonProposalFormData;
   config: ConfigFormData;
+  switchOverTimes: {
+    entries: SwitchOverEntry[];
+    allowNonFutureDated: boolean;
+  };
 };
 
 const createProposalAction = createProposalActions.find(a => a.value === 'SRARC_SetConfig');
@@ -68,6 +76,9 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
   const dsoInfoQuery = useDsoInfos();
   const dsoProposalsQuery = useListDsoRulesVoteRequests();
   const votesHooks = useVotesHooks();
+  // The DSO rules configuration concerns node operations: in dApp mode the voter party sees it
+  // but cannot propose changes to it
+  const isReadOnly = useDappModeConfig() !== undefined;
   const pendingConfigFields = useMemo(
     () => buildPendingConfigFields(dsoProposalsQuery.data),
     [dsoProposalsQuery.data]
@@ -76,6 +87,8 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
   const initialEffectiveDate = dayjs(initialExpiration).add(1, 'day');
   const mutation = useProposalMutation();
   const [showConfirmation, setShowConfirmation] = useState(false);
+  const maybeConfig = dsoInfoQuery.data?.dsoRules.payload.config;
+  const dsoConfig = maybeConfig ? maybeConfig : null;
 
   const defaultValues = useMemo((): SetDsoConfigCompleteFormData => {
     if (!dsoInfoQuery.data) {
@@ -91,10 +104,15 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
           summary: '',
         },
         config: {},
+        switchOverTimes: {
+          entries: Object.entries(dsoConfig?.svOperationsSwitchOverTimes ?? {}).map(
+            ([key, time]) => ({ key, time })
+          ),
+          allowNonFutureDated: false,
+        },
       };
     }
 
-    const dsoConfig = dsoInfoQuery.data.dsoRules.payload.config;
     const dsoConfigChanges = buildDsoConfigChanges(dsoConfig, dsoConfig, true);
 
     return {
@@ -115,8 +133,14 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
         };
         return acc;
       }, {} as ConfigFormData),
+      switchOverTimes: {
+        entries: Object.entries(dsoConfig?.svOperationsSwitchOverTimes ?? {}).map(
+          ([key, time]) => ({ key, time })
+        ),
+        allowNonFutureDated: false,
+      },
     };
-  }, [dsoInfoQuery.data, initialExpiration, initialEffectiveDate]);
+  }, [dsoInfoQuery.data, initialExpiration, initialEffectiveDate, dsoConfig]);
 
   const form = useAppForm({
     defaultValues,
@@ -124,7 +148,15 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
       if (!showConfirmation) {
         setShowConfirmation(true);
       } else {
-        const changes = configFormDataToConfigChanges(formData.config, dsoConfigChanges, false);
+        const changes = configFormDataToConfigChanges(
+          withSwitchOverConfigValue(
+            formData.config,
+            'svOperationsSwitchOverTimes',
+            formData.switchOverTimes.entries
+          ),
+          dsoConfigChanges,
+          false
+        );
         const baseConfig = dsoConfig;
         const newConfig = buildDsoRulesConfigFromChanges(changes);
         const action: ActionRequiringConfirmation = {
@@ -155,30 +187,57 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
 
         if (expiryError) return expiryError;
 
-        const syncUpgradeTime = formData.config.nextScheduledSynchronizerUpgradeTime.value;
-        const syncMigrationId = formData.config.nextScheduledSynchronizerUpgradeMigrationId.value;
+        // The config fields are populated from dsoInfo, which may not have loaded yet
+        const syncUpgradeTime = formData.config.nextScheduledSynchronizerUpgradeTime?.value ?? '';
+        const syncMigrationId =
+          formData.config.nextScheduledSynchronizerUpgradeMigrationId?.value ?? '';
         const effectiveDate = formData.common.effectiveDate.effectiveDate;
+        const currentValue = (fieldName: string) => defaultValues.config[fieldName]?.value ?? '';
 
         const synchronizerUpgradeError = validateNextScheduledSynchronizerUpgrade(
           syncUpgradeTime,
           syncMigrationId,
-          effectiveDate
+          effectiveDate,
+          {
+            upgradeTime: currentValue('nextScheduledSynchronizerUpgradeTime'),
+            migrationId: currentValue('nextScheduledSynchronizerUpgradeMigrationId'),
+          }
         );
         if (synchronizerUpgradeError) return synchronizerUpgradeError;
         const logicalSynchronizerUpgradeError = validateNextScheduledLogicalSynchronizerUpgrade(
-          formData.config.nextScheduledLogicalSynchronizerUpgradeTopologyFreezeTime.value,
-          formData.config.nextScheduledLogicalSynchronizerUpgradeUpgradeTime.value,
+          formData.config.nextScheduledLogicalSynchronizerUpgradeTopologyFreezeTime?.value ?? '',
+          formData.config.nextScheduledLogicalSynchronizerUpgradeUpgradeTime?.value ?? '',
           formData.config.nextScheduledLogicalSynchronizerUpgradeNewPhysicalSynchronizerSerial
-            .value,
+            ?.value ?? '',
           formData.config
-            .nextScheduledLogicalSynchronizerUpgradeNewPhysicalSynchronizerProtocolVersion.value,
-          effectiveDate
+            .nextScheduledLogicalSynchronizerUpgradeNewPhysicalSynchronizerProtocolVersion?.value ??
+            '',
+          effectiveDate,
+          {
+            topologyFreezeTime: currentValue(
+              'nextScheduledLogicalSynchronizerUpgradeTopologyFreezeTime'
+            ),
+            upgradeTime: currentValue('nextScheduledLogicalSynchronizerUpgradeUpgradeTime'),
+            newPhysicalSynchronizerSerial: currentValue(
+              'nextScheduledLogicalSynchronizerUpgradeNewPhysicalSynchronizerSerial'
+            ),
+            newPhysicalSynchronizerProtocolVersion: currentValue(
+              'nextScheduledLogicalSynchronizerUpgradeNewPhysicalSynchronizerProtocolVersion'
+            ),
+          }
         );
         if (logicalSynchronizerUpgradeError) return logicalSynchronizerUpgradeError;
         return false;
       },
       onSubmit: ({ value: formData }) => {
-        const changes = configFormDataToConfigChanges(formData.config, dsoConfigChanges);
+        const changes = configFormDataToConfigChanges(
+          withSwitchOverConfigValue(
+            formData.config,
+            'svOperationsSwitchOverTimes',
+            formData.switchOverTimes.entries
+          ),
+          dsoConfigChanges
+        );
 
         if (changes.length === 0) {
           return 'Cannot submit a proposal with no configuration changes';
@@ -196,15 +255,23 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
     },
   });
 
-  const maybeConfig = dsoInfoQuery.data?.dsoRules.payload.config;
-  const dsoConfig = maybeConfig ? maybeConfig : null;
   // passing the config twice here because we initially have no changes
-  const dsoConfigChanges = buildDsoConfigChanges(dsoConfig, dsoConfig, true);
+  const dsoConfigChanges = buildDsoConfigChanges(dsoConfig, dsoConfig, true).map(change =>
+    isReadOnly ? ({ ...change, disabled: true } satisfies typeof change) : change
+  );
 
   const effectiveDateString = form.state.values.common.effectiveDate.effectiveDate;
   const effectivity = effectiveDateString ? dayjs(effectiveDateString).toDate() : undefined;
 
-  const changes = configFormDataToConfigChanges(form.state.values.config, dsoConfigChanges, false);
+  const changes = configFormDataToConfigChanges(
+    withSwitchOverConfigValue(
+      form.state.values.config,
+      'svOperationsSwitchOverTimes',
+      form.state.values.switchOverTimes.entries
+    ),
+    dsoConfigChanges,
+    false
+  );
   const changedFields = changes.filter(c => c.currentValue !== c.newValue);
 
   const baseConfig = dsoConfig;
@@ -256,6 +323,12 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
         />
       ) : (
         <>
+          {isReadOnly && (
+            <Alert severity="info" variant="outlined" data-testid="dso-config-read-only-info">
+              The DSO rules configuration can only be changed by the node operator.
+            </Alert>
+          )}
+
           {pendingConfigFields.length > 0 && (
             <Alert severity="info" color="warning" variant="outlined">
               Some fields are disabled for editing due to pending votes.
@@ -278,27 +351,37 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
               {CREATE_PROPOSAL_LABEL_CONFIGURATION}
             </Typography>
 
-            {dsoConfigChanges.map(change => (
-              <form.AppField name={`config.${change.fieldName}`} key={change.fieldName}>
-                {field => (
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: CREATE_PROPOSAL_CONFIG_ROW_DIVIDER_GAP,
-                    }}
-                  >
-                    <field.ConfigField
-                      configChange={change}
-                      pendingFieldInfo={pendingConfigFields.find(
-                        f => f.fieldName === change.fieldName
-                      )}
-                      effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
-                    />
-                  </Box>
-                )}
-              </form.AppField>
-            ))}
+            {dsoConfigChanges
+              .filter(change => change.fieldName !== 'svOperationsSwitchOverTimes')
+              .map(change => (
+                <form.AppField name={`config.${change.fieldName}`} key={change.fieldName}>
+                  {field => (
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: CREATE_PROPOSAL_CONFIG_ROW_DIVIDER_GAP,
+                      }}
+                    >
+                      <field.ConfigField
+                        configChange={change}
+                        pendingFieldInfo={pendingConfigFields.find(
+                          f => f.fieldName === change.fieldName
+                        )}
+                        effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
+                      />
+                    </Box>
+                  )}
+                </form.AppField>
+              ))}
+
+            <SwitchOverTimesField
+              form={form}
+              title="SV operations switch-over times"
+              effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
+              currentEntries={defaultValues.switchOverTimes.entries}
+              readOnly={isReadOnly}
+            />
 
             <JsonDiffAccordion variant="form">{jsonDiffContent}</JsonDiffAccordion>
           </Box>
@@ -373,6 +456,7 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
         <form.FormControls
           showConfirmation={showConfirmation}
           onEdit={() => setShowConfirmation(false)}
+          disabled={isReadOnly}
         />
       </form.AppForm>
     </FormLayout>

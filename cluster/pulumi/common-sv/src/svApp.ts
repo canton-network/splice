@@ -1,6 +1,5 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-import * as pulumi from '@pulumi/pulumi';
 import {
   CLUSTER_HOSTNAME,
   DecentralizedSynchronizerMigrationConfig,
@@ -12,61 +11,35 @@ import {
 } from '@canton-network/splice-pulumi-common';
 
 import { SingleSvConfiguration } from './singleSvConfig';
-import {
-  CometbftSynchronizerNode,
-  DecentralizedSynchronizerNode,
-} from './synchronizer/decentralizedSynchronizerNode';
+import { DecentralizedSynchronizerNode } from './synchronizer/decentralizedSynchronizerNode';
 import { SynchronizerNodes } from './synchronizer/synchronizerNodes';
 
 function localSynchronizerNodeValues(
   node: DecentralizedSynchronizerNode,
   nodeConfig: MigrationInfo,
   ingressName: string,
-  cometBftGovernanceKey?: unknown,
   sequencerPruningConfig?: object
 ) {
-  const useCantonBft = nodeConfig.sequencer.enableBftSequencer;
   return {
     sequencerAddress: node.namespaceInternalSequencerAddress,
     mediatorAddress: node.namespaceInternalMediatorAddress,
     sequencerPublicUrl: `https://sequencer-${nodeConfig.id}.${ingressName}.${CLUSTER_HOSTNAME}`,
-    ...(useCantonBft ? { enableBftSequencer: true } : {}),
-    ...(!useCantonBft
-      ? {
-          cometBFT: {
-            enabled: true,
-            connectionUri: pulumi.interpolate`http://${(node as unknown as CometbftSynchronizerNode).cometbftRpcServiceName}:26657`,
-            ...(cometBftGovernanceKey ? { externalGovernanceKey: true } : {}),
-          },
-        }
-      : {}),
     ...(sequencerPruningConfig ? { sequencerPruningConfig } : {}),
   };
 }
 
 export function valuesForSvApp(
   decentralizedSynchronizerMigrationConfig: DecentralizedSynchronizerMigrationConfig,
-  config: SingleSvConfiguration & { cometBftGovernanceKey?: unknown; skipInitialization?: boolean },
+  config: SingleSvConfiguration & { skipInitialization?: boolean },
   synchronizerNodes: SynchronizerNodes,
   ingressName: string
 ): {
   domain?: object;
   synchronizers?: object;
   additionalEnvVars: EnvVarConfig[];
-  cometBFT?: object;
   pvc: object;
   permissionedSynchronizer?: boolean;
 } {
-  const bftSequencerConnectionEnvVars =
-    !config.participant || config.participant.bftSequencerConnection
-      ? []
-      : [
-          {
-            name: 'ADDITIONAL_CONFIG_NO_BFT_SEQUENCER_CONNECTION',
-            value: 'canton.sv-apps.sv.bft-sequencer-connection = false',
-          },
-        ];
-
   const mediatorPruningConfig = config.pruning?.mediator?.enabled
     ? [
         {
@@ -107,7 +80,6 @@ export function valuesForSvApp(
         ]
       : [];
   const additionalEnvVars = (config.svApp?.additionalEnvVars || [])
-    .concat(bftSequencerConnectionEnvVars)
     .concat(mediatorPruningConfig)
     .concat(cantonBftPruningConfig)
     .concat(additionalPackagesToUnvetConfig)
@@ -122,7 +94,6 @@ export function valuesForSvApp(
         synchronizerNodes.active,
         decentralizedSynchronizerMigrationConfig.active,
         ingressName,
-        config.cometBftGovernanceKey,
         config.pruning?.sequencer
       ),
       ...(synchronizerNodes.upgrade
@@ -131,7 +102,6 @@ export function valuesForSvApp(
               synchronizerNodes.upgrade,
               decentralizedSynchronizerMigrationConfig.upgrade!,
               ingressName,
-              config.cometBftGovernanceKey,
               config.pruning?.sequencer
             ),
           }
@@ -142,7 +112,6 @@ export function valuesForSvApp(
               synchronizerNodes.legacy,
               decentralizedSynchronizerMigrationConfig.legacy!,
               ingressName,
-              config.cometBftGovernanceKey,
               config.pruning?.sequencer
             ),
           }
@@ -162,7 +131,6 @@ export function valuesForSvApp(
                 node,
                 info,
                 ingressName,
-                config.cometBftGovernanceKey,
                 config.pruning?.sequencer
               );
             }),

@@ -1,0 +1,3 @@
+# A sequencer onboarded from a topology snapshot taken just before another sequencer was added refuses that
+# sequencer's P2P authentication until its state transfer catches up; the peer retries and connects.
+Failed to fetch P2P server authentication token to P2PUrl.*Member SEQ::sv[0-9]+::.* access is disabled.*P2PAddAuthTokenHeaderGrpcServerInterceptor

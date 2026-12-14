@@ -53,6 +53,9 @@
         "serviceAccountName": {
           "type": "string"
         },
+        "automountServiceAccountToken": {
+          "type": "boolean"
+        },
         "imageRepo": {
           "type": "string"
         },
@@ -203,6 +206,56 @@
         "failOnAppVersionMismatch": {
           "type": "boolean"
         },
+        "analyzableTimeWindowDuration": {
+          "type": "string",
+          "description": "Duration for which update history remains analyzable, e.g. \"30 days\"."
+        },
+        "pruning": {
+          "type": "object",
+          "properties": {
+            "snapshots": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Drop ACS snapshots stored in per-snapshot tables that are older than the analyzable time window, except the daily bulk storage ones."
+                }
+              },
+              "required": ["enabled"]
+            }
+          },
+          "required": ["snapshots"]
+        },
+        "bulkStorage": {
+          "type": "object",
+          "$comment": "TODO(#8877): declare staging and committed (endpoint, region, bucketName, secretName, secretOverrides)",
+          "properties": {
+            "backfilling": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Copy the bulk storage objects before this Scan's history start from other SVs. Needed by updateHistoryLoad."
+                }
+              },
+              "required": ["enabled"]
+            },
+            "updateHistoryLoad": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Load the update history before this Scan's history start from its bulk storage into the database."
+                }
+              },
+              "required": ["enabled"]
+            }
+          }
+        },
+        "publicUrl": {
+          "type": "string",
+          "description": "Public URL of this Scan, used in the download links of the bulk storage listings"
+        },
         "cluster": {
           "type": "object",
           "properties": {
@@ -273,6 +326,9 @@
         "tolerations": {
           "type": "array"
         },
+        "priorityClassName": {
+          "type": "string"
+        },
         "enablePostgresMetrics": {
           "type": "boolean"
         },
@@ -322,6 +378,45 @@
         "uiPollInterval": {
           "type": "number",
           "description": "The interval in milliseconds to poll the UI for updates"
+        },
+        "participantClient": {
+          "type": "object",
+          "description": "Configuration parameters for the participant client.",
+          "properties": {
+            "adminApi": {
+              "type": "object",
+              "properties": {
+                "disableAuth": {
+                  "type": "boolean"
+                },
+                "auth": {
+                  "type": "object",
+                  "properties": {
+                    "secretName": {
+                      "type": "string"
+                    },
+                    "secretOverrides": {
+                      "type": "object",
+                      "properties": {
+                        "audience": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "clientId": {
+                          "type": "string"
+                        },
+                        "clientSecret": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

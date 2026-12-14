@@ -3,8 +3,8 @@
 
 package com.digitalasset.canton.config
 
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.crypto.{
+  CryptoSpec,
   EncryptionAlgorithmSpec,
   EncryptionKeySpec,
   HashAlgorithm,
@@ -13,9 +13,16 @@ import com.digitalasset.canton.crypto.{
   SigningKeySpec,
   SymmetricKeyScheme,
 }
+import com.digitalasset.nonempty.NonEmpty
 
-final case class CryptoProviderScheme[S](default: S, supported: NonEmpty[Set[S]]) {
+final case class CryptoProviderScheme[S <: CryptoSpec](default: S, supported: NonEmpty[Set[S]]) {
   require(supported.contains(default))
+
+  /** The supported schemes that are experimental. */
+  def experimental: Set[S] = supported.filter(_.experimental)
+
+  /** The supported schemes that are post-quantum cryptography (PQC) schemes. */
+  def pqc: Set[S] = supported.filter(_.pqc)
 }
 
 /** Configures the optional default and allowed schemes of kind S.
@@ -77,6 +84,9 @@ final case class EncryptionSchemeConfig(
   * @param parallelism
   *   Maximum number of cryptographic operations (e.g., signature verifications) that can be
   *   performed in parallel.
+  * @param enableExperimental
+  *   Whether to enable experimental cryptographic schemes. Should not be used in production
+  *   environments.
   */
 final case class CryptoConfig(
     provider: CryptoProvider = CryptoProvider.Jce,
@@ -89,4 +99,5 @@ final case class CryptoConfig(
     sessionSigningKeys: SessionSigningKeysConfig = SessionSigningKeysConfig.disabled,
     privateKeyStore: PrivateKeyStoreConfig = PrivateKeyStoreConfig(),
     parallelism: CryptoParallelismConfig = CryptoParallelismConfig(),
+    enableExperimental: Boolean = false,
 )

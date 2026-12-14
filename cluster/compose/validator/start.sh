@@ -11,6 +11,15 @@ function _error_msg(){
   echo -e "\e[1;31mERROR: $@\e[0m" >&2
 }
 
+# value of a variable as docker compose resolves it: the environment wins over .env
+function _env_var(){
+  if [ -n "${!1+x}" ]; then
+    echo "${!1}"
+  else
+    grep -E "^$1=" "${script_dir}/.env" | tail -n1 | cut -d= -f2- | tr -d '"'
+  fi
+}
+
 # issue a user friendly green informational message
 function _info(){
   local first_line="INFO: "
@@ -21,7 +30,7 @@ function _info(){
 }
 
 function usage() {
-  echo "Usage: $0 -s <sponsor_sv_address> -o <onboarding_secret> -p <party_hint> [-m <migration_id>] [-a] [-b] [-c <scan_address>] [-C <host_scan_address>] [-q <sequencer_address>] [-n <network_name>] [-i <identities_dump>] [-P <participant_id>] [-w] [-l] [-E]"
+  echo "Usage: $0 -s <sponsor_sv_address> -o <onboarding_secret> -p <party_hint> [-m <migration_id>] [-a] [-b] [-c <scan_address>] [-C <host_scan_address>] [-q <sequencer_address>] [-n <network_name>] [-i <identities_dump>] [-P <participant_id>] [-w] [-l] [-E] [-G] [--enable-key-download] [--disable-participant-admin-api-auth]"
   echo "  -s <sponsor_sv_address>: The full URL of the sponsor SV"
   echo "  -o <onboarding_secret>: The onboarding secret to use. May be empty (\"\") if you are already onboarded."
   echo "  -p <party_hint>: The party hint to use for the validator operator, by default also your participant identifier."
@@ -40,13 +49,17 @@ function usage() {
   echo "  -S <comma_separated_sv_names>: Comma-separated list of SV names for bft-custom mode."
   echo "  -T <threshold>: Consensus threshold integer for bft-custom mode."
   echo "  -k: Disable the safety check that refuses to create a new participant database when another participant database already exists."
+  echo "  --enable-key-download: Allow downloading the participant's private keys via its admin API. Required for participant identities dumps (e.g., for backups)."
+  echo "  -G: Skip deploying the Canton Wallet Gateway and the Portfolio UI. By default they are deployed alongside the validator (reachable at http://walletgateway.localhost and http://portfolio.localhost), which requires LEDGER_API_AUTH_AUDIENCE and VALIDATOR_AUTH_AUDIENCE to be equal, and with -a also WALLET_GATEWAY_UI_CLIENT_ID to be set in .env."
+  echo "  -g: Deprecated, has no effect: the Canton Wallet Gateway and the Portfolio UI are deployed by default."
+  echo "  --disable-participant-admin-api-auth: Disable authentication on the participant admin API. It is always disabled if authentication is disabled (no -a)."
 
   echo ""
   echo "Testing flags:"
   echo "The following flags are usually used only for testing:"
-  echo "  -b: Disable BFT reads&writes and trust a single SV."
+  echo "  -b: Deprecated, use -B with a single SV and -T 1 instead. Disable BFT reads&writes and trust a single SV."
   echo "  -c <scan_address>: The full URL of a Scan app. If not provided, it will be derived from the sponsor SV address."
-  echo "  -q <sequencer_address>: The full URL of the sequencer. Must be provided if BFT reads&writes are disabled."
+  echo "  -q <sequencer_address>: Deprecated together with -b. The full URL of the sequencer. Must be provided if BFT reads&writes are disabled."
   echo "  -E: Use this flag to bind the Nginx proxy to 0.0.0.0 (external access) instead of 127.0.0.1 (default)."
 }
 
@@ -72,8 +85,28 @@ bft_custom_urls=""
 bft_custom_svs=""
 bft_custom_threshold=""
 enable_participant_db_conflict_check=1
+wallet_gateway=1
+enable_key_download=0
+disable_participant_admin_api_auth=0
 
-while getopts 'has:c:C:t:o:n:bq:m:p:P:i:wlEBu:S:T:k' arg; do
+# Long options (getopts only supports short ones)
+args=()
+for arg in "$@"; do
+  case "${arg}" in
+    --enable-key-download)
+      enable_key_download=1
+      ;;
+    --disable-participant-admin-api-auth)
+      disable_participant_admin_api_auth=1
+      ;;
+    *)
+      args+=("${arg}")
+      ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+
+while getopts 'has:c:C:t:o:n:bq:m:p:P:i:wlEBu:S:T:kgG' arg; do
   case ${arg} in
     h)
       usage
@@ -91,6 +124,7 @@ while getopts 'has:c:C:t:o:n:bq:m:p:P:i:wlEBu:S:T:k' arg; do
     C)
       host_scan_address="${OPTARG}"
       ;;
+    # TODO(#8730) remove -q and -b for 0.12.0
     q)
       SEQUENCER_ADDRESS="${OPTARG}"
       ;;
@@ -139,6 +173,12 @@ while getopts 'has:c:C:t:o:n:bq:m:p:P:i:wlEBu:S:T:k' arg; do
     k)
       enable_participant_db_conflict_check=0
       ;;
+    g)
+      # Deprecated: the wallet gateway is deployed by default
+      ;;
+    G)
+      wallet_gateway=0
+      ;;
     ?)
       usage
       exit 1
@@ -166,6 +206,10 @@ if [ $trust_single -eq 1 ] && [ $bft_custom -eq 1 ]; then
   _error_msg "Cannot use -b (trust-single) and -B (bft-custom) together. Please choose one."
   usage
   exit 1
+fi
+
+if [ $trust_single -eq 1 ]; then
+  _info "-b and -q are deprecated and will be removed in Splice 0.12.0, as the static sequencer URL may cause issues around logical synchronizer upgrades.\nUse -B -u <TRUSTED_SCAN_URL> -S <TRUSTED_SV_NAME> -T 1 instead."
 fi
 
 if [ $bft_custom -eq 1 ]; then
@@ -322,8 +366,35 @@ if [ "${local_compose_sv}" -eq 1 ]; then
   extra_compose_files+=("-f" "${script_dir}/compose-local-compose-sv.yaml")
 fi
 extra_compose_files+=("-f" "${script_dir}/compose-traffic-topups.yaml")
+if [ $enable_key_download -eq 1 ]; then
+  extra_compose_files+=("-f" "${script_dir}/compose-enable-key-download.yaml")
+fi
 if [ $bft_custom -eq 1 ]; then
   extra_compose_files+=("-f" "${script_dir}/compose-bft-custom.yaml")
+fi
+if [ $wallet_gateway -eq 1 ]; then
+  # The portfolio UI calls the validator API with the gateway's ledger API tokens
+  if [ "$(_env_var LEDGER_API_AUTH_AUDIENCE)" != "$(_env_var VALIDATOR_AUTH_AUDIENCE)" ]; then
+    _error_msg "LEDGER_API_AUTH_AUDIENCE and VALIDATOR_AUTH_AUDIENCE must be equal when deploying the wallet gateway, set both to the same value in .env or skip the wallet gateway with -G"
+    exit 1
+  fi
+  if [ $auth -eq 1 ] && [ -z "$(_env_var WALLET_GATEWAY_UI_CLIENT_ID)" ]; then
+    _error_msg "WALLET_GATEWAY_UI_CLIENT_ID must be set in .env when deploying the wallet gateway with authentication (-a), or skip the wallet gateway with -G"
+    exit 1
+  fi
+  extra_compose_files+=("-f" "${script_dir}/compose-wallet-gateway.yaml")
+  if [ $auth -ne 1 ]; then
+    extra_compose_files+=("-f" "${script_dir}/compose-wallet-gateway-disable-auth.yaml")
+  fi
+  # The Portfolio UI runs in the browser, so it needs a Scan URL reachable from the host
+  WALLET_GATEWAY_SCAN_ADDRESS="${host_scan_address:-${SCAN_ADDRESS}}"
+  export WALLET_GATEWAY_SCAN_ADDRESS
+  if [ $wait -ne 1 ]; then
+    _info "Deploying the wallet gateway and portfolio UI, using Scan at ${WALLET_GATEWAY_SCAN_ADDRESS} as the token registry"
+  fi
+fi
+if [ $auth -eq 0 ] || [ $disable_participant_admin_api_auth -eq 1 ]; then
+  extra_compose_files+=("-f" "${script_dir}/compose-disable-participant-admin-api-auth.yaml")
 fi
 extra_args=()
 if [ $wait -eq 1 ]; then

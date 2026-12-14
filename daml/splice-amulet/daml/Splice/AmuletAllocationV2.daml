@@ -31,6 +31,7 @@ import Splice.Amulet.TwoStepTransfer
 import Splice.Amulet.TokenApiUtils
 import Splice.Expiry (TimeLock(..))
 import Splice.Fees (expiringAmount)
+import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.Util
 
@@ -208,7 +209,8 @@ validateAmuletTransferLegSides : [V2.TransferLegSide] -> Update ()
 validateAmuletTransferLegSides transferLegs = do
   requireUnique "transferLegSides (id + side)" (map (\leg -> (leg.transferLegId, leg.side)) transferLegs)
   forA_ transferLegs $ \leg -> do
-      -- transferLegId: no check
+      -- transferLegId: length is bounded
+      TextLimits.requireMaxLength "transferLegId" TextLimits.maxIdentifierLength leg.transferLegId
       -- transferLeg.side: no check
       -- transferLeg.otherside: sending to burn is allowed, otherwise must be a basic account
       unless (leg.side == V2.SenderSide && leg.otherside == burnAccount) $

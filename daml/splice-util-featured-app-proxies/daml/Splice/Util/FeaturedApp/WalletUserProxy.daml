@@ -55,6 +55,10 @@ data TransferFactoryCall = TransferFactoryCall with
 -- and grant themselves a higher reward than intended.
 --
 -- Note also that the batch transfer support can be used without having a featured app right.
+--
+-- Note that the choices of this template exercise token standard and 'FeaturedAppRight' interface
+-- contracts chosen by the calling user with the provider's authority. They thus rely on the confirming
+-- participants of the provider not vetting packages with wrong implementations of these interfaces.
 template WalletUserProxy with
     provider : Party -- ^ The app provider whose featured app right should be triggered
     providerWeight : Decimal -- ^ Reward weight for the provider

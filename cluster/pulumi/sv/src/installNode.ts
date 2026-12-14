@@ -4,10 +4,12 @@ import {
   activeVersion,
   Auth0Client,
   auth0UserNameEnvVarSource,
+  config,
   exactNamespace,
   imagePullSecretWithNonDefaultServiceAccount,
   installLedgerApiUserSecret,
-  spliceConfig,
+  installTopologyKeyMonitor,
+  installTopologyKeyMonitorAdminApiTokenSecrets,
 } from '@canton-network/splice-pulumi-common';
 import {
   configForSv,
@@ -15,52 +17,62 @@ import {
   svConfigs,
   svRunbookConfig,
 } from '@canton-network/splice-pulumi-common-sv';
-import {
-  installSvNodeStandalone,
-  MigrationArgs,
-  SvsMigrationOutput,
-} from '@canton-network/splice-pulumi-common-sv/src/sv';
-import { StackReferences } from '@canton-network/splice-pulumi-common/src/stackReferences';
+import { readBackupConfig } from '@canton-network/splice-pulumi-common-validator/src/backup';
 
 import { installParticipant } from './participant';
+import { installSvApps } from './sv';
+
+// The SV runbook restores its identity from either a GCP dump or a local file,
+// see setupBootstrapping in sv-runbook. readBackupConfig only reports the GCP
+// one, so both are checked before letting Canton create an identity. This env
+// var is only ever set for the runbook, so it is scoped to that node below.
+const participantIdentitiesFile = config.optionalEnv('PARTICIPANT_IDENTITIES_FILE');
 
 export async function installNode(sv: string, auth0Client: Auth0Client): Promise<void> {
-  // TODO(#6719) once all clusters have been migrated hardcode splitSvDeploymentEnabled to true
-  const splitSvDeploymentEnabled =
-    spliceConfig.configuration.synchronizerMigration.splitSvDeploymentEnabled;
   const staticConfig = findStaticConfigOrFail(sv);
+  const isSvRunbook = staticConfig.nodeName === svRunbookConfig.nodeName;
   const config = configForSv(staticConfig.nodeName);
-  const xns = exactNamespace(staticConfig.nodeName, true, !splitSvDeploymentEnabled);
+  const xns = exactNamespace(staticConfig.nodeName, true, false);
   const serviceAccountName = 'sv';
   const imagePullDeps = imagePullSecretWithNonDefaultServiceAccount(xns, serviceAccountName);
   const auth0Config = auth0Client.getCfg();
   const ledgerApiUserSecret = installLedgerApiUserSecret(auth0Client, xns, 'sv', 'sv');
   const ledgerApiUserSecretSource = auth0UserNameEnvVarSource('sv', true);
-  // TODO(#6719) once all clusters have been migrated remove this
-  const migrateToSplitSvDeployment =
-    spliceConfig.configuration.synchronizerMigration.migrateToSplitSvDeployment;
-  if (
-    (splitSvDeploymentEnabled || migrateToSplitSvDeployment) &&
-    staticConfig.nodeName !== svRunbookConfig.nodeName
-  ) {
-    const migrationArgs = migrateToSplitSvDeployment
-      ? await getMigrationArgsForSv(staticConfig.nodeName)
-      : undefined;
-    await installSvNodeStandalone(xns, staticConfig, config, auth0Client, [], migrationArgs);
+  if (!isSvRunbook) {
+    await installSvApps(xns, staticConfig, config, auth0Client, []);
   }
-  await installParticipant(
+  const backupConfig = await readBackupConfig();
+  const version = config.versionOverride ?? activeVersion;
+  const secrets = config.topologyKeyMonitor?.enable
+    ? installTopologyKeyMonitorAdminApiTokenSecrets(xns)
+    : undefined;
+  const participant = await installParticipant(
     {
       xns,
       participant: config.participant,
       logging: config.logging,
       auth0: auth0Config,
-      version: config.versionOverride ?? activeVersion,
-      disableProtection: staticConfig.nodeName === svRunbookConfig.nodeName,
+      version,
+      disableProtection: isSvRunbook,
       participantAdminUserNameFrom: ledgerApiUserSecretSource,
       imagePullServiceAccountName: serviceAccountName,
+      nodeIdentifier: staticConfig.onboardingName,
+      enableAutoInit:
+        !backupConfig.bootstrappingDumpConfig && !(isSvRunbook && participantIdentitiesFile),
+      enableTopologyKeyMonitorAccess: config.topologyKeyMonitor?.enable,
     },
-    { dependsOn: [...imagePullDeps, ledgerApiUserSecret] }
+    { dependsOn: [...imagePullDeps, ledgerApiUserSecret, ...(secrets ?? [])] }
   );
+  if (config.topologyKeyMonitor) {
+    installTopologyKeyMonitor(
+      xns,
+      'participant',
+      config.topologyKeyMonitor,
+      version,
+      serviceAccountName,
+      { dependsOn: [...imagePullDeps, participant.chart, ...(secrets ?? [])] }
+    );
+  }
 }
 
 function findStaticConfigOrFail(sv: string): StaticSvConfig {
@@ -72,19 +84,4 @@ function findStaticConfigOrFail(sv: string): StaticSvConfig {
   } else {
     return svConfig;
   }
-}
-
-// TODO(#6719) once all clusters have been migrated remove this
-async function getMigrationArgsForSv(nodeName: string): Promise<MigrationArgs> {
-  const svs = (await StackReferences.cantonNetwork.requireOutputValue('svs')) as SvsMigrationOutput;
-  const sv =
-    svs.find(sv => sv.nodeName === nodeName) ??
-    (() => {
-      throw new Error(`No migration output found for SV: ${nodeName}`);
-    })();
-  return {
-    action: 'import',
-    databaseInstanceName: sv.databaseInstanceName,
-    databaseSecretName: sv.databaseSecretName,
-  };
 }

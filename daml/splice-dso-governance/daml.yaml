@@ -1,7 +1,7 @@
 sdk-version: 3.5.2
 name: splice-dso-governance
 source: daml
-version: 0.1.28
+version: 0.1.32
 dependencies:
   - daml-prim
   - daml-stdlib
@@ -12,10 +12,11 @@ data-dependencies:
 - ../splice-wallet-payments/.daml/dist/splice-wallet-payments-current.dar
 - ../../token-standard/splice-token-standard-utils/.daml/dist/splice-token-standard-utils-current.dar
 build-options:
+  - --explicit-serializable=yes
   - --ghc-option=-Wunused-binds
   - --ghc-option=-Wunused-matches
   - -Wno-deprecated-exceptions
-  - --target=2.1
+  - --target=2.3
 codegen:
   java:
     package-prefix: org.lfdecentralizedtrust.splice.codegen.java

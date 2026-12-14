@@ -6,7 +6,10 @@ package org.lfdecentralizedtrust.splice.sv.automation
 import cats.implicits.catsSyntaxOptionId
 import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.digitalasset.canton.SynchronizerAlias
-import com.digitalasset.canton.config.ClientConfig
+import com.digitalasset.canton.admin.api.client.data.SequencerConnectionPoolDelaysAccess.*
+import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
+import com.digitalasset.canton.admin.api.client.data.SubscriptionLivenessLimitsAccess.*
+import com.digitalasset.canton.config.{ClientConfig, SynchronizerTimeTrackerConfig}
 import com.digitalasset.canton.lifecycle.{
   AsyncCloseable,
   AsyncOrSyncCloseable,
@@ -14,7 +17,7 @@ import com.digitalasset.canton.lifecycle.{
   SyncCloseable,
 }
 import com.digitalasset.canton.logging.NamedLoggerFactory
-import com.digitalasset.canton.time.{Clock, WallClock}
+import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.Mutex
@@ -44,9 +47,10 @@ import org.lfdecentralizedtrust.splice.scan.admin.api.client.{
   SingleScanConnection,
 }
 import org.lfdecentralizedtrust.splice.scan.config.ScanAppClientConfig
-import org.lfdecentralizedtrust.splice.store.DomainTimeSynchronization
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
-import org.lfdecentralizedtrust.splice.sv.{CantonBftSequencerConfig, LocalSynchronizerNode}
+import org.lfdecentralizedtrust.splice.store.{DomainTimeSynchronization, UnavailablePartiesStore}
+import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.SvDsoAutomationService.{
   LocalSequencerClientConfig,
   LocalSequencerClientContext,
@@ -88,10 +92,11 @@ class SvDsoAutomationService(
     spliceInstanceNamesConfig: SpliceInstanceNamesConfig,
     override protected val loggerFactory: NamedLoggerFactory,
     grpcClientMetrics: GrpcClientMetrics,
-    packageVersionSupport: PackageVersionSupport,
+    val packageVersionSupport: PackageVersionSupport,
     synchronizerId: SynchronizerId,
     enabledFeatures: EnabledFeaturesConfig,
     val synchronizerNodeReconciler: SynchronizerNodeReconciler,
+    unavailablePartiesStore: UnavailablePartiesStore,
 )(implicit
     ec: ExecutionContextExecutor,
     mat: Materializer,
@@ -260,6 +265,9 @@ class SvDsoAutomationService(
 
   // notice the absence of UpdateHistory: the history for the dso party is duplicate with Scan
 
+  private val unavailablePartiesMetrics =
+    new UnavailablePartiesMetrics(triggerContext.metricsFactory)
+
   private[splice] val dsoDelegateBasedAutomation =
     new DsoDelegateBasedAutomationService(
       clock,
@@ -273,19 +281,19 @@ class SvDsoAutomationService(
         config.delegatelessAutomationExpiredRewardCouponNumBatches,
         packageVersionSupport,
         packageVettingService,
+        unavailablePartiesMetrics,
       ),
       () => getOrCreateOwnScanConnection(),
       () => getOrCreatePeerScanConnection(),
       retryProvider,
       loggerFactory,
+      unavailablePartiesStore,
     )
 
   // required for triggers that must run in sim time as well
   private val wallClockTriggerContext = triggerContext
     .focus(_.clock)
-    .replace(
-      new WallClock(triggerContext.timeouts, triggerContext.loggerFactory)
-    )
+    .replace(triggerContext.pollingClock)
 
   private val onboardingTriggerContext = wallClockTriggerContext
     .focus(_.config.pollingInterval)
@@ -304,24 +312,6 @@ class SvDsoAutomationService(
         connection(SpliceLedgerConnectionPriority.High),
       )
     )
-    // Register optional BFT triggers
-    if (triggerContext.config.enableCometbftReconciliation) {
-      registerTrigger(
-        new PublishLocalCometBftNodeConfigTrigger(
-          triggerContext,
-          dsoStore,
-          connection(SpliceLedgerConnectionPriority.High),
-          synchronizerNodeService,
-        )
-      )
-      registerTrigger(
-        new ReconcileCometBftNetworkConfigWithDsoRulesTrigger(
-          triggerContext,
-          dsoStore,
-          synchronizerNodeService,
-        )
-      )
-    }
     registerTrigger(
       new SvOffboardingPartyToParticipantProposalTrigger(
         triggerContext,
@@ -416,26 +406,22 @@ class SvDsoAutomationService(
       triggerContext.loggerFactory,
     )
     def registerTriggersForSynchronizers(node: LocalSynchronizerNode): Unit = {
-      node.sequencerConfig match {
-        case CantonBftSequencerConfig() =>
-          registerTrigger(
-            new SvBftSequencerPeerOffboardingTrigger(
-              triggerContext,
-              dsoStore,
-              node.sequencerAdminConnection,
-              aggregatingScanConnection,
-            )
-          )
-          registerTrigger(
-            new SvBftSequencerPeerOnboardingTrigger(
-              triggerContext,
-              dsoStore,
-              node.sequencerAdminConnection,
-              aggregatingScanConnection,
-            )
-          )
-        case _ =>
-      }
+      registerTrigger(
+        new SvBftSequencerPeerOffboardingTrigger(
+          triggerContext,
+          dsoStore,
+          node.sequencerAdminConnection,
+          aggregatingScanConnection,
+        )
+      )
+      registerTrigger(
+        new SvBftSequencerPeerOnboardingTrigger(
+          triggerContext,
+          dsoStore,
+          node.sequencerAdminConnection,
+          aggregatingScanConnection,
+        )
+      )
     }
 
     registerTriggersForSynchronizers(synchronizerNodeService.nodes.current)
@@ -452,11 +438,9 @@ class SvDsoAutomationService(
             synchronizerNodeService.nodes,
             successorSynchronizerNode,
             participantAdminConnection,
-            store,
             config.domainMigrationDumpPath.getOrElse(
               throw new IllegalArgumentException("Domain migration dump path must be set for LSU")
             ),
-            config.bftSequencerConnection,
           )
         )
         registerTrigger(
@@ -505,6 +489,7 @@ class SvDsoAutomationService(
         connection(SpliceLedgerConnectionPriority.Medium),
         () => getOrCreateOwnScanConnection(),
         () => getOrCreatePeerScanConnection(),
+        packageVersionSupport,
       )
     )
     registerTrigger(
@@ -569,7 +554,6 @@ class SvDsoAutomationService(
         triggerContext,
         config.maxVettingDelay,
         config.latestPackagesOnly,
-        config.parameters.enabledFeatures.enableUnsupportedDarsUnvetting,
         config.additionalPackagesToUnvet,
       )
     )
@@ -589,7 +573,6 @@ class SvDsoAutomationService(
       new ReportSvStatusMetricsExportTrigger(
         triggerContext,
         dsoStore,
-        synchronizerNodeService,
       )
     )
     registerTrigger(
@@ -631,6 +614,7 @@ class SvDsoAutomationService(
         connection(SpliceLedgerConnectionPriority.Low),
         config.scan,
         upgradesConfig,
+        packageVersionSupport,
       )
     )
 
@@ -678,23 +662,25 @@ class SvDsoAutomationService(
         )
       )
 
-  if (!config.bftSequencerConnection) {
-    registerTrigger(
-      new LocalSequencerConnectionsTrigger(
-        triggerContext,
-        participantAdminConnection,
-        config.domains.global.alias,
-        dsoStore,
-        synchronizerNodeService,
-        config.participantClient.sequencerRequestAmplification.toInternal,
-        config.participantClient.sequencerConnectionPoolDelays.toInternal,
-        dsoStore.domainMigrationId,
-        reconnectOnSynchronizerConfigurationChange =
-          enabledFeatures.reconnectOnSynchronizerConfigurationChange,
-        useInternalSequencerApi = config.useInternalSequencerApi,
-      )
+  registerTrigger(
+    new LocalSequencerConnectionsTrigger(
+      triggerContext,
+      participantAdminConnection,
+      config.domains.global.alias,
+      dsoStore,
+      synchronizerNodeService,
+      config.participantClient.sequencerRequestAmplification.toInternal,
+      config.participantClient.sequencerConnectionPoolDelays.toInternal,
+      config.participantClient.subscriptionLivenessLimits.toInternal,
+      SynchronizerTimeTrackerConfig(
+        minObservationDuration = config.timeTrackerMinObservationDuration,
+        observationLatency = config.timeTrackerObservationLatency,
+      ),
+      reconnectOnSynchronizerConfigurationChange =
+        enabledFeatures.reconnectOnSynchronizerConfigurationChange,
+      useInternalSequencerApi = config.useInternalSequencerApi,
     )
-  }
+  )
 
   // fine to run the trigger only for the current sync as after a LSU we don't have anything to prune yet
   localSequencerClientContext.foreach { sequencerContext =>
@@ -708,15 +694,12 @@ class SvDsoAutomationService(
         new SequencerPruningTrigger(
           contextWithSpecificPolling,
           dsoStore,
-          config.scan,
-          upgradesConfig,
           sequencerContext.sequencerAdminConnection,
           sequencerContext.mediatorAdminConnection,
           clock,
           pruningConfig.retentionPeriod,
           pruningConfig.pruningSafetyCheckPercentage,
           participantAdminConnection,
-          dsoStore.domainMigrationId,
           grpcClientMetrics,
         )
       )
@@ -726,7 +709,6 @@ class SvDsoAutomationService(
   registerTrigger(
     new CreateBootstrapExternalPartyConfigStateInstructionTrigger(
       triggerContext,
-      packageVersionSupport,
       dsoStore,
       connection(SpliceLedgerConnectionPriority.Low),
     )
@@ -769,9 +751,7 @@ object SvDsoAutomationService extends AutomationServiceCompanion {
       aTrigger[SvOnboardingPartyToParticipantProposalTrigger],
       aTrigger[SvOnboardingSequencerTrigger],
       aTrigger[SvOnboardingMediatorProposalTrigger],
-      aTrigger[PublishLocalCometBftNodeConfigTrigger],
       aTrigger[PublishScanConfigTrigger],
-      aTrigger[ReconcileCometBftNetworkConfigWithDsoRulesTrigger],
       aTrigger[LocalSequencerConnectionsTrigger],
       aTrigger[SequencerPruningTrigger],
       aTrigger[SubmitSvStatusReportTrigger],

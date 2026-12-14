@@ -5,32 +5,39 @@ import React from 'react';
 import 'react-json-pretty/themes/monikai.css';
 
 import { useDsoInfos } from '../contexts/SvContext';
-import { useCometBftDebug } from '../hooks/useCometBftDebug';
 import { useMediatorStatus } from '../hooks/useMediatorStatus';
 import { useSequencerStatus } from '../hooks/useSequencerStatus';
-import { useSvConfig } from '../utils';
+import { useDappModeConfig, useOperatorConfig } from '../utils';
 
-const DsoWithContexts: React.FC = () => {
-  const config = useSvConfig();
-  const WithProvider = () => {
-    const dsoInfoQuery = useDsoInfos();
-    const cometBftNodeDebugQuery = useCometBftDebug();
-    const sequencerStatusQuery = useSequencerStatus();
-    const mediatorStatusQuery = useMediatorStatus();
-    return (
-      <DsoViewPrettyJSON
-        dsoInfoQuery={dsoInfoQuery}
-        cometBftNodeDebugQuery={cometBftNodeDebugQuery}
-        sequencerStatusQuery={sequencerStatusQuery}
-        mediatorStatusQuery={mediatorStatusQuery}
-      />
-    );
-  };
+const WithProvider: React.FC = () => {
+  const dsoInfoQuery = useDsoInfos();
+  const sequencerStatusQuery = useSequencerStatus();
+  const mediatorStatusQuery = useMediatorStatus();
+  return (
+    <DsoViewPrettyJSON
+      dsoInfoQuery={dsoInfoQuery}
+      svInfoQuery={dsoInfoQuery}
+      sequencerStatusQuery={sequencerStatusQuery}
+      mediatorStatusQuery={mediatorStatusQuery}
+    />
+  );
+};
+
+// dApp mode: no SV app, so no status of the operator's sequencer and mediator.
+const ReadOnlyDso: React.FC = () => {
+  const dsoInfoQuery = useDsoInfos();
+  return <DsoViewPrettyJSON dsoInfoQuery={dsoInfoQuery} svInfoQuery={dsoInfoQuery} />;
+};
+
+const OperatorDso: React.FC = () => {
+  const config = useOperatorConfig();
   return (
     <SvClientProvider url={config.services.sv.url}>
       <WithProvider />
     </SvClientProvider>
   );
 };
+
+const DsoWithContexts: React.FC = () => (useDappModeConfig() ? <ReadOnlyDso /> : <OperatorDso />);
 
 export default DsoWithContexts;

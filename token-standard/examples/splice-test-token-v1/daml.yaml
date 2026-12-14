@@ -1,7 +1,7 @@
 sdk-version: 3.5.2
 name: splice-test-token-v1
 source: daml
-version: 1.0.0
+version: 1.0.3
 dependencies:
   - daml-prim
   - daml-stdlib
@@ -14,7 +14,8 @@ data-dependencies:
   - ../../splice-token-standard-utils/.daml/dist/splice-token-standard-utils-current.dar
 
 build-options:
-  - --target=2.1
+  - --explicit-serializable=yes
+  - --target=2.3
   - --ghc-option=-Wunused-binds
   - --ghc-option=-Wunused-matches
 codegen:

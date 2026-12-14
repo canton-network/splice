@@ -1,0 +1,36 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "alertStrategy": {
+      "autoClose": "7200s",
+      "notificationRateLimit": {
+        "period": "14400s"
+      }
+    },
+    "combiner": "OR",
+    "conditions": [
+      {
+        "conditionMatchedLog": {
+          "filter": "resource.type=\"bigquery_dts_config\" AND severity>=ERROR AND \"sp_append_\""
+        },
+        "displayName": "BigQuery append to production failed in mock"
+      }
+    ],
+    "displayName": "BigQuery append to production failed in mock",
+    "documentation": {
+      "content": "An hourly append of a staging table to production in **mock** failed; the incident's log entry names the routine `sp_append_<table>` and the error.\n\nA failed append commits nothing, and the next run retries its rows. A single failure, e.g. `Could not serialize access to table ... due to concurrent update`, needs no action. If the appends keep failing, production falls behind, and the purge removes rows from staging 7 days after their record time, appended or not: fix the cause within 7 days of the first failure, or the rows not yet appended are lost.",
+      "mimeType": "text/markdown",
+      "subject": "BigQuery append to production failed in mock"
+    },
+    "notificationChannels": [
+      null
+    ],
+    "userLabels": {
+      "cluster": "mock"
+    }
+  },
+  "name": "bqAppendFailedAlert",
+  "provider": "",
+  "type": "gcp:monitoring/alertPolicy:AlertPolicy"
+}

@@ -43,7 +43,7 @@ object LedgerConnection {
       executionSequencerFactory: ExecutionSequencerFactory,
   ): LedgerClient = {
     val clientConfig = LedgerClientConfiguration(
-      userId = UserId.unwrap(userId),
+      userId = userId.unwrap,
       commandClient = commandClientConfiguration,
       token = () => tokenDispenser.map(_.getCurrentToken.secret),
     )
@@ -81,6 +81,7 @@ object LedgerConnection {
       },
       filtersForAnyParty = None,
       verbose = false,
+      filtersByContractId = None,
     )
 
   def mapTemplateIds(id: javaapi.data.Identifier): Identifier =

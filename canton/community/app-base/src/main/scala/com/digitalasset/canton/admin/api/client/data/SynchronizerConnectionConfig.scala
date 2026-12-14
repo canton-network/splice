@@ -5,11 +5,15 @@ package com.digitalasset.canton.admin.api.client.data
 
 import cats.syntax.either.*
 import cats.syntax.traverse.*
-import com.daml.nonempty.catsinstances.`cats nonempty traverse`
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.config.SynchronizerTimeTrackerConfig
 import com.digitalasset.canton.console.ConsoleEnvironment
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.crypto.ValidatedPemCertificate
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig as SynchronizerConnectionConfigInternal
 import com.digitalasset.canton.time.NonNegativeFiniteDuration
 import com.digitalasset.canton.topology.PhysicalSynchronizerId
@@ -50,6 +54,9 @@ import java.net.URI
   * @param initializeFromTrustedSynchronizer
   *   if false will automatically generate a SynchronizerTrustCertificate when connecting to a new
   *   synchronizer.
+  * @param disableAuthorizedStoreDispatching
+  *   if true, the transactions of the authorized store are not pushed to this synchronizer. Set
+  *   when the operator provides the onboarding transactions at registration.
   */
 final case class SynchronizerConnectionConfig(
     synchronizerAlias: SynchronizerAlias,
@@ -62,7 +69,9 @@ final case class SynchronizerConnectionConfig(
     maxRetryDelay: Option[NonNegativeFiniteDuration] = None,
     timeTracker: SynchronizerTimeTrackerConfig = SynchronizerTimeTrackerConfig(),
     initializeFromTrustedSynchronizer: Boolean = false,
-) extends PrettyPrinting {
+    // TODO(#34022): remove once the authorized store is removed
+    disableAuthorizedStoreDispatching: Boolean = false,
+) extends PrettyPrintingFromCompanion {
 
   /** Merges this connection config with provided config, but only if the provided config is
     * subsumed by this config. The provided configuration is considered subsumed, if all its
@@ -74,6 +83,8 @@ final case class SynchronizerConnectionConfig(
     *     connections with the same sequencer alias. The SequencerConnections' sequencerId fields
     *     may be set in either or none of the two configs, but if it's set in both, it must be the
     *     same sequencer id.
+    *   - the field `disableAuthorizedStoreDispatching` is true in the merged configuration if it is
+    *     true in either config.
     * @return
     *   either the merged configuration if the other configuration is subsumed by this
     *   configuration, or an error
@@ -90,6 +101,8 @@ final case class SynchronizerConnectionConfig(
               `sequencerConnections`.`sequencerLivenessMargin`,
               `sequencerConnections`.submissionRequestAmplification,
               `sequencerConnections`.sequencerConnectionPoolDelays,
+              `sequencerConnections`.subscriptionLivenessLimits,
+              `sequencerConnections`.`sequencerConnectionPenaltyConfig`,
             ),
             `manualConnect`,
             otherSynchronizerId,
@@ -98,6 +111,7 @@ final case class SynchronizerConnectionConfig(
             `maxRetryDelay`,
             `timeTracker`,
             `initializeFromTrustedSynchronizer`,
+            otherDisableAuthorizedStoreDispatching,
           ) =>
         for {
           updatedSynchronizerId <- mergeOrRequireEqual(synchronizerId, otherSynchronizerId)
@@ -148,10 +162,14 @@ final case class SynchronizerConnectionConfig(
             sequencerConnections.sequencerLivenessMargin,
             sequencerConnections.submissionRequestAmplification,
             sequencerConnections.sequencerConnectionPoolDelays,
+            sequencerConnections.subscriptionLivenessLimits,
+            sequencerConnections.sequencerConnectionPenaltyConfig,
           )
         } yield this.copy(
           synchronizerId = updatedSynchronizerId,
           sequencerConnections = updatedSequencerConnections,
+          disableAuthorizedStoreDispatching =
+            disableAuthorizedStoreDispatching || otherDisableAuthorizedStoreDispatching,
         )
       case _ =>
         Left("the new synchronizer config does not subsume the existing synchronizer config")
@@ -196,7 +214,7 @@ final case class SynchronizerConnectionConfig(
 
   def withCertificates(
       sequencerAlias: SequencerAlias,
-      certificates: ByteString,
+      certificates: ValidatedPemCertificate,
   ): SynchronizerConnectionConfig =
     copy(sequencerConnections = sequencerConnections.withCertificates(sequencerAlias, certificates))
 
@@ -225,7 +243,18 @@ final case class SynchronizerConnectionConfig(
       sequencerConnections.withSubmissionRequestAmplification(submissionRequestAmplification)
     )
 
-  override protected def pretty: Pretty[SynchronizerConnectionConfig] =
+  override def prettyCompanion: PrettyPrintingCompanion[SynchronizerConnectionConfig] =
+    SynchronizerConnectionConfig
+
+  private[canton] def toInternal: SynchronizerConnectionConfigInternal =
+    this
+      .into[SynchronizerConnectionConfigInternal]
+      .withFieldRenamed(_.synchronizerId, _.psid)
+      .transform
+}
+
+object SynchronizerConnectionConfig extends PrettyPrintingCompanion[SynchronizerConnectionConfig] {
+  override protected val pretty: Pretty[SynchronizerConnectionConfig] =
     prettyOfClass(
       param("synchronizer", _.synchronizerAlias),
       param("sequencerConnections", _.sequencerConnections),
@@ -240,16 +269,13 @@ final case class SynchronizerConnectionConfig(
         _.initializeFromTrustedSynchronizer,
         false,
       ),
+      paramIfNotDefault(
+        "disableAuthorizedStoreDispatching",
+        _.disableAuthorizedStoreDispatching,
+        false,
+      ),
     )
 
-  def toInternal: SynchronizerConnectionConfigInternal =
-    this
-      .into[SynchronizerConnectionConfigInternal]
-      .withFieldRenamed(_.synchronizerId, _.psid)
-      .transform
-}
-
-object SynchronizerConnectionConfig {
   def tryGrpcSingleConnection(
       synchronizerAlias: SynchronizerAlias,
       sequencerAlias: SequencerAlias,
@@ -297,6 +323,9 @@ object SynchronizerConnectionConfig {
         SubmissionRequestAmplification.NoAmplification,
       sequencerConnectionPoolDelays: SequencerConnectionPoolDelays =
         SequencerConnectionPoolDelays.default,
+      subscriptionLivenessLimits: SubscriptionLivenessLimits = SubscriptionLivenessLimits.default,
+      sequencerConnectionPenaltyConfig: SequencerConnectionPenaltyConfig =
+        SequencerConnectionPenaltyConfig.default,
   )(implicit consoleEnvironment: ConsoleEnvironment): SynchronizerConnectionConfig = {
     val sequencerConnections =
       SequencerConnections.tryMany(
@@ -305,6 +334,8 @@ object SynchronizerConnectionConfig {
         sequencerLivenessMargin = sequencerLivenessMargin,
         submissionRequestAmplification = submissionRequestAmplification,
         sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
+        subscriptionLivenessLimits = subscriptionLivenessLimits,
+        sequencerConnectionPenaltyConfig = sequencerConnectionPenaltyConfig,
       )
 
     SynchronizerConnectionConfig(

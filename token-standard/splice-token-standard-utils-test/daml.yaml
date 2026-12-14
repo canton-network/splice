@@ -5,7 +5,7 @@ sdk-version: 3.5.2
 name: splice-token-standard-utils-test
 description: |
   Tests of the token-standard-utils library.
-version: 1.0.1
+version: 1.0.6
 source: daml
 dependencies:
   - daml-prim
@@ -31,7 +31,8 @@ data-dependencies:
   - ../splice-token-standard-v1-test/.daml/dist/splice-token-standard-v1-test-current.dar
   - ../examples/splice-token-test-trading-app-v2/.daml/dist/splice-token-test-trading-app-v2-current.dar
 build-options:
-  - --target=2.1
+  - --explicit-serializable=yes
+  - --target=2.3
   - --ghc-option=-Wunused-binds
   - --ghc-option=-Wunused-matches
 codegen:

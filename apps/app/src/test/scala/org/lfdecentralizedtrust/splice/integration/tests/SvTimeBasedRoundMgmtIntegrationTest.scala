@@ -5,6 +5,8 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.sv.util.SvUtil
 import org.lfdecentralizedtrust.splice.util.{AmuletConfigUtil, JavaDecodeUtil as DecodeUtil}
 
+import scala.concurrent.duration.*
+
 class SvTimeBasedRoundMgmtIntegrationTest
     extends SvTimeBasedIntegrationTestBaseWithIsolatedEnvironment
     with AmuletConfigUtil {
@@ -65,7 +67,8 @@ class SvTimeBasedRoundMgmtIntegrationTest
         )
       rounds should have size 1 withClue "ClosedMiningRound"
     }
-    eventually()( // .. hence even though a fourth issuing round is created, we end up with 3 active issuing rounds eventually.
+    // .. hence even though a fourth issuing round is created, we end up with 3 active issuing rounds eventually.
+    eventually(90.seconds)(
       getSortedIssuingRounds(
         sv1Backend.participantClientWithAdminToken,
         dsoParty,

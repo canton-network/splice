@@ -4,10 +4,7 @@
 package com.digitalasset.canton.participant.protocol.submission.routing
 
 import cats.data.EitherT
-import cats.syntax.functor.*
 import cats.syntax.parallel.*
-import com.digitalasset.canton.LfPartyId
-import com.digitalasset.canton.data.ReassignmentSubmitterMetadata
 import com.digitalasset.canton.error.TransactionRoutingError
 import com.digitalasset.canton.error.TransactionRoutingError.AutomaticReassignmentForTransactionFailure
 import com.digitalasset.canton.ledger.participant.state.{
@@ -16,14 +13,30 @@ import com.digitalasset.canton.ledger.participant.state.{
   SynchronizerRank,
 }
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
+import com.digitalasset.canton.participant.protocol.reassignment.AssignmentProcessingSteps.{
+  AssignmentSubmissionFailure,
+  AssignmentSubmissionUnknown,
+  AssignmentSubmitted,
+}
+import com.digitalasset.canton.participant.protocol.reassignment.ReassignmentSubmissionInfo
+import com.digitalasset.canton.participant.protocol.reassignment.UnassignmentProcessingSteps.{
+  UnassignmentSubmissionFailure,
+  UnassignmentSubmissionUnknown,
+  UnassignmentSubmitted,
+}
 import com.digitalasset.canton.participant.sync.ConnectedSynchronizersLookup
+import com.digitalasset.canton.platform.apiserver.services.command.SubmissionAccounting
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.topology.client.TopologySnapshot
 import com.digitalasset.canton.topology.{ParticipantId, PhysicalSynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.EitherTUtil
 import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
+import com.digitalasset.canton.{LfPackageId, LfSubmissionId}
 
+import java.util.UUID
 import scala.concurrent.{ExecutionContext, Future}
 
 private[routing] class ContractsReassigner(
@@ -36,6 +49,8 @@ private[routing] class ContractsReassigner(
       synchronizerRankTarget: SynchronizerRank,
       submitterInfo: SubmitterInfo,
       synchronizerState: RoutingSynchronizerState,
+      accounting: SubmissionAccounting,
+      validatedContractPackageIds: Map[LfContractId, Set[LfPackageId]],
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, TransactionRoutingError, Unit] =
@@ -45,64 +60,92 @@ private[routing] class ContractsReassigner(
         s"Automatic transaction reassignment to synchronizer $targetPsid"
       )
 
-      def getStakeholders(
-          cid: LfContractId,
-          source: PhysicalSynchronizerId,
-      ): EitherT[FutureUnlessShutdown, TransactionRoutingError, Stakeholders] = (
-        for {
-          synchronizerState <- EitherT.fromEither[FutureUnlessShutdown](
-            connectedSynchronizers.get(source).toRight(s"Not connected to synchronizer $source")
-          )
-          contract <- synchronizerState.ephemeral.contractLookup
-            .lookup(cid)
-            .toRight(s"Cannot find contract with id $cid")
-          stakeholders = Stakeholders.tryCreate(
-            stakeholders = contract.stakeholders,
-            signatories = contract.signatories,
-          )
-        } yield stakeholders
-      ).leftMap[TransactionRoutingError](AutomaticReassignmentForTransactionFailure.Failed(_))
-
       for {
-        batches <- synchronizerRankTarget.reassignments.toSeq
-          .parTraverse { case (cid, (submitter, source)) =>
-            getStakeholders(cid, source)
-              .map(stakeholders => (submitter, source, stakeholders, cid))
-          }
-          .map {
-            _.groupBy { case (submitter, source, stakeholders, _cid) =>
-              (submitter, source, stakeholders)
-            }.view
-              .mapValues(_.map { case (_submitter, _source, _stakeholders, cid) => cid })
-              .toSeq
-          }
+        targetTopology <- EitherT.fromEither[FutureUnlessShutdown](
+          synchronizerState.getTopologySnapshotFor(targetPsid)
+        )
 
-        _ <- (batches: Seq[
-          ((LfPartyId, PhysicalSynchronizerId, Stakeholders), Iterable[LfContractId])
-        ])
+        // This should not fire because LAPI ensures that submission id is non-empty:
+        // if empty, a UUID is generated
+        submissionId <- EitherT.fromEither(
+          submitterInfo.submissionId.toRight(
+            TransactionRoutingError.MalformedInputErrors.InvalidSubmissionId
+              .Error(submissionId = "", issue = "Submission id must not be empty")
+          )
+        )
+
+        /*
+          The submission id of the automatic reassignments is:
+            submissionId-(a|u)random
+          where
+            submissionId is the submissionId of the command
+            a|u: a assignment, u for unassignment
+            random is a UUID without the - (the same uuid is used for the unassignment and the assignment)
+          To ensure that the whole string can fit into a submission id (255 characters), we check that the provided
+          submission id as length at most 221 = 255 - 32 - 1 - 1.
+         */
+        _ <- EitherTUtil.condUnitET[FutureUnlessShutdown](
+          submissionId.length <= 221,
+          TransactionRoutingError.MalformedInputErrors.InvalidSubmissionId.Error(
+            submissionId = submissionId,
+            issue =
+              "The length of the submission id of a command requiring automatic reassignments should be at most 221 characters.",
+          ),
+        )
+
+        _ <- {
+          val allCids = synchronizerRankTarget.reassignments.values.flatten.toSet
+          val missing = allCids -- validatedContractPackageIds.keySet
+          EitherTUtil.condUnitET[FutureUnlessShutdown](
+            missing.isEmpty,
+            TransactionRoutingError.AutomaticReassignmentForTransactionFailure.Failed(
+              s"Contracts without validation packages detected: $missing"
+            ),
+          )
+        }
+
+        // The source topology is read from a map, not recomputed. Each batch only submits its
+        // reassignment.
+        _ <- synchronizerRankTarget.reassignments.toSeq
           .parTraverse_ { case ((lfParty, sourceSynchronizerId, _), cids) =>
+            val randomSuffix = UUID.randomUUID().toString.replace("-", "")
+
+            def reassignmentSubmissionInfo(isUnassigned: Boolean) = {
+              val kind = if (isUnassigned) "u" else "a"
+
+              ReassignmentSubmissionInfo(
+                submitter = lfParty,
+                submittingParticipant = submittingParticipant,
+                commandId = submitterInfo.commandId,
+                submissionId = Some(
+                  LfSubmissionId.assertFromString(
+                    s"$submissionId-$kind$randomSuffix"
+                  )
+                ),
+                userId = submitterInfo.userId,
+                workflowId = None,
+              )
+            }
+
             for {
               sourceTopology <- EitherT.fromEither[FutureUnlessShutdown](
                 synchronizerState.getTopologySnapshotFor(sourceSynchronizerId)
               )
-              targetTopology <- EitherT.fromEither[FutureUnlessShutdown](
-                synchronizerState.getTopologySnapshotFor(targetPsid)
-              )
+
+              // We check above all reassigned contracts are validated
+              validatedContractIds = validatedContractPackageIds.view
+                .filterKeys(cids.contains)
+                .toMap
 
               _ <- perform(
                 Source(sourceSynchronizerId),
                 Source(sourceTopology),
                 Target(targetPsid),
                 Target(targetTopology),
-                ReassignmentSubmitterMetadata(
-                  submitter = lfParty,
-                  submittingParticipant,
-                  submitterInfo.commandId,
-                  submitterInfo.submissionId,
-                  submitterInfo.userId,
-                  workflowId = None,
-                ),
-                cids.toSeq,
+                Source(reassignmentSubmissionInfo(isUnassigned = true)),
+                Target(reassignmentSubmissionInfo(isUnassigned = false)),
+                validatedContractIds,
+                accounting,
               )
                 .mapK(FutureUnlessShutdown.outcomeK)
             } yield ()
@@ -117,8 +160,10 @@ private[routing] class ContractsReassigner(
       sourceTopology: Source[TopologySnapshot],
       targetSynchronizerId: Target[PhysicalSynchronizerId],
       targetTopology: Target[TopologySnapshot],
-      submitterMetadata: ReassignmentSubmitterMetadata,
-      contractIds: Seq[LfContractId],
+      unassignmentSubmissionInfo: Source[ReassignmentSubmissionInfo],
+      assignmentSubmissionInfo: Target[ReassignmentSubmissionInfo],
+      validatedContractIds: Map[LfContractId, Set[LfPackageId]],
+      accounting: SubmissionAccounting,
   )(implicit traceContext: TraceContext): EitherT[Future, TransactionRoutingError, Unit] = {
     val reassignment = for {
       sourceSynchronizer <- EitherT.fromEither[Future](
@@ -141,21 +186,31 @@ private[routing] class ContractsReassigner(
         )
 
       unassignmentResult <- sourceSynchronizer
-        .submitUnassignments(
-          submitterMetadata,
-          contractIds,
+        .submitAutoUnassignments(
+          unassignmentSubmissionInfo.value,
+          validatedContractIds,
           targetSynchronizerId,
           sourceTopology,
+          accounting,
         )
         .mapK(FutureUnlessShutdown.outcomeK)
         .semiflatMap(Predef.identity)
         .leftMap(_.toString)
         .onShutdown(Left("Application is shutting down"))
-      unassignmentStatus <- EitherT.right[String](unassignmentResult.unassignmentCompletionF)
+      unassignmentSubmitted <- EitherT.fromEither[Future](unassignmentResult match {
+        case submitted: UnassignmentSubmitted => Right(submitted)
+        case UnassignmentSubmissionFailure(cause) =>
+          Left(s"The unassignment was not sequenced${cause.fold("")(status => s": $status")}")
+        case UnassignmentSubmissionUnknown(maxSequencingTime) =>
+          Left(
+            s"The outcome of the unassignment is unknown until its max sequencing time $maxSequencingTime"
+          )
+      })
+      unassignmentStatus <- EitherT.right[String](unassignmentSubmitted.unassignmentCompletionF)
       _unassignmentApprove <- EitherT.cond[Future](
         unassignmentStatus.code == com.google.rpc.Code.OK_VALUE,
         (),
-        s"The unassignment for ${unassignmentResult.reassignmentId} failed with status $unassignmentStatus",
+        s"The unassignment for ${unassignmentSubmitted.reassignmentId} failed with status $unassignmentStatus",
       )
 
       _unit <- EitherT
@@ -167,20 +222,33 @@ private[routing] class ContractsReassigner(
 
       assignmentResult <- targetSynchronizer
         .submitAssignments(
-          submitterMetadata,
-          unassignmentResult.reassignmentId,
+          assignmentSubmissionInfo.value,
+          unassignmentSubmitted.reassignmentId,
           targetTopology,
+          accounting,
         )
         .leftMap[String](err => s"Assignment failed with error $err")
         .flatMap { s =>
           EitherT(s.map(Right(_)).onShutdown(Left("Application is shutting down")))
         }
+      assignmentSubmitted <- EitherT.fromEither[Future](assignmentResult match {
+        case submitted: AssignmentSubmitted => Right(submitted)
+        case AssignmentSubmissionFailure(cause) =>
+          Left(
+            s"The assignment for ${unassignmentSubmitted.reassignmentId} was not sequenced${cause
+                .fold("")(status => s": $status")}"
+          )
+        case AssignmentSubmissionUnknown(maxSequencingTime) =>
+          Left(
+            s"The outcome of the assignment for ${unassignmentSubmitted.reassignmentId} is unknown until its max sequencing time $maxSequencingTime"
+          )
+      })
 
-      assignmentStatus <- EitherT.right[String](assignmentResult.assignmentCompletionF)
+      assignmentStatus <- EitherT.right[String](assignmentSubmitted.assignmentCompletionF)
       _assignmentApprove <- EitherT.cond[Future](
         assignmentStatus.code == com.google.rpc.Code.OK_VALUE,
         (),
-        s"The assignment for ${unassignmentResult.reassignmentId} failed with verdict $assignmentStatus",
+        s"The assignment for ${unassignmentSubmitted.reassignmentId} failed with verdict $assignmentStatus",
       )
     } yield ()
 

@@ -3,9 +3,13 @@
 
 module Splice.Wallet.BuyTrafficRequest where
 
+import DA.Text qualified as Text
+
 import Splice.Amulet
 import Splice.AmuletRules
 import Splice.DecentralizedSynchronizer (MemberTraffic)
+import Splice.TextLimits (maxTrackingIdLength)
+import Splice.Types (ForOwner(..))
 import Splice.Util
 
 
@@ -13,18 +17,21 @@ data BuyTrafficRequestTrackingInfo = BuyTrafficRequestTrackingInfo
   with
     trackingId : Text -- ^ used to deduplicate requests and query for the status
     endUserParty : Party -- ^ used in UserWalletTxLogParser's filterByParty
-  deriving (Eq, Show)
+  deriving (Eq, Show, Serializable)
 
 data BuyTrafficRequest_CompleteResult = BuyTrafficRequest_CompleteResult with
-  purchasedTraffic : ContractId MemberTraffic
-  trackingInfo : BuyTrafficRequestTrackingInfo
-  senderChangeAmulet : Optional (ContractId Amulet)
+    purchasedTraffic : ContractId MemberTraffic
+    trackingInfo : BuyTrafficRequestTrackingInfo
+    senderChangeAmulet : Optional (ContractId Amulet)
+  deriving (Serializable)
 
 data BuyTrafficRequest_CancelResult = BuyTrafficRequest_CancelResult with
-  trackingInfo : BuyTrafficRequestTrackingInfo
+    trackingInfo : BuyTrafficRequestTrackingInfo
+  deriving (Serializable)
 
 data BuyTrafficRequest_ExpireResult = BuyTrafficRequest_ExpireResult with
-  trackingInfo : BuyTrafficRequestTrackingInfo
+    trackingInfo : BuyTrafficRequestTrackingInfo
+  deriving (Serializable)
 
 -- | A request by an end-user to the wallet's automation to buy traffic
 -- for a sequencer member
@@ -40,6 +47,8 @@ template BuyTrafficRequest
     migrationId : Int
   where
     signatory endUserParty
+    ensure Text.length trackingId <= maxTrackingIdLength
+      -- The request can be created directly, so this is the only place to bound its tracking id.
 
     choice BuyTrafficRequest_Complete : BuyTrafficRequest_CompleteResult
       with
@@ -59,6 +68,7 @@ template BuyTrafficRequest
           migrationId
           trafficAmount
           expectedDso = Some dso
+          optPaymasterTrafficPurchase = None
         let trackingInfo = BuyTrafficRequestTrackingInfo with ..
         pure BuyTrafficRequest_CompleteResult with
           purchasedTraffic = result.purchasedTraffic
@@ -83,3 +93,6 @@ template BuyTrafficRequest
         require "Contract has expired" (now >= expiresAt)
         let trackingInfo = BuyTrafficRequestTrackingInfo with ..
         return BuyTrafficRequest_ExpireResult with ..
+
+instance HasCheckedFetch BuyTrafficRequest ForOwner where
+  contractGroupId BuyTrafficRequest{dso, endUserParty} = ForOwner with dso; owner = endUserParty

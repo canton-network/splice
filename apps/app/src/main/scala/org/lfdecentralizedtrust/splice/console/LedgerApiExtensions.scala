@@ -15,7 +15,9 @@ import com.digitalasset.canton.admin.api.client.commands.LedgerApiCommands
 import com.digitalasset.canton.admin.api.client.data.TemplateId
 import com.digitalasset.canton.config.NonNegativeDuration
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
+import com.digitalasset.canton.console.LedgerApiCommandRunnerAccess.*
 import com.digitalasset.canton.console.commands.BaseLedgerApiAdministration
+import com.digitalasset.canton.console.commands.BaseLedgerApiAdministrationAccess.*
 import com.digitalasset.canton.console.{
   ConsoleCommandResult,
   ConsoleMacros,
@@ -24,15 +26,17 @@ import com.digitalasset.canton.console.{
   LedgerApiCommandRunner,
 }
 import com.digitalasset.canton.crypto.provider.jce.JcePureCrypto
+import com.digitalasset.canton.crypto.provider.jce.JcePureCryptoAccess.*
 import com.digitalasset.canton.crypto.{SigningKeyUsage, SigningPrivateKey}
 import com.digitalasset.canton.data.{CantonTimestamp, DeduplicationPeriod}
+import com.digitalasset.canton.LfPackageId
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.console.LedgerApiExtensions.RichPartyId
 import org.lfdecentralizedtrust.splice.environment.SpliceLedgerConnection
 import org.lfdecentralizedtrust.splice.util.{Contract, JavaDecodeUtil, PackageQualifiedName}
 
-import java.time.{Duration, Instant}
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import org.scalatest.AppendedClues
@@ -73,6 +77,7 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
             userId: String = LedgerApiCommands.defaultUserId,
             disclosedContracts: Seq[CommandsOuterClass.DisclosedContract] = Seq.empty,
             includeCreatedEventBlob: Boolean = false,
+            packageIdSelectionPreference: Seq[String] = Seq.empty,
         ): JavaTransaction = {
           val tx = ledgerApi.consoleEnvironment.run {
             ledgerApi.ledgerApiCommand(
@@ -94,12 +99,14 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
                   .map(DisclosedContract.fromJavaProto),
                 synchronizerId = synchronizerId,
                 userId = userId,
-                packageIdSelectionPreference = Seq.empty,
+                packageIdSelectionPreference =
+                  packageIdSelectionPreference.map(LfPackageId.assertFromString),
                 transactionShape = TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
                 includeCreatedEventBlob = includeCreatedEventBlob,
                 optTimeout = None,
                 tapsMaxPasses = None,
                 customEventFormat = None,
+                accountId = "",
               )
             )
           }
@@ -127,12 +134,12 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
             userId: String = LedgerApiCommands.defaultUserId,
             disclosedContracts: Seq[CommandsOuterClass.DisclosedContract] = Seq.empty,
             expectedTimeBounds: Option[(CantonTimestamp, CantonTimestamp)] = None,
-            advanceTimeBeforeExecute: Option[Duration] = None,
+            beforeExecute: Option[() => Unit] = None,
         )(implicit tc: TraceContext): Unit = {
           actingParty.externalSigningInfo match {
             case None =>
               expectedTimeBounds shouldBe None withClue ("Time bounds should not be set for local submissions as they are ignored")
-              advanceTimeBeforeExecute shouldBe None withClue ("advanceTimeBeforeExecute should not be set for local submissions as it is ignored")
+              beforeExecute shouldBe None withClue ("beforeExecute should not be set for local submissions as it is ignored")
               val _ = submitJava(
                 actAs = Seq(actingParty.partyId),
                 commands = commands,
@@ -159,7 +166,7 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
                 userId = userId,
                 disclosedContracts = disclosedContracts,
                 expectedTimeBounds = expectedTimeBounds,
-                advanceTimeBeforeExecute = advanceTimeBeforeExecute,
+                beforeExecute = beforeExecute,
               )
           }
         }
@@ -181,7 +188,7 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
             userId: String = LedgerApiCommands.defaultUserId,
             disclosedContracts: Seq[CommandsOuterClass.DisclosedContract] = Seq.empty,
             expectedTimeBounds: Option[(CantonTimestamp, CantonTimestamp)] = None,
-            advanceTimeBeforeExecute: Option[Duration] = None,
+            beforeExecute: Option[() => Unit] = None,
         )(implicit tc: TraceContext): Unit = {
           val preparedTx =
             ledgerApi.ledger_api.interactive_submission.prepare(
@@ -215,10 +222,7 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
             ) shouldBe (min, max)
           }
 
-          advanceTimeBeforeExecute.foreach { duration =>
-            val now = ledgerApi.ledger_api.time.get()
-            ledgerApi.ledger_api.time.set(now, now.plus(duration))
-          }
+          beforeExecute.foreach(_())
 
           val _ = ledgerApi.ledger_api.interactive_submission.execute(
             preparedTransaction = preparedTx.getPreparedTransaction,

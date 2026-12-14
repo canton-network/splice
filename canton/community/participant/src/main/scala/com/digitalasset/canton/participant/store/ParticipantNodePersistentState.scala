@@ -11,6 +11,7 @@ import com.digitalasset.canton.concurrent.{
   FutureSupervisor,
 }
 import com.digitalasset.canton.config.{ProcessingTimeout, StorageConfig}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, LifeCycle}
 import com.digitalasset.canton.logging.{
   HasLoggerName,
@@ -30,6 +31,7 @@ import com.digitalasset.canton.util.retry.NoExceptionRetryPolicy
 import com.digitalasset.canton.util.{ErrorUtil, retry}
 import com.digitalasset.canton.version.ReleaseProtocolVersion
 
+import java.util.concurrent.ScheduledExecutorService
 import scala.concurrent.duration.*
 
 /** Some of the state of a participant that is not tied to a synchronizer and must survive restarts.
@@ -56,6 +58,7 @@ class ParticipantNodePersistentState private (
       pruningStore,
       ledgerApiStore,
       contractStore,
+      acsCounterParticipantConfigStore,
     )(logger)
 }
 
@@ -74,6 +77,7 @@ object ParticipantNodePersistentState extends HasLoggerName {
       ledgerApiServerConfig: LedgerApiServerConfig,
       futureSupervisor: FutureSupervisor,
       loggerFactory: NamedLoggerFactory,
+      schedulerOpt: Option[ScheduledExecutorService],
   )(implicit
       ec: ExecutionContextIdlenessExecutorService,
       traceContext: TraceContext,
@@ -106,8 +110,9 @@ object ParticipantNodePersistentState extends HasLoggerName {
       ContractStore.create(
         storage = storage,
         processingTimeouts = parameters.processingTimeouts,
-        cachingConfigs = parameters.cachingConfigs,
-        batchingConfig = parameters.batchingConfig,
+        cacheConfig = parameters.cachingConfigs.contractStore,
+        dbQueryBatcherConfig = parameters.batchingConfig.contractStoreAggregator,
+        insertBatchAggregatorConfig = parameters.batchingConfig.aggregator,
         loggerFactory = loggerFactory,
       )
 
@@ -177,9 +182,13 @@ object ParticipantNodePersistentState extends HasLoggerName {
         LedgerApiStore.initialize(
           storageConfig = storageConfig,
           storage = Some(storage),
+          storageMetricsOpt = Some(metrics.storageMetrics),
+          logQueryCostOpt = parameters.loggingConfig.queryCost,
+          schedulerOpt = schedulerOpt,
           ledgerParticipantId = ledgerParticipantId,
           ledgerApiDatabaseConnectionTimeout = ledgerApiServerConfig.databaseConnectionTimeout,
           ledgerApiPostgresDataSourceConfig = ledgerApiServerConfig.postgresDataSource,
+          disableMergeAndHashJoins = ledgerApiServerConfig.indexService.disableMergeAndHashJoins,
           timeouts = timeouts,
           loggerFactory = loggerFactory,
           metrics = metrics.ledgerApiServer,

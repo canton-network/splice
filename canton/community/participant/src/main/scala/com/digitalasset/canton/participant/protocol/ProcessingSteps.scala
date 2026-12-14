@@ -6,17 +6,28 @@ package com.digitalasset.canton.participant.protocol
 import cats.data.EitherT
 import cats.syntax.alternative.*
 import cats.syntax.either.*
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.crypto.{HashOps, Signature, SynchronizerSnapshotSyncCryptoApi}
-import com.digitalasset.canton.data.{CantonTimestamp, DeduplicationPeriod, ViewType}
+import com.digitalasset.canton.data.{
+  ByCiphertextId,
+  CantonTimestamp,
+  DeduplicationPeriod,
+  ViewTree,
+  ViewType,
+}
 import com.digitalasset.canton.error.TransactionError
 import com.digitalasset.canton.ledger.participant.state.{AcsChangeFactory, SequencedEventUpdate}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, UnlessShutdown}
 import com.digitalasset.canton.logging.ErrorLoggingContext
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.participant.protocol.EngineController.EngineAbortStatus
 import com.digitalasset.canton.participant.protocol.ProcessingSteps.{
+  DecryptedViewData,
   DecryptedViews,
   InternalContractIds,
   ParsedRequest,
@@ -52,6 +63,7 @@ import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ReassignmentTag.Target
 import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{LedgerSubmissionId, RequestCounter, SequencerCounter, checked}
+import com.digitalasset.nonempty.NonEmpty
 
 import scala.concurrent.ExecutionContext
 
@@ -153,7 +165,7 @@ trait ProcessingSteps[
   /** Phase 1, step 1:
     *
     * Creates the data that controls submission handling, and records the pending submission for
-    * protocols such as reassignment that return an UntrackedSubmission.
+    * protocols that return an UntrackedSubmission.
     *
     * @param submissionParam
     *   The parameter object encapsulating the parameters of the submit method
@@ -226,13 +238,12 @@ trait ProcessingSteps[
     def toSubmissionError(err: SubmissionSendError): SubmissionError
   }
 
-  /** Submission to be tracked in-flight and with deduplication.
+  /** Submission to be tracked in-flight.
     *
-    * The actual batch to be sent is computed only later by [[TrackedSubmission.prepareBatch]] so
-    * that tracking information (e.g., the chosen deduplication period) can be incorporated into the
-    * batch.
+    * The actual batch to be sent is computed only later by `prepareBatch` so that tracking
+    * information (e.g., the chosen deduplication period) can be incorporated into the batch.
     */
-  trait TrackedSubmission extends Submission {
+  sealed trait TrackedSubmission extends Submission {
 
     /** Change id hash to be used for deduplication of requests. */
     def changeIdHash: ChangeIdHash
@@ -240,16 +251,9 @@ trait ProcessingSteps[
     /** The submission ID of the submission, optional. */
     def submissionId: Option[LedgerSubmissionId]
 
-    /** The deduplication period for the submission as specified in the
-      * [[com.digitalasset.canton.ledger.participant.state.SubmitterInfo]]
-      */
-    def specifiedDeduplicationPeriod: DeduplicationPeriod
-
-    def embedSequencerRequestError(error: SequencerRequestError): SubmissionSendError
-
     /** The tracking data for the submission to be persisted. If the submission is not sequenced by
       * the max sequencing time, this data will be used to generate a timely rejection event via
-      * [[com.digitalasset.canton.participant.protocol.submission.SubmissionTrackingData.rejectionEvent]].
+      * [[com.digitalasset.canton.participant.protocol.submission.SubmissionTrackingData.unsequencedRejectionEvent]].
       */
     def submissionTimeoutTrackingData: SubmissionTrackingData
 
@@ -259,6 +263,47 @@ trait ProcessingSteps[
       * [[com.digitalasset.canton.participant.protocol.ProtocolProcessor.submit]] method.
       */
     def embedInFlightSubmissionTrackerError(error: InFlightSubmissionTrackerError): SubmissionError
+
+    /** Produce a `SubmissionError` to be returned by the
+      * [[com.digitalasset.canton.participant.protocol.ProtocolProcessor.submit]] method to indicate
+      * that a shutdown has happened during in-flight registration. The resulting `SubmissionError`
+      * must convey neither that the submission is in-flight nor that it is not in-flight.
+      */
+    def shutdownDuringInFlightRegistration: SubmissionError
+
+    /** The `SubmissionResult` to return if something went wrong after having registered the
+      * submission for tracking and before the submission request was sent to a sequencer. This
+      * result must not generate a completion event.
+      *
+      * Must not throw an exception.
+      *
+      * @param trackingData
+      *   The tracking data with the cause of the failure, if known
+      */
+    def onDefinitiveFailure(trackingData: Option[SubmissionTrackingData]): SubmissionResult
+
+    /** The submission tracking data to be used when submission fails definitely after registration
+      * and before being sent to a sequencer.
+      */
+    def definiteFailureTrackingData(failure: UnlessShutdown[Throwable]): SubmissionTrackingData
+
+    /** The `SubmissionResult` to return if something went wrong after having registered the
+      * submission for tracking and the submission result may have been sent to a sequencer. This
+      * result must not generate a completion event. It must not indicate a guaranteed submission
+      * failure over the ledger API.
+      *
+      * Must not throw an exception.
+      */
+    def onPotentialFailure(maxSequencingTime: CantonTimestamp): SubmissionResult
+  }
+
+  /** Submission to be tracked in-flight and with deduplication. */
+  trait TrackedSubmissionWithDeduplication extends TrackedSubmission {
+
+    /** The deduplication period for the submission as specified in the
+      * [[com.digitalasset.canton.ledger.participant.state.SubmitterInfo]]
+      */
+    def specifiedDeduplicationPeriod: DeduplicationPeriod
 
     /** The submission tracking data to be used in case command deduplication failed */
     def commandDeduplicationFailure(failure: DeduplicationFailed): SubmissionTrackingData
@@ -284,35 +329,26 @@ trait ProcessingSteps[
         maxSequencingTime: CantonTimestamp,
         sessionKeyStore: SessionKeyStore,
     ): EitherT[FutureUnlessShutdown, SubmissionTrackingData, PreparedBatch]
+  }
 
-    /** Produce a `SubmissionError` to be returned by the
-      * [[com.digitalasset.canton.participant.protocol.ProtocolProcessor.submit]] method to indicate
-      * that a shutdown has happened during in-flight registration. The resulting `SubmissionError`
-      * must convey neither that the submission is in-flight nor that it is not in-flight.
-      */
-    def shutdownDuringInFlightRegistration: SubmissionError
+  /** Submission to be tracked in-flight and without deduplication. */
+  trait TrackedSubmissionWithoutDeduplication extends TrackedSubmission {
 
-    /** The `SubmissionResult` to return if something went wrong after having registered the
-      * submission for tracking and before the submission request was sent to a sequencer. This
-      * result must not generate a completion event.
+    /** Phase 1, step 1a
+      *
+      * Prepare the batch of envelopes to be sent off.
+      *
+      * Errors will be reported asynchronously by updating the
+      * [[com.digitalasset.canton.participant.protocol.submission.UnsequencedSubmission]] for the
+      * [[changeIdHash]].
       *
       * Must not throw an exception.
       */
-    def onDefinitiveFailure: SubmissionResult
-
-    /** The submission tracking data to be used when submission fails definitely after registration
-      * and before being sent to a sequencer.
-      */
-    def definiteFailureTrackingData(failure: UnlessShutdown[Throwable]): SubmissionTrackingData
-
-    /** The `SubmissionResult` to return if something went wrong after having registered the
-      * submission for tracking and the submission result may have been sent to a sequencer. This
-      * result must not generate a completion event. It must not indicate a guaranteed submission
-      * failure over the ledger API.
-      *
-      * Must not throw an exception.
-      */
-    def onPotentialFailure(maxSequencingTime: CantonTimestamp): SubmissionResult
+    def prepareBatch(
+        approximateTimestampForSigning: CantonTimestamp,
+        maxSequencingTime: CantonTimestamp,
+        sessionKeyStore: SessionKeyStore,
+    ): EitherT[FutureUnlessShutdown, SubmissionTrackingData, PreparedBatch]
   }
 
   /** The actual batch to be sent for a [[TrackedSubmission]] */
@@ -326,25 +362,18 @@ trait ProcessingSteps[
 
     def pendingSubmissionId: PendingSubmissionId
 
-    def embedSequencerRequestError(error: SequencerRequestError): SubmissionSendError
-
     /** The tracking data for the submission to be persisted upon a submission send error, along
       * with the timestamp at which it is supposed to be published.
       */
-    def submissionErrorTrackingData(error: SubmissionSendError)(implicit
+    def submissionErrorTrackingData(error: SubmissionSendFailure)(implicit
         traceContext: TraceContext
     ): SubmissionTrackingData
-
-    /** Log the submission send error */
-    def logSubmissionSendError(error: SubmissionSendError)(implicit
-        errorLoggingContext: ErrorLoggingContext
-    ): Unit
   }
 
   /** Phase 1, step 2:
     */
   def createSubmissionResult(
-      deliver: Deliver[Envelope[?]],
+      deliver: Deliver[Batch[Envelope[?]]],
       submissionResultArgs: PendingSubmissionData,
   ): SubmissionResult
 
@@ -383,6 +412,7 @@ trait ProcessingSteps[
   def decryptViews(
       batch: NonEmpty[Seq[OpenEnvelope[EncryptedViewMessage[RequestViewType]]]],
       snapshot: SynchronizerSnapshotSyncCryptoApi,
+      synchronizerLimits: SynchronizerLimits,
       sessionKeyStore: ConfirmationRequestSessionKeyStore,
   )(implicit
       traceContext: TraceContext
@@ -402,11 +432,9 @@ trait ProcessingSteps[
     *   for the root hash and the recipients.
     */
   def absolutizeLedgerEffects(
-      viewsWithCorrectRootHashAndRecipientsAndSignature: Seq[
-        (WithRecipients[DecryptedView], Option[Signature])
-      ]
+      viewsWithCorrectRootHashAndRecipientsAndSignature: Seq[DecryptedViewData[DecryptedView]]
   ): (
-      Seq[(WithRecipients[DecryptedView], Option[Signature], ViewAbsoluteLedgerEffects)],
+      Seq[(DecryptedViewData[DecryptedView], ViewAbsoluteLedgerEffects)],
       Seq[MalformedPayload],
   )
 
@@ -420,7 +448,7 @@ trait ProcessingSteps[
     */
   def computeFullViews(
       decryptedViewsWithSignatures: Seq[
-        (WithRecipients[DecryptedView], Option[Signature], ViewAbsoluteLedgerEffects)
+        (DecryptedViewData[DecryptedView], ViewAbsoluteLedgerEffects)
       ]
   ): (
       Seq[(WithRecipients[FullView], Option[Signature], FullViewAbsoluteLedgerEffects)],
@@ -569,25 +597,24 @@ trait ProcessingSteps[
 
   /** Phase 7, step 2:
     *
-    * @param event
-    *   The signed [[com.digitalasset.canton.sequencing.protocol.Deliver]] event containing the
-    *   confirmation result. It is ensured that the `event` contains exactly one
-    *   [[com.digitalasset.canton.protocol.messages.ConfirmationResultMessage]]
+    * @param resultTs
+    *   The timestamp of the Deliver event containing the confirmation result message
     * @param verdict
     *   The verdict that is contained in the `event`
     * @param pendingRequestData
     *   The `requestType.PendingRequestData` produced in Phase 3
-    * @param pendingSubmissions
-    *   The data stored on submissions in the [[PendingSubmissions]]
+    * @param pendingSubmissionDataO
+    *   The [[PendingSubmissionData]] of this request, removed from the [[PendingSubmissions]].
+    *   [[scala.None$]] if this participant did not submit the request, or after a crash.
     * @return
     *   The [[com.digitalasset.canton.participant.protocol.conflictdetection.CommitSet]], the
     *   contracts from Phase 3 to be persisted to the contract store, and the event to be published
     */
   def getCommitSetAndContractsToBeStoredAndEventFactory(
-      event: WithOpeningErrors[SignedContent[Deliver[DefaultOpenEnvelope]]],
+      resultTs: CantonTimestamp,
       verdict: Verdict,
       pendingRequestData: requestType.PendingRequestData,
-      pendingSubmissions: PendingSubmissions,
+      pendingSubmissionDataO: Option[PendingSubmissionData],
       hashOps: HashOps,
   )(implicit
       traceContext: TraceContext
@@ -632,6 +659,16 @@ trait ProcessingSteps[
 }
 
 object ProcessingSteps {
+
+  /** Contains a decrypted view, its recipients, and any associated reference (i.e. ciphertext ID)
+    * and signature.
+    */
+  final case class DecryptedViewData[View <: ViewTree](
+      view: WithRecipients[View],
+      ciphertextIdO: Option[ByCiphertextId],
+      signatureO: Option[Signature],
+  )
+
   def getAssignmentExclusivity(
       topologySnapshot: Target[TopologySnapshot],
       ts: Target[CantonTimestamp],
@@ -711,13 +748,22 @@ object ProcessingSteps {
 
   object RequestType {
     // Since RequestType is not sealed (extended in tests), we introduce this sealed one
-    sealed trait Values extends RequestType with PrettyPrinting
+    sealed trait Values extends RequestType with PrettyPrintingFromCompanion {
+      def kind: String
+
+      override def prettyCompanion: PrettyPrintingCompanion[Values.this.type] = Values
+    }
+
+    object Values extends PrettyPrintingCompanion[Values] {
+      override protected val pretty: Pretty[Values] = prettyOfString(_.kind)
+    }
 
     case object Transaction extends Values {
       override type PendingRequestData = PendingTransaction
 
-      override protected def pretty: Pretty[Transaction] = prettyOfObject[Transaction]
+      override def kind: String = "Transaction"
     }
+
     type Transaction = Transaction.type
 
     sealed trait Reassignment extends Values
@@ -725,7 +771,7 @@ object ProcessingSteps {
     case object Unassignment extends Reassignment {
       override type PendingRequestData = PendingUnassignment
 
-      override protected def pretty: Pretty[Unassignment] = prettyOfObject[Unassignment]
+      override def kind: String = "Unassignment"
     }
 
     type Unassignment = Unassignment.type
@@ -733,9 +779,9 @@ object ProcessingSteps {
     case object Assignment extends Reassignment {
       override type PendingRequestData = PendingAssignment
 
-      override protected def pretty: Pretty[Assignment] = prettyOfObject[Assignment]
-
+      override def kind: String = "Assignment"
     }
+
     type Assignment = Assignment.type
   }
 
@@ -853,24 +899,58 @@ object ProcessingSteps {
   /** Phase 3, step 1a:
     *
     * @param views
-    *   The successfully decrypted views and their signatures. Signatures are only present for
-    *   top-level views (where the submitter metadata is not blinded)
+    *   The successfully decrypted views, their ciphertext IDs, and signatures. Signatures are only
+    *   present for top-level views (where the submitter metadata is not blinded). Ciphertext IDs
+    *   are only present for PV`transparency` as a new unambiguous way to identify views.
     * @param decryptionErrors
     *   The decryption errors while trying to decrypt the views
     */
-  final case class DecryptedViews[V](
-      views: Seq[(WithRecipients[V], Option[Signature])],
+  final case class DecryptedViews[View <: ViewTree](
+      views: Seq[DecryptedViewData[View]],
       decryptionErrors: Seq[EncryptedViewMessageError],
   )
 
   object DecryptedViews {
-    def apply[V](
+    def fromViewsWithCiphertextId[View <: ViewTree](
         all: Seq[
-          Either[EncryptedViewMessageError, (WithRecipients[V], Option[Signature])]
+          Either[
+            EncryptedViewMessageError,
+            DecryptedViewData[View],
+          ]
         ]
-    ): DecryptedViews[V] = {
+    ): DecryptedViews[View] = {
       val (errors, views) = all.separate
-      DecryptedViews(views, errors)
+      DecryptedViews(
+        views,
+        errors,
+      )
     }
+
+    def fromViewsWithSignature[View <: ViewTree](
+        all: Seq[
+          Either[EncryptedViewMessageError, (WithRecipients[View], Option[Signature])]
+        ]
+    ): DecryptedViews[View] = {
+      val (errors, views) = all.separate
+      DecryptedViews(
+        views.map { case (decryptedViews, signature) =>
+          DecryptedViewData(decryptedViews, None, signature)
+        },
+        errors,
+      )
+    }
+
+    def fromViews[View <: ViewTree](
+        all: Seq[
+          Either[EncryptedViewMessageError, WithRecipients[View]]
+        ]
+    ): DecryptedViews[View] = {
+      val (errors, views) = all.separate
+      DecryptedViews(
+        views.map(decryptedViews => DecryptedViewData(decryptedViews, None, None)),
+        errors,
+      )
+    }
+
   }
 }

@@ -8,10 +8,9 @@ import cats.syntax.either.*
 import cats.syntax.functorFilter.*
 import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.daml.metrics.api.MetricsContext
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.ProcessingTimeout
-import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
+import com.digitalasset.canton.config.RequireTypes.{NonNegativeDouble, NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.crypto.{Crypto, SynchronizerCrypto}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
@@ -33,10 +32,10 @@ import com.digitalasset.canton.sequencing.client.pool.SequencerConnectionPool.{
   SequencerConnectionPoolError,
   SequencerConnectionPoolHealth,
 }
+import com.digitalasset.canton.sequencing.client.pool.SequencerPenalties.PenaltyKind
 import com.digitalasset.canton.time.{Clock, NonNegativeFiniteDuration, WallClock}
 import com.digitalasset.canton.topology.{Member, PhysicalSynchronizerId, SequencerId}
 import com.digitalasset.canton.tracing.{TraceContext, TracingConfig}
-import com.digitalasset.canton.util.collection.SeqUtil
 import com.digitalasset.canton.util.{
   ErrorUtil,
   FutureUnlessShutdownUtil,
@@ -46,6 +45,7 @@ import com.digitalasset.canton.util.{
 }
 import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{SequencerAlias, checked}
+import com.digitalasset.nonempty.NonEmpty
 import com.google.common.annotations.VisibleForTesting
 import org.apache.pekko.stream.Materializer
 
@@ -90,6 +90,14 @@ class SequencerConnectionPoolImpl private[sequencing] (
   /** Tracks the configured connections, along with their validated status */
   private val trackedConnections: mutable.Map[InternalSequencerConnection, Boolean] =
     mutable.HashMap[InternalSequencerConnection, Boolean]()
+
+  /** Penalties of the sequencers, used to prefer the sequencers with the lowest penalties in
+    * connection selection.
+    */
+  private val penalties = new SequencerPenalties(loggerFactory)
+
+  @VisibleForTesting
+  override def connectionPenalties: Map[SequencerId, NonNegativeDouble] = penalties.snapshot
 
   /** Bootstrap information once the pool has been initialized */
   private val bootstrapCell = new SingleUseCell[BootstrapInfo]
@@ -150,6 +158,7 @@ class SequencerConnectionPoolImpl private[sequencing] (
     } else {
       logger.debug(s"Starting connection pool")
       setupInitializationTimeout()
+      schedulePenaltyDecay()
 
       updateTrackedConnections(
         toBeAdded = config.connections,
@@ -164,8 +173,33 @@ class SequencerConnectionPoolImpl private[sequencing] (
     val initializationTimeout = timeouts.sequencerInfo
 
     def signalTimeout(): Unit = {
-      val timeoutMessage = s"Connection pool failed to initialize within " +
-        s"${LoggerUtil.roundDurationForHumans(initializationTimeout.duration)}"
+      // Only report connection errors of connections that failed to validate
+      // connection name -> failure reason
+      val connectionErrors = lock.exclusive {
+        trackedConnections.toSeq.mapFilter { case (connection, validated) =>
+          Option
+            .when(!validated)(
+              connection.lastFailureReason.map(connection.config.name -> _)
+            )
+            .flatten
+        }
+      }
+
+      val timeoutMessage = {
+        val main = s"Connection pool failed to initialize within " +
+          s"${LoggerUtil.roundDurationForHumans(initializationTimeout.duration)}"
+        val errors = NonEmpty.from(connectionErrors) match {
+          case Some(errors) =>
+            val lines =
+              Seq("", "Connection errors:") ++ errors.map { case (name, error) =>
+                s"- $name: $error"
+              }
+            lines.mkString("\n")
+          case None => ""
+        }
+        s"$main$errors"
+      }
+
       if (initializedP.outcome(Left(SequencerConnectionPoolError.TimeoutError(timeoutMessage)))) {
         logger.info(s"$timeoutMessage -- closing the pool")
         close()
@@ -173,15 +207,51 @@ class SequencerConnectionPoolImpl private[sequencing] (
     }
 
     FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
-      wallClock.scheduleAfter(_ => signalTimeout(), initializationTimeout.asJavaApproximation),
+      wallClock.scheduleAfterCancelledOnShutdown(
+        _ => signalTimeout(),
+        s"${getClass.getName}: setup timeout",
+        initializationTimeout.asJavaApproximation,
+      ),
       s"connection-pool-initialization-timeout",
     )
   }
 
-  override def isThresholdStillReachable(
+  /** Periodically decay the penalties of the sequencers in the pool. Take parameters from the
+    * current configuration, so that updates take effect from the next run.
+    */
+  private def schedulePenaltyDecay()(implicit traceContext: TraceContext): Unit = {
+    def decayPenalties(): Unit =
+      if (!isClosing) {
+        // Take the lock to ensure that `getConnections` sees a uniformly applied decay
+        lock.exclusive {
+          val penaltyConfig = config.sequencerConnectionPenaltyConfig
+          penalties.decay(
+            factor = penaltyConfig.decayFactor,
+            zeroThreshold = penaltyConfig.zeroThreshold,
+          )
+        }
+
+        schedulePenaltyDecay()
+      }
+
+    FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
+      wallClock.scheduleAfterCancelledOnShutdown(
+        _ => decayPenalties(),
+        s"${getClass.getName}: penalty decay",
+        config.sequencerConnectionPenaltyConfig.decayInterval.duration,
+      ),
+      "connection-pool-penalty-decay",
+    )
+  }
+
+  /** Determine whether the connection pool can still reach the given threshold, ignoring the
+    * `ignored` connections and considering an additional `extraUndecided` number of undecided
+    * connections.
+    */
+  private def isThresholdStillReachableInternal(
       threshold: PositiveInt,
-      ignored: Set[ConnectionConfig],
-      extraUndecided: NonNegativeInt,
+      ignored: Set[ConnectionConfig] = Set.empty,
+      extraUndecided: NonNegativeInt = NonNegativeInt.zero,
   )(implicit
       traceContext: TraceContext
   ): Either[SequencerConnectionPoolError.ThresholdUnreachableError, Unit] =
@@ -229,9 +299,29 @@ class SequencerConnectionPoolImpl private[sequencing] (
       Either.cond(
         isReachable,
         (),
-        SequencerConnectionPoolError.ThresholdUnreachableError(message),
+        SequencerConnectionPoolError.ThresholdUnreachableError(
+          message,
+          maxValidatedSequencerIds + undecided + extraUndecided.unwrap,
+        ),
       )
     }
+
+  override def isThresholdStillReachable(
+      threshold: PositiveInt,
+      ignored: Set[SequencerId],
+  )(implicit
+      traceContext: TraceContext
+  ): Either[SequencerConnectionPoolError.ThresholdUnreachableError, Unit] = {
+    import cats.syntax.functorFilter.*
+    lock.exclusive {
+      val connectionConfigs = trackedConnections.keys.toSeq.mapFilter(connection =>
+        connection.attributes.flatMap(attr =>
+          Option.when(ignored.contains(attr.sequencerId))(connection.config)
+        )
+      )
+      isThresholdStillReachableInternal(threshold, connectionConfigs.toSet)
+    }
+  }
 
   private def updateTrackedConnections(
       toBeAdded: immutable.Iterable[ConnectionConfig],
@@ -250,6 +340,18 @@ class SequencerConnectionPoolImpl private[sequencing] (
       }
       // Newly created connections are not yet validated
       trackedConnections.addAll(newConnections.map(_ -> false))
+
+      // Clear the penalties of the sequencers that are no longer configured.
+      // It is not necessarily all the sequencers referenced in `removedConnections`, because a sequencer
+      // can have multiple connections.
+      val remainingSequencerIds = trackedConnections.keySet.flatMap(_.attributes.map(_.sequencerId))
+      val possiblyRemovedSequencerIds = removedConnections.flatMap(_.attributes.map(_.sequencerId))
+      val sequencerIdsToRemove = possiblyRemovedSequencerIds.diff(remainingSequencerIds)
+      penalties.remove(sequencerIdsToRemove)
+      metrics.removePenaltyMetricForSequencer(
+        sequencerIdsToRemove.map(_.uid.toProtoPrimitive).toSet,
+        mc.labels.get("psid"),
+      )
 
       metrics.trackedConnections.updateValue(trackedConnections.size)
 
@@ -277,12 +379,18 @@ class SequencerConnectionPoolImpl private[sequencing] (
       *   Indicates that a restart has already been scheduled for this connection
       * @param delay
       *   Current restart delay. It grows exponentially at every restart, and is reset to the
-      *   minimum when a connection fails after having been validated.
+      *   minimum when a connection fails after having been validated for at least the minimum
+      *   stable duration (see [[updateRestartData]]).
+      * @param initialStartTimeO
+      *   Time at which the connection was first started after its last successful validation.
+      * @param validatedSinceO
+      *   Time at which the connection was last validated, if it is currently validated
       */
     private case class RestartData(
         scheduled: Boolean,
         delay: NonNegativeFiniteDuration,
         initialStartTimeO: Option[CantonTimestamp],
+        validatedSinceO: Option[CantonTimestamp],
     )
 
     private val restartDataRef = new AtomicReference[RestartData](
@@ -290,20 +398,42 @@ class SequencerConnectionPoolImpl private[sequencing] (
         scheduled = false,
         delay = config.minRestartConnectionDelay,
         initialStartTimeO = None,
+        validatedSinceO = None,
       )
     )
 
-    private def resetRestartDelay(): Unit = restartDataRef.getAndUpdate {
-      _.copy(
-        delay = config.minRestartConnectionDelay,
-        initialStartTimeO = None,
-      )
-    }.discard
+    private def markValidatedSince(): Unit = {
+      // Calling `clock.now` outside `getAndUpdate` to avoid any side effect the actual clock implementation may have
+      val now = wallClock.now
+
+      restartDataRef.getAndUpdate {
+        case current @ RestartData(_, _, _, None) =>
+          current.copy(validatedSinceO = Some(now))
+        case other => other
+      }.discard
+    }
+
+    /** Update the restart delay and clear the timings. The restart delay is reset only if the
+      * connection stayed validated for at least `minStableConnectionDuration`. Otherwise, we
+      * continue the backoff.
+      */
+    private def updateRestartData(): Unit = {
+      val now = wallClock.now
+      val currentConfig = config
+
+      restartDataRef.getAndUpdate { current =>
+        val isStable = current.validatedSinceO.forall(validatedSince =>
+          (now - validatedSince).compareTo(currentConfig.minStableConnectionDuration.duration) >= 0
+        )
+        val newDelay = if (isStable) currentConfig.minRestartConnectionDelay else current.delay
+        current.copy(delay = newDelay, initialStartTimeO = None, validatedSinceO = None)
+      }.discard
+    }
 
     private def scheduleRestart()(implicit traceContext: TraceContext): Unit = {
-      val RestartData(restartAlreadyScheduled, delay, initialStartTimeO) =
+      val RestartData(restartAlreadyScheduled, delay, initialStartTimeO, _) =
         restartDataRef.getAndUpdate {
-          case current @ RestartData(false, delay, _) =>
+          case current @ RestartData(false, delay, _, _) =>
             current.copy(
               scheduled = true,
               // Exponentially backoff the restart delay, bounded by the max
@@ -332,7 +462,12 @@ class SequencerConnectionPoolImpl private[sequencing] (
           s"Scheduling restart after ${LoggerUtil.roundDurationForHumans(delay.duration)}"
         )
         FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
-          wallClock.scheduleAfter(_ => restart(), delay.duration),
+          wallClock
+            .scheduleAfterCancelledOnShutdown(
+              _ => restart(),
+              s"${getClass.getName}: scheduling restart",
+              delay.duration,
+            ),
           s"restart-connection-${connection.name}",
         )
       }
@@ -347,10 +482,13 @@ class SequencerConnectionPoolImpl private[sequencing] (
       }
 
     def startConnection()(implicit traceContext: TraceContext): Unit = {
+      // Calling `clock.now` outside `getAndUpdate` to avoid any side effect the actual clock implementation may have
+      val now = wallClock.now
+
       restartDataRef.getAndUpdate {
-        case current @ RestartData(_, _, None) =>
-          current.copy(initialStartTimeO = Some(wallClock.now))
-        case other => other
+        case current @ RestartData(_, _, initialStartTimeO, _) if initialStartTimeO.isEmpty =>
+          current.copy(initialStartTimeO = Some(now), validatedSinceO = None)
+        case other => other.copy(validatedSinceO = None)
       }.discard
 
       connection
@@ -374,10 +512,12 @@ class SequencerConnectionPoolImpl private[sequencing] (
             logger.debug(s"Poked with state $state")
 
             state match {
-              case SequencerConnectionState.Validated => processValidatedConnection(connection)
+              case SequencerConnectionState.Validated =>
+                markValidatedSince()
+                processValidatedConnection(connection)
 
               case SequencerConnectionState.Stopped(_) =>
-                removeConnectionFromPool(connection, actionIfPresent = resetRestartDelay())
+                removeConnectionFromPool(connection, actionIfPresent = updateRestartData())
                 if (!isClosing) scheduleRestart()
 
               // For any other state, ensure the connection is not in the pool
@@ -386,7 +526,7 @@ class SequencerConnectionPoolImpl private[sequencing] (
                   SequencerConnectionState.Stopping(_) =>
                 if (state.isFatal)
                   checkIfThresholdIsStillReachable(config.trustThreshold)
-                removeConnectionFromPool(connection, actionIfPresent = resetRestartDelay())
+                removeConnectionFromPool(connection, actionIfPresent = updateRestartData())
             }
           }
         })
@@ -419,7 +559,7 @@ class SequencerConnectionPoolImpl private[sequencing] (
 
         // Check whether the trust threshold is reachable with the new configuration
         _ <-
-          isThresholdStillReachable(
+          isThresholdStillReachableInternal(
             newThreshold,
             // The removed connections don't count
             ignored = changedConnections.removed,
@@ -467,11 +607,9 @@ class SequencerConnectionPoolImpl private[sequencing] (
   private def markValidated(
       connection: InternalSequencerConnection
   )(implicit traceContext: TraceContext): Unit = {
-    {
-      lock.exclusive {
-        require(trackedConnections.contains(connection))
-        trackedConnections.update(connection, true)
-      }
+    lock.exclusive {
+      require(trackedConnections.contains(connection))
+      trackedConnections.update(connection, true)
     }
     checkIfThresholdIsStillReachable(config.trustThreshold)
   }
@@ -480,7 +618,7 @@ class SequencerConnectionPoolImpl private[sequencing] (
       threshold: PositiveInt
   )(implicit traceContext: TraceContext): Unit =
     if (!isClosing) {
-      isThresholdStillReachable(threshold).leftMap { error =>
+      isThresholdStillReachableInternal(threshold).leftMap { error =>
         logger.info(error.error)
         if (initializedP.outcome(Left(error))) {
           // Close if we have not yet initialized
@@ -562,13 +700,14 @@ class SequencerConnectionPoolImpl private[sequencing] (
     lock.exclusive(NonNegativeInt.tryCreate(pool.values.flatten.size))
 
   override def onClosed(): Unit = {
-    val instances = (lock.exclusive(trackedConnections.keySet.toSeq))
+    val instances = lock.exclusive(trackedConnections.keySet.toSeq)
 
     initializedP.shutdown_()
     // We close the connections outside the critical section to avoid shutdown problems in case
     // it triggers health callbacks
-    LifeCycle.close(instances*)(logger)
+    LifeCycle.close(instances)(logger)
     metrics.removeMetricsForAllConnections(mc.labels.get("psid"))
+    metrics.removeAllSequencerPenaltyMetrics(mc.labels.get("psid"))
     super.onClosed()
   }
 
@@ -634,7 +773,22 @@ class SequencerConnectionPoolImpl private[sequencing] (
 
       val synchronizerCrypto = SynchronizerCrypto(crypto, staticParameters)
       connection
-        .buildUserConnection(authConfig, member, synchronizerCrypto, clock)
+        .buildUserConnection(
+          authConfig,
+          member,
+          synchronizerCrypto,
+          clock,
+          penaltyModifier = new SequencerPenaltyModifier {
+            override def increase(kind: PenaltyKind, reason: String)(implicit
+                traceContext: TraceContext
+            ): Unit =
+              penalties.increase(
+                sequencerId,
+                config.sequencerConnectionPenaltyConfig.penaltyValues.penalty(kind),
+                reason,
+              )
+          },
+        )
         .map { userConnection =>
           pool
             .updateWith(sequencerId) {
@@ -655,6 +809,10 @@ class SequencerConnectionPoolImpl private[sequencing] (
             .discard
 
           metrics.validatedConnections.updateValue(pool.size)
+          metrics.registerSequencerPenalty(
+            mc.withExtraLabels("sequencer" -> sequencerId.uid.toProtoPrimitive),
+            getValue = () => penalties.get(sequencerId).value,
+          )
           updateHealth()
         }
         .valueOr { error =>
@@ -716,7 +874,6 @@ class SequencerConnectionPoolImpl private[sequencing] (
       excluded: Set[SequencerId],
       acceptableO: Option[Set[SequencerId]],
   )(implicit traceContext: TraceContext): Set[SequencerConnection] =
-    // Always return connections randomly for now
     lock.exclusive {
       val allowedMsg =
         acceptableO.fold("")(acceptable => s" allowing only ${acceptable.map(_.uid.identifier)}")
@@ -725,14 +882,21 @@ class SequencerConnectionPoolImpl private[sequencing] (
             .map(_.uid.identifier)}$allowedMsg"
       )
 
-      // Pick up to `requestedNumber` allowed and non-excluded sequencer IDs from the pool
-      val randomSeqIds = SeqUtil.randomSubsetShuffle(
-        acceptableO.fold(pool.keySet)(_.intersect(pool.keySet)).diff(excluded).toIndexedSeq,
-        requestedNumber.unwrap,
-        random,
-      )
+      val penaltiesAreEnabled = config.sequencerConnectionPenaltyConfig.enabled
+      def penaltyOf(sequencerId: SequencerId): NonNegativeDouble =
+        if (penaltiesAreEnabled) penalties.get(sequencerId) else NonNegativeDouble.zero
 
-      val pickedConnections = randomSeqIds.map { seqId =>
+      // Pick up to `requestedNumber` allowed and non-excluded sequencer IDs from the pool, preferring the
+      // sequencers with the lowest penalties. Shuffling before the stable sort breaks ties randomly.
+      val candidates =
+        acceptableO.fold(pool.keySet)(_.intersect(pool.keySet)).diff(excluded).toIndexedSeq
+      val candidatePenalties = candidates.map(seqId => seqId -> penaltyOf(seqId)).toMap
+      val pickedSeqIds = random
+        .shuffle(candidates)
+        .sortBy(candidatePenalties)
+        .take(requestedNumber.unwrap)
+
+      val pickedConnections = pickedSeqIds.map { seqId =>
         val connections = pool(seqId) // seqIDs were picked from the pool so this cannot fail
 
         // Cheap round-robin: return the head connection and move it to the end
@@ -746,7 +910,23 @@ class SequencerConnectionPoolImpl private[sequencing] (
         head
       }.toSet
 
-      logger.debug(s"[$requester] returning ${pickedConnections.map(_.name)}")
+      val penaltiesMsg = if (penaltiesAreEnabled) {
+        val nonZeroPenalties = candidatePenalties.filter { case (_, penalty) =>
+          penalty > NonNegativeDouble.zero
+        }
+        if (nonZeroPenalties.nonEmpty) {
+          val penaltiesStr = nonZeroPenalties
+            .map { case (seqId, penalty) => f"\"${seqId.uid.identifier}\"=${penalty.value}%.3g" }
+            .mkString(", ")
+          s" (penalties: $penaltiesStr)"
+        } else {
+          ""
+        }
+      } else {
+        " (penalties are disabled)"
+      }
+
+      logger.debug(s"[$requester] returning ${pickedConnections.map(_.name)}$penaltiesMsg")
       pickedConnections
     }
 
@@ -877,7 +1057,6 @@ class GrpcSequencerConnectionPoolFactory(
       sequencerConnections,
       expectedPsidO,
     )
-    logger.debug(s"poolConfig = $poolConfig")
 
     create(poolConfig, name)
   }

@@ -19,22 +19,17 @@ BuildCommon.sbtSettings
 lazy val `canton-community-app` = BuildCommon.`canton-community-app`
 lazy val `canton-community-app-base` = BuildCommon.`canton-community-app-base`
 lazy val `canton-community-base` = BuildCommon.`canton-community-base`
-lazy val `canton-community-common` = BuildCommon.`canton-community-common`
 lazy val `canton-community-synchronizer` = BuildCommon.`canton-community-synchronizer`
 lazy val `canton-community-participant` = BuildCommon.`canton-community-participant`
-lazy val `canton-community-admin-api` = BuildCommon.`canton-community-admin-api`
 lazy val `canton-community-integration-testing` = BuildCommon.`canton-community-integration-testing`
 lazy val `canton-community-testing` = BuildCommon.`canton-community-testing`
 lazy val `canton-wartremover-extension` = BuildCommon.`canton-wartremover-extension`
-lazy val `canton-util-observability` = BuildCommon.`canton-util-observability`
 lazy val `canton-ledger-api-value` = BuildCommon.`canton-ledger-api-value`
 lazy val `canton-ledger-json-api` = BuildCommon.`canton-ledger-json-api`
-lazy val `canton-sequencer-driver-api` = BuildCommon.`canton-sequencer-driver-api`
-lazy val `canton-community-reference-driver` = BuildCommon.`canton-community-reference-driver`
-lazy val `canton-observability-metrics-testing` = BuildCommon.`canton-observability-metrics-testing`
 lazy val `canton-traffic-enforcement-component` = BuildCommon.`canton-traffic-enforcement-component`
 lazy val `daml-lf-transaction-test-lib` = BuildCommon.`daml-lf-transaction-test-lib`
 lazy val `daml-lf-data-scalacheck` = BuildCommon.`daml-lf-data-scalacheck`
+lazy val `canton-fork-logback-test` = BuildCommon.`canton-fork-logback-test`
 
 lazy val `splice-wartremover-extension` = Wartremover.`splice-wartremover-extension`
 
@@ -51,15 +46,6 @@ inThisBuild(
     resolvers += ("Canton snapshots" at "artifactregistry://europe-maven.pkg.dev/da-images/public-maven-unstable"),
   )
 )
-
-// relativize semantic DB target root which is part of the scalac options
-// https://github.com/sbt/sbt/issues/6027#issuecomment-717064450
-Seq(Compile, Test).flatMap { c =>
-  (c / semanticdbTargetRoot) := {
-    val old = (c / semanticdbTargetRoot).value.toPath
-    (LocalRootProject / baseDirectory).value.toPath.relativize(old).toFile
-  }
-}
 
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
@@ -126,7 +112,6 @@ lazy val root: Project = (project in file("."))
     `splice-test-token-v2-test-daml`,
     `build-tools-dar-lock-checker`,
     `canton-community-base`,
-    `canton-community-common`,
     `canton-community-integration-testing`,
     `canton-community-testing`,
     `canton-wartremover-extension`,
@@ -135,7 +120,12 @@ lazy val root: Project = (project in file("."))
     `canton-community-synchronizer`,
     `canton-community-participant`,
     `canton-ledger-api-value`,
-    `canton-observability-metrics-testing`,
+    `canton-fork-community-common-test`,
+    `canton-fork-logback-test`,
+    `canton-fork-app-base`,
+    `canton-fork-base`,
+    `canton-fork-common`,
+    `canton-fork-testing`,
     pulumi,
     `load-tester`,
     tools,
@@ -214,6 +204,9 @@ lazy val `tools` = project
     excludeTranscodeConflictingDependencies,
   )
 
+lazy val metricsReference =
+  taskKey[File]("Generate the metrics reference page from the metric definitions in the apps")
+
 lazy val docs = project
   .in(file("docs"))
   .dependsOn(`apps-common`)
@@ -264,28 +257,29 @@ lazy val docs = project
       cacheDamlDocs(
         damlSources.toSet
       ).toSeq
-      import scala.sys.process._
-      val classPath = (`apps-metrics-docs` / Runtime / dependencyClasspath).value.files
-      val cacheMetricsDocs = FileFunction.cached(cacheDir) { _ =>
-        val metricsReferencePath = srcDir / "deployment" / "observability" / "metrics_reference.rst"
-        // This seems to be the easiest way to run a target from another SBT project and has the advantage
-        // that it is much faster than the approach taken by Canton of running the target from bundle with a console script.
-        runCommand(
-          Seq(
-            "java",
-            "-cp",
-            classPath.mkString(":"),
-            "org.lfdecentralizedtrust.splice.metrics.MetricsDocs",
-            metricsReferencePath.toString,
-          ),
-          log,
-          None,
-          Some(baseDir),
-        )
-        Set.empty
-      }
-      cacheMetricsDocs(Set()).toSeq
+      metricsReference.value
+      Seq.empty[File]
     }.taskValue,
+    metricsReference := {
+      val metricsReferencePath =
+        sourceDirectory.value / "deployment" / "observability" / "metrics_reference.rst"
+      val classPath = (`apps-metrics-docs` / Runtime / dependencyClasspath).value.files
+      // This seems to be the easiest way to run a target from another SBT project and has the advantage
+      // that it is much faster than the approach taken by Canton of running the target from bundle with a console script.
+      runCommand(
+        Seq(
+          "java",
+          "-cp",
+          classPath.mkString(":"),
+          "org.lfdecentralizedtrust.splice.metrics.MetricsDocs",
+          metricsReferencePath.toString,
+        ),
+        streams.value.log,
+        None,
+        Some(baseDirectory.value),
+      )
+      metricsReferencePath
+    },
     bundle := {
       (Compile / resources).value
       val baseDir = baseDirectory.value
@@ -366,7 +360,9 @@ lazy val `splice-api-token-metadata-v1-daml`: Project =
         baseDirectory.value / "openapi-ts-client" / "package.json"
       ),
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value / "openapi-ts-client",
+      // The client is not an npm workspace: token-standard/generated-packages.json lists it and
+      // the install in token-standard compiles and links it.
+      npmRootDir := baseDirectory.value / "..",
     )
 
 lazy val `splice-api-token-holding-v1-daml` =
@@ -735,10 +731,15 @@ lazy val `token-standard-cli` =
         ),
       ),
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / ".." / "package.json",
+        baseDirectory.value / ".." / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ damlTsCodegen.value ++ (`splice-api-token-metadata-v1-daml` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value,
+      // Install from the workspace root: an install started in the cli workspace skips the
+      // root's own dependencies, which the generated OpenAPI clients need.
+      npmRootDir := baseDirectory.value / "..",
       npmTest := {
         val log = streams.value.log
         (Test / compile).value
@@ -747,7 +748,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "test:sbt"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmFix := {
@@ -757,7 +758,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "fix"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmLint := {
@@ -767,7 +768,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "check"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       Compile / compile := {
@@ -797,8 +798,12 @@ lazy val `party-allocator` =
           false,
         ),
       ),
+      // The generated OpenAPI client is not an npm dependency: generated-packages.json lists it and
+      // the install links it. The token-standard install compiles it and provides its dependencies.
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ (`token-standard-cli` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
       npmRootDir := baseDirectory.value,
@@ -1026,6 +1031,8 @@ lazy val `splice-wallet-daml` =
           (`splice-wallet-payments-daml` / Compile / damlBuild).value ++
           (`splice-amulet-name-service-daml` / Compile / damlBuild).value ++
           (`splice-util-daml` / Compile / damlBuild).value ++
+          (`splice-util-batched-markers-daml` / Compile / damlBuild).value ++
+          (`splice-util-token-standard-wallet-daml` / Compile / damlBuild).value ++
           (`splice-api-token-metadata-v1-daml` / Compile / damlBuild).value ++
           (`splice-api-token-transfer-instruction-v2-daml` / Compile / damlBuild).value ++
           (`splice-api-token-allocation-instruction-v2-daml` / Compile / damlBuild).value ++
@@ -1188,13 +1195,61 @@ lazy val `lf-value-json` =
       CantonDependencies.excludeTranscodeConflictingDependencies,
     )
 
+lazy val `canton-fork-community-common-test` =
+  project
+    .in(file("canton-fork/community-common-test"))
+    .dependsOn(`canton-community-testing`)
+    .settings(
+      scalacOptions --= JvmRulesPlugin.scalacOptionsToDisableForTests,
+      libraryDependencies ++= Seq(
+        CantonDependencies.canton_community_common,
+        CantonDependencies.pekko_stream_testkit,
+      ),
+      Headers.ApacheDAHeaderSettings,
+    )
+
+lazy val `canton-fork-base` =
+  project
+    .in(file("canton-fork/base"))
+    .dependsOn(`canton-community-base`)
+    .settings(Headers.ApacheDAHeaderSettings)
+
+lazy val `canton-fork-common` =
+  project
+    .in(file("canton-fork/common"))
+    .dependsOn(`canton-community-base`)
+    .settings(
+      libraryDependencies += CantonDependencies.canton_community_common,
+      Headers.ApacheDAHeaderSettings,
+    )
+
+lazy val `canton-fork-testing` =
+  project
+    .in(file("canton-fork/testing"))
+    .dependsOn(`canton-community-testing`)
+    .settings(
+      scalacOptions --= JvmRulesPlugin.scalacOptionsToDisableForTests,
+      Headers.ApacheDAHeaderSettings,
+    )
+
+lazy val `canton-fork-app-base` =
+  project
+    .in(file("canton-fork/app-base"))
+    .dependsOn(`canton-community-app-base`)
+    .settings(
+      Headers.ApacheDAHeaderSettings,
+      CantonDependencies.excludeTranscodeConflictingDependencies,
+    )
+
 lazy val `apps-common` =
   project
     .in(file("apps/common"))
     .dependsOn(
-      `canton-community-common`,
-      `canton-community-app` % "compile->compile;test->test",
-      `canton-community-testing` % "test->test",
+      `canton-community-app`,
+      `canton-fork-app-base`,
+      `canton-fork-base`,
+      `canton-community-testing` % Test,
+      `canton-fork-community-common-test` % Test,
       `lf-value-json`,
       `splice-wartremover-extension` % "compile->compile;test->test",
       // We include all DARs here to make sure they are available as resources.
@@ -1235,7 +1290,6 @@ lazy val `apps-common` =
           "com.google.api.grpc",
           "proto-google-common-protos",
         )),
-        kubernetes_client,
         Dependencies.daml_lf_validation,
         scalatestScalacheck % Test,
         CantonDependencies.pekko_http_testkit % Test,
@@ -1252,6 +1306,8 @@ lazy val `apps-common` =
         aws_s3,
         s3mock_testcontainers,
       ),
+      // Needed to use transcode, which is written in Scala 3
+      scalacOptions += "-Ytasty-reader",
       BuildCommon.sharedAppSettings,
       buildInfoKeys := Seq[BuildInfoKey](
         BuildInfoKey(
@@ -1365,8 +1421,6 @@ lazy val `apps-sv` =
         pekko_http_cors,
         scalapb_runtime,
       ),
-      Compile / unmanagedJars := Attributed
-        .blankSeq(Seq(file(s"${sys.env("COMETBFT_PROTO")}/canton-drivers-proto.jar"))),
       BuildCommon.sharedAppSettings,
       templateDirectory := (`openapi-typescript-template` / patchTemplate).value,
       BuildCommon.TS.openApiSettings(
@@ -1380,7 +1434,17 @@ lazy val `apps-sv` =
             pkg = "org.lfdecentralizedtrust.splice.http.v0",
             modules = List("pekko-http-v1.0.0", "circe"),
             customExtraction = true,
-          )
+          ),
+          // Separate file as we only generate the server but hand-write the client as guardrail doesn't work well for streaming responses
+          ScalaServer(
+            new File("apps/sv/src/main/openapi/sv-stream-server.yaml"),
+            pkg = "org.lfdecentralizedtrust.splice.http.v0",
+            modules = List("pekko-http-v1.0.0", "circe"),
+            imports = List(
+              "org.lfdecentralizedtrust.splice.admin.http.ResponseEntityGuardrailSupport._"
+            ),
+            customExtraction = true,
+          ),
         ),
     )
 
@@ -1396,6 +1460,7 @@ lazy val `apps-scan` =
         pekko_http_cors,
         scalapb_runtime_grpc,
         scalapb_runtime,
+        circe_yaml % Test,
       ),
       BuildCommon.sharedAppSettings,
       templateDirectory := (`openapi-typescript-template` / patchTemplate).value,
@@ -1422,7 +1487,7 @@ lazy val `apps-scan` =
             pkg = "org.lfdecentralizedtrust.splice.http.v0",
             modules = List("pekko-http-v1.0.0", "circe"),
             imports = List(
-              "org.lfdecentralizedtrust.splice.scan.admin.http.ResponseEntityGuardrailSupport._"
+              "org.lfdecentralizedtrust.splice.admin.http.ResponseEntityGuardrailSupport._"
             ),
             customExtraction = true,
           ),
@@ -1562,7 +1627,7 @@ lazy val `apps-common-frontend` = {
           (`splice-api-token-allocation-request-v2-daml` / Compile / damlBuild).value,
       damlTsCodegenDir := baseDirectory.value / "daml.js",
       damlTsCodegen := BuildCommon.damlTsCodegenTask.value,
-      npmInstallDeps := (baseDirectory.value / "package.json" +: damlTsCodegen.value) ++ (`splice-api-token-metadata-v1-daml` / Compile / npmInstall).value ++ (`token-standard-cli` / Compile / npmInstall).value,
+      npmInstallDeps := (baseDirectory.value / "package.json" +: baseDirectory.value / "generated-packages.json" +: baseDirectory.value / "scripts" / "link-generated-packages.mjs" +: damlTsCodegen.value) ++ (`splice-api-token-metadata-v1-daml` / Compile / npmInstall).value ++ (`token-standard-cli` / Compile / npmInstall).value,
       npmInstallOpenApiDeps :=
         Seq(
           (
@@ -1603,55 +1668,19 @@ lazy val `apps-common-frontend` = {
             // openapi-generator-cli only generates .ts files so we need to
             // compile to get .d.ts and .js files. We cannot run this as part of
             // apps-common-frontend-openapi/compile because that does not yet run
-            // npm install.
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "scan/openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "sv/openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "validator/openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "validator/external-openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "validator/scan-proxy-openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "wallet/openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "wallet/external-openapi-ts-client",
-              log,
-            )
-            BuildCommon.TS.runWorkspaceCommand(
-              npmRootDir.value,
-              "build",
-              "splitwell/openapi-ts-client",
-              log,
-            )
+            // npm install. The clients are not npm workspaces (see
+            // apps/generated-packages.json), so they are compiled directly.
+            BuildCommon.TS.buildOpenApiClient(npmRootDir.value, "scan/openapi-ts-client", log)
+            BuildCommon.TS.buildOpenApiClient(npmRootDir.value, "sv/openapi-ts-client", log)
+            BuildCommon.TS.buildOpenApiClient(npmRootDir.value, "validator/openapi-ts-client", log)
+            BuildCommon.TS
+              .buildOpenApiClient(npmRootDir.value, "validator/external-openapi-ts-client", log)
+            BuildCommon.TS
+              .buildOpenApiClient(npmRootDir.value, "validator/scan-proxy-openapi-ts-client", log)
+            BuildCommon.TS.buildOpenApiClient(npmRootDir.value, "wallet/openapi-ts-client", log)
+            BuildCommon.TS
+              .buildOpenApiClient(npmRootDir.value, "wallet/external-openapi-ts-client", log)
+            BuildCommon.TS.buildOpenApiClient(npmRootDir.value, "splitwell/openapi-ts-client", log)
             BuildCommon.TS.runWorkspaceCommand(
               npmRootDir.value,
               "build",
@@ -1734,11 +1763,21 @@ lazy val `apps-common-frontend` = {
         val copyViteReports = baseDirectory.value / "../../../scripts/copy-vite-reports.sh"
         val log = streams.value.log
         runCommand(Seq(copyViteReports.toString), log, None, None)
+        val rootDir = baseDirectory.value / "../../.."
+        val testReportsDir = rootDir / "test-reports"
+        val reports = (testReportsDir * "TEST-*.xml").get.map(_.toString)
+        val mergedReport = testReportsDir / "vitest-merged.xml"
         runCommand(
-          Seq("npm", "run", "xunit-viewer", "--workspaces", "--if-present"),
+          Seq("junit2html", "--merge", mergedReport.toString) ++ reports,
           log,
           None,
-          Some(npmRootDir.value),
+          None,
+        )
+        runCommand(
+          Seq("junit2html", mergedReport.toString, (rootDir / "log/report.html").toString),
+          log,
+          None,
+          None,
         )
       },
       cleanFiles += damlTsCodegenDir.value,
@@ -1878,6 +1917,7 @@ lazy val `apps-splitwell` =
     .dependsOn(
       `apps-common` % "compile->compile;test->test",
       `apps-scan` % "compile->compile;test->test",
+      `canton-fork-common`,
       `splitwell-daml`,
     )
     .settings(
@@ -1935,7 +1975,7 @@ lazy val pulumi =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -1976,7 +2016,7 @@ lazy val `load-tester` =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2041,12 +2081,12 @@ def mergeStrategy(oldStrategy: String => MergeStrategy): String => MergeStrategy
       MergeStrategy.last
     case PathList("org", "checkerframework", _ @_*) => MergeStrategy.first
     case PathList("google", "protobuf", _*) => MergeStrategy.first
-    case "google/longrunning/operations.proto" => MergeStrategy.first
-    case "google/apps/card/v1/card.proto" => MergeStrategy.first
+    case path @ PathList("google", _*) if path.endsWith(".proto") => MergeStrategy.first
     case PathList("org", "apache", "logging", _*) => MergeStrategy.first
     case PathList("ch", "qos", "logback", _*) => MergeStrategy.first
     case PathList("META-INF", "okhttp.kotlin_module") => MergeStrategy.first
     case PathList("META-INF", "okio.kotlin_module") => MergeStrategy.last
+    case PathList("META-INF", "kotlin-project-structure-metadata.json") => MergeStrategy.discard
     case PathList(
           "META-INF",
           "org",
@@ -2081,8 +2121,6 @@ def mergeStrategy(oldStrategy: String => MergeStrategy): String => MergeStrategy
       MergeStrategy.first
     // Multiple dependencies ship this GraalVM metadata with differing content.
     case PathList("META-INF", "native-image", "reflect-config.json") => MergeStrategy.first
-    // Copy-pasta from Canton (DACH-NY/canton#31788): Remove this merge strategy once zipkin exporter is removed
-    case PathList("okhttp3", _ @_*) => MergeStrategy.first
     // this file comes in multiple flavors, from io.get-coursier:interface and from org.scala-lang.modules:scala-collection-compat. Since the content differs it is resolve this explicitly with this MergeStrategy.
     case path if path.endsWith("scala-collection-compat.properties") => MergeStrategy.first
     // Don't really care about the notice file so just take any.
@@ -2292,12 +2330,10 @@ checkErrors := {
     import better.files.File
     val logSpecificIgnores =
       if (File(ignorePatternsFilename(logName)).exists()) Seq(logName) else Seq.empty
-    // ideally we would add them only if dabft is enabled but it's too much of a pain to wire it in the github actions
-    val bftIgnore = Seq("canton_log_bft")
 
     val simtimeIgnorePatterns = if (usesSimtime) Seq("canton_log_simtime_extra") else Seq.empty
     val beforeIgnorePatterns =
-      Seq("canton_log") ++ simtimeIgnorePatterns ++ logSpecificIgnores ++ bftIgnore
+      Seq("canton_log") ++ simtimeIgnorePatterns ++ logSpecificIgnores
     val afterIgnorePatterns =
       beforeIgnorePatterns ++ Seq("canton_log_shutdown_extra") ++ logSpecificIgnores
 
@@ -2396,9 +2432,10 @@ lazy val `apps-app`: Project =
       `apps-sv` % "compile->compile;test->test",
       `apps-scan`,
       `apps-wallet`,
-      `canton-community-app` % "compile->compile;test->test",
+      `canton-community-app`,
       `canton-community-base`,
       `canton-community-integration-testing` % "test",
+      `canton-fork-testing` % "test",
       `splice-amulet-test-daml` % "test",
       `splice-util-featured-app-proxies-daml` % "test",
       // necessary for token-standard-cli to get `npm install`ed so that TokenStandardCliSanityCheckPlugin can run
@@ -2407,12 +2444,12 @@ lazy val `apps-app`: Project =
     .settings(
       // scalatestplus-selenium is lagging behind, it depends on selenium 4.12,
       // but that's fine as it's compatible with selenium 4.44 that we end up using
-      libraryDependencies += "org.scalatestplus" %% "selenium-4-12" % "3.2.17.0" % "test",
+      libraryDependencies += ("org.scalatestplus" %% "selenium-4-12" % "3.2.17.0" % "test")
+        .exclude("org.seleniumhq.selenium", "htmlunit-driver"),
       libraryDependencies += CantonDependencies.scalatest_shouldmatchers,
       libraryDependencies += "org.seleniumhq.selenium" % "selenium-java" % "4.44.0" % "test",
       libraryDependencies += "eu.rekawek.toxiproxy" % "toxiproxy-java" % "2.1.4" % "test",
       libraryDependencies += auth0,
-      libraryDependencies += kubernetes_client,
       libraryDependencies += "com.monovore" %% "decline" % "2.5.0" % "test",
       // Force SBT to use the right version of opentelemetry libs.
       dependencyOverrides ++= Seq(
@@ -2421,7 +2458,6 @@ lazy val `apps-app`: Project =
         CantonDependencies.opentelemetry_sdk_autoconfigure,
         CantonDependencies.opentelemetry_sdk_autoconfigure,
         CantonDependencies.opentelemetry_prometheus,
-        CantonDependencies.opentelemetry_zipkin,
         CantonDependencies.opentelemetry_instrumentation_grpc,
         CantonDependencies.opentelemetry_instrumentation_runtime_metrics,
       ),
@@ -2435,6 +2471,11 @@ lazy val `apps-app`: Project =
       assembly / assemblyJarName := "splice-node.jar",
       // include historic dars in the jar
       Compile / unmanagedResourceDirectories += { file(file(".").absolutePath) / "daml/dars" },
+      // scalafix walks classDirectory but is only ordered after compile, not copyResources, so a
+      // DAR copy can land mid-walk and delete the .tmp it stages through, failing scalafix with
+      // "Unable to load symbol table". Ordering compile after copyResources avoids the overlap.
+      Compile / compile := (Compile / compile).dependsOn(Compile / copyResources).value,
+      Test / compile := (Test / compile).dependsOn(Test / copyResources).value,
     )
 
 // https://tanin.nanakorn.com/technical/2018/09/10/parallelise-tests-in-sbt-on-circle-ci.html
@@ -2497,18 +2538,37 @@ updateTestConfigForParallelRuns := {
       "SvOffboardingIntegrationTest",
       "ManualStartIntegrationTest",
     ).exists(name.contains)
+  // These are tests that download private keys from participants (e.g., for identities dumps),
+  // which needs to be explicitly allowed in Canton (`start-canton.sh -k`).
+  def isKeyDownloadTest(name: String): Boolean =
+    Seq(
+      "CombinedDumpDirectoryExportIntegrationTest",
+      "PeriodicBackupIntegrationTest",
+      "ParticipantPlaintextIdentitiesIntegrationTest",
+      "SvIdentitiesDumpIntegrationTest",
+      "SvReonboardingIntegrationTest",
+      "ValidatorReonboarding",
+    ).exists(name.contains)
   def isManualSignatureIntegrationTest(name: String): Boolean =
     Seq(
       "ManualSignatureIntegrationTest"
     ).exists(name.contains)
   def isDockerComposeBasedTest(name: String): Boolean =
     name contains "DockerCompose"
+  // Bulk storage tests that need neither S3 nor Canton
+  val bulkStorageTestsWithoutS3 = Seq(
+    "BulkStorageBackfillingTest",
+    "BulkStorageUpdateDecoderTest",
+    "BulkStorageWritersGateTest",
+    "UpdateHistoryLoadFromBulkStorageTest",
+  )
+  def isBulkStorageTestWithS3(name: String): Boolean =
+    name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))
   def isWithDockerWithoutCantonTest(name: String): Boolean =
-    name.contains("LocalNet") || name.contains("BulkStorage") || name.contains("S3Upload")
+    name.contains("LocalNet") || isBulkStorageTestWithS3(name) || name.contains("S3Upload")
   def isWithDockerWithSimtimeCantonTest(name: String): Boolean =
-    name contains "ScanTimeBasedIntegrationTest"
-  def isCometBftTest(name: String): Boolean =
-    name contains "CometBft"
+    Seq("ScanTimeBasedIntegrationTest", "ScanNewNetworkBackfillingTimeBasedIntegrationTest")
+      .exists(name.contains)
   def isDynamicSynchronizerParamsReconciliationTest(name: String): Boolean =
     name contains "DynamicSynchronizerParamsReconciliationTimeBasedIntegrationTest"
   def isLSUTest(name: String): Boolean =
@@ -2565,13 +2625,7 @@ updateTestConfigForParallelRuns := {
     (
       "Preflight tests against core nodes",
       "test-full-class-names-core-preflight.log",
-      (t: String) =>
-        isCoreDeploymentPreflightIntegrationTest(t) && !isNonDevNetTest(t) && !isCometBftTest(t),
-    ),
-    (
-      "Preflight tests against core nodes for cometBft",
-      "test-full-class-names-core-preflight-cometbft.log",
-      (t: String) => isCoreDeploymentPreflightIntegrationTest(t) && isCometBftTest(t),
+      (t: String) => isCoreDeploymentPreflightIntegrationTest(t) && !isNonDevNetTest(t),
     ),
     (
       "Preflight tests against validator1",
@@ -2586,13 +2640,7 @@ updateTestConfigForParallelRuns := {
     (
       "Preflight tests against runbook SV",
       "test-full-class-names-sv-preflight.log",
-      (t: String) =>
-        isRunbookSvPreflightIntegrationTest(t) && !isNonDevNetTest(t) && !isCometBftTest(t),
-    ),
-    (
-      "Preflight tests against runbook SV for cometBft",
-      "test-full-class-names-sv-preflight-cometbft.log",
-      (t: String) => isRunbookSvPreflightIntegrationTest(t) && isCometBftTest(t),
+      (t: String) => isRunbookSvPreflightIntegrationTest(t) && !isNonDevNetTest(t),
     ),
     (
       "Non-DevNet Preflight tests against runbook SV",
@@ -2615,6 +2663,11 @@ updateTestConfigForParallelRuns := {
       (t: String) => !isTimeBasedTest(t) && isAppUpgradeTest(t),
     ),
     (
+      "tests that download participant keys",
+      "test-full-class-names-key-download.log",
+      (t: String) => isKeyDownloadTest(t),
+    ),
+    (
       "resource intensive tests",
       "test-full-class-names-resource-intensive.log",
       (t: String) => isResourceIntensiveTest(t),
@@ -2623,11 +2676,6 @@ updateTestConfigForParallelRuns := {
       "tests using docker images",
       "test-full-class-names-docker-based.log",
       (t: String) => isDockerComposeBasedTest(t),
-    ),
-    (
-      "tests with wall clock time using CometBFT",
-      "test-cometbft-full-class-names.log",
-      (t: String) => !isTimeBasedTest(t) && !isFrontEndTest(t) && isCometBftTest(t),
     ),
     (
       "tests to check logical sync roll-forward upgrade",

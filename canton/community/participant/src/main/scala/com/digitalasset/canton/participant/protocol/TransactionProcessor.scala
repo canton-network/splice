@@ -4,7 +4,6 @@
 package com.digitalasset.canton.participant.protocol
 
 import cats.data.EitherT
-import cats.implicits.toTraverseOps
 import com.daml.metrics.api.MetricsContext
 import com.digitalasset.base.error.{
   Alarm,
@@ -13,6 +12,7 @@ import com.digitalasset.base.error.{
   ErrorCode,
   Explanation,
   Resolution,
+  RpcError,
 }
 import com.digitalasset.canton.*
 import com.digitalasset.canton.concurrent.FutureSupervisor
@@ -20,11 +20,11 @@ import com.digitalasset.canton.config.{ProcessingTimeout, TestingConfigInternal}
 import com.digitalasset.canton.crypto.*
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.data.ViewType.TransactionViewType
-import com.digitalasset.canton.discard.Implicits.DiscardOps
-import com.digitalasset.canton.error.*
 import com.digitalasset.canton.error.CantonErrorGroups.ParticipantErrorGroup.TransactionErrorGroup.SubmissionErrorGroup
+import com.digitalasset.canton.error.{TransactionRoutingError, *}
 import com.digitalasset.canton.ledger.error.groups.ConsistencyErrors
 import com.digitalasset.canton.ledger.participant.state.{ChangeId, SubmitterInfo, TransactionMeta}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FutureUnlessShutdown, PromiseUnlessShutdownFactory}
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory}
@@ -41,6 +41,8 @@ import com.digitalasset.canton.participant.protocol.submission.{
 }
 import com.digitalasset.canton.participant.protocol.validation.{
   AuthorizationValidator,
+  ExternalCallCheck,
+  ExternalCallValidator,
   InternalConsistencyChecker,
   ModelConformanceChecker,
   TransactionConfirmationResponsesFactory,
@@ -48,7 +50,11 @@ import com.digitalasset.canton.participant.protocol.validation.{
 import com.digitalasset.canton.participant.sync.SyncEphemeralState
 import com.digitalasset.canton.participant.util.DAMLe
 import com.digitalasset.canton.platform.apiserver.execution.CommandProgressTracker
-import com.digitalasset.canton.platform.apiserver.services.command.TrafficEnforcementBackend
+import com.digitalasset.canton.platform.apiserver.services.command.TrafficEnforcementBackend.TrafficRegistration
+import com.digitalasset.canton.platform.apiserver.services.command.{
+  SubmissionAccounting,
+  TrafficEnforcementBackend,
+}
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.protocol.WellFormedTransaction.WithoutSuffixes
 import com.digitalasset.canton.sequencing.client.{SendAsyncClientError, SequencerClient}
@@ -87,6 +93,7 @@ class TransactionProcessor(
     promiseFactory: PromiseUnlessShutdownFactory,
     participantNodeParameters: ParticipantNodeParameters,
     trafficEnforcementBackendO: Option[TrafficEnforcementBackend],
+    externalCallValidator: ExternalCallValidator,
 )(implicit val ec: ExecutionContext)
     extends ProtocolProcessor[
       TransactionProcessingSteps.SubmissionParam,
@@ -111,6 +118,7 @@ class TransactionProcessor(
           packageResolver,
           ephemeral.contractStore,
           participantNodeParameters,
+          staticSynchronizerParameters.protocolVersion,
           crypto.pureCrypto,
           loggerFactory,
         ),
@@ -121,9 +129,11 @@ class TransactionProcessor(
         damle.enrichTransaction,
         damle.enrichContract,
         new AuthorizationValidator(participantId),
-        InternalConsistencyChecker(
+        InternalConsistencyChecker(participantId, loggerFactory),
+        new ExternalCallCheck(
           participantId,
-          staticSynchronizerParameters.protocolVersion,
+          externalCallValidator,
+          participantNodeParameters.batchingConfig.parallelism,
           loggerFactory,
         ),
         commandProgressTracker,
@@ -150,28 +160,35 @@ class TransactionProcessor(
       "type" -> "send-confirmation-request",
     )
 
-  override protected def validateLocalTrafficCost(
-      submissionParam: TransactionProcessingSteps.SubmissionParam
-  )(
+  // We don't release: TEA removes the correlation when it sees the rejection completion.
+  override protected def registerTrafficCost(
+      submissionParam: TransactionProcessingSteps.SubmissionParam,
       trafficCost: Long,
-      traceContext: TraceContext,
-  ): FutureUnlessShutdown[Unit] =
-    trafficEnforcementBackendO
-      .traverse(
-        _.validateTraffic(
-          actAs = submissionParam.submitterInfo.actAs,
-          trafficCost = trafficCost,
-        )(traceContext)
-      )
-      .map(_.discard)
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, RpcError, Option[TrafficRegistration]] =
+    TrafficEnforcementBackend
+      .registerIfEnabled(
+        trafficEnforcementBackendO,
+        submissionParam.submitterInfo.changeId,
+        submissionParam.submitterInfo.submissionId,
+        submissionParam.accounting,
+        trafficCost,
+      )(ErrorLoggingContext.fromTracedLogger(logger)(traceContext), ec)
+      .map(_ => None)
+
+  override protected def releaseTrafficRegistration(registration: TrafficRegistration)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Unit] = FutureUnlessShutdown.unit
 
   def submit(
       submitterInfo: SubmitterInfo,
+      accounting: SubmissionAccounting,
       transactionMeta: TransactionMeta,
-      keyResolver: LfGlobalKeyMapping,
       transaction: WellFormedTransaction[WithoutSuffixes],
       disclosedContracts: Map[LfContractId, ContractInstance],
       topologySnapshot: TopologySnapshot,
+      reassignContracts: () => EitherT[FutureUnlessShutdown, TransactionRoutingError, Unit],
   )(implicit
       traceContext: TraceContext
   ): EitherT[
@@ -181,13 +198,15 @@ class TransactionProcessor(
   ] =
     this
       .submit(
-        TransactionProcessingSteps.SubmissionParam(
-          submitterInfo,
-          transactionMeta,
-          keyResolver,
-          transaction,
-          disclosedContracts,
-        ),
+        TransactionProcessingSteps
+          .SubmissionParam(
+            submitterInfo,
+            transactionMeta,
+            transaction,
+            disclosedContracts,
+            accounting,
+            reassignContracts,
+          ),
         topologySnapshot,
       )
       .map { futRes =>
@@ -245,7 +264,7 @@ object TransactionProcessor {
 
       // TODO(i5990) properly set `definiteAnswer` where appropriate when sub-categories are created
       final case class Error(message: String, reason: TransactionConfirmationRequestCreationError)
-          extends TransactionErrorImpl(cause = "Malformed request") {}
+          extends TransactionErrorImpl(cause = "Malformed request")
     }
 
     @Explanation(
@@ -398,7 +417,7 @@ object TransactionProcessor {
     }
 
     @Explanation(
-      """This error occurs when a command is submitted while the system is performing a shutdown."""
+      """This error occurs when a command is submitted while the system is performing a shutdown or is passive."""
     )
     @Resolution(
       "Assuming that the participant will restart or failover eventually, retry in a couple of seconds."
@@ -406,10 +425,12 @@ object TransactionProcessor {
     object SubmissionDuringShutdown
         extends ErrorCode(
           id = "SUBMISSION_DURING_SHUTDOWN",
-          ErrorCategory.ContentionOnSharedResources,
+          ErrorCategory.TransientServerFailure,
         ) {
       final case class Rejection()
-          extends TransactionErrorImpl(cause = "Command submitted during shutdown.")
+          extends TransactionErrorImpl(
+            cause = "Command submitted during shutdown or while passive."
+          )
           with TransactionSubmissionError
     }
 
@@ -496,6 +517,21 @@ object TransactionProcessor {
       final case class Error(timestamp: CantonTimestamp)
           extends TransactionErrorImpl(
             cause = "the request does not contain any view with the expected recipients"
+          )
+    }
+
+    @Explanation(
+      "This error occurs when the submitting participant cannot process any view of its own sequenced request, for example because it cannot decrypt them after a rotation of its encryption key."
+    )
+    @Resolution("Resubmit the command or prepared transaction.")
+    object NoProcessableView
+        extends ErrorCode(
+          id = "NO_PROCESSABLE_VIEW",
+          ErrorCategory.ContentionOnSharedResources,
+        ) {
+      final case class Error(timestamp: CantonTimestamp)
+          extends TransactionErrorImpl(
+            cause = "the submitting participant cannot process any view of the sequenced request"
           )
     }
 

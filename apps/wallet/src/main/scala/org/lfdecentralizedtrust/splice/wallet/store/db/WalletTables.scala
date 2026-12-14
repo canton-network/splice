@@ -8,6 +8,7 @@ import org.lfdecentralizedtrust.splice.store.db.{
   AcsInterfaceViewRowData,
   AcsRowData,
   AcsTables,
+  HashIndexedTextColumn,
   IndexColumnValue,
   TxLogRowData,
 }
@@ -25,17 +26,26 @@ import org.lfdecentralizedtrust.splice.store.db.AcsRowData.HasIndexColumns
 
 object WalletTables extends AcsTables {
 
+  /** Index columns holding free text, which are indexed by a hash of their value. */
+  object HashIndexedColumns {
+    val trackingId: HashIndexedTextColumn = HashIndexedTextColumn("tracking_id")
+  }
+
   case class UserWalletAcsStoreRowData(
       contract: Contract[?, ?],
       contractExpiresAt: Option[Timestamp] = None,
       rewardCouponRound: Option[Long] = None,
       rewardCouponWeight: Option[Long] = None,
       transferPreapprovalReceiver: Option[PartyId] = None,
+      governanceLockType: Option[String] = None,
+      governanceLockSubject: Option[String] = None,
   ) extends AcsRowData.AcsRowDataFromContract {
     override def indexColumns: Seq[(String, IndexColumnValue[?])] = Seq(
       UserWalletAcsStoreRowData.IndexColumns.reward_coupon_round -> rewardCouponRound,
       UserWalletAcsStoreRowData.IndexColumns.reward_coupon_weight -> rewardCouponWeight,
       UserWalletAcsStoreRowData.IndexColumns.transfer_preapproval_receiver -> transferPreapprovalReceiver,
+      UserWalletAcsStoreRowData.IndexColumns.governance_lock_type -> governanceLockType,
+      UserWalletAcsStoreRowData.IndexColumns.governance_lock_subject -> governanceLockSubject,
     )
   }
   object UserWalletAcsStoreRowData {
@@ -47,10 +57,14 @@ object WalletTables extends AcsTables {
       val reward_coupon_round = "reward_coupon_round"
       val reward_coupon_weight = "reward_coupon_weight"
       val transfer_preapproval_receiver = "transfer_preapproval_receiver"
+      val governance_lock_type = "governance_lock_type"
+      val governance_lock_subject = "governance_lock_subject"
       val All = Seq(
         reward_coupon_round,
         reward_coupon_weight,
         transfer_preapproval_receiver,
+        governance_lock_type,
+        governance_lock_subject,
       )
     }
   }
@@ -70,11 +84,15 @@ object WalletTables extends AcsTables {
       contract: Contract[?, ?],
       override val contractExpiresAt: Option[Timestamp] = None,
       rewardCouponRound: Option[Long] = None,
+      governanceLockType: Option[String] = None,
+      governanceLockSubject: Option[String] = None,
   ) extends AcsRowData.AcsRowDataFromContract {
     override def indexColumns: Seq[(String, IndexColumnValue[?])] = Seq(
       ExternalPartyWalletAcsStoreRowData.IndexColumns.reward_coupon_round -> IndexColumnValue(
         rewardCouponRound
-      )
+      ),
+      ExternalPartyWalletAcsStoreRowData.IndexColumns.governance_lock_type -> governanceLockType,
+      ExternalPartyWalletAcsStoreRowData.IndexColumns.governance_lock_subject -> governanceLockSubject,
     )
   }
   object ExternalPartyWalletAcsStoreRowData {
@@ -84,7 +102,13 @@ object WalletTables extends AcsTables {
       }
     private object IndexColumns {
       val reward_coupon_round = "reward_coupon_round"
-      val All = Seq(reward_coupon_round)
+      val governance_lock_type = "governance_lock_type"
+      val governance_lock_subject = "governance_lock_subject"
+      val All: Seq[String] = Seq(
+        reward_coupon_round,
+        governance_lock_type,
+        governance_lock_subject,
+      )
     }
   }
 
@@ -99,7 +123,7 @@ object WalletTables extends AcsTables {
       Seq[(String, IndexColumnValue[?])](
         "tx_log_id" -> IndexColumnValue(txLogId),
         "event_id" -> IndexColumnValue(eventId.map(lengthLimited)),
-        "tracking_id" -> IndexColumnValue(trackingId.map(lengthLimited)),
+        "tracking_id" -> IndexColumnValue(trackingId),
         "development_fund_coupon_contract_id" -> IndexColumnValue(
           developmentFundCouponCid.map(lengthLimited)
         ),

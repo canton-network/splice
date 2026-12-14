@@ -3,7 +3,7 @@
 
 sdk-version: 3.5.2
 name: splice-token-standard-utils
-version: 2.0.0
+version: 2.0.2
 source: daml
 dependencies:
 - daml-prim
@@ -23,6 +23,7 @@ data-dependencies:
 - ../splice-api-token-transfer-instruction-v2/.daml/dist/splice-api-token-transfer-instruction-v2-current.dar
 
 build-options:
+  - --explicit-serializable=yes
   - --target=2.1
 
   - --force-utility-package=yes

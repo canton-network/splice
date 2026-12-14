@@ -130,6 +130,16 @@ replaceDevelopmentFundConfig app baseConfig optDevelopmentFundManager optDevelop
       initialValue = baseConfig.issuanceCurve.initialValue with
         optDevelopmentFundPercentage
 
+setDevelopmentFundManagerBlacklist : AmuletApp -> [Party] -> Script ()
+setDevelopmentFundManagerBlacklist app fundManagerBlacklist =
+  updateAmuletConfig app $ \config -> config with
+    developmentFundManagerBlacklist = Some fundManagerBlacklist
+
+setMinDevelopmentFundMintingDelay : AmuletApp -> RelTime -> Script ()
+setMinDevelopmentFundMintingDelay app delay =
+  updateAmuletConfig app $ \config -> config with
+    minDevelopmentFundMintingDelay = Some delay
+
 
 -- AmuletApp users
 --------------
@@ -156,7 +166,6 @@ setupValidator' app name = do
     lastActiveAt = Some now
 
   userId <- validateUserId name
-  -- TODO(#2957): remove read-as DSO party.
   createUser (User userId (Some validatorParty)) [CanActAs validatorParty, CanReadAs app.dso]
   recordValidatorOf app validatorParty validatorParty
   tap app (AmuletUser userId validatorParty) 1.0
@@ -175,7 +184,6 @@ setupUserWithoutValidatorRight: AmuletApp -> Text -> Script AmuletUser
 setupUserWithoutValidatorRight app name = do
   user <- allocatePartyByHint (PartyIdHint name)
   userId <- validateUserId name
-  -- TODO(#2957): remove read-as DSO party.
   createUser (User userId (Some user)) [CanActAs user, CanReadAs app.dso]
   return (AmuletUser userId user)
 
@@ -311,7 +319,6 @@ updateExternalPartyConfigState app = do
 submitExerciseAmuletRulesByKey : Choice AmuletRules c r => AmuletApp -> [Party] -> [Party] -> c -> Script r
 submitExerciseAmuletRulesByKey app actors readers arg = do
   (rules, _) <- fetchAmuletRulesByKey app.dso
-  -- TODO(#2957): remove read-as DSO party.
   let adjustedReaders = (app.dso :: readers)
   submit (foldMap actAs actors <> foldMap readAs adjustedReaders) $ exerciseCmd rules arg
 
@@ -646,6 +653,8 @@ featureApp app provider = do
   result <- submitExerciseAmuletRulesByKey' app provider AmuletRules_DevNet_FeatureApp with
     provider = provider.primaryParty
     activityWeight = None
+    appKind = None
+    opsParties = None
   return result.featuredAppRightCid
 
 getNormalizedBalance: Party -> Script Decimal
@@ -711,8 +720,8 @@ updateAmuletConfig app f = do
 
 allocateDevelopmentFundCoupon
   : AmuletApp -> Party -> Party -> Decimal -> Time -> Text -> [ContractId UnclaimedDevelopmentFundCoupon]
-  -> Script AmuletRules_AllocateDevelopmentFundCouponResult
-allocateDevelopmentFundCoupon app fundManager beneficiary amount expiresAt reason unclaimedDevelopmentFundCouponCids = do
+  -> Optional Time -> Script AmuletRules_AllocateDevelopmentFundCouponResult
+allocateDevelopmentFundCoupon app fundManager beneficiary amount expiresAt reason unclaimedDevelopmentFundCouponCids mintAfter = do
   submitExerciseAmuletRulesByKey app [fundManager] [] AmuletRules_AllocateDevelopmentFundCoupon with
     unclaimedDevelopmentFundCouponCids
     beneficiary
@@ -720,6 +729,7 @@ allocateDevelopmentFundCoupon app fundManager beneficiary amount expiresAt reaso
     expiresAt
     reason
     fundManager
+    mintAfter
 
 -- Metadata verification
 ------------------------

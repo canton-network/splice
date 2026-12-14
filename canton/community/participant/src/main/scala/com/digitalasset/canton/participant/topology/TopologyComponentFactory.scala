@@ -17,17 +17,25 @@ import com.digitalasset.canton.config.{
 }
 import com.digitalasset.canton.crypto.SynchronizerCrypto
 import com.digitalasset.canton.data.{CantonTimestamp, SynchronizerPredecessor}
-import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown}
 import com.digitalasset.canton.logging.NamedLoggerFactory
-import com.digitalasset.canton.participant.admin.party.OnboardingClearanceScheduler
+import com.digitalasset.canton.participant.admin.party.{
+  FreezingToOnboardingScheduler,
+  OnboardingClearanceScheduler,
+  PartyReplicationTriggers,
+}
 import com.digitalasset.canton.participant.config.AlphaOnlinePartyReplicationConfig
 import com.digitalasset.canton.participant.event.RecordOrderPublisher
-import com.digitalasset.canton.participant.ledger.api.LedgerApiStore
+import com.digitalasset.canton.participant.ledger.api.{LedgerApiIndexer, LedgerApiStore}
 import com.digitalasset.canton.participant.metrics.ParticipantMetrics
 import com.digitalasset.canton.participant.protocol.ParticipantTopologyTerminateProcessing
 import com.digitalasset.canton.participant.protocol.party.OnboardingClearanceOperation.PendingOnboardingClearanceStore
-import com.digitalasset.canton.participant.store.SyncPersistentState
 import com.digitalasset.canton.participant.store.memory.PackageMetadataView
+import com.digitalasset.canton.participant.store.{
+  SyncPersistentState,
+  SynchronizerConnectionConfigStore,
+}
 import com.digitalasset.canton.participant.synchronizer.PendingLsuOperation
 import com.digitalasset.canton.participant.topology.client.MissingKeysAlerter
 import com.digitalasset.canton.store.SequencedEventStore
@@ -68,7 +76,6 @@ class TopologyComponentFactory(
     timeouts: ProcessingTimeout,
     futureSupervisor: FutureSupervisor,
     caching: CachingConfigs,
-    enableConsistencyChecks: Boolean,
     batching: BatchingConfig,
     topology: TopologyConfig,
     participantId: ParticipantId,
@@ -79,7 +86,7 @@ class TopologyComponentFactory(
     loggerFactory: NamedLoggerFactory,
 )(implicit executionContext: ExecutionContext) {
 
-  private val topologyStateCache = new TopologyStateWriteThroughCache(
+  private lazy val topologyStateCache = new TopologyStateWriteThroughCache(
     topologyStore,
     batching.topologyCacheAggregator,
     cacheEvictionThreshold = topology.topologyStateCacheEvictionThreshold,
@@ -95,13 +102,18 @@ class TopologyComponentFactory(
       missingKeysAlerter: MissingKeysAlerter,
       sequencerConnectionSuccessorListener: SequencerConnectionSuccessorListener,
       onboardingClearanceScheduler: OnboardingClearanceScheduler,
+      freezingToOnboardingScheduler: FreezingToOnboardingScheduler,
       topologyClient: SynchronizerTopologyClientWithInit,
       recordOrderPublisher: RecordOrderPublisher,
+      ledgerApiIndexer: LedgerApiIndexer,
       pendingLsuOperationsStore: PendingLsuOperation.Store,
+      synchronizerConnectionConfigStore: SynchronizerConnectionConfigStore,
       pendingOnboardingClearanceStore: PendingOnboardingClearanceStore,
       sequencedEventStore: SequencedEventStore,
       synchronizerPredecessor: Option[SynchronizerPredecessor],
       ledgerApiStore: LedgerApiStore,
+      partyReplicationTriggersO: Option[PartyReplicationTriggers],
+      participantShutdownFlagCloseable: FlagCloseable,
       metrics: ParticipantMetrics,
   ): TopologyTransactionProcessor.Factory = new TopologyTransactionProcessor.Factory {
     override def create(
@@ -109,20 +121,24 @@ class TopologyComponentFactory(
     )(implicit
         traceContext: TraceContext,
         executionContext: ExecutionContext,
+        materializer: Materializer,
     ): FutureUnlessShutdown[TopologyTransactionProcessor] = {
 
       val participantTerminateProcessing = new ParticipantTopologyTerminateProcessing(
         recordOrderPublisher,
+        ledgerApiIndexer,
         topologyStore,
         initialRecordTime = recordOrderPublisher.initTimestamp,
         participantId,
         pauseSynchronizerIndexingDuringPartyReplication = alphaOnlinePartyReplicationSupport.exists(
-          _.pauseSynchronizerIndexingDuringPartyReplication
+          _.target.pauseSynchronizerIndexingDuringPartyReplication
         ),
         synchronizerPredecessor = synchronizerPredecessor,
         pendingLsuOperationsStore = pendingLsuOperationsStore,
+        synchronizerConnectionConfigStore = synchronizerConnectionConfigStore,
         pendingOnboardingClearanceStore = pendingOnboardingClearanceStore,
         onboardingClearanceScheduler = onboardingClearanceScheduler,
+        partyReplicationTriggersO = partyReplicationTriggersO,
         metrics = metrics,
         loggerFactory,
       )
@@ -139,6 +155,7 @@ class TopologyComponentFactory(
               topologyEventPublishedOnInitialRecordTime.isDefined,
             traceContextForSequencedEvent = sequencedEventStore.traceContext(_),
             parallelism = batching.parallelism,
+            flagCloseable = participantShutdownFlagCloseable,
           )
         } yield participantTerminateProcessing
 
@@ -158,6 +175,7 @@ class TopologyComponentFactory(
         processor.subscribe(missingKeysAlerter.attachToTopologyProcessor())
         processor.subscribe(sequencerConnectionSuccessorListener)
         processor.subscribe(onboardingClearanceScheduler)
+        processor.subscribe(freezingToOnboardingScheduler)
         processor.subscribe(topologyClient)
         processor
       }
@@ -211,7 +229,6 @@ class TopologyComponentFactory(
           dryRunSnapshot = dryRunSnapshot.getOrElse(PackageMetadata()),
           forceFlags = forceFlags,
           disableUpgradeValidation = disableUpgradeValidation,
-          protocolVersion = store.protocolVersion,
         )
 
       override def checkCannotDisablePartyWithActiveContracts(
@@ -223,7 +240,7 @@ class TopologyComponentFactory(
         checkCannotDisablePartyWithActiveContracts(
           partyId,
           forceFlags,
-          acsInspections = () => Map(syncPersistentState.lsid -> syncPersistentState.acsInspection),
+          acsInspections = Map(syncPersistentState.lsid -> syncPersistentState.acsInspection),
         )
 
       override def checkInsufficientSignatoryAssigningParticipantsForParty(
@@ -241,7 +258,7 @@ class TopologyComponentFactory(
           nextThreshold,
           nextConfirmingParticipants,
           forceFlags,
-          () => Map(syncPersistentState.lsid -> syncPersistentState.reassignmentStore),
+          Map(syncPersistentState.lsid -> syncPersistentState.reassignmentStore),
           () => ledgerApiStore.value.ledgerEnd,
         )
 
@@ -254,7 +271,7 @@ class TopologyComponentFactory(
         checkInsufficientParticipantPermissionForSignatoryParty(
           partyId,
           forceFlags,
-          acsInspections = () => Map(syncPersistentState.lsid -> syncPersistentState.acsInspection),
+          acsInspections = Map(syncPersistentState.lsid -> syncPersistentState.acsInspection),
         )
     }
     topologyManager
@@ -267,7 +284,7 @@ class TopologyComponentFactory(
     new InitialTopologySnapshotValidator(
       crypto.pureCrypto,
       topologyStore,
-      batching.topologyCacheAggregator,
+      batching,
       topology,
       Some(crypto.staticSynchronizerParameters),
       timeouts,
@@ -278,6 +295,7 @@ class TopologyComponentFactory(
   def createTopologyClient(
       packageDependencyResolver: PackageDependencyResolver,
       synchronizerPredecessor: Option[SynchronizerPredecessor],
+      cleanSynchronizerRecordTime: Option[CantonTimestamp],
   )(implicit
       executionContext: ExecutionContext,
       traceContext: TraceContext,
@@ -289,9 +307,9 @@ class TopologyComponentFactory(
       topologyStateCache,
       synchronizerUpgradeTime = synchronizerPredecessor.map(_.upgradeTime),
       sequencerSnapshotTimestamp = None,
+      cleanSynchronizerRecordTime = cleanSynchronizerRecordTime,
       packageDependencyResolver,
       caching,
-      enableConsistencyChecks,
       topology,
       timeouts,
       futureSupervisor,
@@ -301,14 +319,7 @@ class TopologyComponentFactory(
       asOf: CantonTimestamp,
       packageDependencyResolver: PackageDependencyResolver,
       preferCaching: Boolean,
-  )(implicit executionContext: ExecutionContext): TopologySnapshot = {
-    val snapshot = new StoreBasedTopologySnapshot(
-      psid,
-      asOf,
-      topologyStore,
-      packageDependencyResolver,
-      loggerFactory,
-    )
+  )(implicit executionContext: ExecutionContext): TopologySnapshot =
     if (preferCaching) {
       new WriteThroughCacheTopologySnapshot(
         psid,
@@ -318,9 +329,15 @@ class TopologyComponentFactory(
         asOf,
         loggerFactory,
       )
-    } else
-      snapshot
-  }
+    } else {
+      new StoreBasedTopologySnapshot(
+        psid,
+        asOf,
+        topologyStore,
+        packageDependencyResolver,
+        loggerFactory,
+      )
+    }
 
   def createHeadTopologySnapshot()(implicit
       executionContext: ExecutionContext

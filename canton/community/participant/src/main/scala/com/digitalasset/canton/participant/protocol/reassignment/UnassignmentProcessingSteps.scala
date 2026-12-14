@@ -6,7 +6,6 @@ package com.digitalasset.canton.participant.protocol.reassignment
 import cats.data.*
 import cats.syntax.either.*
 import cats.syntax.functor.*
-import com.daml.nonempty.{NonEmpty, NonEmptyUtil}
 import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.crypto.signer.SyncCryptoSigner.SigningTimestampOverrides
 import com.digitalasset.canton.crypto.{
@@ -22,6 +21,8 @@ import com.digitalasset.canton.ledger.participant.state.SequencedEventUpdate
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
+import com.digitalasset.canton.participant.ParticipantNodeParameters
+import com.digitalasset.canton.participant.metrics.ReassignmentMetrics
 import com.digitalasset.canton.participant.protocol.EngineController.EngineAbortStatus
 import com.digitalasset.canton.participant.protocol.conflictdetection.{
   ActivenessCheck,
@@ -36,6 +37,7 @@ import com.digitalasset.canton.participant.protocol.reassignment.UnassignmentPro
 }
 import com.digitalasset.canton.participant.protocol.submission.EncryptedViewMessageFactory.ViewHashAndRecipients
 import com.digitalasset.canton.participant.protocol.submission.{
+  ChangeIdHash,
   EncryptedViewMessageFactory,
   SeedGenerator,
 }
@@ -47,7 +49,10 @@ import com.digitalasset.canton.participant.store.ActiveContractStore.{
   Purged,
   ReassignedAway,
 }
+import com.digitalasset.canton.participant.store.memory.PackageMetadataView
 import com.digitalasset.canton.participant.sync.SyncEphemeralState
+import com.digitalasset.canton.participant.sync.SyncServiceError.SyncServiceAlarm
+import com.digitalasset.canton.platform.apiserver.services.command.SubmissionAccounting
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.protocol.Phase37Processor.PublishUpdateViaRecordOrderPublisher
 import com.digitalasset.canton.protocol.messages.*
@@ -61,14 +66,23 @@ import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.MediatorGroup.MediatorGroupIndex
 import com.digitalasset.canton.topology.client.TopologySnapshot
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.EitherTUtil.{condUnitET, ifThenET}
+import com.digitalasset.canton.util.EitherTUtil.condUnitET
 import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
-import com.digitalasset.canton.util.{ContractValidator, MonadUtil}
+import com.digitalasset.canton.util.{ContractValidator, MonadUtil, ReassignmentTag}
 import com.digitalasset.canton.version.{ProtocolVersion, ProtocolVersionValidation}
 import com.digitalasset.canton.{LfPackageId, LfPartyId, RequestCounter, SequencerCounter, checked}
+import com.digitalasset.nonempty.{NonEmpty, NonEmptyUtil}
 import com.google.protobuf.ByteString
 
 import scala.concurrent.{ExecutionContext, Future}
+
+final case class UnassignmentSubmissionData(
+    messages: Seq[(ProtocolMessage, Recipients)],
+    rootHash: RootHash,
+    approximateTimestampForSigning: CantonTimestamp,
+    maxSequencingTime: CantonTimestamp,
+    mkReassignmentId: CantonTimestamp => ReassignmentId,
+)
 
 private[reassignment] class UnassignmentProcessingSteps(
     val psid: Source[PhysicalSynchronizerId],
@@ -80,6 +94,9 @@ private[reassignment] class UnassignmentProcessingSteps(
     override protected val contractValidator: ContractValidator,
     clock: Clock,
     val protocolVersion: Source[ProtocolVersion],
+    reassignmentMetrics: ReassignmentMetrics,
+    participantNodeParameters: ParticipantNodeParameters,
+    packageMetadataView: PackageMetadataView,
     protected val loggerFactory: NamedLoggerFactory,
 )(implicit val ec: ExecutionContext)
     extends ReassignmentProcessingSteps[
@@ -116,7 +133,9 @@ private[reassignment] class UnassignmentProcessingSteps(
   override def submissionIdOfPendingRequest(pendingData: PendingUnassignment): RootHash =
     pendingData.unassignmentValidationResult.rootHash
 
-  override def createSubmission(
+  /** Builds the submission data for an unassignment. Does not have any side effects.
+    */
+  def buildSubmissionData(
       submissionParam: SubmissionParam,
       mediator: MediatorGroupRecipient,
       ephemeralState: SyncEphemeralState,
@@ -124,24 +143,50 @@ private[reassignment] class UnassignmentProcessingSteps(
       generateMaxSequencingTime: CantonTimestamp => CantonTimestamp,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[
-    FutureUnlessShutdown,
-    ReassignmentProcessorError,
-    (Submission, PendingSubmissionData),
-  ] = {
+  ): EitherT[FutureUnlessShutdown, ReassignmentProcessorError, UnassignmentSubmissionData] = {
     val SubmissionParam(
-      submitterMetadata,
+      submissionInfo,
       contractIds,
       targetSynchronizer,
-      sourceValidationPackageIds,
-      targetValidationPackageIds,
+      overrideSourceValidationPackageIds,
+      overrideTargetValidationPackageIds,
+      validatedContractPackageIds,
+      _,
+      _,
     ) = submissionParam
     val pureCrypto = sourceRecentSnapshot.pureCrypto
-
     def withDetails(message: String) = s"unassign $contractIds to $targetSynchronizer: $message"
 
     val unassignmentUuid = seedGenerator.generateUuid()
     val seed = seedGenerator.generateSaltSeed()
+
+    val packageMetadata = packageMetadataView.getSnapshot
+    val validateUsingCreatingPackage = Seq(
+      protocolVersion.unwrap,
+      submissionParam.targetSynchronizer.unwrap.protocolVersion,
+    ).exists(_ <= ProtocolVersion.v36)
+
+    def chooseValidationPackage[T[X] <: ReassignmentTag[X]](
+        contract: ContractInstance,
+        overrideValidationPackageIds: T[Map[LfContractId, LfPackageId]],
+        snapshot: T[TopologySnapshot],
+    ): EitherT[FutureUnlessShutdown, ReassignmentProcessorError, LfPackageId] =
+      if (validateUsingCreatingPackage) {
+        EitherT.pure(contract.templateId.packageId)
+      } else {
+        ValidationPackage.choose(
+          contract,
+          overrideValidationPackageIds,
+          snapshot,
+          packageMetadata,
+          validatedContractPackageIds = validatedContractPackageIds,
+        )
+      }
+
+    // For a `ReassignmentsSubmission`, we use `clock.now` + `defaultMaxSequencingTimeOffset`
+    // to generate the max sequencing time and determine a valid session signing key to use.
+    val now = clock.now
+    val maxSequencingTime = generateMaxSequencingTime(now)
 
     for {
       _ <- condUnitET[FutureUnlessShutdown](
@@ -149,15 +194,9 @@ private[reassignment] class UnassignmentProcessingSteps(
         TargetSynchronizerIsSourceSynchronizer(psid.unwrap, contractIds),
       )
 
-      targetStaticSynchronizerParameters <- EitherT.fromEither[FutureUnlessShutdown](
-        reassignmentCoordination
-          .getStaticSynchronizerParameter(targetSynchronizer)
-      )
+      sourceTopology = Source(sourceRecentSnapshot.ipsSnapshot)
       targetTopology <- reassignmentCoordination
-        .getRecentTopologySnapshot(
-          targetSynchronizer,
-          targetStaticSynchronizerParameters,
-        )
+        .getTargetApproximateSnapshot(targetSynchronizer)
       targetTimestamp = targetTopology.map(_.timestamp)
       _ = logger.debug(withDetails(s"Picked target timestamp $targetTimestamp"))
 
@@ -167,7 +206,7 @@ private[reassignment] class UnassignmentProcessingSteps(
           .map(Right(_).withLeft[ReassignmentProcessorError])
       )
 
-      contractCounters <- (MonadUtil.sequentialTraverse(contractIds) { contractId =>
+      contractCounters <- MonadUtil.sequentialTraverse(contractIds) { contractId =>
         for {
           contract <- ephemeralState.contractLookup
             .lookup(contractId)
@@ -195,17 +234,26 @@ private[reassignment] class UnassignmentProcessingSteps(
                 UnassignmentProcessorError.ReassignmentCounterOverflow: ReassignmentProcessorError
               )
           )
-          sourceValidationPackageId = sourceValidationPackageIds
-            .getOrElse(contractId, contract.templateId.packageId)
-          targetValidationPackageId = targetValidationPackageIds
-            .getOrElse(contractId, contract.templateId.packageId)
-        } yield (
+
+          sourceValidationPackageId <- chooseValidationPackage(
+            contract,
+            overrideSourceValidationPackageIds,
+            sourceTopology,
+          )
+
+          targetValidationPackageId <- chooseValidationPackage(
+            contract,
+            overrideTargetValidationPackageIds,
+            targetTopology,
+          )
+
+        } yield ContractReassignment(
           contract,
           Source(sourceValidationPackageId),
           Target(targetValidationPackageId),
           newReassignmentCounter,
         )
-      })
+      }
       contracts <- EitherT.fromEither[FutureUnlessShutdown] {
         ContractsReassignmentBatch
           .create(contractCounters)
@@ -217,11 +265,11 @@ private[reassignment] class UnassignmentProcessingSteps(
           participantId,
           contracts,
           contractValidator,
-          submitterMetadata,
+          submissionInfo.toSubmitterMetadata(maxSequencingTime, protocolVersion.unwrap),
           psid,
           mediator,
           targetSynchronizer,
-          Source(sourceRecentSnapshot.ipsSnapshot),
+          sourceTopology,
           targetTopology,
         )
         .leftMap(_.toSubmissionValidationError)
@@ -235,10 +283,6 @@ private[reassignment] class UnassignmentProcessingSteps(
 
       rootHash = fullTree.rootHash
 
-      // For a `ReassignmentsSubmission`, we use `clock.now` + `defaultMaxSequencingTimeOffset`
-      // to generate the max sequencing time and determine a valid session signing key to use.
-      now = clock.now
-      maxSequencingTime = generateMaxSequencingTime(now)
       signingTimestampOverrides = SigningTimestampOverrides(
         approximateTimestamp = now,
         validityPeriodEnd = Some(maxSequencingTime),
@@ -285,8 +329,8 @@ private[reassignment] class UnassignmentProcessingSteps(
         .encryptView(UnassignmentViewType)(
           fullTree,
           viewsToKeyMap.keyAndEncryptedRandomnessByRecipients(recipientsT),
+          submittingParticipantSignature,
           sourceRecentSnapshot,
-          Some(signingTimestampOverrides),
           protocolVersion.unwrap,
         )
         .leftMap[ReassignmentProcessorError](EncryptionError(contracts.contractIds.toSeq, _))
@@ -298,6 +342,7 @@ private[reassignment] class UnassignmentProcessingSteps(
           ViewType.UnassignmentViewType,
           sourceRecentSnapshot.ipsSnapshot.timestamp,
           EmptyRootHashMessagePayload,
+          protocolVersion.unwrap,
         )
       rootHashRecipients =
         Recipients.recipientGroups(
@@ -316,25 +361,60 @@ private[reassignment] class UnassignmentProcessingSteps(
         viewMessage -> recipientsT,
         rootHashMessage -> rootHashRecipients,
       )
-
-      pendingSubmission <-
-        performPendingSubmissionMapUpdate(
-          pendingSubmissions(ephemeralState),
-          ReassignmentRef(submissionParam.contractIds.toSet),
-          submissionParam.submittingParty,
-          rootHash,
-          validated.request.mkReassignmentId,
-        )
-    } yield (
-      ReassignmentsSubmission(
-        Batch.of(protocolVersion.unwrap, messages*),
-        rootHash,
-        now,
-        maxSequencingTime,
-      ),
-      Some(pendingSubmission),
+    } yield UnassignmentSubmissionData(
+      messages = messages,
+      rootHash = rootHash,
+      approximateTimestampForSigning = now,
+      maxSequencingTime = maxSequencingTime,
+      mkReassignmentId = validated.request.mkReassignmentId,
     )
   }
+
+  override def createSubmission(
+      submissionParam: SubmissionParam,
+      mediator: MediatorGroupRecipient,
+      ephemeralState: SyncEphemeralState,
+      sourceRecentSnapshot: SynchronizerSnapshotSyncCryptoApi,
+      generateMaxSequencingTime: CantonTimestamp => CantonTimestamp,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[
+    FutureUnlessShutdown,
+    ReassignmentProcessorError,
+    (Submission, PendingSubmissionData),
+  ] =
+    for {
+      submissionData <- buildSubmissionData(
+        submissionParam,
+        mediator,
+        ephemeralState,
+        sourceRecentSnapshot,
+        generateMaxSequencingTime,
+      )
+
+      submission <- EitherT.fromEither[FutureUnlessShutdown](
+        trackedFromReplayProtection(
+          ReassignmentsSubmission(
+            batch = Batch.of(protocolVersion.unwrap, submissionData.messages*),
+            rootHash = submissionData.rootHash,
+            reassignmentRef = ReassignmentRef(submissionParam.contractIds.toSet),
+            submissionInfo = submissionParam.submissionInfo,
+            pendingSubmissionMap = pendingSubmissions(ephemeralState),
+            pendingSubmission = PendingReassignmentSubmission(submissionData.mkReassignmentId),
+            changeIdHash = submissionParam.changeIdHash,
+            approximateTimestampForSigning = submissionData.approximateTimestampForSigning,
+            maxSequencingTime = submissionData.maxSequencingTime,
+          )
+        )
+      )
+
+      _ = reassignmentMetrics.submitted.inc()(
+        ReassignmentMetrics.unassignment(
+          psid.map(_.logical),
+          submissionParam.targetSynchronizer.map(_.logical),
+        )
+      )
+    } yield submission
 
   override def validateSubmittersNotOnboarding(
       submissionParam: SubmissionParam,
@@ -362,13 +442,20 @@ private[reassignment] class UnassignmentProcessingSteps(
   }
 
   override def createSubmissionResult(
-      deliver: Deliver[Envelope[?]],
+      deliver: Deliver[Batch[Envelope[?]]],
       pendingSubmission: PendingSubmissionData,
   ): SubmissionResult =
-    SubmissionResult(
+    UnassignmentSubmitted(
       pendingSubmission.value.mkReassignmentId(deliver.timestamp),
       pendingSubmission.value.reassignmentCompletion.future,
     )
+
+  override protected def submissionFailure(
+      cause: Option[com.google.rpc.status.Status]
+  ): SubmissionResult = UnassignmentSubmissionFailure(cause)
+
+  override protected def submissionUnknown(maxSequencingTime: CantonTimestamp): SubmissionResult =
+    UnassignmentSubmissionUnknown(maxSequencingTime)
 
   override protected def decryptTree(
       sourceSnapshot: SynchronizerSnapshotSyncCryptoApi,
@@ -384,13 +471,12 @@ private[reassignment] class UnassignmentProcessingSteps(
   ] = {
     val message = envelope.protocolMessage
 
-    def deserializeTree(bytes: ByteString): Either[DeserializationError, FullUnassignmentTree] =
+    def deserializeTree(bytes: ByteString): Either[DeserializationError, FullUnassignmentTree] = {
+      val sourcePVV = protocolVersion.map(ProtocolVersionValidation.PV(_))
       FullUnassignmentTree
-        .fromByteString(
-          sourceSnapshot.pureCrypto,
-          protocolVersion.map(ProtocolVersionValidation.PV(_)),
-        )(bytes)
+        .fromByteString(sourceSnapshot.pureCrypto, sourcePVV)(bytes)
         .leftMap(e => DefaultDeserializationError(e.toString))
+    }
 
     EncryptedViewMessage
       .decryptFor(
@@ -474,18 +560,21 @@ private[reassignment] class UnassignmentProcessingSteps(
     val fullTree: FullUnassignmentTree = parsedRequest.fullViewTree
     val requestCounter = parsedRequest.rc
 
-    val isReassigningParticipant = fullTree.isReassigningParticipant(participantId)
-    if (isReassigningParticipant) {
-      reassignmentCoordination.addPendingUnassignment(
-        parsedRequest.reassignmentId,
-        fullTree.sourceSynchronizer.map(_.logical),
-      )
-    }
+    reassignmentMetrics.requests.inc()(ReassignmentMetrics.unassignmentRequest)
+    reassignmentMetrics.batchSize.update(fullTree.contracts.contractIds.size)(
+      ReassignmentMetrics.unassignmentRequest
+    )
+
+    reassignmentCoordination.addPendingUnassignment(
+      parsedRequest.reassignmentId,
+      fullTree.sourceSynchronizer.map(_.logical),
+    )
 
     val unassignmentValidation = new UnassignmentValidation(
       participantId,
       contractValidator,
       reassignmentCoordination,
+      reassignmentMetrics,
     )
 
     for {
@@ -495,28 +584,12 @@ private[reassignment] class UnassignmentProcessingSteps(
       )
     } yield {
       val confirmationResponseF =
-        if (
-          unassignmentValidationResult.reassigningParticipantValidationResult.isTargetTsValidatable
-        ) {
-          createConfirmationResponses(
-            parsedRequest.requestId,
-            parsedRequest.malformedPayloads,
-            protocolVersion.unwrap,
-            unassignmentValidationResult,
-          )
-        } else {
-          logger.info(
-            s"Sending an abstain verdict for ${unassignmentValidationResult.hostedConfirmingReassigningParties} because target timestamp is not validatable"
-          )
-          FutureUnlessShutdown.pure(
-            createAbstainResponse(
-              parsedRequest.requestId,
-              unassignmentValidationResult.rootHash,
-              s"Non-validatable target timestamp when processing unassignment ${parsedRequest.reassignmentId}",
-              unassignmentValidationResult.hostedConfirmingReassigningParties,
-            )
-          )
-        }
+        createConfirmationResponses(
+          parsedRequest.requestId,
+          parsedRequest.malformedPayloads,
+          protocolVersion.unwrap,
+          unassignmentValidationResult,
+        )
       val responseF =
         confirmationResponseF.map(_.map((_, Recipients.cc(parsedRequest.mediator))))
 
@@ -536,6 +609,7 @@ private[reassignment] class UnassignmentProcessingSteps(
           }
 
       val entry = PendingUnassignment(
+        parsedRequest.isFreshOwnTimelyRequest,
         parsedRequest.requestId,
         requestCounter,
         parsedRequest.sc,
@@ -564,10 +638,10 @@ private[reassignment] class UnassignmentProcessingSteps(
   }
 
   override def getCommitSetAndContractsToBeStoredAndEventFactory(
-      event: WithOpeningErrors[SignedContent[Deliver[DefaultOpenEnvelope]]],
+      resultTs: CantonTimestamp,
       verdict: Verdict,
       pendingRequestData: PendingUnassignment,
-      pendingSubmissionMap: PendingSubmissions,
+      pendingSubmissionDataO: Option[PendingSubmissionData],
       hashOps: HashOps,
   )(implicit
       traceContext: TraceContext
@@ -577,6 +651,7 @@ private[reassignment] class UnassignmentProcessingSteps(
     CommitAndStoreContractsAndPublishEvent,
   ] = {
     val PendingUnassignment(
+      freshOwnTimelyTx,
       requestId,
       _requestCounter,
       requestSequencerCounter,
@@ -590,8 +665,7 @@ private[reassignment] class UnassignmentProcessingSteps(
       trafficCost,
     ) = pendingRequestData
 
-    val isReassigningParticipant = unassignmentValidationResult.assignmentExclusivity.isDefined
-    val pendingSubmissionData = pendingSubmissionMap.get(unassignmentValidationResult.rootHash)
+    val isReassigningParticipant = unassignmentValidationResult.isReassigningParticipant
     def rejected(
         errorDetails: ErrorDetails
     ): EitherT[
@@ -624,13 +698,12 @@ private[reassignment] class UnassignmentProcessingSteps(
 
     for {
       rejectionFromPhase3 <- EitherT.right(
-        checkPhase7Validations(unassignmentValidationResult)
+        checkPhase7Validations(unassignmentValidationResult.commonValidationResult)
       )
 
       // Additional validation requested during security audit as DIA-003-013.
       // Activeness of the mediator already gets checked in Phase 3,
       // this additional validation covers the case that the mediator gets deactivated between Phase 3 and Phase 7.
-      resultTs = event.event.content.timestamp
       topologySnapshotAtTs <- EitherT(
         sourceCrypto.ips.awaitSnapshot(resultTs).map(snapshot => Either.right(Source(snapshot)))
       )
@@ -658,32 +731,53 @@ private[reassignment] class UnassignmentProcessingSteps(
           rejected(ErrorDetails.fromLocalError(rejection))
 
         case (_: Verdict.Approve, _) =>
+          unassignmentValidationResult.alarmIfActivenessCheckFailed(
+            requestId,
+            participantNodeParameters.crashAfterFailedValidation,
+          )
           val commitSet = unassignmentValidationResult.commitSet
           val commitSetFO = Some(FutureUnlessShutdown.pure(commitSet))
           val unassignmentData = unassignmentValidationResult.unassignmentData
           for {
-            _ <- ifThenET(isReassigningParticipant) {
-              reassignmentCoordination
-                .addUnassignmentRequest(unassignmentData)
-                .map { _ =>
-                  reassignmentCoordination.completeUnassignment(
-                    unassignmentValidationResult.reassignmentId,
-                    unassignmentValidationResult.sourceSynchronizer,
-                  )
-                }
-            }
+            storedInReassignmentStore <-
+              if (isReassigningParticipant)
+                alarmOnUnknownTarget("storing unassignment data")(
+                  reassignmentCoordination.addUnassignmentRequest(unassignmentData)
+                )
+              else EitherT.pure[FutureUnlessShutdown, ReassignmentProcessorError](false)
+            _ = reassignmentCoordination.completeUnassignment(
+              unassignmentValidationResult.reassignmentId,
+              unassignmentValidationResult.sourceSynchronizer,
+            )
+            _ = if (storedInReassignmentStore)
+              reassignmentMetrics.finalized.inc()(
+                ReassignmentMetrics.unassignment(
+                  unassignmentValidationResult.sourceSynchronizer.map(_.logical),
+                  unassignmentValidationResult.targetSynchronizer.map(_.logical),
+                )
+              )
 
-            notInitiator = pendingSubmissionData.isEmpty
+            notInitiator = pendingSubmissionDataO.isEmpty
             _ <-
-              if (notInitiator && isReassigningParticipant)
-                triggerAssignmentWhenExclusivityTimeoutExceeded(pendingRequestData)
+              if (notInitiator && storedInReassignmentStore)
+                EitherT.right[ReassignmentProcessorError](
+                  triggerAutomaticAssignment(pendingRequestData).valueOr(error =>
+                    logger.info(
+                      s"Automatic assignment of ${unassignmentValidationResult.reassignmentId} is not triggered: ${error.message}"
+                    )
+                  )
+                )
               else EitherT.pure[FutureUnlessShutdown, ReassignmentProcessorError](())
 
             reassignmentAccepted =
               unassignmentValidationResult.createReassignmentAccepted(
-                participantId,
+                shouldEmitCompletion(
+                  unassignmentValidationResult.submitterMetadata,
+                  freshOwnTimelyTx,
+                ),
                 requestId.unwrap,
                 trafficCost,
+                storedInReassignmentStore = storedInReassignmentStore,
               )
           } yield CommitAndStoreContractsAndPublishEvent(
             commitSetFO,
@@ -713,7 +807,7 @@ private[reassignment] class UnassignmentProcessingSteps(
       )
     )
 
-  private[this] def triggerAssignmentWhenExclusivityTimeoutExceeded(
+  private[this] def triggerAutomaticAssignment(
       pendingRequestData: RequestType#PendingRequestData
   )(implicit
       traceContext: TraceContext
@@ -735,12 +829,34 @@ private[reassignment] class UnassignmentProcessingSteps(
           targetStaticSynchronizerParameters,
           reassignmentCoordination,
           pendingRequestData.unassignmentValidationResult.stakeholders,
-          pendingRequestData.submitterMetadata,
           participantId,
           t0,
+          pendingRequestData.requestId.unwrap,
+          participantNodeParameters.reassignmentsConfig,
+          clock,
         )
 
     } yield automaticAssignment
+  }
+
+  /** An unknown target synchronizer looks like malicious behaviour: alarm and skip the write rather
+    * than fail the request. Returns whether the write happened.
+    */
+  private[this] def alarmOnUnknownTarget(skipped: String)(
+      result: EitherT[FutureUnlessShutdown, ReassignmentProcessorError, Unit]
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, ReassignmentProcessorError, Boolean] = {
+    def alarm(error: ReassignmentProcessorError): Either[ReassignmentProcessorError, Boolean] = {
+      SyncServiceAlarm.Warn(s"${error.message}. Skipping $skipped.").report()
+      Right(false)
+    }
+
+    EitherT(result.value.map {
+      case Left(error: UnknownSynchronizer) => alarm(error)
+      case Left(error: UnknownPhysicalSynchronizer) => alarm(error)
+      case outcome => outcome.map(_ => true)
+    })
   }
 
   override def localRejectFromActivenessCheck(
@@ -750,28 +866,35 @@ private[reassignment] class UnassignmentProcessingSteps(
     import com.digitalasset.canton.ReassignmentCounter
     val activenessResult = validationResult.commonValidationResult.activenessResult
 
-    def counterIsCorrect(
+    def verifyCounter(
         contractId: LfContractId,
         declaredReassignmentCounter: ReassignmentCounter,
-    ): Boolean = {
-      val expectedStatus = Option(ActiveContractStore.Active(declaredReassignmentCounter - 1))
-      activenessResult.contracts.priorStates.get(contractId).contains(expectedStatus)
+    ): Option[String] = {
+      val actualStatus = Some(Some(ActiveContractStore.Active(declaredReassignmentCounter - 1)))
+      val expectedStatus = activenessResult.contracts.priorStates.get(contractId)
+      Option.when(expectedStatus != actualStatus)(
+        s"Expected: $expectedStatus, actual: $actualStatus"
+      )
     }
 
-    val incorrectCounter = validationResult.contracts.contractIdCounters.find {
-      case (contractId, reassignmentCounter) => !counterIsCorrect(contractId, reassignmentCounter)
-    }
+    val incorrectCounter = validationResult.contracts.contractIdCounters.view
+      .map { case (contractId, reassignmentCounter) =>
+        (contractId, verifyCounter(contractId, reassignmentCounter))
+      }
+      .collectFirst { case (contractId, Some(err)) =>
+        (contractId, err)
+      }
 
     if (incorrectCounter.isDefined)
-      incorrectCounter.map { case (contractId, reassignmentCounter) =>
+      incorrectCounter.map { case (contractId, err) =>
         LocalRejectError.UnassignmentRejects.ActivenessCheckFailed.Reject(
-          s"reassignment counter for contract id $contractId is not correct: $reassignmentCounter"
+          s"reassignment counter for contract id $contractId is not correct. $err"
         )
       }
     else if (activenessResult.contracts.notActive.nonEmpty) {
       Some(
         LocalRejectError.ConsistencyRejections.InactiveContracts
-          .Reject(activenessResult.contracts.notFree.keys.toSeq.map(_.coid))
+          .Reject(activenessResult.contracts.notActive.keys.toSeq.map(_.coid))
       )
     } else if (activenessResult.contracts.alreadyLocked.nonEmpty) {
       Some(
@@ -790,21 +913,30 @@ private[reassignment] class UnassignmentProcessingSteps(
 object UnassignmentProcessingSteps {
 
   final case class SubmissionParam(
-      submitterMetadata: ReassignmentSubmitterMetadata,
+      submissionInfo: ReassignmentSubmissionInfo,
       contractIds: Seq[LfContractId],
       targetSynchronizer: Target[PhysicalSynchronizerId],
-      overrideSourceValidationPkgIds: Map[LfContractId, LfPackageId],
-      overrideTargetValidationPkgIds: Map[LfContractId, LfPackageId],
+      overrideSourceValidationPkgIds: Source[Map[LfContractId, LfPackageId]],
+      overrideTargetValidationPkgIds: Target[Map[LfContractId, LfPackageId]],
+      validatedContractPackageIds: Map[LfContractId, Set[LfPackageId]],
+      accounting: SubmissionAccounting,
+      changeIdHash: ChangeIdHash,
   ) {
-    val submittingParty: LfPartyId = submitterMetadata.submitter
+    val submittingParty: LfPartyId = submissionInfo.submitter
   }
 
-  final case class SubmissionResult(
+  sealed trait SubmissionResult extends Product with Serializable
+  final case class UnassignmentSubmitted(
       reassignmentId: ReassignmentId,
       unassignmentCompletionF: Future[com.google.rpc.status.Status],
-  )
+  ) extends SubmissionResult
+  final case class UnassignmentSubmissionFailure(cause: Option[com.google.rpc.status.Status])
+      extends SubmissionResult
+  final case class UnassignmentSubmissionUnknown(maxSequencingTime: CantonTimestamp)
+      extends SubmissionResult
 
   final case class PendingUnassignment(
+      override val freshOwnTimelyTx: Boolean,
       override val requestId: RequestId,
       override val requestCounter: RequestCounter,
       override val requestSequencerCounter: SequencerCounter,
@@ -819,7 +951,7 @@ object UnassignmentProcessingSteps {
   ) extends PendingReassignment {
 
     def isReassigningParticipant: Boolean =
-      unassignmentValidationResult.assignmentExclusivity.isDefined
+      unassignmentValidationResult.isReassigningParticipant
 
     override def rootHashO: Option[RootHash] = Some(unassignmentValidationResult.rootHash)
 

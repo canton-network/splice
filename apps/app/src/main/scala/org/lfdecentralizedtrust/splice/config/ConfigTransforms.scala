@@ -7,7 +7,6 @@ import com.digitalasset.daml.lf.data.Ref.PackageVersion
 import org.lfdecentralizedtrust.splice.auth.AuthUtil
 import org.lfdecentralizedtrust.splice.environment.DarResources
 import org.lfdecentralizedtrust.splice.scan.config.{
-  CantonBftPeerConfig,
   ScanAppBackendConfig,
   ScanSynchronizerConfig,
   ScanSynchronizerNodesConfig,
@@ -23,7 +22,6 @@ import org.lfdecentralizedtrust.splice.sv.automation.singlesv.offboarding.{
   SvOffboardingSequencerTrigger,
 }
 import org.lfdecentralizedtrust.splice.sv.config.*
-import org.lfdecentralizedtrust.splice.sv.SvAppClientConfig
 import org.lfdecentralizedtrust.splice.validator.config.{
   AnsAppExternalClientConfig,
   ValidatorAppBackendConfig,
@@ -31,7 +29,7 @@ import org.lfdecentralizedtrust.splice.validator.config.{
 import org.lfdecentralizedtrust.splice.wallet.config.WalletAppClientConfig
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.*
-import com.digitalasset.canton.config.RequireTypes.Port
+import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.topology.SequencingParameters
 import com.digitalasset.canton.topology.PartyId
 import monocle.macros.syntax.lens.*
 import org.apache.pekko.http.scaladsl.model.Uri
@@ -43,8 +41,6 @@ import scala.concurrent.duration.*
 import scala.io.Source
 
 object ConfigTransforms {
-
-  val IsTheCantonSequencerBFTEnabled: Boolean = sys.env.contains("SPLICE_USE_CANTON_BFT_SEQUENCER")
 
   sealed abstract class ConfigurableApp extends Product with Serializable
 
@@ -196,7 +192,7 @@ object ConfigTransforms {
     Seq(
       makeAllTimeoutsBounded,
       ensureNovelDamlNames(testId),
-      useSelfSignedTokensForLedgerApiAuth("test"),
+      useSelfSignedTokensForAuth,
       reducePollingInterval,
       withPausedSvDomainComponentsOffboardingTriggers(),
       disableOnboardingParticipantPromotionDelay(),
@@ -206,6 +202,11 @@ object ConfigTransforms {
         _.copy(rewardOperationRoundsCloseBufferDuration = NonNegativeFiniteDuration.ofMillis(100))
       ),
       disableDevelopmentFund(),
+      // Tests default to TrafficBasedAppRewards. Networks (which don't apply
+      // ConfigTransforms.defaults) fall back to the FeaturedAppMarkers default
+      withTrafficBasedAppRewards,
+      // TODO (#8836): re-enable blacklisting
+      disableBftBlacklisting(),
     )
   }
 
@@ -213,7 +214,6 @@ object ConfigTransforms {
   type AnsExternalClientConfigReader = Endo[AnsAppExternalClientConfig]
   type ValidatorAppTransform = Endo[ValidatorAppBackendConfig]
   type WalletAppClientTransform = Endo[WalletAppClientConfig]
-  type ScanAppTransform = Endo[ScanAppBackendConfig]
   type SplitwellAppTransform = Endo[SplitwellAppBackendConfig]
   type RemoteSplitwellAppTransform = Endo[SplitwellAppClientConfig]
   type AutomationConfigTransform = Endo[AutomationConfig]
@@ -297,7 +297,7 @@ object ConfigTransforms {
     ConfigTransforms.updateAllValidatorAppConfigs_(c =>
       c.copy(treasury =
         c.treasury.copy(
-          grpcDeadline = Some(NonNegativeFiniteDuration.ofSeconds(10))
+          grpcDeadline = Some(NonNegativeFiniteDuration.ofSeconds(30))
         )
       )
     )
@@ -547,108 +547,6 @@ object ConfigTransforms {
     bumpUrl(bump, uri).toString
   }
 
-  private def setPortPrefix(range: Int): Port => Port = { port =>
-    Port.tryCreate((range * 1000) + port.unwrap % 1000)
-  }
-
-  private def setPortPrefix(
-      range: Int,
-      c: ScanSynchronizerNodesConfig,
-  ): ScanSynchronizerNodesConfig =
-    c.focus(_.current)
-      .modify(setPortPrefix(range, _))
-      .focus(_.successor)
-      .modify(_.map(setPortPrefix(range, _)))
-
-  private def setPortPrefix(range: Int, c: ScanSynchronizerConfig): ScanSynchronizerConfig =
-    c.focus(_.sequencer.port)
-      .modify(setPortPrefix(range))
-      .focus(_.mediator.port)
-      .modify(setPortPrefix(range))
-
-  private def setPortPrefixInUrl(range: Int): String => String = { s =>
-    val uri = Uri(s)
-    val port = uri.effectivePort
-    uri.withPort((range * 1000) + port % 1000).toString()
-  }
-
-  def setSomeSvAppPortsPrefix(range: Int, svApps: Seq[String]): ConfigTransform = {
-    updateAllSvAppConfigs((name, config) => {
-      if (svApps.contains(name)) {
-        config
-          .focus(_.participantClient.ledgerApi.clientConfig.port)
-          .modify(setPortPrefix(range))
-          .focus(_.participantClient.adminApi.port)
-          .modify(setPortPrefix(range))
-          .focus(_.localSynchronizerNodes.current)
-          .modify(setSvSynchronizerConfigPortsPrefix(range, _))
-          .focus(_.adminApi.internalPort)
-          .modify(_.map(setPortPrefix(range)))
-      } else {
-        config
-      }
-    })
-  }
-
-  def setSvSynchronizerConfigPortsPrefix(
-      range: Int,
-      config: SvSynchronizerNodeConfig,
-  ): SvSynchronizerNodeConfig = {
-    config
-      .focus(_.sequencer.internalApi.port)
-      .modify(setPortPrefix(range))
-      .focus(_.sequencer.adminApi.port)
-      .modify(setPortPrefix(range))
-      .focus(_.sequencer.externalPublicApiUrl)
-      .modify(setPortPrefixInUrl(range))
-      .focus(_.mediator.adminApi.port)
-      .modify(setPortPrefix(range))
-  }
-
-  def bumpSomeScanAppPortsBy(bump: Int, scanApps: Seq[String]): ConfigTransform = {
-    updateAllScanAppConfigs((name, config) => {
-      if (scanApps.contains(name)) {
-        config
-          .focus(_.adminApi)
-          .modify(portTransform(bump, _))
-      } else {
-        config
-      }
-    }) compose bumpSomeScanAppCantonPortsBy(bump, scanApps)
-  }
-
-  def bumpSomeScanAppCantonPortsBy(bump: Int, scanApps: Seq[String]): ConfigTransform = {
-    updateAllScanAppConfigs((name, config) => {
-      if (scanApps.contains(name)) {
-        config
-          .focus(_.participantClient)
-          .modify(portTransform(bump, _))
-          .focus(_.synchronizerNodes)
-          .modify(portTransform(bump, _))
-      } else {
-        config
-      }
-    })
-  }
-
-  def setSomeScanAppPortsPrefix(range: Int, scanApps: Seq[String]): ConfigTransform = {
-    updateAllScanAppConfigs((name, config) => {
-      if (scanApps.contains(name)) {
-        config
-          .focus(_.participantClient.ledgerApi.clientConfig.port)
-          .modify(setPortPrefix(range))
-          .focus(_.participantClient.adminApi.port)
-          .modify(setPortPrefix(range))
-          .focus(_.adminApi.internalPort)
-          .modify(_.map(setPortPrefix(range)))
-          .focus(_.synchronizerNodes)
-          .modify(setPortPrefix(range, _))
-      } else {
-        config
-      }
-    })
-  }
-
   def bumpSomeValidatorAppPortsBy(bump: Int, validatorApps: Seq[String]): ConfigTransform = {
     updateAllValidatorAppConfigs((name, config) => {
       if (validatorApps.contains(name)) {
@@ -685,103 +583,11 @@ object ConfigTransforms {
     })
   }
 
-  def setSomeValidatorAppPortsPrefix(
-      range: Int,
-      validatorApps: Seq[String],
-  ): ConfigTransform = {
-    updateAllValidatorAppConfigs((name, config) => {
-      if (validatorApps.contains(name)) {
-        config
-          .focus(_.participantClient.ledgerApi.clientConfig.port)
-          .modify(setPortPrefix(range))
-          .focus(_.participantClient.adminApi.port)
-          .modify(setPortPrefix(range))
-          .focus(_.adminApi.internalPort)
-          .modify(_.map(setPortPrefix(range)))
-          .focus(_.onboarding)
-          .modify(
-            _.map(oc =>
-              oc.copy(svClient =
-                SvAppClientConfig(
-                  NetworkAppClientConfig(url =
-                    setPortPrefixInUrl(range)(oc.svClient.adminApi.url.toString)
-                  )
-                )
-              )
-            )
-          )
-      } else {
-        config
-      }
-    })
-  }
-
   def bumpRemoteSplitwellPortsBy(bump: Int): ConfigTransform = {
     updateAllRemoteSplitwellAppConfigs_(
       _.focus(_.participantClient).modify(portTransform(bump, _))
     )
   }
-
-  private def enableCantonBftForSv(node: SvSynchronizerNodeConfig): SvSynchronizerNodeConfig =
-    node.focus(_.sequencer).modify(_.copy(isCantonBftSequencer = true))
-
-  def withCantonBft(config: SvAppBackendConfig): SvAppBackendConfig =
-    config.focus(_.localSynchronizerNodes.current).modify(enableCantonBftForSv)
-
-  def withCantonBftSuccessor(config: SvAppBackendConfig): SvAppBackendConfig =
-    config.focus(_.localSynchronizerNodes.successor).modify(_.map(enableCantonBftForSv))
-
-  private def cantonBftScanConfig(name: String, basePort: Int): Option[CantonBftPeerConfig] =
-    Some(
-      CantonBftPeerConfig(
-        s"http://localhost:${basePort + Integer.parseInt(name.stripPrefix("sv").take(1)) * 100}"
-      )
-    )
-
-  def withCantonBft(
-      name: String,
-      config: ScanAppBackendConfig,
-      basePort: Int = 5010,
-  ): ScanAppBackendConfig =
-    config
-      .focus(_.synchronizerNodes.current.cantonBft)
-      .replace(cantonBftScanConfig(name, basePort))
-
-  def withCantonBftSuccessor(
-      name: String,
-      config: ScanAppBackendConfig,
-      basePort: Int = 5010,
-  ): ScanAppBackendConfig =
-    config
-      .focus(_.synchronizerNodes.successor)
-      .modify(_.map(_.focus(_.cantonBft).replace(cantonBftScanConfig(name, basePort))))
-
-  private def withBftSequencersFor(
-      svTransform: SvAppBackendConfig => SvAppBackendConfig,
-      scanTransform: (String, ScanAppBackendConfig) => ScanAppBackendConfig,
-      namePredicate: String => Boolean,
-  ): ConfigTransform =
-    updateAllSvAppConfigs { case (name, c) =>
-      if (namePredicate(name)) {
-        svTransform(c)
-      } else {
-        c
-      }
-    } compose {
-      updateAllScanAppConfigs { case (name, c) =>
-        if (namePredicate(name)) {
-          scanTransform(name, c)
-        } else {
-          c
-        }
-      }
-    }
-
-  def withBftSequencers(namePredicate: String => Boolean = _ => true): ConfigTransform =
-    withBftSequencersFor(withCantonBft, withCantonBft(_, _), namePredicate)
-
-  def withBftSequencersSuccessor(namePredicate: String => Boolean = _ => true): ConfigTransform =
-    withBftSequencersFor(withCantonBftSuccessor, withCantonBftSuccessor(_, _), namePredicate)
 
   def withNoVoteCooldown: ConfigTransform = {
     updateAllSvAppFoundDsoConfigs_ { c =>
@@ -794,6 +600,9 @@ object ConfigTransforms {
       )
     }
   }
+
+  def withNoSvOperationsSwitchOverTimes: ConfigTransform =
+    updateAllSvAppFoundDsoConfigs_(_.copy(initialSvOperationsSwitchOverTimes = None))
 
   def withValidatorFaucetCap(cap: BigDecimal): ConfigTransform =
     updateAllSvAppFoundDsoConfigs_(c => c.copy(optValidatorFaucetCap = Some(cap)))
@@ -808,6 +617,51 @@ object ConfigTransforms {
       rewardConfig: InitialRewardConfig
   ): ConfigTransform =
     updateAllSvAppFoundDsoConfigs_(c => c.copy(initialRewardConfig = Some(rewardConfig)))
+
+  // Tests mint TBAR without dry-run — the network default enables TBAR dry-run
+  // alongside FeaturedAppMarkers minting, but tests already exercise TBAR
+  // directly so a dry-run would be redundant.
+  def withTrafficBasedAppRewards: ConfigTransform =
+    updateAllSvAppFoundDsoConfigs_(c =>
+      c.copy(initialRewardConfig =
+        Some(
+          InitialRewardConfig(
+            mintingVersion = "RewardVersion_TrafficBasedAppRewards",
+            dryRunVersion = None,
+          )
+        )
+      )
+    )
+
+  // A BFT sequencer that misses its segment (e.g., right after onboarding or under load) is
+  // blacklisted for several epochs, during which it rejects all client submissions.
+  // In simtime tests this causes flakes right after sequencer onboarding (rejected sends, lost
+  // verdicts). Applied in EnvironmentDefinition.withSimTime only.
+  def disableBftBlacklisting(): ConfigTransform =
+    updateAllSvAppConfigs_(c =>
+      c.copy(cantonBftSequencingParameters =
+        c.cantonBftSequencingParameters.map(
+          _.copy(blacklistLeaderSelectionPolicyConfig =
+            SequencingParameters.NoBlacklistingLeaderSelectionPolicyConfig
+          )
+        )
+      )
+    )
+
+  // TODO (#8836): this should become redundant and can be removed
+  def enableBftBlacklisting(): ConfigTransform =
+    updateAllSvAppConfigs_(c =>
+      c.copy(cantonBftSequencingParameters =
+        c.cantonBftSequencingParameters.map(
+          _.copy(blacklistLeaderSelectionPolicyConfig =
+            BftSequencingParameters.default.blacklistLeaderSelectionPolicyConfig
+          )
+        )
+      )
+    )
+
+  def withFeaturedAppMarkers: ConfigTransform =
+    updateAllSvAppFoundDsoConfigs_(c => c.copy(initialRewardConfig = None))
 
   private def portTransform(bump: Int, c: AdminServerConfig): AdminServerConfig =
     c.copy(internalPort = c.internalPort.map(_ + bump))
@@ -830,7 +684,7 @@ object ConfigTransforms {
       mediator = portTransform(bump, c.mediator),
     )
 
-  private def portTransform(bump: Int, c: LedgerApiClientConfig): LedgerApiClientConfig =
+  private def portTransform(bump: Int, c: ClientConfigWithAuth): ClientConfigWithAuth =
     c.focus(_.clientConfig).modify(portTransform(bump, _))
 
   private def portTransform(
@@ -871,6 +725,12 @@ object ConfigTransforms {
       .focus(_.mediator)
       .modify(portTransform(bump, _))
 
+  def useSelfSignedTokensForAuth: ConfigTransform =
+    combineAllTransforms(
+      useSelfSignedTokensForLedgerApiAuth(AuthUtil.testSecret),
+      useSelfSignedTokensForParticipantAdminApiAuth(AuthUtil.CantonAdminApi.adminApiTestSecret),
+    )
+
   /** Auth-enabled Splice apps use self-signed tokens with the given secret for their ledger API connections.
     * Other Splice apps use canton admin tokens for their ledger API connections.
     */
@@ -881,7 +741,7 @@ object ConfigTransforms {
   }
 
   private def updateAllLedgerApiClientConfigs(
-      enableAuth: (String, LedgerApiClientConfig) => LedgerApiClientConfig
+      enableAuth: (String, ClientConfigWithAuth) => ClientConfigWithAuth
   ): ConfigTransform = {
     combineAllTransforms(
       updateAllValidatorConfigs_(c => {
@@ -904,8 +764,8 @@ object ConfigTransforms {
 
   def selfSignedTokenAuthSourceTransform(clockConfig: ClockConfig, secret: String)(
       user: String,
-      c: LedgerApiClientConfig,
-  ): LedgerApiClientConfig = {
+      c: ClientConfigWithAuth,
+  ): ClientConfigWithAuth = {
     val userToken = AuthUtil.LedgerApi.testToken(
       user = user,
       secret = secret,
@@ -917,6 +777,55 @@ object ConfigTransforms {
       )
     )
   }
+
+  def useSelfSignedTokensForParticipantAdminApiAuth(
+      secret: String
+  ): ConfigTransform =
+    updateAllParticipantAdminApiConfigs { adminApi =>
+      val token = AuthUtil.testToken(
+        AuthUtil.CantonAdminApi.testParticipantAdminApiAudience,
+        AuthUtil.CantonAdminApi.defaultParticipantAdminApiUser,
+        secret,
+      )
+      adminApi.copy(
+        authConfig = AuthTokenSourceConfig.Static(
+          token,
+          // We use a JWT instead of a Canton Admin token as port mapping for the token file seems broken in most tests.
+          adminToken = Some(token),
+        )
+      )
+    }
+
+  private def updateAllParticipantAdminApiConfigs(
+      modify: ClientConfigWithAuth => ClientConfigWithAuth
+  ): ConfigTransform =
+    combineAllTransforms(
+      updateAllValidatorConfigs_(
+        _.focus(_.participantClient).modify(participantClient =>
+          participantClient.copy(adminApi = modify(participantClient.adminApi))
+        )
+      ),
+      updateAllSvAppConfigs_(
+        _.focus(_.participantClient).modify(participantClient =>
+          participantClient.copy(adminApi = modify(participantClient.adminApi))
+        )
+      ),
+      updateAllScanAppConfigs_(
+        _.focus(_.participantClient).modify(participantClient =>
+          participantClient.copy(adminApi = modify(participantClient.adminApi))
+        )
+      ),
+      updateAllSplitwellAppConfigs_(
+        _.focus(_.participantClient).modify(participantClient =>
+          participantClient.copy(adminApi = modify(participantClient.adminApi))
+        )
+      ),
+      updateAllRemoteSplitwellAppConfigs_(
+        _.focus(_.participantClient).modify(participantClient =>
+          participantClient.copy(adminApi = modify(participantClient.adminApi))
+        )
+      ),
+    )
 
   def useSplitwellUpgradeDomain(): ConfigTransform =
     updateAllSplitwellAppConfigs_(c => {
@@ -942,31 +851,6 @@ object ConfigTransforms {
           )
         )
     ) compose updateAllValidatorAppConfigs_(_.focus(_.domains.extra).replace(Seq.empty))
-
-  def modifyAllANStorageConfigs(
-      storageConfigModifier: (
-          String,
-          DbConfig,
-      ) => DbConfig
-  ): ConfigTransform = {
-    combineAllTransforms(
-      updateAllValidatorConfigs((name, config) =>
-        config
-          .focus(_.storage)
-          .modify(storage => storageConfigModifier(name, storage))
-      ),
-      updateAllScanAppConfigs((name, config) =>
-        config
-          .focus(_.storage)
-          .modify(storage => storageConfigModifier(name, storage))
-      ),
-      updateAllSvAppConfigs((name, config) =>
-        config
-          .focus(_.storage)
-          .modify(storage => storageConfigModifier(name, storage))
-      ),
-    )
-  }
 
   private def combineAllTransforms(transforms: ConfigTransform*) = { (config: SpliceConfig) =>
     transforms.foldLeft(config)((c, tf) => tf(c))

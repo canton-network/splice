@@ -2,6 +2,8 @@ package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.daml.ledger.javaapi.data.codegen.Choice
 import com.digitalasset.canton.admin.api.client.commands.LedgerApiCommands
+import com.digitalasset.canton.crypto.SigningPrivateKeyAccess.*
+import com.digitalasset.canton.crypto.SigningPublicKeyAccess.*
 import com.digitalasset.canton.crypto.{PrivateKey, SigningPrivateKey, SigningPublicKey}
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
@@ -12,7 +14,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferins
 }
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms.updateAllScanAppConfigs_
 import org.lfdecentralizedtrust.splice.console.LedgerApiExtensions.RichPartyId
-import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.CompactJson
+import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.LedgerApiJson
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   IntegrationTest,
@@ -88,7 +90,7 @@ class TokenStandardCliIntegrationTest
       // Transfers from non-external parties are not supported by the CLI
       actAndCheck(
         "Transfer 2000.0 to Alice via Token Standard", {
-          executeTransferViaTokenStandard(
+          executeTransferViaTokenStandardV1(
             aliceValidatorBackend.participantClientWithAdminToken,
             RichPartyId.local(aliceValidatorBackend.getValidatorPartyId()),
             alicePartyId,
@@ -134,7 +136,7 @@ class TokenStandardCliIntegrationTest
               "-l",
               "http://localhost:6501", // not available in any config
               "-a",
-              aliceValidatorBackend.participantClientWithAdminToken.adminToken.value,
+              aliceValidatorBackend.participantClientWithAdminToken.ledgerApiToken.value,
               "-u",
               "dummyUser", // Doesn't actually matter what we put here as the admin token ignores the user.
               "--reason",
@@ -179,7 +181,7 @@ class TokenStandardCliIntegrationTest
               "-l",
               "http://localhost:6501", // not available in any config
               "-a",
-              aliceValidatorBackend.participantClientWithAdminToken.adminToken.value,
+              aliceValidatorBackend.participantClientWithAdminToken.ledgerApiToken.value,
               "-u",
               "dummyUser", // Doesn't actually matter what we put here as the admin token ignores the user.
             ),
@@ -217,7 +219,7 @@ class TokenStandardCliIntegrationTest
       // to minimize the impact on overall runtime of integration tests
       clue("SV1 Scan backend has been updated") {
         eventuallySucceeds() {
-          sv1ScanBackend.getUpdateHistory(10, None, encoding = CompactJson)
+          sv1ScanBackend.getUpdateHistory(10, None, encoding = LedgerApiJson)
         }
       }
 
@@ -291,8 +293,10 @@ class TokenStandardCliIntegrationTest
       }
     }
     val cwd = new java.io.File("token-standard/cli")
-    // npm ci (CI's install) is required for anything to run
-    Process(Seq("npm", "ci"), cwd).!(logProcessor)
+    // npm ci (CI's install) is required for anything to run. It must run in the workspace root:
+    // started in the cli workspace it removes the root's own dependencies, which the generated
+    // OpenAPI clients need.
+    Process(Seq("npm", "ci"), new java.io.File("token-standard")).!(logProcessor)
 
     val exitCode = Process(args, cwd).!(logProcessor)
 
@@ -326,6 +330,7 @@ class TokenStandardCliIntegrationTest
                     filtersByParty = Map(checkingPartyId.toProtoPrimitive -> Filters(Nil)),
                     filtersForAnyParty = None,
                     verbose = false,
+                    filtersByContractId = None,
                   )
                 ),
                 transactionShape = TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
@@ -333,6 +338,7 @@ class TokenStandardCliIntegrationTest
             ),
             includeReassignments = None,
             includeTopologyEvents = None,
+            includeTransactionsAndReassignments = None,
           ),
         )
         .valueOrFail(s"No transaction tree found for output: $output")

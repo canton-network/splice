@@ -6,24 +6,26 @@ package com.digitalasset.canton.participant.config
 import cats.implicits.toTraverseOps
 import cats.syntax.either.*
 import com.daml.jwt.JwksUrl
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.CantonRequireTypes.String255
-import com.digitalasset.canton.config.ConfidentialConfigWriter
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
-import com.digitalasset.canton.ledger.api.IdentityProviderId
+import com.digitalasset.canton.config.{Confidential, ConfidentialConfigWriter}
+import com.digitalasset.canton.crypto.ValidatedPemCertificate
 import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
 import com.digitalasset.canton.sequencing.{
   GrpcSequencerConnection,
+  SequencerConnectionPenaltyConfig,
   SequencerConnectionPoolDelays,
   SequencerConnections,
   SubmissionRequestAmplification,
+  SubscriptionLivenessLimits,
 }
 import com.digitalasset.canton.topology.transaction.ParticipantPermission
 import com.digitalasset.canton.topology.{Namespace, PartyId, UniqueIdentifier}
+import com.digitalasset.canton.user.IdentityProviderId
 import com.digitalasset.canton.util.BinaryFileUtil
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias}
-import com.google.protobuf.ByteString
+import com.digitalasset.nonempty.NonEmpty
 import pureconfig.error.CannotConvert
 
 import java.io.File
@@ -56,7 +58,8 @@ import java.nio.file.Files
   *   if true, then any excess connection will be disabled
   * @param enableMultiSynchronizerTopologyFeatureFlag
   *   if true, then the participant will enable multi-synchronizers for all synchronizers it is
-  *   connected to
+  *   connected to that run a protocol version lower than 37 (multi-synchronizer is enabled without
+  *   the flag from protocol version 37)
   */
 final case class DeclarativeParticipantConfig(
     checkSelfConsistency: Boolean = true,
@@ -70,6 +73,7 @@ final case class DeclarativeParticipantConfig(
     removeUsers: Boolean = false,
     connections: Seq[DeclarativeConnectionConfig] = Seq(),
     removeConnections: Boolean = false,
+    // TODO(#37616): Remove when removing support for PV=36
     enableMultiSynchronizerTopologyFeatureFlag: Boolean = false,
 )
 
@@ -84,7 +88,8 @@ final case class DeclarativeParticipantConfig(
   */
 final case class DeclarativeDarConfig(
     location: String,
-    requestHeaders: Map[String, String] = Map(),
+    // Header values are marked confidential since they can contain authorization details.
+    requestHeaders: Confidential.HttpRequestHeaders = Confidential.HttpRequestHeaders.empty,
     expectedMainPackage: Option[String] = None,
     synchronizers: Seq[String] = Seq.empty,
 )
@@ -147,6 +152,7 @@ final case class DeclarativeUserRightsConfig(
     executeAs: Set[String] = Set(),
     readAsAnyParty: Boolean = false,
     executeAsAnyParty: Boolean = false,
+    actAsAnyParty: Boolean = false,
     participantAdmin: Boolean = false,
     identityProviderAdmin: Boolean = false,
 )
@@ -249,11 +255,14 @@ final case class DeclarativeSequencerConnectionConfig(
     endpoints: NonEmpty[Set[Endpoint]],
     transportSecurity: Boolean = false,
     customTrustCertificates: Option[File] = None,
-)(customTrustCertificatesFromNode: Option[ByteString] = None) {
-  def customTrustCertificatesAsByteString: Either[String, Option[ByteString]] =
-    customTrustCertificates
-      .traverse(x => BinaryFileUtil.readByteStringFromFile(x.getPath))
-      .map(_.orElse(customTrustCertificatesFromNode))
+)(customTrustCertificatesFromNode: Option[ValidatedPemCertificate] = None) {
+  def customTrustCertificatesAsByteString: Either[String, Option[ValidatedPemCertificate]] =
+    for {
+      bs <- customTrustCertificates
+        .traverse(x => BinaryFileUtil.readByteStringFromFile(x.getPath))
+
+      pem <- bs.traverse(ValidatedPemCertificate.create)
+    } yield pem.orElse(customTrustCertificatesFromNode)
 
   def isEquivalent(other: DeclarativeSequencerConnectionConfig): Boolean =
     endpoints == other.endpoints && transportSecurity == other.transportSecurity && customTrustCertificatesAsByteString == other.customTrustCertificatesAsByteString
@@ -320,6 +329,8 @@ final case class DeclarativeConnectionConfig(
         sequencerLivenessMargin = livenessMargin,
         submissionRequestAmplification = SubmissionRequestAmplification.NoAmplification,
         sequencerConnectionPoolDelays = SequencerConnectionPoolDelays.default,
+        subscriptionLivenessLimits = SubscriptionLivenessLimits.default,
+        sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
       )
 
     sequencerConnectionsE.map { sequencerConnections =>
@@ -354,7 +365,7 @@ object DeclarativeConnectionConfig {
 object DeclarativeParticipantConfig {
 
   object Readers {
-    import com.daml.nonempty.NonEmptyUtil.instances.*
+    import com.digitalasset.nonempty.NonEmptyUtil.instances.*
     import pureconfig.ConfigReader
     import pureconfig.generic.semiauto.*
     // import canton config to include the implicit that prevents unknown keys
@@ -402,20 +413,24 @@ object DeclarativeParticipantConfig {
   }
 
   class ConfigWriters(confidential: Boolean) {
-    import com.daml.nonempty.NonEmptyUtil.instances.*
+    import com.digitalasset.nonempty.NonEmptyUtil.instances.*
     import pureconfig.ConfigWriter
     import pureconfig.generic.semiauto.*
 
     val confidentialWriter = new ConfidentialConfigWriter(confidential)
 
+    implicit def confidentialValueWriter[A: ConfigWriter]: ConfigWriter[Confidential[A]] =
+      confidentialWriter.confidentialValueWriter[A]
+
     implicit val synchronizerAliasReader: ConfigWriter[SynchronizerAlias] =
       ConfigWriter.toString(_.unwrap)
 
     implicit val declarativeParticipantConfigWriter: ConfigWriter[DeclarativeParticipantConfig] = {
-      implicit val darConfigWriter: ConfigWriter[DeclarativeDarConfig] =
-        confidentialWriter[DeclarativeDarConfig](c =>
-          c.copy(requestHeaders = c.requestHeaders.map { case (k, v) => (k, "*****") })
-        )
+      implicit val darConfigWriter: ConfigWriter[DeclarativeDarConfig] = {
+        implicit val httpRequestHeadersWriter: ConfigWriter[Confidential.HttpRequestHeaders] =
+          confidentialWriter.httpRequestHeadersWriter
+        deriveWriter[DeclarativeDarConfig]
+      }
 
       implicit val permissionWriter: ConfigWriter[ParticipantPermissionConfig] = {
         implicit val submissionWriter: ConfigWriter[ParticipantPermissionConfig.Submission.type] =

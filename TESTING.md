@@ -6,6 +6,7 @@
     - [Opting-in to CI](#opting-in-to-ci)
     - [Opting-out of CI](#opting-out-of-ci)
     - [Requesting Cluster Tests](#requesting-cluster-tests)
+    - [Git history in CI](#git-history-in-ci)
   - [Running Tests Locally](#running-tests-locally)
     - [Managing Canton for Tests](#managing-canton-for-tests)
       - [Issues on macOS](#issues-on-macos)
@@ -18,7 +19,7 @@
     - [Running The Preflight Check](#running-the-preflight-check)
       - [Configure Auth0 Environment](#configure-auth0-environment)
       - [Configure SV Web UI Password](#configure-sv-web-ui-password)
-    - [Setting up `lnav` to Inspect Canton and CometBFT logs](#setting-up-lnav-to-inspect-canton-and-cometbft-logs)
+    - [Setting up `lnav` to Inspect Canton logs](#setting-up-lnav-to-inspect-canton-logs)
       - [Using `lnav` to inspect logs from Docker compose containers](#using-lnav-to-inspect-logs-from-docker-compose-containers)
     - [Handling Errors in Integration Tests](#handling-errors-in-integration-tests)
     - [Connecting external tools to the shared Canton instances](#connecting-external-tools-to-the-shared-canton-instances)
@@ -76,18 +77,30 @@ still allow the PR to be merged, please include the text `[force]` in your last 
 
 ### Requesting Cluster Tests
 
-There are two types of cluster tests that can be requested on a PR:
-- A basic cluster test, which deploys a scratch cluster, and runs the test suite against it.
-- A Hard Migration test, which tests the full hard migration workflow on a scratch cluster.
+There are three types of cluster tests that can be requested on a PR:
+- A basic cluster test (`/cluster_test`), which deploys a scratch cluster, and runs the test suite against it.
+- An upgrade test (`/upgrade_test`).
+- A logical synchronizer upgrade test (`/lsu_test`).
 
-To request a cluster test to be run on your PR, comment on your pr `/cluster_test`, `/upgrade_test`, `/hdm_test` or `/lsu_test`
-for a basic test, a hard-migration test or a logical synchronizer upgrade test respectively. After commenting,
-the job needs to be approved to actually run. If you're a Digital Asset employee, you can self-approve; otherwise,
-contact an existing maintainer to approve it.
+To request one, comment the corresponding command on the PR. The job will paste a comment with the `cncluster` command
+a maintainer can run to trigger the test; nothing is triggered by the comment itself.
 
-### Enabling the new Canton bft ordering layer
+### Git history in CI
 
-If you want to run the integration tests with the new Canton bft, you can do so by including the message `[bft]` in your commit message.
+To keep the data transferred per CI job small, jobs check out only the tested commit (depth 1)
+and fetch no other branches by default.
+- Don't rely on `git log`, `git rev-list --count`, `git merge-base` or `git describe` reaching beyond `HEAD`.
+- If a job needs `main` or the latest release line, set the `fetch_git_refs` input of
+  `.github/actions/tests/common_test_setup` to `shallow` (tips only) or `history`
+  (commit history without file contents). See `.github/actions/scripts/common_setup.sh`.
+- To diff against another branch, fetch just its tip with `git fetch --depth=1`; `git diff` compares trees,
+  so no shared history is needed.
+
+`scripts/check-git-fetch-depth.py`, run in the static tests, rejects `fetch-depth: 0` and `git fetch`/`git clone`
+without `--depth`, `--deepen`, `--shallow-*` or `--filter`.
+If full history is really needed, add `# full-history-ok: <reason>` on that line or the line above.
+`build-tools/get-snapshot-version` fetches the commit history itself in shallow checkouts and falls back to the shallow commit count if that fails;
+set `SPLICE_VERSION_REQUIRE_GIT_HISTORY=true` where versions must match across jobs, so that it fails instead.
 
 ## Running Tests Locally
 
@@ -103,6 +116,9 @@ There are 3 tmux windows open in the tmux session for Canton in wallclock time, 
 toxyproxy. You can switch between those with `Ctrl-b w`.
 
 We recommend including a mode flag (`-w` for wallclock tests or `-s` for simtime tests); running `./start-canton.sh` without one will double what is needed. In that case, you will end up with 2 tmux windows.
+
+Like our participant images, Canton started this way does not allow downloading private keys by default.
+Tests that need to do such things need Canton to be started with `-k`, e.g., `./start-canton.sh -wk`.
 
 You should only need to restart it if you change
 `apps/app/src/test/resources/simple-topology-canton.conf`. If you
@@ -236,17 +252,6 @@ If you run integration tests using sbt, we recommend running them within `apps-a
 Documentation about common pitfalls when writing new integration tests and debugging existing ones can be found [here](/apps/app/src/test/scala/org/lfdecentralizedtrust/splice/integration/tests/README.md).
 If you wish to extend our testing topology please also consult [this README](/apps/app/src/test/resources/README.md) about name and port allocation.
 
-### Enabling the new Canton bft ordering layer
-
-If you want to run the integration tests locally with the new Canton bft, canton must be started with the `-e` flag.
-This can be done by running `./start-canton.sh -we`.
-Furthermore the integration test must run with the `SPLICE_USE_CANTON_BFT_SEQUENCER` environment variable set to `true`.
-Eg of test run:
-
-```bash
- SPLICE_USE_CANTON_BFT_SEQUENCER=1 sbt 'apps-app/ testOnly org.lfdecentralizedtrust.splice.integration.tests.SvDevNetReonboardingIntegrationTest'
-```
-
 ### Testing App Behaviour Outside of Tests Without Running Bundle
 
 Sometimes, you may need to debug startup behaviour of the Splice apps that is causing issues for the
@@ -339,16 +344,15 @@ For testing that we can interact with the web UIs of our own SVs (sv1-4), the pr
 At the moment all 4 SVs share the same password, which needs to be configured via the `SV_DEV_NET_WEB_UI_PASSWORD` environment variable.
 Contact the Maintainers for the currently used password.
 
-### Setting up `lnav` to Inspect Canton and CometBFT logs
+### Setting up `lnav` to Inspect Canton logs
 
-If you have never used `lnav` to inspect Canton or CometBFT logs, then we recommend:
+If you have never used `lnav` to inspect Canton logs, then we recommend:
 
 1. Call `lnav --help` to determine the configuration directory. It should be something like `~/.lnav` or `~/.config/lnav`.
 2. Set `export LNAV_CONFIG_DIR=<the directory output by the help text above>`
-3. Create the following symlinks to automatically keep the format definitions up to date:
+3. Create the following symlink to automatically keep the format definition up to date:
    ```
    ln -sf $PWD/canton/canton-json.lnav.json $LNAV_CONFIG_DIR/formats/installed/canton_logstash_json.json
-   ln -sf $PWD/network-health/cometbft-json.lnav.json $LNAV_CONFIG_DIR/formats/installed/cometbft-json.json
    ```
 4. Type `lnav log/canton_network_test.clog` to inspect the test logs.
 5. Take the time to familiarize yourself with docs for the `lnav` [UI](https://docs.lnav.org/en/latest/ui.html#ui)
@@ -474,18 +478,18 @@ Any more specific run requires using NPM directly. To do that the following prer
 
 To run all tests from one or more Pulumi projects execute the following command.
 ```
-npm exec -- jest --selectProjects <project> [project]...
+npm run test -- --selectProjects <project> [project]...
 ```
 Specific suites are selected by passing one or more patterns as positional arguments. For example
 the following matches `$SPLICE_ROOT/cluster/pulumi/common/src/retries.test.ts` but also any suite
 that contains `retries` in its path.
 ```
-npm exec -- jest retries
+npm run test retries
 ```
 Lastly, individual tests can be filtered using the `--testNamePattern` or `-t` for short as shown
 in the following example:
 ```
-npm exec -- jest -t "retry runs the action again if it fails with an exception"
+npm run test -- -t "retry runs the action again if it fails with an exception"
 ```
 All the above ways of filtering tests can be combined to achieve the desired run. More information
 on jest CLI can be found [here](https://jestjs.io/docs/cli). One might also opt for an IDE extension.
