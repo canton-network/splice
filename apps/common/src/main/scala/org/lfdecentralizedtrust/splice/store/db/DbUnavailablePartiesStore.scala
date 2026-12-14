@@ -67,11 +67,16 @@ class DbUnavailablePartiesStore(
       partyArrayFields: Seq[String] = Seq.empty,
   ): SQLActionBuilder = {
     val nowMicros = clock.now.toMicros
+    // The active parties are wrapped in a subquery with OFFSET 0. OFFSET 0 is an optimizer fence: it stops
+    // Postgres from flattening the subquery into the anti-join, so the active parties are hashed once instead
+    // of being probed by primary key once per candidate row.
     val scalarClauses = partyFields.map(f => sql""" and not exists (
-          select 1 from dso_unavailable_parties u
-          where u.store_id = $storeId
-            and u.updated_at + u.ignore_duration > $nowMicros
-            and u.party = #$f)""")
+          select 1 from (
+            select party from dso_unavailable_parties
+            where store_id = $storeId
+              and updated_at + ignore_duration > $nowMicros
+            offset 0) u
+          where u.party = #$f)""")
     val arrayClauses = partyArrayFields.map(f => sql""" and not exists (
           select 1 from dso_unavailable_parties u
           where u.store_id = $storeId
