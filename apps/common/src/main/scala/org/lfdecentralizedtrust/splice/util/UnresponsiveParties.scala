@@ -37,9 +37,9 @@ object UnresponsiveParties {
             TransactionRoutingError.ConfigurationErrors.InvalidPrescribedSynchronizerId.id,
             metadata,
           ) =>
-        // the routing error only names the parties in its free-text reason, rendered as a Scala Set
+        // TODO(#8761): replace the regex once Canton exposes the parties as a structured field
         val missingActiveParticipant =
-          """Parties Set\(([^)]*)\) don't have an active participant""".r
+          """Parties \w*Set\(([^)]*)\) don't have an active participant""".r
         metadata
           .get("reason")
           .flatMap(missingActiveParticipant.findFirstMatchIn)

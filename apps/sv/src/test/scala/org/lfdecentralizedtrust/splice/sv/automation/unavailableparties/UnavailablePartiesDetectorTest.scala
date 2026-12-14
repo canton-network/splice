@@ -368,25 +368,24 @@ class UnavailablePartiesDetectorTest
 
     "ignore the parties without an active participant on the prescribed synchronizer without splitting" in {
       mkStore().flatMap { store =>
-        val contracts = Seq(
-          Contract("c1", Set(alice, dso)),
-          Contract("c2", Set(bob, dso)),
-          Contract("c3", Set(charlie, dso)),
-        )
+        val missing = (1 to 5).map(i => party(s"missing$i")).toSet
+        val contracts = Contract("c1", Set(alice, dso)) +:
+          missing.toSeq.map(p => Contract(s"c-${p.uid.identifier}", Set(p, dso)))
         splitting(store, Map.empty)
           .processBatch[Contract](
             contracts,
             _.parties,
             batch =>
-              if (batch.exists(_.id == "c3")) Future.failed(withoutActiveParticipant(charlie))
+              if (batch.exists(_.parties.exists(missing)))
+                Future.failed(withoutActiveParticipant(missing.toSeq*))
               else Future.unit,
           )
           .map { result =>
             result.splits shouldBe 0
-            result.ignoredParties shouldBe Set(charlie)
-            result.failedTasks shouldBe 1
-            result.submittedTasks shouldBe 2
-            store.listParties().futureValue.toSet shouldBe Set(charlie)
+            result.ignoredParties shouldBe missing
+            result.failedTasks shouldBe missing.size
+            result.submittedTasks shouldBe 1
+            store.listParties().futureValue.toSet shouldBe missing
           }
       }
     }
