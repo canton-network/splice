@@ -59,7 +59,6 @@ module Splice.GovernanceLock (
   encodeLockCompatMemo,
   encodeGovernanceLockControllersMemoEntries,
   encodeGovernanceLockNewCustomControllersMemoEntries,
-  encodeGovernanceLockMetadataWithRequest',
   encodeGovernanceLockMetadataWithRequest,
   cipMemoPrefix,
   requestMemoKey,
@@ -1029,12 +1028,11 @@ encodeGovernanceLockMetadata : GovernanceLock -> Metadata
 encodeGovernanceLockMetadata GovernanceLock{specification} =
   encodeLockMemoEntries $ encodeGovernanceLockSpecMemoEntries specification
 
-encodeGovernanceLockMetadataWithRequest' : ([(Text, Text)] -> [(Text, Text)]) -> Text -> GovernanceLockSpecification -> Metadata
-encodeGovernanceLockMetadataWithRequest' mapEntries request spec =
-  encodeLockMemoEntries $ mapEntries $ (requestMemoKey, request) :: encodeGovernanceLockSpecMemoEntries spec
-
-encodeGovernanceLockMetadataWithRequest : Text -> GovernanceLockSpecification -> Metadata
-encodeGovernanceLockMetadataWithRequest = encodeGovernanceLockMetadataWithRequest' identity
+-- | The memo of a proposal: the `request`, its `requestEntries`, the lock `spec`, then the `extraEntries`,
+-- matching the order of the CIP request memos.
+encodeGovernanceLockMetadataWithRequest : Text -> GovernanceLockSpecification -> [(Text, Text)] -> [(Text, Text)] -> Metadata
+encodeGovernanceLockMetadataWithRequest request spec requestEntries extraEntries =
+  encodeLockMemoEntries $ (requestMemoKey, request) :: requestEntries <> encodeGovernanceLockSpecMemoEntries spec <> extraEntries
 
 -- | Metadata whose only entry is the reason, a memo that lists the given entries in the given order.
 encodeLockMemoEntries : [(Text, Text)] -> Metadata

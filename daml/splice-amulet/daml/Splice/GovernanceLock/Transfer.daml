@@ -124,10 +124,11 @@ governanceLockTransferVotes transfer =
 
 governanceLockTransferMetadata : GovernanceLockTransfer -> Metadata
 governanceLockTransferMetadata GovernanceLockTransfer{..} =
-  encodeGovernanceLockMetadataWithRequest'
-    (<> encodeGovernanceLockNewCustomControllersMemoEntries newControllers)
+  encodeGovernanceLockMetadataWithRequest
     "accept-to-transfer-lock"
     source.specification
+    []
+    (encodeGovernanceLockNewCustomControllersMemoEntries newControllers)
 
 data GovernanceLock_TransferResult_Completed = GovernanceLock_TransferResult_Completed with
   lockCid : ContractId GovernanceLock

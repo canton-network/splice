@@ -120,10 +120,11 @@ governanceLockSubstitutionControllers (GovernanceLockSubstitution target owner _
 -- | Memo of a substitution proposal of a `GovernanceLock`: the memo of the new lock plus the accept request.
 governanceLockSubstitutionMetadata : GovernanceLockSubstitution -> Metadata
 governanceLockSubstitutionMetadata (GovernanceLockSubstitution target _owner _amount _lockedAmulet _requestedAt _expiresAt _originalSubstitutionCid _proposers newControllers _votes) =
-  encodeGovernanceLockMetadataWithRequest'
-    (<> encodeGovernanceLockNewCustomControllersMemoEntries newControllers)
+  encodeGovernanceLockMetadataWithRequest
     "accept-to-substitute-lock"
     target.specification
+    []
+    (encodeGovernanceLockNewCustomControllersMemoEntries newControllers)
 
 data GovernanceLock_SubstitutionResult_Completed = GovernanceLock_SubstitutionResult_Completed with
   lockCid : ContractId GovernanceLock

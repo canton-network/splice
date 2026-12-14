@@ -15,6 +15,7 @@ module Splice.GovernanceLock.Request (
 
   -- * Parsers (for testing only)
   governanceLockMemoParser,
+  parseGovernanceLockMemo,
   governanceLockTagParser,
   governanceLockKindParser,
   fullLockSpecificationParser,

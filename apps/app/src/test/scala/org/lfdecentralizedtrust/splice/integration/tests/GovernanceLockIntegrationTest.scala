@@ -134,6 +134,11 @@ class GovernanceLockIntegrationTest
         newLockOwnerFunds.foreach { case (walletClient, amount) =>
           walletClient.balance().unlockedQty should be >= amount
         }
+        // Scan ingests asynchronously and discloses the target lock's `LockedAmulet` on later
+        // token standard calls, so wait for it to avoid scan responses changing mid-test.
+        sv1ScanBackend.appState.store.multiDomainAcsStore
+          .lookupContractById(gl.GovernanceLock.COMPANION)(targetLock.id)
+          .futureValue should not be empty
       }
 
       (targetLockCid, targetLock)

@@ -295,12 +295,16 @@ object ChoiceContextBuilder {
       _ = if (requireLock && locks.isEmpty)
         notFound(s"No GovernanceLock with key $key found for $description")
       lockedAmuletCids = locks.map(_.payload.lockedAmulet) ++ proposalLockedAmulet
-      lockedAmulets <- NonEmpty.from(lockedAmuletCids) match {
+      unorderedLockedAmulets <- NonEmpty.from(lockedAmuletCids) match {
         case Some(lockedAmuletCids) =>
           fetcher.lookupContractsById(amulet.LockedAmulet.COMPANION)(lockedAmuletCids)
         case None => Future.successful(Seq.empty)
       }
-      found = lockedAmulets.map(_.contractId.contractId).toSet
+      // `lookupContractsById` returns the contracts in no particular order; restore the order of
+      // the locks so that the disclosed contracts are the same across calls and scan instances
+      lockedAmuletsById = unorderedLockedAmulets.map(c => c.contractId.contractId -> c).toMap
+      lockedAmulets = lockedAmuletCids.map(_.contractId).distinct.flatMap(lockedAmuletsById.get)
+      found = lockedAmuletsById.keySet
       _ = if (requireLockedAmulet)
         locks
           .find(lock => !found(lock.payload.lockedAmulet.contractId))

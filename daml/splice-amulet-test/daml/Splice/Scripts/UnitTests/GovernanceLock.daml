@@ -4,15 +4,19 @@
 module Splice.Scripts.UnitTests.GovernanceLock where
 
 import DA.Assert
+import DA.Date
 import DA.Optional
 import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
+import DA.Time
 
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1
 import Splice.GovernanceLock
 import Splice.GovernanceLock.Request
+import Splice.GovernanceLock.Unlock
+import Splice.GovernanceLock.Withdraw
 import Splice.TextLimits (textTooLongFailure)
 import Splice.TokenStandard.Utils
 
@@ -35,10 +39,44 @@ test_tsv1Encoding = do
     -- The lock information is only in the memo, not in separate metadata entries
     encodeGovernanceLockMetadataWithRequest "accept-to-transfer-lock"
         (GLS_FullLock (fullLockSpecification $ GLK_SuperValidatorRightsOwner "someSv"))
+        []
+        []
       === Metadata (TextMap.singleton reasonMetaKey
             "cip-127/memo:request=accept-to-transfer-lock&lock-kind=sv-lock&lock-subject=someSv&lock-status=locked")
   where
     provider = fromSome $ partyFromText "someFA::122abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcab"
+
+-- | The unlock proposal memo only carries a `vesting-start-time` if the lock kind has a vesting period,
+-- right after the request as in the CIP request memo.
+test_unlockProposalMetadata : Script ()
+test_unlockProposalMetadata = do
+    unlockProposalMetadata (spec vestingStartTime) === memo ("&vesting-start-time=" <> show vestingStartTime)
+    unlockProposalMetadata (spec minBound) === memo ""
+  where
+    vestingStartTime = time (date 2026 Jan 1) 0 0 0
+    spec t = UnlockProposalSpecification with
+      dso = testAdmin
+      owner = testAdmin
+      fullSpec = fullLockSpecification (GLK_SuperValidatorRightsOwner "someSv")
+      amount = 1.0
+      vestingStartTime = t
+    memo extra = Metadata $ TextMap.singleton reasonMetaKey $
+      "cip-127/memo:request=accept-to-unlock-lock" <> extra <> "&lock-kind=sv-lock&lock-subject=someSv&lock-status=locked"
+
+-- | The withdraw proposal memo carries the `vested-until-time` right after the request, as in the CIP request memo.
+test_withdrawVestedFundsProposalMetadata : Script ()
+test_withdrawVestedFundsProposalMetadata = do
+    withdrawVestedFundsProposalMetadata WithdrawVestedFundsSpecification with
+        dso = testAdmin
+        owner = testAdmin
+        vestingSpec = VestingLockSpecification with
+          kind = GLK_SuperValidatorRightsOwner "someSv"
+          vestingPeriod = days 30
+          endTime = time (date 2026 Feb 1) 0 0 0
+          vestingControllers = None
+        vestedUntilTime = time (date 2026 Jan 15) 0 0 0
+      === Metadata (TextMap.singleton reasonMetaKey
+            "cip-127/memo:request=accept-to-withdraw-vested-funds&vested-until-time=2026-01-15T00:00:00Z&lock-kind=sv-lock&lock-subject=someSv&lock-status=vesting&lock-vesting-duration-micros=2592000000000&lock-vesting-end-time-micros=1769904000000000&lock-vesting-info=\"vesting for 30.0 days until 2026-02-01T00:00:00Z\"")
 
 -- | Fully explicit test case of a TSv1 memo that a wallet sends to create a lock.
 test_parseGovernanceLockRequestTSv1_memo : Script ()

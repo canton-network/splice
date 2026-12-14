@@ -13,6 +13,7 @@ module Splice.GovernanceLock.Unlock (
   GovernanceLockProposeUnlockArgs(..),
   governanceLock_proposeUnlock,
   unlockProposalTarget,
+  unlockProposalMetadata,
 ) where
 
 import DA.Assert (assertDeadlineExceeded)
@@ -95,8 +96,14 @@ unlockProposalControllers : UnlockProposalSpecification -> ControllersSpecificat
 unlockProposalControllers (UnlockProposalSpecification _dso owner spec _amount _vestingStartTime) =
   makeControllersSpecification $ optional [[owner]] (.controllers) (optUnlockProposalControllers spec)
 
-unlockProposalMetadata : FullLockSpecification -> Metadata
-unlockProposalMetadata = encodeGovernanceLockMetadataWithRequest "accept-to-unlock-lock" . GLS_FullLock
+unlockProposalMetadata : UnlockProposalSpecification -> Metadata
+unlockProposalMetadata (UnlockProposalSpecification _dso _owner fullSpec _amount vestingStartTime) =
+  encodeGovernanceLockMetadataWithRequest
+    "accept-to-unlock-lock"
+    (GLS_FullLock fullSpec)
+    -- `minBound` is used for a lock kind with no vesting period, see `governanceLock_proposeUnlock`
+    [(vestingStartTimeMemoKey, show vestingStartTime) | vestingStartTime /= minBound]
+    []
 
 governanceLock_dsoUnlockResultToTransferInstructionResult : GovernanceLock_DsoUnlockResult -> V2.TransferInstructionResult
 governanceLock_dsoUnlockResultToTransferInstructionResult GovernanceLock_DsoUnlockResult{..} =
@@ -128,7 +135,7 @@ governanceLock_proposeUnlock GovernanceLockProposeUnlockArgs{..} = do
       hasNoVestingPeriod = vestingPeriod == days 0
       maxExpiresAt = requestedAt `addRelTime` getTokenStandardMaxTTL state.transferConfig
   (vestingStartTime, expiresAt) <- case (hasNoVestingPeriod, optVestingStartTime) of
-        (True, _) -> pure (fromOptional minBound optVestingStartTime, maxExpiresAt)
+        (True, _) -> pure (minBound, maxExpiresAt)
         (False, None) -> assertFail "Missing vestingStartTime"
         (False, Some vestingStartTime) -> do
           case optUnlockProposalControllers fullSpec of
@@ -186,7 +193,7 @@ instance Proposal.ProposalOperations UnlockProposal GovernanceLock_DsoUnlockResu
     requestedAt
     expiresAt
     originalProposalCid
-    meta = unlockProposalMetadata specification.fullSpec
+    meta = unlockProposalMetadata specification
 
   recreateProposal votes originalProposalCid proposal =
     let updatedProposal = proposal with votes; originalProposalCid

@@ -14,6 +14,7 @@ module Splice.GovernanceLock.Withdraw (
   VestingLockProposeWithdrawArgs(..),
   vestingLock_proposeWithdraw,
   withdrawVestedFundsProposalTarget,
+  withdrawVestedFundsProposalMetadata,
   calculateUnvestedAmount,
 ) where
 
@@ -92,8 +93,13 @@ withdrawVestedFundsProposalControllers : WithdrawVestedFundsSpecification -> Con
 withdrawVestedFundsProposalControllers (WithdrawVestedFundsSpecification _dso owner spec _vestedUntilTime) =
   makeControllersSpecification $ optional [[owner]] (.controllers) spec.vestingControllers
 
-withdrawVestedFundsProposalMetadata : VestingLockSpecification -> Metadata
-withdrawVestedFundsProposalMetadata = encodeGovernanceLockMetadataWithRequest "accept-to-withdraw-vested-funds" . GLS_VestingLock
+withdrawVestedFundsProposalMetadata : WithdrawVestedFundsSpecification -> Metadata
+withdrawVestedFundsProposalMetadata (WithdrawVestedFundsSpecification _dso _owner vestingSpec vestedUntilTime) =
+  encodeGovernanceLockMetadataWithRequest
+    "accept-to-withdraw-vested-funds"
+    (GLS_VestingLock vestingSpec)
+    [(vestedUntilTimeMemoKey, show vestedUntilTime)]
+    []
 
 vestingLock_withdrawResultToTransferInstructionResult : GovernanceLock_DsoWithdrawResult -> V2.TransferInstructionResult
 vestingLock_withdrawResultToTransferInstructionResult GovernanceLock_DsoWithdrawResult{..} =
@@ -170,7 +176,7 @@ instance Proposal.ProposalOperations WithdrawVestedFundsProposal GovernanceLock_
     requestedAt
     expiresAt
     originalProposalCid
-    meta = withdrawVestedFundsProposalMetadata specification.vestingSpec
+    meta = withdrawVestedFundsProposalMetadata specification
 
   recreateProposal votes originalProposalCid proposal =
     let updatedProposal = proposal with votes; originalProposalCid
