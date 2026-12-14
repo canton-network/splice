@@ -14,7 +14,7 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions
 import org.lfdecentralizedtrust.splice.util.{ContractWithState, TemplateJsonDecoder}
 import com.digitalasset.canton.topology.PartyId
 
-/** Decoded version of [[definitions.GetDsoInfoResponse]], as served by the SV app's `/v1/dso`
+/** Decoded version of [[definitions.GetDsoInfoResponse]], as served by scan's `/v1/dso`
   * endpoint.
   */
 final case class DsoInfo(
