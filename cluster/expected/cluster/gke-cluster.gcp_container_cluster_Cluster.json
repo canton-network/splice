@@ -4,7 +4,10 @@
   "inputs": {
     "location": "europe-west6",
     "name": "cn-mocknet",
-    "project": "da-cn-devnet"
+    "project": "da-cn-devnet",
+    "workloadIdentityConfig": {
+      "workloadPool": "da-cn-devnet.svc.id.goog"
+    }
   },
   "name": "gke-cluster",
   "provider": "",
