@@ -17,7 +17,7 @@ import org.lfdecentralizedtrust.splice.store.{
   DomainTimeSynchronization,
   UpdateHistory,
 }
-import com.digitalasset.canton.time.{Clock, WallClock}
+import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.tracing.TraceContext
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.actor.Scheduler
@@ -137,12 +137,7 @@ abstract class SpliceAppAutomationService[Store <: AppStore](
       connection(SpliceLedgerConnectionPriority.High),
       // We want to always poll periodically and quickly even in simtime mode so we overwrite the clock.
       // The polling interval is governed by the domainIngestionPollingInterval config.
-      triggerContext.copy(
-        clock = new WallClock(
-          triggerContext.timeouts,
-          triggerContext.loggerFactory,
-        )
-      ),
+      triggerContext.copy(clock = triggerContext.pollingClock),
     )
   )
 }
