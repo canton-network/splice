@@ -1,0 +1,89 @@
+# -*- shell-script -*-
+
+# Commands for the dedicated synchronizers (dsyncs) of a cluster.
+
+function _dsync_cluster_config_file() {
+  if [ -z "${TARGET_CLUSTER-}" ]; then
+    echo "config.yaml"
+  else
+    echo "${DEPLOYMENT_DIR}/${TARGET_CLUSTER}/config.yaml"
+  fi
+}
+
+subcommand_whitelist[add_dsync_config]='Add a dsync config file to the includes of the cluster config.yaml'
+
+# Deploying a dsync is enabled by its config: with a dsync in the cluster config, the pulumi operator
+# deploys its dsync and sv-canton stacks. The change only reaches the operator once committed and pushed
+# to the branch the cluster is deployed from, which is left to the caller.
+function subcmd_add_dsync_config() {
+  if [ "$#" -gt 1 ]; then
+    _error "Usage: $SCRIPTNAME add_dsync_config [<dsync config file>]"
+  fi
+  # Not expanded here: the config loader expands environment variables in include paths.
+  local -r dsync_config="${1:-\$SPLICE_ROOT/cluster/configs/shared/dsync.yaml}"
+  local config_file
+  config_file="$(_dsync_cluster_config_file)"
+
+  if grep -qF "$dsync_config" "$config_file"; then
+    _info "$config_file already includes $dsync_config"
+  elif [[ "$(head -n 1 "$config_file")" == '!include('*')'* ]]; then
+    # The cluster configs start with a single `!include(<file>;<file>...)` line, so append to its list.
+    sed -i "1s|)|;${dsync_config})|" "$config_file"
+    _info "Added $dsync_config to the includes of $config_file"
+  else
+    _error "Unexpected first line in $config_file, expected a single !include(...): cannot add $dsync_config"
+  fi
+  "${SPLICE_ROOT}/cluster/scripts/resolve-config.sh"
+}
+
+subcommand_whitelist[wait_for_dsync_bootstrap]='Wait for the bootstrap job of the dsync to complete'
+
+# The bootstrap job is installed by the dsync stack of the first node of the dsync, in that node's namespace.
+# Under the pulumi operator the job may not exist yet, so wait for it to appear too.
+function subcmd_wait_for_dsync_bootstrap() {
+  _cluster_must_exist
+
+  if [ "$#" -gt 1 ]; then
+    _error "Usage: $SCRIPTNAME wait_for_dsync_bootstrap [<timeout_seconds>]"
+  fi
+  local -r timeout_seconds="${1:-3600}"
+  local -i -r deadline=$(($(date +%s) + timeout_seconds))
+
+  local jobs job="" ns name status=""
+  while true; do
+    if [ -z "$job" ]; then
+      jobs=$(kubectl get jobs -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name \
+        | awk '$2 ~ /^dsync-bootstrap-/ {print $1"/"$2}')
+      if [ "$(wc -w <<< "$jobs")" -gt 1 ]; then
+        _error "Expected a single dsync bootstrap job, found: $(echo "$jobs" | tr '\n' ' ')"
+      fi
+      job="$jobs"
+      if [ -n "$job" ]; then
+        ns="${job%%/*}"
+        name="${job##*/}"
+        _info "Waiting for job $name in namespace $ns"
+      fi
+    fi
+    if [ -n "$job" ]; then
+      status=$(kubectl -n "$ns" get job "$name" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
+      if [[ "$status" == *Complete* ]]; then
+        _info "The dsync bootstrap job $name completed"
+        kubectl -n "$ns" logs "job/$name" --all-containers --tail=50 || true
+        return 0
+      elif [[ "$status" == *Failed* ]]; then
+        _error_msg "The dsync bootstrap job $name failed"
+        break
+      fi
+    fi
+    if (($(date +%s) > deadline)); then
+      _error_msg "Timed out after ${timeout_seconds}s waiting for the dsync bootstrap job${job:+ $name}"
+      break
+    fi
+    sleep 10
+  done
+  if [ -n "$job" ]; then
+    kubectl -n "$ns" describe "job/$name" || true
+    kubectl -n "$ns" logs "job/$name" --all-containers --tail=500 || true
+  fi
+  exit 1
+}
