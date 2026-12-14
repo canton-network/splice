@@ -1451,7 +1451,6 @@ paths:
         compatibility guarantees.
 
         Fails unless `/v0/backfilling/votes-status` reports "available" for the same record time.
-        Also fails for a page containing a vote result that could not be converted to the current format.
       requestBody:
         required: true
         content:
@@ -3856,7 +3855,7 @@ components:
           type: string
         choice_result:
           description: |
-            The JSON-encoded `DsoRules_CloseVoteRequestResult`, as stored by the Scan that serves it.
+            The JSON-encoded `DsoRules_CloseVoteRequestResult`, encoded with the `ledger_api_json` encoding described in `DamlValueEncoding`.
           type: object
 
     VoteResultsFiltersV1:
