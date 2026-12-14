@@ -98,27 +98,26 @@ final class UpdateHistoryLoadFromBulkStorage(
     }
 
   private def start()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
-    progress.readWindow().flatMap {
-      case Some(`window`) => loadUnlessComplete()
-      case None => progress.persistWindow(window).flatMap(_ => loadUnlessComplete())
-      case Some(_) if !updateHistory.isReady => waitFor("the update history to be initialized")
-      case Some(previous) =>
-        logger.info(
-          s"The analyzable time window changed from $previous to $window: " +
-            "loading the update history from bulk storage again"
-        )
-        for {
-          complete <- progress.isLoadComplete()
-          _ <- if (complete) loadUpToEarliestStored() else Future.unit
-          _ <- progress.startAgainWith(window)
-          step <- startLoading()
-        } yield step
-    }
+    if (!updateHistory.isReady) waitFor("the update history to be initialized")
+    else
+      progress.readWindow().flatMap {
+        case Some(`window`) => loadUnlessComplete()
+        case None => progress.persistWindow(window).flatMap(_ => loadUnlessComplete())
+        case Some(previous) =>
+          logger.info(
+            s"The analyzable time window changed from $previous to $window: " +
+              "loading the update history from bulk storage again"
+          )
+          for {
+            complete <- progress.isLoadComplete()
+            _ <- if (complete) setLoadBeforeToEarliestStored() else Future.unit
+            _ <- progress.startAgainWith(window)
+            step <- startLoading()
+          } yield step
+      }
 
-  private[this] val window: String = {
-    val duration = updateHistory.analyzableTimeWindowDuration.duration
-    if (duration.isFinite) s"${duration.toMillis} ms" else "unlimited"
-  }
+  private[this] val window: LoadWindow =
+    LoadWindow(updateHistory.analyzableTimeWindowDuration.duration)
 
   private[this] def loadUnlessComplete()(implicit
       tc: TraceContext
@@ -132,7 +131,7 @@ final class UpdateHistoryLoadFromBulkStorage(
     * its earliest update on, which pruning may have moved forward since. So
     * that is up to where a load for another window has to load.
     */
-  private[this] def loadUpToEarliestStored()(implicit tc: TraceContext): Future[Unit] =
+  private[this] def setLoadBeforeToEarliestStored()(implicit tc: TraceContext): Future[Unit] =
     updateHistory.getEarliestUpdateAfter(CantonTimestamp.MinValue).flatMap {
       case Some(earliest) => progress.persistLoadBefore(earliest)
       case None => Future.unit
@@ -144,61 +143,59 @@ final class UpdateHistoryLoadFromBulkStorage(
   }
 
   private[this] def startLoading()(implicit tc: TraceContext): Future[Option[(State, Step)]] =
-    if (!updateHistory.isReady) waitFor("the update history to be initialized")
-    else
-      progress.readLoadBefore().flatMap {
-        case Some(loadBefore) => loadUpTo(loadBefore)
-        case None =>
-          historyReadiness.historyStart().flatMap {
-            case None => waitFor("the history start of this Scan to be determined")
-            case Some(HistoryStart.Genesis) =>
-              logger.info(
-                "This Scan holds update history from genesis, nothing to load from bulk storage"
-              )
-              progress.markLoadComplete().map(_ => Some((State.Finished, NothingToLoad)))
-            case Some(from @ HistoryStart.From(historyStart)) =>
-              updateHistory.getEarliestUpdateAfter(historyStart).flatMap {
-                case None =>
-                  waitFor(
-                    s"this Scan to ingest its first update after its history start $historyStart"
-                  )
-                case Some(earliest) =>
-                  // The segments after the first own one's start are this
-                  // Scan's own, committed only once its own dump of them
-                  // matches its peers'. So they hold no update it lacks:
-                  // either it ingested them, or they are never committed. An
-                  // update at that start is in the last segment copied from
-                  // the peers, which holds the updates up to and including
-                  // its end.
-                  val loadBefore = earliest.copy(timestamp =
-                    earliest.timestamp min from
-                      .firstOwnSegmentStart(storageConfig)
-                      .immediateSuccessor
-                  )
-                  logger.info(
-                    s"Replacing the update history before ${loadBefore.timestamp} with the one in bulk storage"
-                  )
-                  // What this Scan stored itself before then is not its share of
-                  // the history: it ingested it before the DSO party was hosted on
-                  // its participant, with the visibility of the SV party only, and
-                  // its ACS import updates. Later migrations' ACS import updates
-                  // stay. These are row DELETEs on purpose, not pruning, which
-                  // drops whole partitions. Deleted before loadBefore is recorded,
-                  // so if this is interrupted, it is deleted again, and a load
-                  // that runs again later keeps what is stored.
-                  // TODO(#8914): Datastream replicates them, but BigQuery
-                  // production keeps the deleted rows, and misses the loaded ones,
-                  // whose record times are behind the hourly append's watermark.
-                  for {
-                    _ <- updateHistory.deleteEarlierUpdates(loadBefore)
-                    // Recorded before anything is loaded: the loaded updates
-                    // after the history start would move it back.
-                    _ <- progress.persistLoadBefore(loadBefore)
-                    step <- loadUpTo(loadBefore)
-                  } yield step
-              }
-          }
-      }
+    progress.readLoadBefore().flatMap {
+      case Some(loadBefore) => loadUpTo(loadBefore)
+      case None =>
+        historyReadiness.historyStart().flatMap {
+          case None => waitFor("the history start of this Scan to be determined")
+          case Some(HistoryStart.Genesis) =>
+            logger.info(
+              "This Scan holds update history from genesis, nothing to load from bulk storage"
+            )
+            progress.markLoadComplete().map(_ => Some((State.Finished, NothingToLoad)))
+          case Some(from @ HistoryStart.From(historyStart)) =>
+            updateHistory.getEarliestUpdateAfter(historyStart).flatMap {
+              case None =>
+                waitFor(
+                  s"this Scan to ingest its first update after its history start $historyStart"
+                )
+              case Some(earliest) =>
+                // The segments after the first own one's start are this
+                // Scan's own, committed only once its own dump of them
+                // matches its peers'. So they hold no update it lacks:
+                // either it ingested them, or they are never committed. An
+                // update at that start is in the last segment copied from
+                // the peers, which holds the updates up to and including
+                // its end.
+                val loadBefore = earliest.copy(timestamp =
+                  earliest.timestamp min from
+                    .firstOwnSegmentStart(storageConfig)
+                    .immediateSuccessor
+                )
+                logger.info(
+                  s"Replacing the update history before ${loadBefore.timestamp} with the one in bulk storage"
+                )
+                // What this Scan stored itself before then is not its share of
+                // the history: it ingested it before the DSO party was hosted on
+                // its participant, with the visibility of the SV party only, and
+                // its ACS import updates. Later migrations' ACS import updates
+                // stay. These are row DELETEs on purpose, not pruning, which
+                // drops whole partitions. Deleted before loadBefore is recorded,
+                // so if this is interrupted, it is deleted again, and a load
+                // that runs again later keeps what is stored.
+                // TODO(#8914): Datastream replicates them, but BigQuery
+                // production keeps the deleted rows, and misses the loaded ones,
+                // whose record times are behind the hourly append's watermark.
+                for {
+                  _ <- updateHistory.deleteEarlierUpdates(loadBefore)
+                  // Recorded before anything is loaded: the loaded updates
+                  // after the history start would move it back.
+                  _ <- progress.persistLoadBefore(loadBefore)
+                  step <- loadUpTo(loadBefore)
+                } yield step
+            }
+        }
+    }
 
   /** @param loadBefore the record time up to which (exclusive) to load, and
     *   the migration of the earliest update stored at that time
@@ -653,25 +650,25 @@ object UpdateHistoryLoadFromBulkStorage {
     private[UpdateHistoryLoadFromBulkStorage] def readWindow()(implicit
         tc: TraceContext,
         ec: ExecutionContext,
-    ): Future[Option[String]] =
-      kvProvider.store.readValueAndLogOnDecodingFailure[String](windowKvStoreKey).value
+    ): Future[Option[LoadWindow]] =
+      kvProvider.store.readValueAndLogOnDecodingFailure[LoadWindow](windowKvStoreKey).value
 
     /** Forgets the last loaded segment and that the load is complete, keeping
       * up to where to load, and records the window the load now runs with.
       * The window is recorded last, so if this is interrupted, the next start
       * does it again.
       */
-    private[UpdateHistoryLoadFromBulkStorage] def startAgainWith(window: String)(implicit
+    private[UpdateHistoryLoadFromBulkStorage] def startAgainWith(window: LoadWindow)(implicit
         tc: TraceContext,
         ec: ExecutionContext,
     ): Future[Unit] =
       for {
         _ <- kvProvider.store.deleteKey(loadCompleteKvStoreKey)
         _ <- kvProvider.store.deleteKey(lastLoadedSegmentKvStoreKey)
-        _ <- kvProvider.store.setValue(windowKvStoreKey, window)
+        _ <- persistWindow(window)
       } yield ()
 
-    private[UpdateHistoryLoadFromBulkStorage] def persistWindow(window: String)(implicit
+    private[UpdateHistoryLoadFromBulkStorage] def persistWindow(window: LoadWindow)(implicit
         tc: TraceContext
     ): Future[Unit] =
       kvProvider.store.setValue(windowKvStoreKey, window)
@@ -684,6 +681,18 @@ object UpdateHistoryLoadFromBulkStorage {
     private[UpdateHistoryLoadFromBulkStorage] implicit val loadBeforeCodec
         : Codec[TimestampWithMigrationId] =
       deriveCodec[TimestampWithMigrationId]
+  }
+
+  /** The duration of the analyzable time window a load runs with. */
+  private[bulk] sealed abstract class LoadWindow extends Product with Serializable
+  private[bulk] object LoadWindow {
+    case object Unlimited extends LoadWindow
+    final case class Limited(millis: Long) extends LoadWindow
+
+    def apply(duration: Duration): LoadWindow =
+      if (duration.isFinite) Limited(duration.toMillis) else Unlimited
+
+    implicit val codec: Codec[LoadWindow] = deriveCodec[LoadWindow]
   }
 
   private sealed abstract class State extends Product with Serializable

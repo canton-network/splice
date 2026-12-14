@@ -342,6 +342,39 @@ class UpdateHistoryLoadFromBulkStorageTest extends UpdateHistoryTestBase {
       }
     }
 
+    "load the earlier segments, and leave no gap, when a longer analyzable time window is set during the load" in {
+      // With a window of 150 minutes the load starts with the segment from
+      // 01:00, and stops after it, as nothing later is committed yet. After
+      // a restart with an unlimited window, it starts again from genesis and
+      // goes on after 02:00.
+      for {
+        data <- setupTestData(
+          committedUpTo = Some(at(2, 0)),
+          destinationAtw = NonNegativeDuration.tryFromDuration(150.minutes),
+        )
+        firstRun <- data
+          .service()
+          .mksrc()
+          .collectWhile { case loaded: SegmentLoaded => loaded }
+          .runWith(Sink.seq)
+        widened <- data.restarted(NonNegativeDuration.tryFromDuration(Duration.Inf))
+        _ = data.segments.commitUpTo(at(5, 0))
+        secondRun <- widened.service().mksrc().runWith(Sink.seq)
+        loadComplete <- widened.progress.isLoadComplete()
+        _ <- widened.assertDestinationHoldsSourceUpdatesAfter(CantonTimestamp.MinValue)
+      } yield {
+        firstRun shouldBe Seq(SegmentLoaded(segment(1, 2), 2))
+        secondRun shouldBe Seq(
+          SegmentLoaded(genesisSegment, 2),
+          SegmentLoaded(segment(1, 2), 0),
+          SegmentLoaded(segment(2, 3), 2),
+          SegmentLoaded(segment(3, 4), 1),
+          Loaded(firstIngested),
+        )
+        loadComplete shouldBe true
+      }
+    }
+
     "do nothing when restarted with the same analyzable time window after the load is complete" in {
       val atw = NonNegativeDuration.tryFromDuration(150.minutes)
       for {
