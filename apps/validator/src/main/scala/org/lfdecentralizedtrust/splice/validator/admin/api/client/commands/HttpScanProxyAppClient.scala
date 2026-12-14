@@ -14,7 +14,6 @@ import org.lfdecentralizedtrust.splice.http.v0.{definitions, scanproxy as scanPr
 import org.lfdecentralizedtrust.splice.http.v0.scanproxy.{GetDsoPartyIdResponse, ScanproxyClient}
 import org.lfdecentralizedtrust.splice.util.{
   ContractWithState,
-  DsoInfo,
   DsoInfoV1,
   TemplateJsonDecoder,
 }
@@ -43,23 +42,6 @@ object HttpScanProxyAppClient {
     ): PartialFunction[GetDsoPartyIdResponse, Either[String, PartyId]] = {
       case scanProxy.GetDsoPartyIdResponse.OK(response) =>
         Right(PartyId.tryFromProtoPrimitive(response.dsoPartyId))
-    }
-  }
-
-  case object GetDsoInfo extends ScanProxyBaseCommand[scanProxy.GetDsoInfoResponse, DsoInfo] {
-    override def submitRequest(
-        client: ScanproxyClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], scanProxy.GetDsoInfoResponse] =
-      client.getDsoInfo(headers)
-
-    override protected def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[scanProxy.GetDsoInfoResponse, Either[
-      String,
-      DsoInfo,
-    ]] = { case scanProxy.GetDsoInfoResponse.OK(response) =>
-      DsoInfo.fromHttp(response)
     }
   }
 

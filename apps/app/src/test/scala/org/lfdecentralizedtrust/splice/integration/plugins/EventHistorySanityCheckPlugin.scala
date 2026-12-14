@@ -87,7 +87,7 @@ class EventHistorySanityCheckPlugin(
                   DsoRules_AddSv
                     .fromJson(exercised.choiceArgument.noSpaces)
                     .newSvParty == otherScan
-                    .getDsoInfo()
+                    .getSvInfo()
                     .svParty
                     .toProtoPrimitive
                 case _ => false

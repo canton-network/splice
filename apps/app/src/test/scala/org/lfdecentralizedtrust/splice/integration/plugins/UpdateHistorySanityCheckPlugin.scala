@@ -68,7 +68,7 @@ class UpdateHistorySanityCheckPlugin(
             initializedScans.foreach(waitUntilBackfillingComplete)
             val (founders, others) = initializedScans.partition(_.config.isFirstSv)
             val founder = founders.loneElement
-            val dsoRules = founder.getDsoInfo().dsoRules.payload
+            val dsoRules = founder.getDsoInfoV1().dsoRules.payload
             val (scansInDsoRules, scansNotInDsoRules) = others.partition { otherScan =>
               val svPartyId = otherScan.getSvInfo().svParty.toProtoPrimitive
               dsoRules.svs.containsKey(svPartyId)
