@@ -1,6 +1,7 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 import * as gcp from '@pulumi/gcp';
+import * as pulumi from '@pulumi/pulumi';
 import {
   CLUSTER_NAME,
   GCP_PROJECT,
@@ -21,9 +22,17 @@ import {
 //   they are optional and computed; the node pools are managed in nodePools.ts.
 // - `workloadIdentityConfig`: workload identity is enabled on all clusters, see also the GKE metadata server on the
 //   node pools in nodePools.ts.
+// - `masterAuthorizedNetworksConfig`: the networks allowed to access the control plane, see
+//   loadMasterAuthorizedNetworks.
 // Add inputs here as the corresponding settings are moved into Pulumi.
 type NotIgnoredClusterInput =
-  'name' | 'project' | 'location' | 'nodeConfig' | 'nodePools' | 'workloadIdentityConfig';
+  | 'name'
+  | 'project'
+  | 'location'
+  | 'nodeConfig'
+  | 'nodePools'
+  | 'workloadIdentityConfig'
+  | 'masterAuthorizedNetworksConfig';
 
 // All other cluster inputs are ignored, i.e. taken from the existing cluster. The type makes this fail to compile if
 // an input is missing or no longer exists, e.g. after a bump of @pulumi/gcp: an input that is not ignored and has a
@@ -72,7 +81,6 @@ const ignoredClusterInputs = {
   maintenancePolicy: true,
   managedOpentelemetryConfig: true,
   masterAuth: true,
-  masterAuthorizedNetworksConfig: true,
   meshCertificates: true,
   minMasterVersion: true,
   monitoringConfig: true,
@@ -107,6 +115,32 @@ const ignoredClusterInputs = {
   workloadAltsConfig: true,
 } satisfies Record<Exclude<keyof gcp.container.ClusterArgs, NotIgnoredClusterInput>, true>;
 
+// The CIDR blocks allowed to access the cluster control plane, as a JSON array of strings. The secret is created per GCP
+// project outside of this repository, which keeps the list of internal networks out of it. `cncluster create` reads
+// the same secret, so that new clusters match it when they are imported here.
+const masterAuthorizedNetworksSecret = 'pulumi-gke-control-plane-networks';
+
+function loadMasterAuthorizedNetworks(): pulumi.Output<string[]> {
+  const secretData = gcp.secretmanager.getSecretVersionOutput({
+    secret: masterAuthorizedNetworksSecret,
+    project: GCP_PROJECT,
+  }).secretData;
+  // The networks are not sensitive, unwrapping them keeps them readable in previews.
+  return pulumi.unsecret(secretData).apply(data => {
+    const networks: unknown = JSON.parse(data);
+    if (
+      !Array.isArray(networks) ||
+      networks.length === 0 ||
+      !networks.every(n => typeof n === 'string')
+    ) {
+      throw new Error(
+        `Secret ${masterAuthorizedNetworksSecret} must be a non-empty JSON array of CIDR blocks`
+      );
+    }
+    return networks as string[];
+  });
+}
+
 export function installGkeCluster(): gcp.container.Cluster {
   // Same location as `cncluster create` uses: the zone if set, otherwise the region.
   const location = GCP_ZONE || GCP_REGION;
@@ -118,6 +152,11 @@ export function installGkeCluster(): gcp.container.Cluster {
       location,
       workloadIdentityConfig: {
         workloadPool: `${GCP_PROJECT}.svc.id.goog`,
+      },
+      masterAuthorizedNetworksConfig: {
+        cidrBlocks: loadMasterAuthorizedNetworks().apply(networks =>
+          networks.map(cidrBlock => ({ cidrBlock }))
+        ),
       },
     },
     {

@@ -760,6 +760,17 @@ function subcmd_uninstall_topology_snapshot_bucket_key() {
 }
 ###
 
+# The CIDR blocks allowed to access the cluster control plane. Stored as a JSON array in a GCP secret of the project,
+# which is also read by the cluster Pulumi project (gkeCluster.ts).
+function _master_authorized_networks() {
+    local networks
+    networks=$(_get_gcloud_secret pulumi-gke-control-plane-networks | jq -r 'join(",")')
+    if [ -z "${networks}" ]; then
+        _error "GCP secret pulumi-gke-control-plane-networks is empty, the cluster control plane would not be accessible"
+    fi
+    echo "${networks}"
+}
+
 subcommand_whitelist[create]='Create a cluster from scratch.'
 
 function subcmd_create() {
@@ -778,11 +789,17 @@ function subcmd_create() {
             location_arg=(--region "${CLOUDSDK_COMPUTE_REGION}" --node-locations "${CLOUDSDK_COMPUTE_REGION}-a")
         fi
 
+        # The master authorized networks are managed by the cluster Pulumi project afterwards. They are set here already,
+        # so that the cluster is accessible right away and matches the secret when Pulumi imports it.
+        local master_authorized_networks
+        master_authorized_networks=$(_master_authorized_networks)
+
         ### The default cluster pool should be removed after running the pulumi cluster project that creates the node pools we actually use
         gcloud container clusters create "${GCP_CLUSTER_NAME}" \
                --create-subnetwork name="${GCP_CLUSTER_NAME}-subnet" \
                --enable-dataplane-v2 \
                --enable-master-authorized-networks \
+               --master-authorized-networks "${master_authorized_networks}" \
                --enable-ip-alias \
                --enable-private-nodes \
                --machine-type "e2-standard-8" \
@@ -804,9 +821,6 @@ function subcmd_create() {
                --maintenance-window-start 2024-01-01T08:00:00 \
                --maintenance-window-end 2024-01-01T12:00:00 \
                --maintenance-window-recurrence 'FREQ=WEEKLY;BYDAY=TU,WE,TH'
-
-        #### Enable Firewall Access
-        subcmd_cluster_update_access
 
         ### Enable Http Load Balancing
         subcmd_cluster_enable_http_load_balancing
@@ -904,14 +918,6 @@ function subcmd_delete() {
     _info "Cluster deleted."
 }
 
-
-subcommand_whitelist[cluster_update_access]='Update cluster master authorized networks.'
-
-function subcmd_cluster_update_access() {
-    gcloud container clusters update "${GCP_CLUSTER_NAME}" \
-           --enable-master-authorized-networks \
-           --master-authorized-networks "${K8S_CONTROL_PLANE_NETS}"
-}
 
 subcommand_whitelist[cluster_update_logging]='Update cluster logging config.'
 
