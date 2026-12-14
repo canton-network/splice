@@ -77,7 +77,9 @@ async function installBootstrapAdminApiSecrets(
 }
 
 export async function installNode(auth0Client: Auth0Client, namespace: string): Promise<void> {
-  const xns = exactNamespace(namespace, false);
+  // The sv-canton stacks of this node declare the same namespace with istio injection; match them, so the result
+  // does not depend on which stack is applied first (the pulumi operator applies them in no particular order).
+  const xns = exactNamespace(namespace, true);
   const imagePullDeps = imagePullSecret(xns);
   const loopback = installLoopback(xns);
   const ingress = installIngress(xns);
