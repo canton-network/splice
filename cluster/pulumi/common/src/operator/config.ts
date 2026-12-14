@@ -6,6 +6,7 @@ import {
   mustInstallValidator1,
 } from '@canton-network/splice-pulumi-common-validator';
 import { clusterYamlConfig } from '@canton-network/splice-pulumi-common/src/config/config';
+import { dsyncNameByNodeName } from '@canton-network/splice-pulumi-common/src/config/dsyncNodes';
 import { merge } from 'lodash';
 import { z } from 'zod';
 
@@ -17,6 +18,8 @@ export const StackConfigSchema = z.object({
 
 const ProjectFilterSchema = z.union([
   z.literal('canton-network'),
+  // The dsync nodes in the cluster config: their `dsync` stacks and their `sv-canton` stacks.
+  z.literal('dsync'),
   z.literal('gha'),
   z.literal('infra'),
   z.literal('observability'),
@@ -40,6 +43,9 @@ function* iterateDefaultProjectFilters(): Generator<ProjectFilter> {
   yield 'sv';
   yield 'sv-canton';
   yield 'validator-runbook';
+  if (dsyncNameByNodeName.size > 0) {
+    yield 'dsync';
+  }
 
   // TODO(DACH-NY/canton-network-internal#875): Remove the following env. var. based additions when
   //   it is certain that all cases of their usage is replaced with explicit configuration.

@@ -10,6 +10,7 @@ import {
 } from '@canton-network/splice-pulumi-common';
 import { CustomResource } from '@pulumi/kubernetes/apiextensions';
 
+import { dsyncNameByNodeName } from '../config/dsyncNodes';
 import { spliceEnvConfig } from '../config/envConfig';
 import { configForStack, deploymentConf, PulumiOperatorGracePeriod } from './config';
 import { GitFluxRef } from './flux-source';
@@ -24,9 +25,16 @@ export function createEnvRefs(envSecretName: string, namespaceName: string): Env
     'AUTH0_SV_MANAGEMENT_API_CLIENT_SECRET',
     'AUTH0_VALIDATOR_MANAGEMENT_API_CLIENT_ID',
     'AUTH0_VALIDATOR_MANAGEMENT_API_CLIENT_SECRET',
-  ]).concat(
-    deploymentConf.projectsToDeploy.has('gha') ? ['GHA_RUNNER_VERSION', 'GHA_RUNNER_DIGEST'] : []
-  );
+  ])
+    .concat(
+      deploymentConf.projectsToDeploy.has('gha') ? ['GHA_RUNNER_VERSION', 'GHA_RUNNER_DIGEST'] : []
+    )
+    .concat(
+      // Not only the dsync stacks need these: the infra stack sets up auth0 for all dsyncs in the config.
+      dsyncNameByNodeName.size > 0
+        ? ['AUTH0_DSYNC_MANAGEMENT_API_CLIENT_ID', 'AUTH0_DSYNC_MANAGEMENT_API_CLIENT_SECRET']
+        : []
+    );
 
   const optionalEnvs = Array.from([
     'K6_USERS_PASSWORD',
