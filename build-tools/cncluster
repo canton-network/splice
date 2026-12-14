@@ -333,6 +333,7 @@ source "${TOOLS_LIB}/pulumi-helpers"
 source "${TOOLS_LIB}/pulumi-commands"
 source "${TOOLS_LIB}/logical-synchronizer-upgrade-commands"
 source "${TOOLS_LIB}/disaster-recovery-commands"
+source "${TOOLS_LIB}/dsync-commands"
 
 function _prompt_to_confirm() {
     # Assert lock before checking if prompt was confirmed previously.
