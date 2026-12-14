@@ -85,11 +85,12 @@ logLevel: DEBUG
 #     region: # please provide a value as provided in the docs
 #     endpoint: # please provide a value as provided in the docs
 #     secretName: splice-app-bulk-storage-committed-credentials
-#   # copy the bulk storage objects before this Scan's history start from other SVs
+#   # copy the bulk storage objects before this Scan's history start from
+#   # other SVs; on by default
 #   backfilling:
 #     enabled: true
 #   # load the update history before this Scan's history start from bulk
-#   # storage; needs backfilling
+#   # storage; on by default, needs backfilling, so turn both off together
 #   updateHistoryLoad:
 #     enabled: true
 # # public URL of this Scan, used in the download links of the bulk storage listings

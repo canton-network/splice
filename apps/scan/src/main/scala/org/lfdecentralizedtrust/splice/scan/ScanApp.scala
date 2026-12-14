@@ -396,6 +396,10 @@ class ScanApp(
         retryProvider,
         loggerFactory,
       )
+      _ = if (config.bulkStorage.hasOnlyOneBucket)
+        logger.warn(
+          "Bulk storage is off: only one of the staging and the committed bucket is configured, it needs both"
+        )
       bulkStorage <- (config.bulkStorage.staging, config.bulkStorage.committed).tupled.traverse(_ =>
         appInitStep("Initialize bulk storage") {
           BulkStorage(
