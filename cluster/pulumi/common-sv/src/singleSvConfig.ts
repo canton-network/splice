@@ -96,9 +96,13 @@ const BulkStorageConfigSchema = z
   .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
     message: 'updateHistoryLoad.enabled needs bulk storage enabled',
   })
-  .refine(c => !c.updateHistoryLoad?.enabled || c.backfilling?.enabled, {
-    message: 'updateHistoryLoad.enabled needs backfilling.enabled',
-  });
+  .refine(
+    c => !c.enabled || c.backfilling?.enabled !== false || c.updateHistoryLoad?.enabled === false,
+    {
+      message:
+        'updateHistoryLoad.enabled needs backfilling.enabled: to turn backfilling off, set updateHistoryLoad.enabled to false too',
+    }
+  );
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
 
