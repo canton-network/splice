@@ -22,6 +22,12 @@ export type BulkStorageBuckets = {
   committed: BulkStorageBucket;
 };
 
+const committedSoftDeleteRetentionSeconds = 90 * 24 * 60 * 60;
+
+export function committedBulkStorageBucketName(namespace: string): string {
+  return `${ClusterBasename}-${namespace}-bulk-committed`;
+}
+
 export function installScanBulkStorage(
   xns: ExactNamespace,
   bulkStorageConfig: BulkStorageConfig,
@@ -32,7 +38,7 @@ export function installScanBulkStorage(
   }
 
   const stagingBucketName = `${ClusterBasename}-${xns.logicalName}-bulk-staging`;
-  const committedBucketName = `${ClusterBasename}-${xns.logicalName}-bulk-committed`;
+  const committedBucketName = committedBulkStorageBucketName(xns.logicalName);
   const saName = `${ClusterBasename}-${xns.logicalName}-bulk-sa`;
 
   // TODO(#3429): review other bucket configs
@@ -65,7 +71,9 @@ export function installScanBulkStorage(
   const committed = new gcp.storage.Bucket(committedBucketName, {
     name: committedBucketName,
     location: GcpRegion,
-    ...(forceDestroy ? { forceDestroy: true } : {}),
+    ...(forceDestroy
+      ? { forceDestroy: true }
+      : { softDeletePolicy: { retentionDurationSeconds: committedSoftDeleteRetentionSeconds } }),
   });
   new gcp.storage.BucketIAMMember(
     `${committedBucketName}-sa-role-creator`,

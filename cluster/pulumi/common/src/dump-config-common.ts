@@ -10,14 +10,20 @@ import {
   Auth0ClientSecret,
   Auth0ClusterConfig,
   Auth0Config,
+  Auth0NamespaceAudiences,
   Auth0NamespaceConfig,
   NamespacedAuth0Configs,
 } from './auth0/auth0types';
 import { isMainNet } from './config';
 import { ClusterBasename } from './config/gcpConfig';
 
-// Importing DEFAULT_AUDIENCE from auth0/audiences.ts creates a nightmare of things getting initialized too early, so we just redefine it here
-const DEFAULT_AUDIENCE = 'https://canton.network.global';
+// These are dummy values for infra stack outputs that are only used in scripts and should not be used in Pulumi IaC.
+export const dummyAudiences: Auth0NamespaceAudiences = {
+  ledgerApi: 'do_not_use_in_pulumi',
+  participantAdminApi: 'do_not_use_in_pulumi',
+  validatorApi: 'do_not_use_in_pulumi',
+  svAppApi: 'do_not_use_in_pulumi',
+};
 
 export enum PulumiFunction {
   // tokens for functions being called during the test run,
@@ -38,12 +44,7 @@ export class SecretsFixtureMap extends Map<string, Auth0ClientSecret> {
 }
 
 const sv1Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv1-sv-client-id',
     validator: 'sv1-validator-client-id',
@@ -56,12 +57,7 @@ const sv1Auth0Config: Auth0NamespaceConfig = {
 };
 
 const svDa1Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv-da-1-sv-client-id',
     validator: 'sv-da-1-validator-client-id',
@@ -74,12 +70,7 @@ const svDa1Auth0Config: Auth0NamespaceConfig = {
 };
 
 const sv2Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv2-sv-client-id',
     validator: 'sv2-validator-client-id',
@@ -92,12 +83,7 @@ const sv2Auth0Config: Auth0NamespaceConfig = {
 };
 
 const sv3Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv3-sv-client-id',
     validator: 'sv3-validator-client-id',
@@ -110,12 +96,7 @@ const sv3Auth0Config: Auth0NamespaceConfig = {
 };
 
 const sv4Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv4-sv-client-id',
     validator: 'sv4-validator-client-id',
@@ -128,11 +109,7 @@ const sv4Auth0Config: Auth0NamespaceConfig = {
 };
 
 const validator1Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     validator: 'validator1-client-id',
   },
@@ -145,11 +122,7 @@ const validator1Auth0Config: Auth0NamespaceConfig = {
 };
 
 const splitwellAuth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     validator: 'splitwell-validator-client-id',
     splitwell: 'splitwell-client-id',
@@ -177,17 +150,11 @@ export const cantonNetworkAuth0Config: Auth0Config = {
     : 'canton-network-dev.us.auth0.com',
   auth0MgtClientId: 'auth0MgtClientId',
   auth0MgtClientSecret: 'auth0MgtClientSecret',
-  fixedTokenCacheName: 'fixedTokenCacheName',
 };
 
 const svRunbookNamespacedConfigs: NamespacedAuth0Configs = {
   sv: {
-    audiences: {
-      ledgerApi: 'https://ledger_api.example.com', // The Ledger API in the sv-test tenant
-      participantAdminApi: 'https://participant_admin_api.example.com',
-      svAppApi: 'https://sv.example.com/api', // The SV App API in the sv-test tenant
-      validatorApi: 'https://validator.example.com/api', // The Validator App API in the sv-test tenant
-    },
+    audiences: dummyAudiences,
     backendClientIds: {
       svApp: 'sv-client-id',
       validator: 'validator-client-id',
@@ -205,7 +172,6 @@ export const svRunbookAuth0Config = {
   auth0Domain: 'canton-network-sv-test.us.auth0.com',
   auth0MgtClientId: 'auth0MgtClientId',
   auth0MgtClientSecret: 'auth0MgtClientSecret',
-  fixedTokenCacheName: 'fixedTokenCacheName',
 };
 
 // Name of the stack (e.g. sv or validator) whose resources are currently being created.

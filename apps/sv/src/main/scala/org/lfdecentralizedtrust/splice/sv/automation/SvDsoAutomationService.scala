@@ -9,7 +9,7 @@ import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.admin.api.client.data.SequencerConnectionPoolDelaysAccess.*
 import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
 import com.digitalasset.canton.admin.api.client.data.SubscriptionLivenessLimitsAccess.*
-import com.digitalasset.canton.config.ClientConfig
+import com.digitalasset.canton.config.{ClientConfig, SynchronizerTimeTrackerConfig}
 import com.digitalasset.canton.lifecycle.{
   AsyncCloseable,
   AsyncOrSyncCloseable,
@@ -443,7 +443,6 @@ class SvDsoAutomationService(
             config.domainMigrationDumpPath.getOrElse(
               throw new IllegalArgumentException("Domain migration dump path must be set for LSU")
             ),
-            config.bftSequencerConnection,
           )
         )
         registerTrigger(
@@ -665,23 +664,25 @@ class SvDsoAutomationService(
         )
       )
 
-  if (!config.bftSequencerConnection) {
-    registerTrigger(
-      new LocalSequencerConnectionsTrigger(
-        triggerContext,
-        participantAdminConnection,
-        config.domains.global.alias,
-        dsoStore,
-        synchronizerNodeService,
-        config.participantClient.sequencerRequestAmplification.toInternal,
-        config.participantClient.sequencerConnectionPoolDelays.toInternal,
-        config.participantClient.subscriptionLivenessLimits.toInternal,
-        reconnectOnSynchronizerConfigurationChange =
-          enabledFeatures.reconnectOnSynchronizerConfigurationChange,
-        useInternalSequencerApi = config.useInternalSequencerApi,
-      )
+  registerTrigger(
+    new LocalSequencerConnectionsTrigger(
+      triggerContext,
+      participantAdminConnection,
+      config.domains.global.alias,
+      dsoStore,
+      synchronizerNodeService,
+      config.participantClient.sequencerRequestAmplification.toInternal,
+      config.participantClient.sequencerConnectionPoolDelays.toInternal,
+      config.participantClient.subscriptionLivenessLimits.toInternal,
+      SynchronizerTimeTrackerConfig(
+        minObservationDuration = config.timeTrackerMinObservationDuration,
+        observationLatency = config.timeTrackerObservationLatency,
+      ),
+      reconnectOnSynchronizerConfigurationChange =
+        enabledFeatures.reconnectOnSynchronizerConfigurationChange,
+      useInternalSequencerApi = config.useInternalSequencerApi,
     )
-  }
+  )
 
   // fine to run the trigger only for the current sync as after a LSU we don't have anything to prune yet
   localSequencerClientContext.foreach { sequencerContext =>

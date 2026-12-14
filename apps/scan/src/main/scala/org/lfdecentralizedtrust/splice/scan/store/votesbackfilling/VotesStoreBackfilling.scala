@@ -29,12 +29,14 @@ import scala.util.{Failure, Success}
   *
   * - A Scan whose txlog is fully backfilled is migrated by the Flyway migration `V084__votes_store_from_txlog.sql`,
   *   which copies the vote results of the txlog and marks backfilling as complete.
-  * - A Scan whose update history starts with the founding transaction of the network, at most
-  *   `maxLocalHistory` before the votes store started ingesting, has all missing vote results in its own
-  *   update history, and copies them from there. This is the Scan of the founding SV on a new network,
-  *   which has no peers to ask. The bound keeps the amount of update history to read small: on a
-  *   long-running network, reading it all would take very long.
-  * - All other Scans read from peer Scans, until the peers say that there is nothing older.
+  * - The Scan of the founding SV on a new network has no peers to ask, but has all missing vote results in
+  *   its own update history, and copies them from there. It only does so if its update history starts with
+  *   the founding transaction of the network, at most `maxLocalHistory` before the votes store started
+  *   ingesting. The bound keeps the amount of update history to read small: on a long-running network,
+  *   reading it all would take very long.
+  * - All other Scans read from peer Scans, until the peers say that there is nothing older. They never
+  *   read their own update history, whatever is in there: it starts later than the network, or it is
+  *   copied from elsewhere and may still have gaps (see [[VotesStoreBackfilling.chooseSource]]).
   *
   * One Pekko stream, walking backwards in time one page at a time; modeled on
   * [[org.lfdecentralizedtrust.splice.scan.store.bulk.backfilling.BulkStorageBackfilling]].
@@ -42,6 +44,7 @@ import scala.util.{Failure, Success}
 class VotesStoreBackfilling(
     pollingInterval: NonNegativeFiniteDuration,
     pageSize: Int,
+    isFoundingSv: Boolean,
     maxLocalHistory: NonNegativeFiniteDuration,
     local: LocalVotesSource,
     peers: PeerVotesSource,
@@ -104,38 +107,20 @@ class VotesStoreBackfilling(
         }
     }
 
-  /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet.
-    *
-    * The local update history is only used if it has everything between the start of the network and
-    * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
-    */
+  /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet. */
   private def chooseSource(
       firstIngested: CantonTimestamp
   )(implicit tc: TraceContext): Future[Option[BackfillingSource]] =
-    local.historyStart().map {
-      case LocalVotesSource.NotIngested =>
-        logger.debug("The update history has not ingested anything yet, waiting")
-        None
-      case LocalVotesSource.NotFromGenesis =>
-        Some(FromPeers)
-      case start: LocalVotesSource.FromGenesis =>
-        val localHistory =
-          java.time.Duration.between(start.foundingRecordTime.toInstant, firstIngested.toInstant)
-        if (localHistory.compareTo(maxLocalHistory.asJava) > 0) {
-          logger.info(
-            s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
-              s"but that is more than $maxLocalHistory before the vote store started ingesting at $firstIngested: " +
-              "backfilling from peers instead of reading that much update history"
-          )
-          Some(FromPeers)
-        } else if (start.ingestedUpTo.exists(_ >= firstIngested)) {
-          Some(FromLocalHistory(start))
-        } else {
-          logger.debug(
-            s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
-          )
+    local.historyStart().map { start =>
+      VotesStoreBackfilling
+        .chooseSource(isFoundingSv, start, firstIngested, maxLocalHistory) match {
+        case WaitFor(reason) =>
+          logger.debug(s"$reason, waiting")
           None
-        }
+        case Use(source, reason) =>
+          logger.info(s"Backfilling the vote store $source: $reason")
+          Some(source)
+      }
     }
 
   private def localStep(
@@ -262,14 +247,72 @@ class VotesStoreBackfilling(
 object VotesStoreBackfilling {
   val description = "VotesStoreBackfilling"
 
-  private sealed trait BackfillingSource extends Product with Serializable
-  private case object FromPeers extends BackfillingSource {
+  private[votesbackfilling] sealed trait BackfillingSource extends Product with Serializable
+  private[votesbackfilling] case object FromPeers extends BackfillingSource {
     override def toString: String = "from peers"
   }
-  private final case class FromLocalHistory(start: LocalVotesSource.FromGenesis)
+  private[votesbackfilling] final case class FromLocalHistory(start: LocalVotesSource.FromGenesis)
       extends BackfillingSource {
     override def toString: String = "from the update history"
   }
+
+  private[votesbackfilling] sealed trait SourceChoice extends Product with Serializable
+  private[votesbackfilling] final case class WaitFor(reason: String) extends SourceChoice
+  private[votesbackfilling] final case class Use(source: BackfillingSource, reason: String)
+      extends SourceChoice
+
+  /** Chooses where to read the vote results before `firstIngested` from.
+    *
+    * The update history of this Scan is only used on the founding SV: its Scan ingests from the founding
+    * transaction on, and never copies update history from elsewhere, so an update history that starts with
+    * the founding transaction has every update between that and `firstIngested`.
+    * The update history of any other Scan may start with the founding transaction as well, but be
+    * incomplete after it, e.g., while it is being loaded from bulk storage.
+    *
+    * Even on the founding SV, the update history is not used if
+    * - it does not start with the founding transaction in the current migration id (see
+    *   [[LocalVotesSource.NotFromGenesis]]), e.g., after a hard synchronizer migration, or once it is pruned, or
+    * - the founding transaction is more than `maxLocalHistory` before `firstIngested`.
+    *
+    * @param isFoundingSv whether this is the Scan of the SV that founded the network
+    * @param localHistoryStart where the update history of this Scan starts
+    */
+  private[votesbackfilling] def chooseSource(
+      isFoundingSv: Boolean,
+      localHistoryStart: LocalVotesSource.HistoryStart,
+      firstIngested: CantonTimestamp,
+      maxLocalHistory: NonNegativeFiniteDuration,
+  ): SourceChoice =
+    localHistoryStart match {
+      case _ if !isFoundingSv =>
+        Use(FromPeers, "this is not the Scan of the founding SV")
+      case LocalVotesSource.NotIngested =>
+        WaitFor("The update history has not ingested anything yet")
+      case LocalVotesSource.NotFromGenesis =>
+        Use(
+          FromPeers,
+          "the update history does not start with the founding transaction in the current migration id",
+        )
+      case start: LocalVotesSource.FromGenesis =>
+        val localHistory =
+          java.time.Duration.between(start.foundingRecordTime.toInstant, firstIngested.toInstant)
+        if (localHistory.compareTo(maxLocalHistory.asJava) > 0)
+          Use(
+            FromPeers,
+            s"the update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+              s"but that is more than $maxLocalHistory before the vote store started ingesting at $firstIngested, " +
+              "which is too much update history to read",
+          )
+        else if (start.ingestedUpTo.exists(_ >= firstIngested))
+          Use(
+            FromLocalHistory(start),
+            s"the update history starts with the founding transaction at ${start.foundingRecordTime}",
+          )
+        else
+          WaitFor(
+            s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo})"
+          )
+    }
 
   private sealed trait State extends Product with Serializable
   private case object NotStarted extends State

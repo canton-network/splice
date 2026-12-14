@@ -113,14 +113,14 @@ class CheckAcsSnapshotsVotesTest(unittest.TestCase):
         self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
 
     def test_reports_where_vote_results_differ_between_versions(self) -> None:
-        changed = [dict(r, completedAt="2026-01-01T00:00:00.000000Z") if i == 0 else r
+        changed = [dict(r, completedAt="2026-01-01T00:00:01Z") if i == 0 else r
                    for i, r in enumerate(self.results)]
         votes = self.fetch(FakeScan(self.module, self.results, changed))
         with self.assertLogs(self.module.log, level="ERROR") as logs:
             self.assertFalse(self.module.compare_vote_versions({"scan": votes}))
         output = "\n".join(logs.output)
         self.assertIn("1 differ in content: 00cid1", output)
-        self.assertIn('at .completedAt: v0 has "2026-01-01T00:00:00Z", v1 has "2026-01-01T00:00:00.000000Z"', output)
+        self.assertIn('at .completedAt: v0 has "2026-01-01T00:00:00Z", v1 has "2026-01-01T00:00:01Z"', output)
         self.assertNotIn("only in", output)
 
     def test_ignores_the_notation_of_numbers_when_comparing_versions(self) -> None:

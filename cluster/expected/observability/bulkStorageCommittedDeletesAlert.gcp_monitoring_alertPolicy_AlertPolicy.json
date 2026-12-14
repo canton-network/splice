@@ -1,0 +1,43 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "alertStrategy": {
+      "autoClose": "3600s",
+      "notificationChannelStrategies": [
+        {
+          "notificationChannelNames": [
+            null
+          ],
+          "renotifyInterval": "14400s"
+        }
+      ]
+    },
+    "combiner": "OR",
+    "conditions": [
+      {
+        "conditionPrometheusQueryLanguage": {
+          "duration": "0s",
+          "evaluationInterval": "60s",
+          "query": "sum by (bucket_name) (increase(storage_googleapis_com:api_request_count{monitored_resource=\"gcs_bucket\", method=\"DeleteObject\", bucket_name=~\"mock-.*-bulk-committed\", bucket_name!=\"mock-sv-bulk-committed\"}[10m])) > 0"
+        },
+        "displayName": "Objects deleted from a committed bulk storage bucket in mock"
+      }
+    ],
+    "displayName": "Objects deleted from a committed bulk storage bucket in mock",
+    "documentation": {
+      "content": "Scan never deletes objects from a committed bulk storage bucket, so the history in the bucket was deleted by someone or something else.\n\nThe deleted objects are soft deleted and can be restored during the retention period of the soft delete policy of the bucket: `gcloud storage ls --soft-deleted gs://<bucket>/**` and `gcloud storage restore`.\n\nThe Cloud Audit Logs of the bucket tell who deleted them, if data access logging is enabled.",
+      "mimeType": "text/markdown",
+      "subject": "Objects deleted from a committed bulk storage bucket in mock"
+    },
+    "notificationChannels": [
+      null
+    ],
+    "userLabels": {
+      "cluster": "mock"
+    }
+  },
+  "name": "bulkStorageCommittedDeletesAlert",
+  "provider": "",
+  "type": "gcp:monitoring/alertPolicy:AlertPolicy"
+}

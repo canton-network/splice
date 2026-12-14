@@ -82,7 +82,7 @@ case class ScanStorageConfig(
   ): CantonTimestamp = {
     val rtHours = upToRecordTime.toInstant.atZone(ZoneOffset.UTC).getHour
     val hourForSnapshot = timesToDoSnapshot(periodHours)
-      .find(_ <= rtHours)
+      .findLast(_ <= rtHours)
       .getOrElse(
         throw new RuntimeException(
           s"Unexpectedly could not find a time for a snapshot before ${rtHours}"

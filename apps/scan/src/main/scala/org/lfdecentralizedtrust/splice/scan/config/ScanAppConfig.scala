@@ -107,7 +107,17 @@ final case class BulkStorageConfig(
     debugObjectsToNotCommit: Seq[String] = Seq.empty,
     backfilling: BulkStorageBackfillingConfig = BulkStorageBackfillingConfig(),
     updateHistoryLoad: UpdateHistoryLoadConfig = UpdateHistoryLoadConfig(),
-)
+) {
+
+  /** Whether this Scan has bulk storage: both buckets are configured. */
+  private[this] def isConfigured: Boolean = staging.isDefined && committed.isDefined
+
+  /** Whether this Scan loads its update history from bulk storage, which
+    * needs bulk storage. A Scan without it backfills its update history from
+    * peers as configured.
+    */
+  def loadsUpdateHistory: Boolean = updateHistoryLoad.enabled && isConfigured
+}
 
 /** @param miningRoundsCacheTimeToLiveOverride Intended only for testing!
   *                                            By default depends on the `tickDuration` of rounds. This setting overrides that.
@@ -154,8 +164,8 @@ case class ScanAppBackendConfig(
     votesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
     votesStoreBackfillingPageSize: Int = 100,
-    // A scan whose update history starts with the founding transaction of the network copies the votes
-    // from there instead of from its peers, if that is at most this much history to read.
+    // The scan of the founding SV copies the votes from its update history instead of from its peers,
+    // if that starts with the founding transaction of the network and is at most this much history to read.
     votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
     cache: ScanCacheConfig = ScanCacheConfig(),

@@ -107,6 +107,7 @@
           "name": "splice-node-migration-6"
         }
       },
+      "maxUpdateFailures": 20,
       "retryMaxBackoffDurationSeconds": 900,
       "retryOnUpdateConflict": true,
       "serviceAccountName": "sv-canton.sv-migration-6-sa",

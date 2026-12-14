@@ -85,6 +85,7 @@ case class ValidatorDecentralizedSynchronizerConfig(
       * By default (when a URL is not specified), the list of sequencer URLs will be read from Scan.
       * Deprecated for non-SV validators;
       * use `trustedSynchronizerConfig` with a single SV name and threshold 1 instead.
+      * Ignored for SV validators, as the SV app manages the connection to the SV's own sequencer.
       */
     // TODO(#8730) remove completely for 0.12.0
     url: Option[String] = None,
@@ -210,7 +211,6 @@ case class ValidatorAppBackendConfig(
     deduplicationDuration: PositiveDurationSeconds = PositiveDurationSeconds.ofHours(24),
     txLogBackfillEnabled: Boolean = true,
     txLogBackfillBatchSize: Int = 100,
-    disableSvValidatorBftSequencerConnection: Boolean = false,
     // The maximum delay before submitting a package vetting
     // change. The actual delay will be chosen randomly (uniformly
     // distributed between 0 and the maximum delay) to ensure that not
@@ -225,6 +225,7 @@ case class ValidatorAppBackendConfig(
     // `latestPackagesOnly=true` is intended for LocalNet testing only and is not supported in production
     latestPackagesOnly: Boolean = false,
     acsStoreDescriptorUserVersion: Option[Long] = None,
+    partyToParticipantStoreDescriptorUserVersion: Option[Long] = None,
     additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]] = Map.empty,
     // Set to false to disable the DB-level exclusive lock that prevents two validator instances
     // from running concurrently against the same database.  Only disable for migration scenarios

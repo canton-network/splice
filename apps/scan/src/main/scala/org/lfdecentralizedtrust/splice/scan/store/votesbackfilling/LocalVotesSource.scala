@@ -35,8 +35,9 @@ object LocalVotesSource {
   /** The update history has not ingested anything yet, so it is not known where it starts. */
   case object NotIngested extends HistoryStart
 
-  /** The update history starts later than the network, e.g., because the SV joined later, or
-    * because the participant was pruned before this Scan started ingesting.
+  /** The update history does not start with the founding transaction of the network in the current
+    * migration id, e.g., because the SV joined later, because the participant was pruned before this Scan
+    * started ingesting, or because the network went through a hard synchronizer migration.
     */
   case object NotFromGenesis extends HistoryStart
 

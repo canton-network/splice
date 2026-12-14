@@ -113,6 +113,7 @@
           "name": "splice-node-active"
         }
       },
+      "maxUpdateFailures": 20,
       "retryMaxBackoffDurationSeconds": 900,
       "retryOnUpdateConflict": true,
       "serviceAccountName": "sv.sv-1-sa",

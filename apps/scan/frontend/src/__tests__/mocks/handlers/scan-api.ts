@@ -13,10 +13,13 @@ import {
   LookupEntryByPartyResponse,
   GetOpenAndIssuingMiningRoundsResponse,
   FeatureSupportResponse,
+  ListDsoRulesVoteRequestsResponse,
+  ListVoteRequestByTrackingCidResponse,
+  LookupDsoRulesVoteRequestResponse,
 } from '@canton-network/scan-openapi';
 
 import { config } from '../../setup/config';
-import { getAmuletRulesResponse } from '../data';
+import { getAmuletRulesResponse, voteRequest } from '../data';
 import { Instrument } from '@canton-network/token-metadata-openapi';
 
 const amuletNameServiceAcronym = config.spliceInstanceNames.nameServiceNameAcronym;
@@ -393,6 +396,26 @@ export const buildScanMock = (baseScanUrl: string): HttpHandler[] => {
       }
     ),
     validatorLicensesHandler(scanUrl),
+    http.get(`${scanUrl}/v0/admin/sv/voterequests`, () => {
+      return HttpResponse.json<ListDsoRulesVoteRequestsResponse>({
+        dso_rules_vote_requests: [voteRequest],
+      });
+    }),
+    http.post(`${scanUrl}/v0/voterequest`, () => {
+      return HttpResponse.json<ListVoteRequestByTrackingCidResponse>({
+        vote_requests: [voteRequest],
+      });
+    }),
+    http.get<{ id: string }, null, LookupDsoRulesVoteRequestResponse>(
+      `${scanUrl}/v0/voterequests/:id`,
+      ({ params }) => {
+        if (params.id === voteRequest.contract_id) {
+          return HttpResponse.json({ dso_rules_vote_request: voteRequest });
+        } else {
+          return new HttpResponse(null, { status: 404 });
+        }
+      }
+    ),
     http.all('*', ({ request }) => {
       console.error(`unhandled ${request.method} ${request.url}`);
     }),

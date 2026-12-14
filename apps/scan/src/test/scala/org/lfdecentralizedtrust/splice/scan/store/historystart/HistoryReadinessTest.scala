@@ -47,4 +47,43 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
         .map(_ shouldBe true)
     }
   }
+
+  "isUpdateHistoryLoaded" should {
+    "be true from genesis, or once the load is complete" in {
+      forEvery(
+        Table(
+          ("case", "start", "updateHistoryLoadComplete", "expected"),
+          (
+            "be false while the history start is not determined",
+            Option.empty[HistoryStart],
+            true,
+            false,
+          ),
+          (
+            "be true when the history starts at genesis, without a load",
+            Some(HistoryStart.Genesis),
+            false,
+            true,
+          ),
+          (
+            "wait for the load when the history starts after genesis",
+            Some(from),
+            false,
+            false,
+          ),
+          (
+            "be true once the load is complete when the history starts after genesis",
+            Some(from),
+            true,
+            true,
+          ),
+        )
+      ) { (_, start, updateHistoryLoadComplete, expected) =>
+        new FakeHistoryReadiness(
+          start = start,
+          updateHistoryLoadComplete = updateHistoryLoadComplete,
+        ).isUpdateHistoryLoaded.futureValue shouldBe expected
+      }
+    }
+  }
 }

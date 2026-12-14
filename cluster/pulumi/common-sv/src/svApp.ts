@@ -40,16 +40,6 @@ export function valuesForSvApp(
   pvc: object;
   permissionedSynchronizer?: boolean;
 } {
-  const bftSequencerConnectionEnvVars =
-    !config.participant || config.participant.bftSequencerConnection
-      ? []
-      : [
-          {
-            name: 'ADDITIONAL_CONFIG_NO_BFT_SEQUENCER_CONNECTION',
-            value: 'canton.sv-apps.sv.bft-sequencer-connection = false',
-          },
-        ];
-
   const mediatorPruningConfig = config.pruning?.mediator?.enabled
     ? [
         {
@@ -90,7 +80,6 @@ export function valuesForSvApp(
         ]
       : [];
   const additionalEnvVars = (config.svApp?.additionalEnvVars || [])
-    .concat(bftSequencerConnectionEnvVars)
     .concat(mediatorPruningConfig)
     .concat(cantonBftPruningConfig)
     .concat(additionalPackagesToUnvetConfig)

@@ -263,6 +263,20 @@ dso_acs_store
   constraint dso_acs_store_pkey PRIMARY KEY (event_number)
   constraint dso_acs_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
 
+dso_rules_store
+  store_id integer not null
+  record_time bigint not null
+  synchronizer_id text not null
+  update_id text not null
+  event_number integer not null
+  contract_id text not null
+  package_id text not null
+  payload jsonb not null
+  payload_format smallint not null
+  error text
+  constraint dso_rules_store_pkey PRIMARY KEY (store_id, contract_id)
+  constraint dso_rules_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
 dso_txlog_store
   store_id integer not null
   migration_id integer not null
@@ -326,6 +340,26 @@ key_value_store
   store_id integer not null
   constraint fk_store_id FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
   constraint uc_key_value_store PRIMARY KEY (store_id, key)
+
+party_to_participant_participant_counts
+  store_id integer not null
+  participant text not null
+  num_parties bigint not null
+  constraint party_to_participant_participant_counts_pkey PRIMARY KEY (store_id, participant)
+  constraint party_to_participant_participant_counts_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
+party_to_participant_party_counts
+  store_id integer not null
+  num_parties bigint not null
+  constraint party_to_participant_party_counts_pkey PRIMARY KEY (store_id)
+  constraint party_to_participant_party_counts_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
+
+party_to_participant_store
+  store_id integer not null
+  party text not null
+  participants text[] not null
+  constraint party_to_participant_store_pkey PRIMARY KEY (store_id, party)
+  constraint party_to_participant_store_store_id_fkey FOREIGN KEY (store_id) REFERENCES store_descriptors(id)
 
 round_party_totals
   store_id integer not null

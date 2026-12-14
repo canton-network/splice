@@ -45,60 +45,6 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       "pruning.update-history.enabled cannot be set yet"
     )
   }
-  "disableSvValidatorBftSequencerConnection" should {
-    "be rejected if svValidator is not true" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.aliceValidator.disable-sv-validator-bft-sequencer-connection = true
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "disableSvValidatorBftSequencerConnection must not be set for non-sv validators"
-      )
-    }
-    "be rejected if sequencer url is not set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "disableSvValidatorBftSequencerConnection must be set together with domains.global.url"
-      )
-    }
-    "be rejected if set to false and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "domains.global.url must not be set for an SV unless disableSvValidatorBftSequencerConnection is also set"
-      )
-    }
-    "be accepted if set to false for non-sv validator and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.aliceValidator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig) shouldBe a[Right[?, ?]]
-    }
-    "be accepted if set to true for sv validator and url is set" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.validator-apps.sv1Validator.disable-sv-validator-bft-sequencer-connection = true
-      |canton.validator-apps.sv1Validator.domains.global.url = "http://example.com"
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig) shouldBe a[Right[?, ?]]
-    }
-  }
 
   "loading update history from bulk storage" should {
     "be rejected without bulk storage buckets" in {
@@ -567,19 +513,9 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
     }
 
     "reject schemes the crypto provider does not allow" in {
-      withOverrides("required-signing-key-specs = [ml-dsa-65]").left.value.toString should include(
-        "required-signing-key-specs contains ML-DSA-65"
+      withOverrides("required-crypto-key-formats = [symbolic]").left.value.toString should include(
+        "required-crypto-key-formats contains Symbolic"
       )
-    }
-
-    "accept experimental schemes with enable-experimental-crypto" in {
-      withOverrides(
-        """
-          |required-signing-algorithm-specs = [ed-25519, ml-dsa-65]
-          |required-signing-key-specs = [ec-curve-25519, ml-dsa-65]
-          |enable-experimental-crypto = true
-          |""".stripMargin
-      ) shouldBe a[Right[?, ?]]
     }
 
     "reject unknown keys" in {

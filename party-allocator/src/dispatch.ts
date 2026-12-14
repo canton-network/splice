@@ -22,7 +22,6 @@ export async function dispatch<T>(
     wake = undefined;
     w?.();
   };
-  // eslint-disable-next-line no-constant-condition
   while (true) {
     while (inFlight >= limit()) {
       await waitForCompletion();

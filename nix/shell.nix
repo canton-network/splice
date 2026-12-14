@@ -100,7 +100,7 @@ let
     python3Packages.requests-toolbelt
     python3Packages.sphinx-rtd-theme
     python3Packages.sphinx-copybutton
-    python3Packages.sphinxcontrib-openapi
+    python3.pkgs.sphinxcontrib-openapi
     python3Packages.sphinx-autobuild
     python3Packages.waitress
     python3.pkgs.pip  # TODO(DACH-NY/canton-network-internal#565): Remove this once we switch to poetry

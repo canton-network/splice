@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.logging.{LogEntry, SuppressionRule}
@@ -140,6 +141,9 @@ class BulkStorageCommitFromStagingTest
       triggerCopyFlowAndAssertCompletion(flow)
 
       assertObjectsMoved(stagingS3Connection, committedS3Connection, objsWithDigests)
+      withClue("checksum requests per scan, no check after the agreement: ") {
+        mockScanConnections.checksumRequestsPerScan.filter(_ > 1) shouldBe empty
+      }
     }
 
     "check more objects than one request may carry in batches, and commit them all" in {
@@ -154,6 +158,10 @@ class BulkStorageCommitFromStagingTest
         committedS3Connection,
         objsWithDigests,
         mockScanConnections,
+        config = appConfig.copy(
+          maxParallelObjectCopy = PositiveInt.tryCreate(50),
+          maxParallelObjectDelete = PositiveInt.tryCreate(50),
+        ),
       )
 
       triggerCopyFlowAndAssertCompletion(flow, completionTimeout = 20.seconds)
@@ -412,6 +420,9 @@ class BulkStorageCommitFromStagingTest
       private val answerForRequestedKeys = new AtomicBoolean(false)
       private val checksumByKey = objsWithDigests.map(obj => obj.key -> obj.checksum).toMap
       val largestRequest = new AtomicInteger(0)
+      private val checksumRequests: Seq[AtomicInteger] =
+        Seq.fill(nrResponses)(new AtomicInteger(0))
+      def checksumRequestsPerScan: Seq[Int] = checksumRequests.map(_.get())
 
       private val singleScanConnections: Seq[SingleScanConnection] =
         Seq.range(0, nrResponses).map { i =>
@@ -433,6 +444,7 @@ class BulkStorageCommitFromStagingTest
             )
           ).thenAnswer { (_: CantonTimestamp, _: BulkObjectKind, keys: Seq[String]) =>
             largestRequest.accumulateAndGet(keys.size, math.max).discard
+            checksumRequests(i).incrementAndGet().discard
             responses(i).get() match {
               case Some((false, _)) =>
                 Future.failed[GetBulkObjectChecksumsResponse](

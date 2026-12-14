@@ -219,6 +219,20 @@ class ScanHistoryBackfillingIntegrationTest
       }
     }
 
+    clue("SV1 scan stores the current DsoRules in its DsoRules store") {
+      // The current DsoRules was created after SV1 scan started ingesting: the executed vote and
+      // the onboarding of SV2 both replaced the DsoRules.
+      eventually() {
+        val dsoRules = sv1Backend.getDsoInfo().dsoRules
+        val stored = sv1ScanBackend.appState.dsoRulesStore
+          .lookupByContractId(dsoRules.contractId.contractId)
+          .futureValue
+          .value
+        stored.error shouldBe None
+        DsoRules.fromJson(stored.payload) shouldBe dsoRules.payload
+      }
+    }
+
     clue(
       "The founder records genesis as its history start; SV2 records none while its backfill runs"
     ) {

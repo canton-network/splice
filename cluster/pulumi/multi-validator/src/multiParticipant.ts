@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
-import { generatePortSequence } from '@canton-network/splice-pulumi-common';
+import {
+  generatePortSequence,
+  renderPurgeObsoleteTopologyCantonConfig,
+} from '@canton-network/splice-pulumi-common';
 import { numNodesPerInstance } from '@canton-network/splice-pulumi-common/src/config/multiValidatorConfig';
 
 import { BaseMultiNodeArgs, MultiNodeDeployment } from './multiNodeDeployment';
@@ -13,6 +16,11 @@ export class MultiParticipant extends MultiNodeDeployment {
       { name: 'lg', id: 1 },
       { name: 'adm', id: 2 },
     ]);
+
+    const purgeObsoleteTopology = renderPurgeObsoleteTopologyCantonConfig(
+      args.config.purgeObsoleteTopology,
+      'participant_INDEX'
+    );
 
     super(
       name,
@@ -94,7 +102,17 @@ export class MultiParticipant extends MultiNodeDeployment {
        * GCTimeRatio - dedicate more cpi time to GC compared to default usage to keep heap low (~16% vs default 8%)
        * */
       '-XX:+UnlockExperimentalVMOptions -XX:-G1UseAdaptiveIHOP -XX:G1MixedGCLiveThresholdPercent=12 -XX:G1HeapWastePercent=2 -XX:InitiatingHeapOccupancyPercent=10 -XX:GCTimeRatio=6',
-      args.config.extraParticipantEnvVars
+      [
+        ...(purgeObsoleteTopology !== undefined
+          ? [
+              {
+                name: 'MULTI_PARTICIPANT_ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY',
+                value: purgeObsoleteTopology,
+              },
+            ]
+          : []),
+        ...args.config.extraParticipantEnvVars,
+      ]
     );
   }
 }

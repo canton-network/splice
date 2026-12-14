@@ -38,7 +38,8 @@ object RetryFor {
     * Retries a bounded number of times.
     */
   val WaitingOnInitDependency: RetryFor = RetryFor(
-    maxRetries = 120,
+    // TODO(#9051): Lower to 120 again once simtime tests no longer initialize the SV nodes one at a time.
+    maxRetries = 150,
     initialDelay = 200.millis,
     maxDelay = 5.seconds,
     resetRetriesAfter = None,

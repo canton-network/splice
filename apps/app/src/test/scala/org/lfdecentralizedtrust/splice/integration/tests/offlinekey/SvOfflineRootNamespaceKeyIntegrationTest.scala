@@ -85,6 +85,9 @@ class SvOfflineRootNamespaceKeyIntegrationTest
     instanceHasNoRootNamespaceKey(participantClient)
     instanceHasNoRootNamespaceKey(sequencerClient)
     instanceHasNoRootNamespaceKey(mediatorClient)
+    eventually() {
+      scan.listBftSequencers() should not be empty
+    }
   }
 
   private def synchronizerProtocolVersion(implicit

@@ -8,10 +8,19 @@ import { GovernanceReadClient } from '../contexts/GovernanceReadClientContext';
 /**
  * Serves the governance read API from Scan instead of the SV app.
  * Argument-to-request mapping mirrors the operator implementation in `SvAdminServiceContext.tsx`.
+ *
+ * Vote requests and vote results come from Scan's external `/v1` endpoints and are converted to
+ * the SV app's response shapes. Vote results are in the `ledger_api_json` encoding, which the
+ * daml.js decoders read as is.
  */
 export const scanGovernanceReadClient = (scan: openapi.ScanApi): GovernanceReadClient => ({
-  listDsoRulesVoteRequests: () => scan.listDsoRulesVoteRequests(),
-  listVoteRequestResults: (
+  listDsoRulesVoteRequests: async () => {
+    const { vote_requests } = await scan.listVoteRequestsV1();
+    return { dso_rules_vote_requests: vote_requests };
+  },
+  // Unlike the SV app, Scan fails these two requests with 503 until it holds all vote results of
+  // the network.
+  listVoteRequestResults: async (
     limit,
     actionName,
     requester,
@@ -19,22 +28,29 @@ export const scanGovernanceReadClient = (scan: openapi.ScanApi): GovernanceReadC
     effectiveTo,
     accepted,
     pageToken
-  ) =>
-    scan.listVoteRequestResults({
-      actionName,
-      accepted,
-      requester,
-      effectiveFrom,
-      effectiveTo,
-      limit,
-      pageToken,
-    }),
+  ) => {
+    const { vote_results, next_page_token } = await scan.listVoteResultsV1({
+      filters: voteResultsFilters({ actionName, requester, effectiveFrom, effectiveTo, accepted }),
+      page_size: limit,
+      page_token: pageToken,
+    });
+    return {
+      dso_rules_vote_results: vote_results.map(result => result.vote_result),
+      next_page_token,
+    };
+  },
   countVoteRequestResults: (accepted, effectiveTo) =>
-    scan.countVoteRequestResults({ accepted, effectiveTo }),
-  lookupDsoRulesVoteRequest: voteRequestContractId =>
-    scan.lookupDsoRulesVoteRequest(voteRequestContractId),
-  listVoteRequestsByTrackingCid: voteRequestContractIds =>
-    scan.listVoteRequestsByTrackingCid({ vote_request_contract_ids: voteRequestContractIds }),
+    scan.countVoteResultsV1(voteResultsFilters({ accepted, effectiveTo })),
+  lookupDsoRulesVoteRequest: async trackingCid => {
+    const { vote_request } = await scan.lookupVoteRequestV1(trackingCid);
+    return { dso_rules_vote_request: vote_request };
+  },
+  // Scan has no batch lookup; the open vote requests are few, so filter the full list.
+  listVoteRequestsByTrackingCid: async trackingCids => {
+    const { vote_requests } = await scan.listVoteRequestsV1();
+    const wanted = new Set(trackingCids);
+    return { vote_requests: vote_requests.filter(c => wanted.has(trackingCidOf(c))) };
+  },
   getPreviousSvRewardWeight: (svParty, effectiveBefore) =>
     scan.getPreviousSvRewardWeight({ svParty, effectiveBefore }),
   lookupFeaturedAppRightByContractId: contractId =>
@@ -68,4 +84,21 @@ export const scanGovernanceReadClient = (scan: openapi.ScanApi): GovernanceReadC
   // TODO(#8296): add the viewer's SV identity (sv_user, sv_party_id): the SV the wallet user
   // chose from their delegations. Until then there is no viewer and no "you" in the UI.
   getDsoInfo: () => scan.getDsoInfoV1(),
+});
+
+const trackingCidOf = (voteRequest: openapi.Contract): string =>
+  (voteRequest.payload as { trackingCid?: string | null }).trackingCid ?? voteRequest.contract_id;
+
+const voteResultsFilters = (filters: {
+  actionName?: string;
+  requester?: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+  accepted?: boolean;
+}): openapi.VoteResultsFiltersV1 => ({
+  action_name: filters.actionName,
+  requester: filters.requester,
+  effective_from: filters.effectiveFrom === undefined ? undefined : new Date(filters.effectiveFrom),
+  effective_to: filters.effectiveTo === undefined ? undefined : new Date(filters.effectiveTo),
+  accepted: filters.accepted,
 });

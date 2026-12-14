@@ -81,8 +81,8 @@ describe('SV UI in dApp mode', () => {
       },
     };
     server.use(
-      http.get(`${scanUrl}/v0/voterequests/:id`, () =>
-        HttpResponse.json({ dso_rules_vote_request: withSvVote })
+      http.get(`${scanUrl}/v1/vote-requests/:trackingCid`, () =>
+        HttpResponse.json({ vote_request: withSvVote })
       )
     );
     renderDappApp(`/governance/proposals/${activeProposalCid}`);

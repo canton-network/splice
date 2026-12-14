@@ -8,7 +8,14 @@ import * as _ from 'lodash';
 import { Resource } from '@pulumi/pulumi';
 
 import { CnChartVersion } from './artifacts';
-import { clusterSmallDisk, CloudSqlConfig, config, SplicePostgresConfig } from './config';
+import {
+  clusterIsResetPeriodically,
+  clusterProdLike,
+  clusterSmallDisk,
+  CloudSqlConfig,
+  config,
+  SplicePostgresConfig,
+} from './config';
 import { spliceConfig } from './config/config';
 import { GcpProject } from './config/gcpConfig';
 import {
@@ -16,6 +23,7 @@ import {
   infraKubernetesScheduling,
   SpliceCustomResourceOptions,
 } from './helm';
+import { tunedSettingsForMemory } from './postgresTuning';
 import { installPostgresPasswordSecret } from './secrets';
 import { standardStorageClassName } from './storage/storageClass';
 import { CLUSTER_BASENAME, ExactNamespace, GCP_ZONE } from './utils';
@@ -368,6 +376,9 @@ type PostgresChartValues = Partial<{
     volumeStorageClass: string;
     pvcTemplateName: string;
     maxWalSize: string;
+    // Additional postgres server settings, passed as `-c name=value`. They take precedence over the
+    // settings derived from the memory limit.
+    extraSettings: Record<string, string>;
     dataSource: pulumi.Input<k8s.types.input.core.v1.TypedLocalObjectReference>;
   }>;
   appsAffinityAndTolerations: unknown;
@@ -429,6 +440,10 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
       { limits: { memory: '12Gi' }, requests: { cpu: '0.5', memory: '1Gi' } },
       values?.resources || {}
     );
+    const extraSettings: Record<string, string> = {
+      ...tunedSettingsForMemory(resources.limits.memory, maxConnections),
+      ...(values?.db?.extraSettings ?? {}),
+    };
     const kubernetesScheduling = useinfraKubernetesScheduling
       ? infraKubernetesScheduling
       : appsKubernetesScheduling;
@@ -491,6 +506,10 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
                     `max_connections=${maxConnections}`,
                     '-c',
                     `max_wal_size=${maxWalSize}`,
+                    ...Object.entries(extraSettings).flatMap(([name, value]) => [
+                      '-c',
+                      `${name}=${value}`,
+                    ]),
                   ],
                   env: [
                     {
@@ -515,13 +534,38 @@ export class SplicePostgres extends pulumi.ComponentResource implements Postgres
                   },
                   ports: [{ containerPort: 5432, name: 'postgresdb', protocol: 'TCP' }],
                   resources,
-                  volumeMounts: [{ mountPath: '/var/lib/postgresql/data', name: pvcTemplateName }],
+                  volumeMounts: [
+                    { mountPath: '/var/lib/postgresql/data', name: pvcTemplateName },
+                    { mountPath: '/dev/shm', name: 'dshm' },
+                  ],
+                },
+              ],
+              volumes: [
+                {
+                  name: 'dshm',
+                  emptyDir: {
+                    medium: 'Memory',
+                    // Kubernetes only gives a container 64MB of /dev/shm, which postgres uses for the memory of
+                    // parallel queries. Counts towards the container memory limit.
+                    sizeLimit: '1Gi',
+                  },
                 },
               ],
               restartPolicy: 'Always',
               ...kubernetesScheduling,
             },
           },
+          // Delete the PVCs together with the StatefulSet. Otherwise Kubernetes keeps them, and a later
+          // `pulumi up` reattaches a volume holding the previous password hash, which no longer matches
+          // the newly generated password.
+          ...(!clusterProdLike || clusterIsResetPeriodically
+            ? {
+                persistentVolumeClaimRetentionPolicy: {
+                  whenDeleted: 'Delete',
+                  whenScaled: 'Retain',
+                },
+              }
+            : {}),
           volumeClaimTemplates: [
             {
               metadata: { name: pvcTemplateName },

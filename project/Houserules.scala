@@ -14,6 +14,9 @@ object JvmRulesPlugin extends AutoPlugin {
 
   override def projectSettings =
     Seq(
+      incOptions ~= (o =>
+        o.withIgnoredScalacOptions(o.ignoredScalacOptions :+ "-P:semanticdb:targetroot:.*")
+      ),
       javacOptions ++= Seq("-encoding", "UTF-8", "-Werror"),
       scalacOptions ++= Seq("-encoding", "UTF-8", "-language:postfixOps"),
       scalacOptions ++= {

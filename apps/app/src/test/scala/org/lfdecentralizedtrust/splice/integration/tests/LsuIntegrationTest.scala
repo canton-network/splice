@@ -90,14 +90,23 @@ class LsuIntegrationTest
 
   private val successorPv = ProtocolVersion.v38
 
-  // Narrower than the defaults, but covers all keys used in this test (all Ed25519/Curve25519).
+  // Narrower than the defaults (e.g., we remove EcSecp256k1)
+  // but covers all keys used in this test (sv-4 uses MlDsa65)
   private val successorSigningSpecs = RequiredSigningSpecs(
     algorithms = NonEmpty(
       Set,
       SigningAlgorithmSpec.Ed25519: SigningAlgorithmSpec,
       SigningAlgorithmSpec.EcDsaSha256,
+      SigningAlgorithmSpec.EcDsaSha384,
+      SigningAlgorithmSpec.MlDsa65,
     ),
-    keys = NonEmpty(Set, SigningKeySpec.EcCurve25519: SigningKeySpec, SigningKeySpec.EcP256),
+    keys = NonEmpty(
+      Set,
+      SigningKeySpec.EcCurve25519: SigningKeySpec,
+      SigningKeySpec.EcP256,
+      SigningKeySpec.EcP384,
+      SigningKeySpec.MlDsa65,
+    ),
   )
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
@@ -236,7 +245,6 @@ class LsuIntegrationTest
           updatedConfig
         )
       })
-      .withSvBftSequencerConnectionDisabled()
       .withAmuletPrice(walletAmuletPrice)
       .withManualStart
 
@@ -823,6 +831,14 @@ class LsuIntegrationTest
             }
           }
           sv4ValidatorBackend.validatorAutomation.trigger[ReceiveFaucetCouponTrigger].resume()
+          clue("Scan lists the sv-4 sequencer of the new synchronizer") {
+            eventually(3.minutes) {
+              forExactly(1, sv1ScanBackend.listDsoSequencers().loneElement.sequencers) { s =>
+                s.svName shouldBe sv4Backend.config.onboarding.value.name
+                s.serial shouldBe newSynchronizerSerial.value.toLong
+              }
+            }
+          }
           clue("Validator also connects to the sv-4 sequencer") {
             eventually(60.seconds) {
               val clientWithAdminToken = aliceValidatorBackend.participantClientWithAdminToken

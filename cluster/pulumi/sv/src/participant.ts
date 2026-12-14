@@ -16,6 +16,7 @@ import {
   installSpliceHelmChart,
   loadYamlFromFile,
   persistentHeapDumpsPvc,
+  renderPurgeObsoleteTopologyCantonConfig,
   SPLICE_ROOT,
   spliceConfig,
   SpliceCustomResourceOptions,
@@ -106,6 +107,11 @@ function installParticipantChart(
     ? getParticipantKmsHelmResources(xns, participant.kms)
     : { kmsValues: {}, kmsDependencies: [] };
 
+  const purgeObsoleteTopology = renderPurgeObsoleteTopologyCantonConfig(
+    participant?.purgeObsoleteTopology ?? { enabled: false },
+    'participant'
+  );
+
   const values: ChartValues = {
     ...defaultValues,
     persistence: {
@@ -127,6 +133,9 @@ function installParticipantChart(
     additionalEnvVars: [
       ...(kmsValues.additionalEnvVars ?? []),
       ...(participant?.additionalEnvVars ?? []),
+      ...(purgeObsoleteTopology !== undefined
+        ? [{ name: 'ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY', value: purgeObsoleteTopology }]
+        : []),
     ],
     logLevel: logging?.cantonLogLevel,
     logLevelStdout: logging?.cantonStdoutLogLevel,

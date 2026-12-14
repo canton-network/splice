@@ -1,26 +1,12 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-import {
-  CLUSTER_HOSTNAME,
-  DecentralizedSynchronizerMigrationConfig,
-  EnvVarConfig,
-} from '@canton-network/splice-pulumi-common';
+import { EnvVarConfig } from '@canton-network/splice-pulumi-common';
 
 import { SingleSvConfiguration } from './singleSvConfig';
 
-export function valuesForSvValidatorApp(
-  decentralizedSynchronizerMigrationConfig: DecentralizedSynchronizerMigrationConfig,
-  config: SingleSvConfiguration
-): {
-  synchronizer?: {
-    connectionType: string;
-    url: string;
-  };
+export function valuesForSvValidatorApp(config: SingleSvConfiguration): {
   additionalEnvVars: EnvVarConfig[];
 } {
-  const decentralizedSynchronizerUrl = `https://sequencer-${decentralizedSynchronizerMigrationConfig.active.id}.sv-2.${CLUSTER_HOSTNAME}`;
-  const bftSequencerConnection = !config.participant || config.participant.bftSequencerConnection;
-
   const participantPruningConfig = config.pruning?.participant?.enabled
     ? [
         {
@@ -50,26 +36,7 @@ export function valuesForSvValidatorApp(
       : [];
   // if you add a top level field here that is an object make sure to handle merging it in the caller
   return {
-    ...(bftSequencerConnection
-      ? {}
-      : {
-          synchronizer: {
-            connectionType: 'trust-single',
-            url: decentralizedSynchronizerUrl,
-          },
-        }),
-    additionalEnvVars: [
-      ...(bftSequencerConnection
-        ? []
-        : [
-            {
-              name: 'ADDITIONAL_CONFIG_NO_BFT_SEQUENCER_CONNECTION',
-              value:
-                'canton.validator-apps.validator_backend.disable-sv-validator-bft-sequencer-connection = true',
-            },
-          ]),
-      ...(config.validatorApp?.additionalEnvVars || []),
-    ]
+    additionalEnvVars: (config.validatorApp?.additionalEnvVars || [])
       .concat(participantPruningConfig)
       .concat(additionalPackagesToUnvetConfig),
   };

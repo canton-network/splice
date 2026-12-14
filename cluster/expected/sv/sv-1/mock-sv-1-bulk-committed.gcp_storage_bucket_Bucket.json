@@ -3,7 +3,10 @@
   "id": "",
   "inputs": {
     "location": "europe-west6",
-    "name": "mock-sv-1-bulk-committed"
+    "name": "mock-sv-1-bulk-committed",
+    "softDeletePolicy": {
+      "retentionDurationSeconds": 7776000
+    }
   },
   "name": "mock-sv-1-bulk-committed",
   "provider": "",

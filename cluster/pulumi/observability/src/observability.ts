@@ -331,6 +331,8 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
             serviceMonitorSelector: {
               matchLabels: null,
             },
+            // On clusters with lots of data, the default startup probe kills prometheus before it finishes recovering from an unclean shutdown
+            containers: [{ name: 'prometheus', startupProbe: { failureThreshold: 960 } }], // 4h
             enableFeatures: ['memory-snapshot-on-shutdown', 'promql-experimental-functions'],
             enableRemoteWriteReceiver: true,
             retention: prometheusConfig.retentionDuration,
@@ -664,6 +666,12 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           namespace: namespaceName,
           additionalLabels: { release: 'prometheus-grafana-monitoring' },
         },
+        persistentVolume: {
+          enabled: true,
+          size: '4Gi',
+          storageClass: infraStandardStorageClassName,
+        },
+        extraArgs: ['--persistence.file=/data/pushgateway.data'],
         ...infraKubernetesScheduling,
       },
       maxHistory: HELM_MAX_HISTORY_SIZE,

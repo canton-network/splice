@@ -130,7 +130,9 @@ class ScanAutomationService(
     )
 
   def registerPruneUpdateHistoryTrigger(bulkStorage: BulkStorageReader): Unit =
-    registerTrigger(new PruneUpdateHistoryTrigger(updateHistory, bulkStorage, triggerContext))
+    registerTrigger(
+      new PruneUpdateHistoryTrigger(updateHistory, bulkStorage, historyReadiness, triggerContext)
+    )
 
   registerUpdateHistoryIngestion(updateHistory)
   registerTrigger(

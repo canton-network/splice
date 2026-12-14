@@ -54,9 +54,19 @@ class SvStateManagementIntegrationTest
 
   private def checkVoteResultsFromVotesStore()(implicit env: SpliceTestConsoleEnvironment): Unit =
     clue("The votes store serves the same vote results as the txlog") {
-      // SV2's scan backfills the vote results from SV1's scan before serving them.
-      eventually(timeUntilSuccess = 1.minute) {
-        checkVoteResultsV1(Seq(sv1ScanBackend, sv2ScanBackend)) should not be empty
+      val scans = Seq(sv1ScanBackend, sv2ScanBackend)
+      clue("Wait for the votes stores, as the v1 vote results endpoint is unavailable until then") {
+        eventually(timeUntilSuccess = 1.minute) {
+          scans.foreach { scan =>
+            withClue(s"${scan.name} votes store backfilling and transcoding are complete") {
+              scan.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+              scan.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
+            }
+          }
+        }
+      }
+      eventually() {
+        checkVoteResultsV1(scans) should not be empty
       }
     }
 

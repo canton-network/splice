@@ -35,4 +35,6 @@ spliceInstanceNames:
 #     region: COMMITTED_REGION
 #     endpoint: COMMITTED_ENDPOINT
 #     secretName: splice-app-bulk-storage-committed-credentials
+# # public URL of this Scan, used in the download links of the bulk storage listings
+# publicUrl: "https://scan.sv.YOUR_HOSTNAME"
 # BULK_STORAGE_END

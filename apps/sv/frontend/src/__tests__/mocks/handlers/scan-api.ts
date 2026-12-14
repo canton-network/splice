@@ -7,17 +7,19 @@ import {
   GetOpenAndIssuingMiningRoundsResponse,
   GetPartyToParticipantResponseV1,
   ListAmuletPriceVotesResponse,
-  ListDsoRulesVoteRequestsResponse,
   ListFeaturedAppRightsResponse,
-  ListVoteRequestByTrackingCidResponse,
-  LookupDsoRulesVoteRequestResponse,
+  ListVoteRequestsResponseV1,
   LookupFeaturedAppRightResponse,
+  LookupVoteRequestResponseV1,
   PreviousSvRewardWeightResponse,
 } from '@canton-network/scan-openapi';
 
 import { amuletPriceVotes, openAndIssuingMiningRounds } from '../amulet-price';
-import { voteRequest, voteRequests } from '../constants';
-import { voteResultsHandlers } from './vote-results';
+import { voteRequests } from '../constants';
+import { voteResultsV1Handlers } from './vote-results-v1';
+
+const trackingCidOf = (voteRequest: { contract_id: string; payload: unknown }): string =>
+  (voteRequest.payload as { trackingCid?: string | null }).trackingCid ?? voteRequest.contract_id;
 
 /** Scan-side counterparts of the governance read endpoints mocked in `sv-api.ts`, serving the same data. */
 export const buildScanMock = (scanUrl: string): HttpHandler[] => [
@@ -27,24 +29,22 @@ export const buildScanMock = (scanUrl: string): HttpHandler[] => [
     return HttpResponse.json<FeatureSupportResponse>({});
   }),
 
-  http.get(`${scanUrl}/v0/admin/sv/voterequests`, () => {
-    return HttpResponse.json<ListDsoRulesVoteRequestsResponse>(voteRequests);
-  }),
-
-  http.get(`${scanUrl}/v0/voterequests/:id`, ({ params }) => {
-    const { id } = params;
-    return HttpResponse.json<LookupDsoRulesVoteRequestResponse>({
-      dso_rules_vote_request: voteRequests.dso_rules_vote_requests.filter(
-        vr => vr.contract_id === id
-      )[0],
+  http.get(`${scanUrl}/v1/vote-requests`, () => {
+    return HttpResponse.json<ListVoteRequestsResponseV1>({
+      vote_requests: voteRequests.dso_rules_vote_requests,
     });
   }),
 
-  http.post(`${scanUrl}/v0/voterequest`, () => {
-    return HttpResponse.json<ListVoteRequestByTrackingCidResponse>(voteRequest);
+  http.get(`${scanUrl}/v1/vote-requests/:trackingCid`, ({ params }) => {
+    const found = voteRequests.dso_rules_vote_requests.find(
+      vr => trackingCidOf(vr) === params.trackingCid
+    );
+    return found
+      ? HttpResponse.json<LookupVoteRequestResponseV1>({ vote_request: found })
+      : HttpResponse.json({ error: 'No open vote request found' }, { status: 404 });
   }),
 
-  ...voteResultsHandlers(scanUrl),
+  ...voteResultsV1Handlers(scanUrl),
 
   http.post(`${scanUrl}/v0/admin/sv/previous-sv-reward-weight`, () => {
     return HttpResponse.json<PreviousSvRewardWeightResponse>({});

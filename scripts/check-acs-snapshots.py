@@ -336,6 +336,7 @@ def vote_id(result: dict[str, Any]) -> str:
 
 
 _DECIMAL = re.compile(r"-?\d+(\.\d+)?(E-?\d+)?")
+_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z")
 
 
 def normalized(item: Any) -> Any:
@@ -343,13 +344,18 @@ def normalized(item: Any) -> Any:
     - Drops the fields with a null value. Optional fields without a value can be null or omitted, depending on
       the version of the app that encoded them.
     - Writes numbers in the same notation: v0 writes 60 as "60.0", v1 as "60.0000000000", older v1 versions
-      write 0 as "0E-10"."""
+      write 0 as "0E-10".
+    - Writes timestamps without trailing zeros in the fraction of a second: v0 writes
+      "2026-05-18T19:52:57.275130Z", v1 writes "2026-05-18T19:52:57.27513Z", and no fraction for a full second."""
     if isinstance(item, dict):
         return {k: normalized(v) for k, v in item.items() if v is not None}
     if isinstance(item, list):
         return [normalized(v) for v in item]
     if isinstance(item, str) and _DECIMAL.fullmatch(item):
         return format(Decimal(item).normalize(), "f")
+    if isinstance(item, str) and (timestamp := _TIMESTAMP.fullmatch(item)):
+        fraction = (timestamp.group(2) or "").rstrip("0")
+        return timestamp.group(1) + (f".{fraction}" if fraction else "") + "Z"
     return item
 
 

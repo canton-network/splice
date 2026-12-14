@@ -19,32 +19,69 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
 
   "prunable" should {
 
-    "be nothing while bulk storage has committed no updates" in {
-      prunable(days, Some(muchLater), CantonTimestamp.MinValue) shouldBe None
-    }
-
-    "be nothing with an unlimited analyzable time window" in {
-      prunable(days, None, muchLater) shouldBe None
-    }
-
-    "be nothing while the first day is not fully committed to bulk storage" in {
-      prunable(days, Some(muchLater), endOfDay1.minusSeconds(1)) shouldBe None
-    }
-
-    "be nothing while the first day ends inside the analyzable time window" in {
-      prunable(days, Some(endOfDay1.minusSeconds(1)), muchLater) shouldBe None
-    }
-
-    "be the oldest day once it is committed and before the analyzable time window" in {
-      prunable(days, Some(endOfDay1), endOfDay1) shouldBe Some(day1)
-    }
-
-    "be the oldest day when several days are prunable" in {
-      prunable(days, Some(muchLater), muchLater) shouldBe Some(day1)
-    }
-
-    "be nothing without partitions" in {
-      prunable(Set.empty, Some(muchLater), muchLater) shouldBe None
+    "be the oldest day committed and before the analyzable time window" in {
+      forEvery(
+        Table(
+          (
+            "case",
+            "days",
+            "startAtw",
+            "committed",
+            "expected",
+          ),
+          (
+            "be nothing while bulk storage has committed no updates",
+            days,
+            Some(muchLater),
+            CantonTimestamp.MinValue,
+            None,
+          ),
+          (
+            "be nothing with an unlimited analyzable time window",
+            days,
+            None,
+            muchLater,
+            None,
+          ),
+          (
+            "be nothing while the first day is not fully committed to bulk storage",
+            days,
+            Some(muchLater),
+            endOfDay1.minusSeconds(1),
+            None,
+          ),
+          (
+            "be nothing while the first day ends inside the analyzable time window",
+            days,
+            Some(endOfDay1.minusSeconds(1)),
+            muchLater,
+            None,
+          ),
+          (
+            "be the oldest day once it is committed and before the analyzable time window",
+            days,
+            Some(endOfDay1),
+            endOfDay1,
+            Some(day1),
+          ),
+          (
+            "be the oldest day when several days are prunable",
+            days,
+            Some(muchLater),
+            muchLater,
+            Some(day1),
+          ),
+          (
+            "be nothing without partitions",
+            Set.empty[LocalDate],
+            Some(muchLater),
+            muchLater,
+            None,
+          ),
+        )
+      ) { (_, days, startAtw, committed, expected) =>
+        prunable(days, startAtw, committed) shouldBe expected
+      }
     }
   }
 }

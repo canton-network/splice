@@ -10,8 +10,8 @@
     "lint:check": "eslint --max-warnings=0 src",
     "lint:fix": "eslint --fix --max-warnings=0 -- src",
     "type:check": "tsc --noEmit",
-    "check": "npm run type:check; npm run lint:check; npm run format:check",
-    "fix": "npm run format:fix; npm run lint:fix"
+    "check": "npm run type:check && npm run lint:check && npm run format:check",
+    "fix": "npm run format:fix && npm run lint:fix"
   },
   "author": "",
   "license": "ISC",

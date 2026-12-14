@@ -8,6 +8,7 @@ import {
   defaultPostgresImage,
   EnvVarConfigSchema,
   LogLevelSchema,
+  PurgeObsoleteTopologyConfigSchema,
   SplicePostgresSchema,
 } from '.';
 import { K8sResourceSchema } from './configSchema';
@@ -23,6 +24,7 @@ export const MultiValidatorConfigSchema = z.object({
       requiresOnboardingSecret: z.boolean().default(false),
       extraValidatorEnvVars: z.array(EnvVarConfigSchema).default([]),
       extraParticipantEnvVars: z.array(EnvVarConfigSchema).default([]),
+      purgeObsoleteTopology: PurgeObsoleteTopologyConfigSchema,
       logLevel: LogLevelSchema.optional().default('INFO'),
       apiRequestLogLevel: LogLevelSchema.optional().default('DEBUG'),
       resources: z

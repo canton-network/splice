@@ -405,6 +405,8 @@ async function installSvAndValidator(
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: svConfig.scanApp?.resources,
+    logLevel: svConfig.logging?.appsLogLevel,
+    apiRequestLogLevel: svConfig.logging?.apiRequestLogLevel,
     ...scanBulkStorageValues(bulkStorageBuckets, svConfig.scanApp?.bulkStorage),
     pvc: persistentHeapDumpsPvc(),
   };
@@ -432,10 +434,7 @@ async function installSvAndValidator(
 
   installInfoEndpoint(xns, decentralizedSynchronizerMigrationConfig, scan);
 
-  const commonValidatorAppValues = valuesForSvValidatorApp(
-    decentralizedSynchronizerMigrationConfig,
-    svConfig
-  );
+  const commonValidatorAppValues = valuesForSvValidatorApp(svConfig);
 
   const validatorValues = {
     ...loadYamlFromFile(`${SPLICE_ROOT}/apps/app/src/pack/examples/sv-helm/validator-values.yaml`, {
