@@ -219,11 +219,13 @@ the host repo root; they write under `log/ci-triage-export/<ref>/`, read in the 
 `/run/sandbox/source/log/ci-triage-export/<ref>/`. Quote from these files in packets only what the finding needs.
 ```
 direnv exec . .claude/skills/ci-triage/scripts/export_circleci.py <ref> <job url or number>... [--all-steps] [--artifacts [--artifact-filter <regex>]]   # CIRCLECI_TOKEN
-direnv exec . .claude/skills/ci-triage/scripts/deployment_runs.py [--days N] [--workflow <regex>] [--excerpts]   # CIRCLECI_TOKEN; to log/ci-triage-export/circleci-runs-<date>.jsonl
+direnv exec . .claude/skills/ci-triage/scripts/deployment_runs.py [--days N] [--workflow <regex>] [--excerpts] [--open]   # gh login; to log/ci-triage-export/deployment-runs-<date>.{html,jsonl}
 direnv exec . .claude/skills/ci-triage/scripts/export_gcp_logs.py <ref> --project <p> [--cluster <c>] --start <UTC> --end <UTC> --query <name> '<filter>' [--query ...]   # gcloud auth login
 ```
 `export_circleci.py` saves the failed steps' output (`--all-steps`: every step) and with `--artifacts` the job's
-stored test logs. `deployment_runs.py` lists the CircleCI workflow runs, passed ones too, for counting runs against
-failures (Priority); `--excerpts` adds the tail of each failed step, its issue URL and splice commit.
+stored test logs. `deployment_runs.py` lists the GitHub Actions runs of the canton-network-internal deployment
+workflows (`deploy_*`, `ciperiodic_*`; `--workflow` is a regex on the file name), passed ones too, for counting runs
+against failures (Priority), as JSON lines and a swim-lane page; `--excerpts` adds each failed job's failed steps, log
+tail, issue URL and splice commit. These deployments ran on CircleCI until 2026-11.
 `export_gcp_logs.py` saves one JSON file per named query plus a tar of them; prefer recipe 13 (the user looks and
 pastes) when a few lines decide it.
