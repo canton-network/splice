@@ -612,8 +612,10 @@ class RunbookValidatorPreflightIntegrationTest extends ValidatorPreflightIntegra
   override def checkValidatorIsConnectedToSvRunbook() = "Validator is connected to SV runbook" in {
     implicit env =>
       eventually(2.minutes) {
-        val dsoInfo = scancl("svScan").getDsoInfo()
-        val nodeState = dsoInfo.svNodeStates.get(dsoInfo.svParty).value.payload
+        val svScanClient = scancl("svScan")
+        val dsoInfo = svScanClient.getDsoInfoV1()
+        val nodeState =
+          dsoInfo.svNodeStates.get(svScanClient.getSvInfo().svParty).value.payload
         val synchronizerNodeConfig =
           nodeState.state.synchronizerNodes.asScala.values.headOption.value
         val svSequencerUrl = synchronizerNodeConfig.physicalSynchronizers.toScala
