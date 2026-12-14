@@ -132,7 +132,11 @@ class LocalNetFrontendIntegrationTest
 
   private val token = AuthUtil.testToken(AuthUtil.testAudience, "ledger-api-user", "unsafe")
 
-  private def appProviderParticipant(token: Option[String])(implicit
+  // The default participant Admin API audience in cluster/compose/localnet/env/*-auth-on.env
+  private val adminApiToken =
+    AuthUtil.testToken("https://participant_admin_api.example.com", "ledger-api-user", "unsafe")
+
+  private def appProviderParticipant(adminApiToken: Option[String])(implicit
       env: FixtureParam
   ): ParticipantClientReference = {
     val remoteParticipant =
@@ -142,19 +146,23 @@ class LocalNetFrontendIntegrationTest
     new ParticipantClientReference(
       env,
       remoteParticipant.name,
-      remoteParticipant.config.copy(token = token.map(Confidential(_))),
+      remoteParticipant.config.copy(
+        token = Some(Confidential(token)),
+        adminApiToken = adminApiToken.map(Confidential(_)),
+      ),
     )
   }
 
   private def testParticipantAdminApiAuth(implicit env: FixtureParam): Unit = {
-    clue("The participant Admin API rejects a call without a token") {
+    clue("The participant Admin API rejects the Ledger API token") {
+      // Without an Admin API token, the console sends the Ledger API token instead.
       loggerFactory.assertThrowsAndLogs[CommandFailure](
-        appProviderParticipant(token = None).synchronizers.list_connected(),
+        appProviderParticipant(adminApiToken = None).synchronizers.list_connected(),
         _.errorMessage should include("UNAUTHENTICATED"),
       )
     }
     clue("The validator user can ping through the participant Admin API") {
-      val participant = appProviderParticipant(Some(token))
+      val participant = appProviderParticipant(Some(adminApiToken))
       participant.health.ping(participant.id)
     }
   }
@@ -222,7 +230,7 @@ class LocalNetFrontendIntegrationTest
 
   "localnet supports configurable protocol versions" in { implicit env =>
     withLocalNet(Seq("-p", "37")) { implicit env =>
-      appProviderParticipant(Some(token)).synchronizers
+      appProviderParticipant(Some(adminApiToken)).synchronizers
         .list_connected()
         .loneElement
         .physicalSynchronizerId
