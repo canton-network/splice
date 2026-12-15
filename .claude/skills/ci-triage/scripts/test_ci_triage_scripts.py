@@ -116,14 +116,9 @@ class ArgumentValidationTest(unittest.TestCase):
                     self.assertIn("unrecognized arguments", err)
 
     def test_export_ref_is_a_number(self) -> None:
-        for name, args in {
-            "export_circleci": ["../x", "1"],
-            "export_gcp_logs": ["../x", *self.GCP_OK, "--query", "q", "f"],
-        }.items():
-            with self.subTest(script=name):
-                code, _, err = run_main(name, args)
-                self.assertEqual(code, 2)
-                self.assertIn("argument ref", err)
+        code, _, err = run_main("export_gcp_logs", ["../x", *self.GCP_OK, "--query", "q", "f"])
+        self.assertEqual(code, 2)
+        self.assertIn("argument ref", err)
 
     def test_export_gcp_logs_rejects(self) -> None:
         ok = ["1", *self.GCP_OK, "--query", "q", "f"]
@@ -154,15 +149,12 @@ class ArgumentValidationTest(unittest.TestCase):
             "export_board": ["--out-dir", "/tmp/x"],
             "export_issues": ["--since", "2026-11-01", "--out", "/tmp/x"],
             "deployment_runs": ["--out", "/tmp/x"],
-            "export_circleci": ["1", "2", "--out", "/tmp/x"],
         }
         for name, args in removed.items():
             with self.subTest(script=name):
                 code, _, err = run_main(name, args)
                 self.assertEqual(code, 2)
                 self.assertIn("unrecognized arguments", err)
-        code, _, err = run_main("export_circleci", ["1", "2", "--slug", "x/y"])
-        self.assertEqual(code, 2)
 
     def test_export_root_from_splice_root(self) -> None:
         export_dir = importlib.import_module("export_dir")
