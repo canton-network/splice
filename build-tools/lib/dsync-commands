@@ -2,14 +2,6 @@
 
 # Commands for dedicated synchronizers (dsyncs)
 
-function _dsync_cluster_config_file() {
-  if [ -z "${TARGET_CLUSTER-}" ]; then
-    echo "config.yaml"
-  else
-    echo "${DEPLOYMENT_DIR}/${TARGET_CLUSTER}/config.yaml"
-  fi
-}
-
 subcommand_whitelist[add_dsync_config]='Add the shared dsync config to the includes of the cluster config.yaml'
 
 # Deploying a dsync is enabled by its config: with a dsync in the cluster config, the pulumi operator
@@ -22,7 +14,7 @@ function subcmd_add_dsync_config() {
   # Not expanded here: the config loader expands environment variables in include paths.
   local -r dsync_config='$SPLICE_ROOT/cluster/configs/shared/dsync.yaml'
   local config_file
-  config_file="$(_dsync_cluster_config_file)"
+  config_file="$(_cluster_config_file)"
 
   if grep -qF "$dsync_config" "$config_file"; then
     _info "$config_file already includes $dsync_config"

@@ -190,16 +190,21 @@ ${indentation}publicConfigsDir: "cluster/configs/configs"
 EOF
 }
 
+# The config.yaml of the target cluster: that of TARGET_CLUSTER if set, else the one in the current (deployment) directory.
+function _cluster_config_file() {
+  if [ -z "${TARGET_CLUSTER-}" ]; then
+    echo "config.yaml"
+  else
+    echo "${DEPLOYMENT_DIR}/${TARGET_CLUSTER}/config.yaml"
+  fi
+}
+
 # Update the cluster config file
 function _update_cluster_config() {
   local yaml_content="$1"
   local field="$2"
   local file
-  if [ -z "${TARGET_CLUSTER-}" ]; then
-    file="config.yaml"
-  else
-    file="${DEPLOYMENT_DIR}/${TARGET_CLUSTER}/config.yaml"
-  fi
+  file="$(_cluster_config_file)"
   tmp_file=$(mktemp)
   echo "$yaml_content" > "$tmp_file"
   yq eval-all --inplace ".${field} = load(\"${tmp_file}\")" "$file"
