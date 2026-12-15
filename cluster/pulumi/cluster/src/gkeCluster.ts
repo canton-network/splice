@@ -9,8 +9,8 @@ import {
 } from '@canton-network/splice-pulumi-common';
 
 // The GKE cluster itself is still created by `cncluster create` and some of its settings are changed with
-// `cncluster cluster_*` subcommands. For now, this only imports the existing cluster into the Pulumi state without
-// changing it, so that its settings can be moved into Pulumi one at a time.
+// `cncluster cluster_*` subcommands. This imports the existing cluster into the Pulumi state and manages only some of
+// its settings, so that the others can be moved into Pulumi one at a time.
 // TODO(DACH-NY/canton-network-internal#417) Manage the cluster settings here instead of in cncluster.
 
 // The cluster inputs that are not ignored:
@@ -19,8 +19,11 @@ import {
 //   provider's validation when ignoreChanges copies it into the inputs
 //   (https://github.com/pulumi/pulumi-terraform-bridge/issues/3456). Leaving them unset does not cause a diff since
 //   they are optional and computed; the node pools are managed in nodePools.ts.
+// - `workloadIdentityConfig`: workload identity is enabled on all clusters, see also the GKE metadata server on the
+//   node pools in nodePools.ts.
 // Add inputs here as the corresponding settings are moved into Pulumi.
-type NotIgnoredClusterInput = 'name' | 'project' | 'location' | 'nodeConfig' | 'nodePools';
+type NotIgnoredClusterInput =
+  'name' | 'project' | 'location' | 'nodeConfig' | 'nodePools' | 'workloadIdentityConfig';
 
 // All other cluster inputs are ignored, i.e. taken from the existing cluster. The type makes this fail to compile if
 // an input is missing or no longer exists, e.g. after a bump of @pulumi/gcp: an input that is not ignored and has a
@@ -102,7 +105,6 @@ const ignoredClusterInputs = {
   userManagedKeysConfig: true,
   verticalPodAutoscaling: true,
   workloadAltsConfig: true,
-  workloadIdentityConfig: true,
 } satisfies Record<Exclude<keyof gcp.container.ClusterArgs, NotIgnoredClusterInput>, true>;
 
 export function installGkeCluster(): gcp.container.Cluster {
@@ -114,11 +116,14 @@ export function installGkeCluster(): gcp.container.Cluster {
       name: CLUSTER_NAME,
       project: GCP_PROJECT,
       location,
+      workloadIdentityConfig: {
+        workloadPool: `${GCP_PROJECT}.svc.id.goog`,
+      },
     },
     {
       // Only takes effect if the cluster is not yet in the stack's state.
       import: `projects/${GCP_PROJECT}/locations/${location}/clusters/${CLUSTER_NAME}`,
-      // Take the inputs from the existing cluster: nothing is changed yet.
+      // Take the other inputs from the existing cluster.
       ignoreChanges: Object.keys(ignoredClusterInputs),
       // Never delete or replace the cluster through Pulumi.
       protect: true,

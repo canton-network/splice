@@ -15,6 +15,15 @@
       and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
       Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
 
+  - Scan
+
+    - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
+      the bulk storage objects for that time from other SVs. Both are on by default.
+      A joining SV needs no extra values, but enough other SVs must hold that history in their bulk storage.
+      Scans that hold update history from before Splice 0.10.4 load nothing. Other SVs with bulk storage, apart from
+      the founding SV, stop backfilling update history from other SVs.
+      A Scan with only one of the two bulk storage buckets configured runs without bulk storage, and logs a warning.
+
   - Validator
 
     - Skip transfer preapproval renewals when the preapproval expires within the configured automation clock skew.
