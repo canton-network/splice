@@ -1,6 +1,6 @@
 # -*- shell-script -*-
 
-# Commands for the dedicated synchronizers (dsyncs) of a cluster.
+# Commands for dedicated synchronizers (dsyncs)
 
 function _dsync_cluster_config_file() {
   if [ -z "${TARGET_CLUSTER-}" ]; then
