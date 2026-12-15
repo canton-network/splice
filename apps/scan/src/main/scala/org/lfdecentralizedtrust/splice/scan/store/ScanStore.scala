@@ -425,7 +425,12 @@ object ScanStore {
               validator = Some(PartyId.tryFromProtoPrimitive(contract.payload.validator)),
             )
         },
-        mkFilter(splice.amulet.svrightsowner.SvRightsOwner.COMPANION)(co => co.payload.dso == dso) {
+        mkFilter(splice.amulet.svrightsowner.SvRightsOwner.COMPANION)(
+          co => co.payload.dso == dso,
+          versionGuard = { case (pkgVersionSupport, now) =>
+            (tc) => pkgVersionSupport.supportsSvRightsOwner(Seq(key.dsoParty), now)(tc)
+          },
+        ) {
           ScanAcsStoreRowData(_)
         },
         mkFilter(splice.dso.svstate.SvNodeState.COMPANION)(co => co.payload.dso == dso) {

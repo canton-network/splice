@@ -122,6 +122,13 @@ class TopologyAwarePackageVersionSupportTest extends BaseTest with AnyWordSpecLi
   "TopologyAwarePackageVersionSupport" should {
 
     testFeatureSupport(
+      "SvRightsOwner",
+      DarResources.amulet_0_1_27,
+      (parties, at) => packageVersionSupport.supportsSvRightsOwner(parties, at),
+      extraPackageNames = Seq.empty,
+    )
+
+    testFeatureSupport(
       "MergeDuplicatedValidatorLicense",
       DarResources.dsoGovernance_0_1_8,
       // We use the same parties for amulet and dso governance. The interesting part about using different parties is the response from the

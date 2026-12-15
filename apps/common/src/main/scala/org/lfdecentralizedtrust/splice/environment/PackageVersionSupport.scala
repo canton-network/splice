@@ -73,6 +73,19 @@ trait PackageVersionSupport extends NamedLogging {
     )
   }
 
+  def supportsSvRightsOwner(
+      parties: Seq[PartyId],
+      now: CantonTimestamp,
+  )(implicit tc: TraceContext): Future[FeatureSupport] =
+    isDarSupported(
+      parties,
+      PackageIdResolver.Package.SpliceAmulet,
+      now,
+      DarResources.amulet,
+      DarResources.amulet_0_1_27,
+      ignoreRedundantCheck = false,
+    )
+
   // DedicatedSynchronizer (splice-amulet) and the votes to register, update and archive it
   // (splice-dso-governance) ship in the same bump. Vetting this splice-dso-governance version
   // implies vetting the splice-amulet version it depends on, so one check covers both.
