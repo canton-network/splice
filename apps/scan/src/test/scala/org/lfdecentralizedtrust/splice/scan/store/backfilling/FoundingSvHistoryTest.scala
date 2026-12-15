@@ -38,6 +38,7 @@ class FoundingSvHistoryTest extends AnyWordSpec with BaseTest {
       entityName: String,
       party: PartyId,
       migrationId: Long,
+      signatories: Seq[PartyId],
   ): TreeUpdateWithMigrationId = {
     val created = new CreatedEvent(
       Seq.empty[String].asJava,
@@ -51,7 +52,7 @@ class FoundingSvHistoryTest extends AnyWordSpec with BaseTest {
       Map.empty[Identifier, DamlRecord].asJava,
       Map.empty[Identifier, com.google.rpc.Status].asJava,
       None.toJava,
-      Seq.empty[String].asJava,
+      signatories.map(_.toProtoPrimitive).asJava,
       Seq.empty[String].asJava,
       Instant.EPOCH,
       false,
@@ -76,8 +77,20 @@ class FoundingSvHistoryTest extends AnyWordSpec with BaseTest {
     )
   }
 
-  private def foundingTransaction(seconds: Int, migrationId: Long, dso: PartyId = dsoParty) =
-    updateCreating(seconds, "Splice.DsoBootstrap", "DsoBootstrap", dso, migrationId)
+  private def foundingTransaction(
+      seconds: Int,
+      migrationId: Long,
+      dso: PartyId = dsoParty,
+      signatories: Option[Seq[PartyId]] = None,
+  ) =
+    updateCreating(
+      seconds,
+      "Splice.DsoBootstrap",
+      "DsoBootstrap",
+      dso,
+      migrationId,
+      signatories.getOrElse(Seq(dso)),
+    )
 
   "FoundingSvHistory.fromFirstUpdate" should {
 
@@ -94,7 +107,8 @@ class FoundingSvHistoryTest extends AnyWordSpec with BaseTest {
     }
 
     "not take a later first update, e.g., after pruning, for the founding transaction" in {
-      val later = updateCreating(50, "Splice.DsoRules", "DsoRules", dsoParty, migrationId = 0)
+      val later =
+        updateCreating(50, "Splice.DsoRules", "DsoRules", dsoParty, migrationId = 0, Seq(dsoParty))
       fromFirstUpdate(Some(later), dsoParty, None) shouldBe NotFromGenesis
     }
 
@@ -105,6 +119,23 @@ class FoundingSvHistoryTest extends AnyWordSpec with BaseTest {
         dsoParty,
         None,
       ) shouldBe NotFromGenesis
+    }
+
+    "not take a look-alike that the DSO party did not sign for the founding transaction" in {
+      val attacker = PartyId.tryFromProtoPrimitive("attacker::party")
+      fromFirstUpdate(
+        Some(foundingTransaction(10, migrationId = 0, signatories = Some(Seq(attacker)))),
+        dsoParty,
+        None,
+      ) shouldBe NotFromGenesis
+    }
+
+    "take a founding transaction stored without signatories, from before they were stored" in {
+      fromFirstUpdate(
+        Some(foundingTransaction(10, migrationId = 0, signatories = Some(Seq.empty))),
+        dsoParty,
+        None,
+      ) shouldBe FromGenesis(0, synchronizerId, ts(10), None)
     }
   }
 }
