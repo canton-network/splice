@@ -37,14 +37,14 @@ class AcsSnapshotSeedTrigger(
     ec: ExecutionContext,
     override val tracer: Tracer,
     mat: Materializer,
-) extends PollingParallelTaskExecutionTrigger[AcsSnapshotSeedTrigger.Task] {
+) extends PollingParallelTaskExecutionTrigger[AcsSnapshotSeedTrigger.SeedTask] {
 
   import AcsSnapshotSeedTrigger.*
 
   // optimization to avoid constant DB polling
   private val finished = new AtomicBoolean(false)
 
-  override protected def retrieveTasks()(implicit tc: TraceContext): Future[Seq[Task]] =
+  override protected def retrieveTasks()(implicit tc: TraceContext): Future[Seq[SeedTask]] =
     if (finished.get() || !store.updateHistory.isReady) Future.successful(Seq.empty)
     else
       AcsSnapshotSeedTrigger
@@ -56,13 +56,15 @@ class AcsSnapshotSeedTrigger(
           logger,
         )
         .map {
-          case Retrieved.Finished =>
+          case Task.Finished =>
             finished.set(true)
             Seq.empty
-          case Retrieved.Tasks(tasks) => tasks
+          case Task.Run(task) => task.toList
         }
 
-  override protected def completeTask(task: Task)(implicit tc: TraceContext): Future[TaskOutcome] =
+  override protected def completeTask(
+      task: SeedTask
+  )(implicit tc: TraceContext): Future[TaskOutcome] =
     task match {
       case ResumeSeed(snapshot) =>
         for {
@@ -134,7 +136,7 @@ class AcsSnapshotSeedTrigger(
     * contracts already in the snapshot, so a seed started or resumed twice
     * stays correct.
     */
-  override protected def isStaleTask(task: Task)(implicit tc: TraceContext): Future[Boolean] =
+  override protected def isStaleTask(task: SeedTask)(implicit tc: TraceContext): Future[Boolean] =
     for {
       seeded <- seedProgress.isSeeded()
       current <- store.getIncrementalSnapshot(table)
@@ -148,27 +150,27 @@ object AcsSnapshotSeedTrigger {
 
   val table: IncrementalAcsSnapshotTable = IncrementalAcsSnapshotTable.NextV2
 
-  sealed trait Task extends PrettyPrinting
+  sealed trait SeedTask extends PrettyPrinting
 
-  final case class ResumeSeed(snapshot: IncrementalAcsSnapshot) extends Task {
+  final case class ResumeSeed(snapshot: IncrementalAcsSnapshot) extends SeedTask {
     override def pretty: Pretty[this.type] = prettyOfClass(param("snapshot", _.snapshot))
   }
 
-  case object MarkAsSeeded extends Task {
+  case object MarkAsSeeded extends SeedTask {
     override def pretty: Pretty[this.type] = prettyOfObject[MarkAsSeeded.type]
   }
 
-  final case class SeedSnapshots(at: CantonTimestamp, migrationId: Long) extends Task {
+  final case class SeedSnapshots(at: CantonTimestamp, migrationId: Long) extends SeedTask {
     override def pretty: Pretty[this.type] = prettyOfClass(
       param("at", _.at),
       param("migrationId", _.migrationId),
     )
   }
 
-  sealed abstract class Retrieved extends Product with Serializable
-  object Retrieved {
-    case object Finished extends Retrieved
-    final case class Tasks(tasks: Seq[Task]) extends Retrieved
+  sealed trait Task
+  object Task {
+    case object Finished extends Task
+    final case class Run(task: Option[SeedTask]) extends Task
   }
 
   def retrieveTasks(
@@ -177,27 +179,27 @@ object AcsSnapshotSeedTrigger {
       seedState: () => Future[AcsSnapshotSeed.State],
       getIncrementalSnapshot: () => Future[Option[IncrementalAcsSnapshot]],
       logger: TracedLogger,
-  )(implicit tc: TraceContext, ec: ExecutionContext): Future[Retrieved] =
+  )(implicit tc: TraceContext, ec: ExecutionContext): Future[Task] =
     snapshotsMayStart(migrationId).flatMap {
-      case true => Future.successful(Retrieved.Finished)
+      case true => Future.successful(Task.Finished)
       case false =>
-        def resumeOrElse(tasks: Seq[Task]): Future[Retrieved] =
+        def resumeOrElse(task: Option[SeedTask]): Future[Task] =
           getIncrementalSnapshot().map {
             case Some(partiallySeeded) =>
               logger.info(
                 s"Resuming the seed of the ACS snapshots into the incremental snapshot $partiallySeeded"
               )
-              Retrieved.Tasks(Seq(ResumeSeed(partiallySeeded)))
-            case None => Retrieved.Tasks(tasks)
+              Task.Run(Some(ResumeSeed(partiallySeeded)))
+            case None => Task.Run(task)
           }
         seedState().flatMap {
-          case AcsSnapshotSeed.State.NotNeeded => Future.successful(Retrieved.Finished)
-          case AcsSnapshotSeed.State.Waiting(_) => resumeOrElse(Seq.empty)
+          case AcsSnapshotSeed.State.NotNeeded => Future.successful(Task.Finished)
+          case AcsSnapshotSeed.State.Waiting(_) => resumeOrElse(None)
           // History reaches back to genesis, so there's nothing to seed
           case AcsSnapshotSeed.State.Ready(AcsSnapshotSeed.Seed.FromGenesis) =>
-            resumeOrElse(Seq(MarkAsSeeded))
+            resumeOrElse(Some(MarkAsSeeded))
           case AcsSnapshotSeed.State.Ready(AcsSnapshotSeed.Seed.At(at)) =>
-            resumeOrElse(Seq(SeedSnapshots(at, migrationId)))
+            resumeOrElse(Some(SeedSnapshots(at, migrationId)))
         }
     }
 }

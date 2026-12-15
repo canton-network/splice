@@ -162,13 +162,13 @@ object AcsSnapshotSeed {
     implicit val codec: Codec[ObjectsInserted] = deriveCodec[ObjectsInserted]
   }
 
-  sealed abstract class Seed extends Product with Serializable
+  sealed trait Seed
   object Seed {
     case object FromGenesis extends Seed
     final case class At(time: CantonTimestamp) extends Seed
   }
 
-  sealed abstract class State extends Product with Serializable
+  sealed trait State
   object State {
     case object NotNeeded extends State
     final case class Waiting(what: String) extends State
