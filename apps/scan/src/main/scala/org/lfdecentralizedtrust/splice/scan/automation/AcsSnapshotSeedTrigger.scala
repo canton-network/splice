@@ -116,7 +116,7 @@ class AcsSnapshotSeedTrigger(
             inserted <- seed
               .contracts(objectKey)
               .grouped(seed.insertBatchSize.value)
-              .mapAsync(1)(store.insertSeedContracts(table, snapshot, _))
+              .mapAsync(1)(store.insertSeedContracts(snapshot, _))
               .runWith(Sink.fold(0)(_ + _))
             _ <- seedProgress.markObjectsInserted(at, index + 1)
           } yield {

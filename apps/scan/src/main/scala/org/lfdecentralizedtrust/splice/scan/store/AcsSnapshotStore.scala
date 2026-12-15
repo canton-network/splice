@@ -866,11 +866,10 @@ class AcsSnapshotStore(
   }
 
   def insertSeedContracts(
-      table: IncrementalAcsSnapshotTable,
       snapshot: IncrementalAcsSnapshot,
       contracts: Seq[AcsSnapshotStore.SeedContract],
   )(implicit tc: TraceContext): Future[Int] = {
-    assert(table == IncrementalAcsSnapshotTable.NextV2)
+    val table = IncrementalAcsSnapshotTable.NextV2 // older snapshot code is unsupported
     assert(snapshot.tableName == table.tableName)
     assert(snapshot.historyId == historyId)
     if (contracts.isEmpty) Future.successful(0)
