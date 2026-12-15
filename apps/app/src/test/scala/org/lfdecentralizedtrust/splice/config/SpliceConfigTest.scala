@@ -184,7 +184,7 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       s"reject the invalid per client IP CIDR override '$cidr'" in {
         val overwrite = ConfigFactory.parseString(
           s"""
-             |canton.scan-apps.sv1Scan.parameters.rate-limiting.rate-limiters.getDsoInfo.per-client-ip {
+             |canton.scan-apps.sv1Scan.parameters.rate-limiting.rate-limiters.getDsoInfoV1.per-client-ip {
              |  ip-overrides {
              |    "$cidr" = { rate-per-second = 100 }
              |  }

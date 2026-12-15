@@ -89,7 +89,7 @@ class ScanFrontendTimeBasedIntegrationTest
         )(
           "The DSO info is visible",
           _ => {
-            val dsoInfo = sv1ScanBackend.getDsoInfo()
+            val dsoInfo = sv1ScanBackend.getDsoInfoV1()
             val contract = find(id("dso-rules-information"))
               .map(_.text)
               .map { text =>

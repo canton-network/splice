@@ -110,10 +110,9 @@ class ScanIntegrationTest
   }
 
   "return dso info same as the sv app" in { implicit env =>
-    val scan = sv1ScanBackend.getDsoInfo()
+    val scan = sv1ScanBackend.getDsoInfoV1()
     val svDsoInfo = sv1Backend.getDsoInfo()
-    scan shouldBe svDsoInfo
-    sv1ScanBackend.getDsoInfoV1() shouldBe svDsoInfo.toV1
+    scan shouldBe svDsoInfo.toV1
     sv1ScanBackend.getSvInfo() shouldBe HttpScanAppClient.SvInfo(
       svDsoInfo.svUser,
       svDsoInfo.svParty,

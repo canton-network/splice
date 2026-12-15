@@ -24,7 +24,12 @@
       the founding SV, stop backfilling update history from other SVs.
       A Scan with only one of the two bulk storage buckets configured runs without bulk storage, and logs a warning.
 
-  - Validator
+    - The deprecated `/v0/dso` endpoint has been removed. Use `/v1/dso` instead, and `/v0/sv-info`
+      for the `sv_user` and `sv_party_id` fields.
+
+  - Validator App
+
+    - The deprecated `/v0/scan-proxy/dso` endpoint has been removed. Use `/v1/scan-proxy/dso` instead.
 
     - Skip transfer preapproval renewals when the preapproval expires within the configured automation clock skew.
 
@@ -39,11 +44,16 @@
 
     | Breaking API Changes | Protocol Changes  | Daml Model Changes |
     | :------------------- | :---------------- | :----------------- |
-    | no                   | no                | no                 |
+    | yes                  | no                | no                 |
 
     Details:
 
     - Breaking API Changes:
+
+      - The deprecated Scan `/v0/dso` endpoint has been removed. Use `/v1/dso` instead.
+
+      - The deprecated Validator App `/v0/scan-proxy/dso` endpoint has been removed. Use
+        `/v1/scan-proxy/dso` instead.
 
     - Breaking Deployment Changes:
 

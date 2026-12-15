@@ -72,8 +72,6 @@ trait ScanConnection
 
   def getDsoPartyId()(implicit ec: ExecutionContext, tc: TraceContext): Future[PartyId]
 
-  def getDsoInfo()(implicit ec: ExecutionContext, tc: TraceContext): Future[DsoInfo]
-
   def getDsoInfoV1()(implicit ec: ExecutionContext, tc: TraceContext): Future[DsoInfoV1]
 
   /** Query for the DSO party id, retrying until it succeeds.
