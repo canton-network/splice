@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.scan.automation
 
+import com.daml.metrics.api.MetricsContext
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.TracedLogger
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
@@ -23,6 +24,7 @@ import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
 }
 import org.lfdecentralizedtrust.splice.scan.store.bulk.AcsSnapshotSeed
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
+import org.lfdecentralizedtrust.splice.store.HistoryMetrics
 
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.concurrent.{ExecutionContext, Future}
@@ -43,6 +45,10 @@ class AcsSnapshotSeedTrigger(
 
   // optimization to avoid constant DB polling
   private val finished = new AtomicBoolean(false)
+
+  private val seedMetrics = new HistoryMetrics(context.metricsFactory)(
+    MetricsContext.Empty
+  ).AcsSnapshotSeed
 
   override protected def retrieveTasks()(implicit tc: TraceContext): Future[Seq[SeedTask]] =
     if (finished.get() || !store.updateHistory.isReady) Future.successful(Seq.empty)
@@ -102,6 +108,8 @@ class AcsSnapshotSeedTrigger(
     logger.info(s"Seeding ACS snapshot $snapshot skipping $objectsAlreadyInserted objects")
     for {
       objects <- seed.objects(at)
+      _ = seedMetrics.objects.updateValue(objects.size)
+      _ = seedMetrics.objectsInserted.updateValue(objectsAlreadyInserted)
       inserted <- Source(objects.zipWithIndex.drop(objectsAlreadyInserted))
         .mapAsync(1) { case (objectKey, index) =>
           for {
@@ -111,7 +119,10 @@ class AcsSnapshotSeedTrigger(
               .mapAsync(1)(store.insertSeedContracts(table, snapshot, _))
               .runWith(Sink.fold(0)(_ + _))
             _ <- seedProgress.markObjectsInserted(at, index + 1)
-          } yield inserted
+          } yield {
+            seedMetrics.objectsInserted.updateValue(index + 1)
+            inserted
+          }
         }
         .runWith(Sink.fold(0)(_ + _))
       _ <- seedProgress.markSeeded()
