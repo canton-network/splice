@@ -33,6 +33,8 @@ import org.lfdecentralizedtrust.splice.store.{
   Limit,
   MiningRoundsStore,
   MultiDomainAcsStore,
+  PageLimit,
+  ResultsPage,
   TxLogAppStore,
 }
 import org.lfdecentralizedtrust.splice.util.{
@@ -175,6 +177,13 @@ trait ScanStore
   def lookupFeaturedAppRight(providerPartyId: PartyId)(implicit
       tc: TraceContext
   ): Future[Option[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]]
+
+  /** Lists all FeaturedAppRight contracts of the DSO, ordered by ascending ACS event number.
+    * Use the `nextPageToken` of the returned page as `after` to fetch the next page.
+    */
+  def listFeaturedAppRights(after: Option[Long], limit: PageLimit)(implicit
+      tc: TraceContext
+  ): Future[ResultsPage[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]]
 
   def listFeaturedAppRightsByProvider(providerPartyId: PartyId, limit: Limit)(implicit
       tc: TraceContext

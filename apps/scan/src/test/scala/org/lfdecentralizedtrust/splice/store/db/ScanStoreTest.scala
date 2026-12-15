@@ -14,7 +14,11 @@ import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
-import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{Amulet, Amulet_ExpireResult}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
+  Amulet,
+  Amulet_ExpireResult,
+  FeaturedAppRight,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules_BuyMemberTrafficResult,
   AmuletRules_MintResult,
@@ -50,6 +54,8 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractState.A
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.events.DsoRulesCloseVoteRequest
 import org.lfdecentralizedtrust.splice.store.*
+import com.digitalasset.canton.logging.SuppressionRule
+import org.slf4j.event.Level
 import org.lfdecentralizedtrust.splice.util.SpliceUtil.damlDecimal
 import org.lfdecentralizedtrust.splice.util.*
 
@@ -205,6 +211,75 @@ abstract class ScanStoreTest
           )
           result <- store.lookupFeaturedAppRight(userParty(1))
         } yield result.map(_.contract) shouldBe Some(newerLowCid)
+      }
+    }
+
+    "listFeaturedAppRights" should {
+
+      "paginate all FeaturedAppRights of all providers in ascending order" in {
+        val rights = Seq(1, 2, 1, 3, 2).map(p => featuredAppRight(userParty(p)))
+        val pageLimit = PageLimit.tryCreate(2)
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(rights)(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          // a PageLimit must never log the HardLimit "result exceeded the limit" warning
+          pages <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            for {
+              page1 <- store.listFeaturedAppRights(None, pageLimit)
+              page2 <- store.listFeaturedAppRights(page1.nextPageToken, pageLimit)
+              page3 <- store.listFeaturedAppRights(page2.nextPageToken, pageLimit)
+              page4 <- store.listFeaturedAppRights(page3.nextPageToken, pageLimit)
+              // `after` is exclusive: a page after the last token of page 3 is empty
+              afterAll <- store.listFeaturedAppRights(page3.nextPageToken, PageLimit.Max)
+              unpaged <- store.listFeaturedAppRights(None, PageLimit.Max)
+            } yield Seq(page1, page2, page3, page4, afterAll, unpaged),
+            logs => logs shouldBe empty,
+          )
+        } yield {
+          val (page1, page2, page3, page4, afterAll, allPage) =
+            (pages(0), pages(1), pages(2), pages(3), pages(4), pages(5))
+          def cids(
+              page: ResultsPage[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]
+          ) = page.resultsInPage.map(_.contract.contractId.contractId)
+          val expectedCids = rights.map(_.contractId.contractId)
+          cids(page1) shouldBe expectedCids.slice(0, 2)
+          cids(page2) shouldBe expectedCids.slice(2, 4)
+          cids(page3) shouldBe expectedCids.slice(4, 5)
+          page1.resultsInPage.map(_.contract) shouldBe rights.slice(0, 2)
+          page2.resultsInPage.map(_.contract) shouldBe rights.slice(2, 4)
+          page3.resultsInPage.map(_.contract) shouldBe rights.slice(4, 5)
+
+          // the tokens are strictly increasing and every non-empty page has one
+          val tokens = Seq(page1, page2, page3).map(_.nextPageToken)
+          tokens.map(_.isDefined) shouldBe Seq(true, true, true)
+          tokens.flatten shouldBe tokens.flatten.sorted
+          tokens.flatten.distinct should have size 3L
+
+          // the page after the last one is empty, without a token
+          page4.resultsInPage shouldBe empty
+          page4.nextPageToken shouldBe None
+          afterAll.resultsInPage shouldBe empty
+          afterAll.nextPageToken shouldBe None
+
+          // walking all pages returns every contract exactly once, in order
+          val walked = Seq(page1, page2, page3, page4).flatMap(cids)
+          walked shouldBe expectedCids
+          walked.distinct should have size rights.size.toLong
+          cids(allPage) shouldBe expectedCids
+          allPage.nextPageToken shouldBe page3.nextPageToken
+        }
+      }
+
+      "return an empty page without token if there are no FeaturedAppRights" in {
+        for {
+          store <- mkStore()
+          page <- store.listFeaturedAppRights(None, PageLimit.Max)
+        } yield {
+          page.resultsInPage shouldBe empty
+          page.nextPageToken shouldBe None
+        }
       }
     }
 

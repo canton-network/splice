@@ -337,6 +337,9 @@ class BftScanConnection(
       mat: Materializer,
       tc: TraceContext,
   ): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
+    // Page tokens are ACS event numbers of one scan's own store and are not comparable across
+    // scans, so we never pass them between scans. Instead each scan's SingleScanConnection pages
+    // through its own store to completion, and bftCall compares the complete lists.
     bftCall(_.listFeaturedAppRights(), "listFeaturedAppRights")
   }
 
