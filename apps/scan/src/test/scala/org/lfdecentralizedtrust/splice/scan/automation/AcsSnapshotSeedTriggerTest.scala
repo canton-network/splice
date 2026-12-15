@@ -127,6 +127,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         bulkConfig,
         startOfWindow = hours(10),
         genesisSegmentEnd = None,
+        firstOwnSegmentStart = CantonTimestamp.MaxValue,
       ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
     }
 
@@ -135,6 +136,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         bulkConfig,
         startOfWindow = hours(12),
         genesisSegmentEnd = None,
+        firstOwnSegmentStart = CantonTimestamp.MaxValue,
       ) shouldBe AcsSnapshotSeed.Seed.At(hours(12))
     }
 
@@ -143,6 +145,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         bulkConfig,
         startOfWindow = CantonTimestamp.MinValue,
         genesisSegmentEnd = Some(hours(4)),
+        firstOwnSegmentStart = CantonTimestamp.MaxValue,
       ) shouldBe AcsSnapshotSeed.Seed.FromGenesis
     }
 
@@ -151,6 +154,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         bulkConfig,
         startOfWindow = hours(2),
         genesisSegmentEnd = Some(hours(4)),
+        firstOwnSegmentStart = CantonTimestamp.MaxValue,
       ) shouldBe AcsSnapshotSeed.Seed.FromGenesis
     }
 
@@ -159,6 +163,16 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         bulkConfig,
         startOfWindow = hours(6),
         genesisSegmentEnd = Some(hours(4)),
+        firstOwnSegmentStart = CantonTimestamp.MaxValue,
+      ) shouldBe AcsSnapshotSeed.Seed.At(hours(4))
+    }
+
+    "seed from the first own segment start when the window starts after it" in {
+      AcsSnapshotSeed.seedAt(
+        bulkConfig,
+        startOfWindow = hours(10),
+        genesisSegmentEnd = Some(hours(4)),
+        firstOwnSegmentStart = hours(4),
       ) shouldBe AcsSnapshotSeed.Seed.At(hours(4))
     }
   }

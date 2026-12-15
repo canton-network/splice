@@ -63,13 +63,13 @@ final class AcsSnapshotSeed(
                 case None => waiting("the start of the analyzable time window to be known")
                 case Some(windowStart) =>
                   genesisSegmentEnd().flatMap { genesisEnd =>
-                    seedAt(storageConfig, windowStart, genesisEnd) match {
+                    seedAt(
+                      storageConfig,
+                      windowStart,
+                      genesisEnd,
+                      start.firstOwnSegmentStart(storageConfig),
+                    ) match {
                       case Seed.FromGenesis => Future.successful(State.Ready(Seed.FromGenesis))
-                      case Seed.At(at) if at > start.firstOwnSegmentStart(storageConfig) =>
-                        waiting(
-                          s"an ACS snapshot copied from the peers at $at, after the last one at ${start
-                              .firstOwnSegmentStart(storageConfig)}"
-                        )
                       case seed @ Seed.At(at) =>
                         snapshotObjects(at).flatMap {
                           case None => waiting(s"the ACS snapshot at $at in bulk storage")
@@ -179,10 +179,11 @@ object AcsSnapshotSeed {
       storageConfig: ScanStorageConfig,
       startOfWindow: CantonTimestamp,
       genesisSegmentEnd: Option[CantonTimestamp],
+      firstOwnSegmentStart: CantonTimestamp,
   ): Seed = {
     val at =
       if (startOfWindow == CantonTimestamp.MinValue) CantonTimestamp.MinValue
-      else storageConfig.computeBulkSnapshotTimeAtOrBefore(startOfWindow)
+      else storageConfig.computeBulkSnapshotTimeAtOrBefore(startOfWindow) min firstOwnSegmentStart
     if (at == CantonTimestamp.MinValue || genesisSegmentEnd.exists(at < _)) Seed.FromGenesis
     else Seed.At(at)
   }
