@@ -22,6 +22,8 @@ plugins=(
   "pulumi/auth0=3.59.0"
   "pulumi/command=1.1.3"
   "pulumi/kubernetes-cert-manager=0.3.0"
+  # the kubernetes provider version used by kubernetes-cert-manager 0.3.0 for its child resources
+  "pulumi/kubernetes=4.34.2"
   "pulumi/github=6.15.1"
   "pulumiverse/grafana=0.16.3"
   # old versions so that old pulumi state can be interpreted
