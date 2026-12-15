@@ -103,9 +103,10 @@ object Headers {
         gitLsFiles(base, onlyUntracked = false, pathspecs: _*).distinct.filter(keep),
       )
 
-  // Header changes alter a dar, so `.daml` files only get the new header when they are modified
-  // anyway. Hence only `.daml` files new or changed since the merge base with `origin/main` are
-  // included.
+  // Includes `.daml` files changed (new & modified) compared to the split-off point from origin/main.
+  // Header changes generate a new dar version, so `.daml` files only get the new header when they are modified
+  // anyway. NOTE: This also applies to PRs targeting `staging-*` or `release-line-*` branches, where
+  // `.daml` files are not expected to change.
   private def changedDamlFiles(base: File): Seq[File] =
     // projects without any `.daml` files need no comparison (and must not warn about its base)
     if (filesMatching(base, "*.daml")(!inDir(_, ".daml")).isEmpty) Seq.empty
