@@ -107,7 +107,8 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
     xns,
     config.syncOperator,
     dsyncMigrationConfig.active.version,
-    dsyncMigrationConfig.activeMigrationId,
+    // The sequencer of the active migration, unlike the participant, which keeps the frozen migration id across LSUs.
+    dsyncMigrationConfig.active.id,
     auth0Client.getCfg(),
     participant.db,
     { dependsOn: [...imagePullDeps, participant.chart] }
@@ -118,7 +119,8 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   // their own stacks, so it cannot depend on those; the script waits for them itself).
   if (namespace === dSyncBootstrapNodeName(namespace)) {
     const nodeNames = dSyncNodeNamesInSameDSync(namespace);
-    const migrationId = dsyncMigrationConfig.activeMigrationId;
+    // The nodes of the active migration, whose id is the serial of the physical synchronizer the job bootstraps.
+    const migrationId = dsyncMigrationConfig.active.id;
     const bootstrapAdminApiSecrets = await installBootstrapAdminApiSecrets(
       auth0Client,
       xns,
