@@ -30,6 +30,12 @@ on:
         default: false
         type: boolean
 
+      review_final:
+        description: "Review the final calendar: create only missing/deviating events in staging and list final events to delete"
+        required: true
+        default: false
+        type: boolean
+
 permissions:
   contents: read
 
@@ -57,6 +63,8 @@ jobs:
           INPUT_MONTH: ${{ inputs.month }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_DEV_ONLY: ${{ inputs.dev_only }}
+          INPUT_REVIEW_FINAL: ${{ inputs.review_final }}
+          MONDAY_FINAL_BOARD_ID: ${{ secrets.MONDAY_FINAL_BOARD_ID }}
           MONDAY_REFRESH_STAGING_CALENDAR: ${{ secrets.MONDAY_REFRESH_STAGING_CALENDAR }}
         shell: bash
         run: |
@@ -72,6 +80,10 @@ jobs:
 
           if [[ "$INPUT_DEV_ONLY" == "true" ]]; then
             ARGS+=("--dev-only")
+          fi
+
+          if [[ "$INPUT_REVIEW_FINAL" == "true" ]]; then
+            ARGS+=("--review-final")
           fi
 
           python3 scripts/monthly-schedule.py "${ARGS[@]}"
