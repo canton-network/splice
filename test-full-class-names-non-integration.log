@@ -97,6 +97,7 @@ org.lfdecentralizedtrust.splice.sv.util.WeightDistributionForSvTest
 org.lfdecentralizedtrust.splice.syncoperator.SyncOperatorRoutesTest
 org.lfdecentralizedtrust.splice.syncoperator.TrafficReportReaderTest
 org.lfdecentralizedtrust.splice.syncoperator.TrafficReportTest
+org.lfdecentralizedtrust.splice.syncoperator.automation.SequencerPruningTriggerTest
 org.lfdecentralizedtrust.splice.unit.http.HttpClientProxyTest
 org.lfdecentralizedtrust.splice.unit.store.db.AcsJdbcTypesTest
 org.lfdecentralizedtrust.splice.util.AmuletConfigScheduleTest

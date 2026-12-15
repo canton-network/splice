@@ -102,6 +102,15 @@ case class SyncOperatorTrafficControlConfig(
     baseEventCost: NonNegativeLong = NonNegativeLong.zero,
 )
 
+/** Prunes the sequencer's data older than `retentionPeriod`, every `pruningInterval`, disabling the
+  * participants that have not caught up that far, including those the operator runs. A sequencer
+  * or mediator that has not caught up, on any node, fails the prune instead.
+  */
+final case class SyncOperatorSequencerPruningConfig(
+    pruningInterval: NonNegativeFiniteDuration,
+    retentionPeriod: NonNegativeFiniteDuration,
+)
+
 case class SyncOperatorAppBackendConfig(
     override val adminApi: AdminServerConfig = AdminServerConfig(),
     override val storage: DbConfig,
@@ -117,6 +126,9 @@ case class SyncOperatorAppBackendConfig(
     auth: AuthConfig,
     // Only for tests: paymasters rely on the default of 10 minutes.
     trafficReportIntervalLength: PositiveFiniteDuration = PositiveFiniteDuration.ofMinutes(10),
+    // The traffic report then serves only the last `retentionPeriod`, so prunes from outside the app
+    // must keep at least that much.
+    sequencerPruning: Option[SyncOperatorSequencerPruningConfig] = None,
     override val automation: AutomationConfig = AutomationConfig(),
     parameters: SpliceParametersConfig = SpliceParametersConfig(),
     trafficBalanceReconciliationDelay: NonNegativeFiniteDuration =
