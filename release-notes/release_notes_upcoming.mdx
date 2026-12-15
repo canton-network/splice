@@ -42,11 +42,16 @@
 
     | Breaking API Changes | Protocol Changes  | Daml Model Changes |
     | :------------------- | :---------------- | :----------------- |
-    | no                   | no                | no                 |
+    | yes                  | no                | no                 |
 
     Details:
 
     - Breaking API Changes:
+
+      - The deprecated Scan `/v0/dso` endpoint has been removed. Use `/v1/dso` instead.
+
+      - The deprecated Validator App `/v0/scan-proxy/dso` endpoint has been removed. Use
+        `/v1/scan-proxy/dso` instead.
 
     - Breaking Deployment Changes:
 
