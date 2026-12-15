@@ -27,7 +27,11 @@ MED::sv4SvReonboarding.* is not active or login is disabled
 
 Request failed for server-DefaultSequencer-0.*sv4
 
+# TODO(#9195): remove the "is not part of the mediator group" alternative once no test runs on protocol version 37 or lower
 SEQUENCER_SUBMISSION_REQUEST_MALFORMED.*MED::sv4SvReonboarding.*(is not part of the mediator group|Validation of aggregation rule failed)
+
+# From protocol version 38 the sequencer drops a late send of the removed sv4 node at sequencing time (on PV <= 37 it fails as SEQUENCER_SUBMISSION_REQUEST_MALFORMED)
+(MED|SEQ)::sv4SvReonboarding::.* is not authorized by the topology snapshot .* Dropping submission request
 
 Request failed for server.*Sequencer.* Is the server running?
 
