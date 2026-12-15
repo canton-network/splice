@@ -33,6 +33,7 @@ class BulkStorageCommitFromStaging[T](
     scanConnection: PeerBftScanConnection,
     override val loggerFactory: NamedLoggerFactory,
     onObjectCommitted: Seq[ObjectKeyAndChecksum] => Unit = _ => (),
+    checksumsPerRequest: Int = HttpRequestLimits.MaxRequestArrayItems,
 )(implicit
     tc: TraceContext,
     ec: ExecutionContextExecutor,
@@ -45,7 +46,7 @@ class BulkStorageCommitFromStaging[T](
     if (objects.isEmpty) checkBftForBatch(requiredCatchupTimestamp, objects)
     else
       objects
-        .grouped(HttpRequestLimits.MaxRequestArrayItems)
+        .grouped(checksumsPerRequest)
         .toList
         .forallM(batch => checkBftForBatch(requiredCatchupTimestamp, batch))
 
