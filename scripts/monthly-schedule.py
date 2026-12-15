@@ -36,7 +36,7 @@ NETWORK_MAINNET = "MainNet"
 ACTIVITY_WEEKLY = "Weekly Upgrades"
 ACTIVITY_DAML = "Splice Daml Model Effectivity"
 ACTIVITY_LSU = "Protocol Upgrades (LSU)"
-ACTIVITY_CONFIG = "Configuration Change"
+ACTIVITY_CONFIG = "Other Network Configuration Change"
 ACTIVITY_RELEASE = "Release Cadence"
 
 _BOARD_CACHE: dict[int, dict[str, Any]] = {}
