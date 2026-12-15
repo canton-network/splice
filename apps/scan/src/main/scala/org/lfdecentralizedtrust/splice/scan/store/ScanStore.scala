@@ -21,7 +21,11 @@ import org.lfdecentralizedtrust.splice.scan.config.ScanCacheConfig
 import org.lfdecentralizedtrust.splice.scan.store.db.ScanTables.ScanAcsStoreRowData
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanStore, DbScanStoreMetrics}
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
-import org.lfdecentralizedtrust.splice.store.db.{AcsInterfaceViewRowData, AcsJdbcTypes}
+import org.lfdecentralizedtrust.splice.store.db.{
+  AcsInterfaceViewRowData,
+  AcsJdbcTypes,
+  StoreDescriptor,
+}
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.{
   AdditionalIngestionSink,
@@ -57,6 +61,9 @@ trait ScanStore
     with ActiveVotesStore
     with HistoricalVotesStore
     with ExternalPartyConfigStateStore {
+
+  def acsStoreDescriptor: StoreDescriptor
+  def txLogStoreDescriptor: StoreDescriptor
 
   override def dsoPartyId = key.dsoParty
 

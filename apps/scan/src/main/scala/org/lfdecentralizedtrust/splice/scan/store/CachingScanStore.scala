@@ -32,6 +32,7 @@ import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.scan.config.{CacheConfig, ScanCacheConfig}
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanStoreMetrics
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
+import org.lfdecentralizedtrust.splice.store.db.StoreDescriptor
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.{
   Limit,
@@ -299,4 +300,8 @@ class CachingScanStore(
   }
 
   def defaultLimit: Limit = store.defaultLimit
+
+  override def acsStoreDescriptor: StoreDescriptor = store.acsStoreDescriptor
+
+  override def txLogStoreDescriptor: StoreDescriptor = store.txLogStoreDescriptor
 }
