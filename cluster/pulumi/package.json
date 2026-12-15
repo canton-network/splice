@@ -10,7 +10,7 @@
         "@types/request": "^2.48.13",
         "@typescript-eslint/eslint-plugin": "^8.75.0",
         "@typescript-eslint/parser": "^8.57.2",
-        "eslint-config-prettier": "10.1.9",
+        "eslint-config-prettier": "10.2.0",
         "eslint-plugin-import": "^2.32.0",
         "eslint-plugin-promise": "^7.3.0",
         "jest": "^30.5.2",
