@@ -71,7 +71,7 @@ class ScanClient:
         return await response.json()
 
     async def get_dso(self) -> Any:
-        response = await session_get(self.session, f"{self.url}/api/scan/v0/dso", {})
+        response = await session_get(self.session, f"{self.url}/api/scan/v1/dso", {})
         return await response.json()
 
 

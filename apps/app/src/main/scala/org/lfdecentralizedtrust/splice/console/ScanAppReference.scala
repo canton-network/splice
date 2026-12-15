@@ -36,7 +36,6 @@ import org.lfdecentralizedtrust.splice.util.{
   ChoiceContextWithDisclosures,
   Contract,
   ContractWithState,
-  DsoInfo,
   DsoInfoV1,
   FactoryChoiceWithDisclosures,
   PackageQualifiedName,
@@ -83,12 +82,6 @@ abstract class ScanAppReference(
     consoleEnvironment.run {
       httpCommand(HttpScanAppClient.GetDsoPartyId(List()))
     }
-
-  def getDsoInfo(): DsoInfo = {
-    consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.GetDsoInfo(List()))
-    }
-  }
 
   def getDsoInfoV1(): DsoInfoV1 = {
     consoleEnvironment.run {

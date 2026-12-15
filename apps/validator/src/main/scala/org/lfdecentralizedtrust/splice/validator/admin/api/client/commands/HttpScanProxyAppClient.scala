@@ -12,12 +12,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.ans.AnsRules
 import org.apache.pekko.http.scaladsl.model.{HttpHeader, HttpResponse, StatusCodes}
 import org.lfdecentralizedtrust.splice.http.v0.{definitions, scanproxy as scanProxy}
 import org.lfdecentralizedtrust.splice.http.v0.scanproxy.{GetDsoPartyIdResponse, ScanproxyClient}
-import org.lfdecentralizedtrust.splice.util.{
-  ContractWithState,
-  DsoInfo,
-  DsoInfoV1,
-  TemplateJsonDecoder,
-}
+import org.lfdecentralizedtrust.splice.util.{ContractWithState, DsoInfoV1, TemplateJsonDecoder}
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.UnclaimedDevelopmentFundCoupon
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.TransferPreapproval
@@ -43,23 +38,6 @@ object HttpScanProxyAppClient {
     ): PartialFunction[GetDsoPartyIdResponse, Either[String, PartyId]] = {
       case scanProxy.GetDsoPartyIdResponse.OK(response) =>
         Right(PartyId.tryFromProtoPrimitive(response.dsoPartyId))
-    }
-  }
-
-  case object GetDsoInfo extends ScanProxyBaseCommand[scanProxy.GetDsoInfoResponse, DsoInfo] {
-    override def submitRequest(
-        client: ScanproxyClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], scanProxy.GetDsoInfoResponse] =
-      client.getDsoInfo(headers)
-
-    override protected def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ): PartialFunction[scanProxy.GetDsoInfoResponse, Either[
-      String,
-      DsoInfo,
-    ]] = { case scanProxy.GetDsoInfoResponse.OK(response) =>
-      DsoInfo.fromHttp(response)
     }
   }
 

@@ -83,13 +83,13 @@ class DsoPreflightIntegrationTest
       // our current practice is to use the same password for all SVs
       val svPassword = sys.env(s"SV_DEV_NET_WEB_UI_PASSWORD")
       // Each SV's party is read via its own scan (whose sv_party_id is that SV's party)
-      val svParty = eventuallySucceeds() { scancl(s"${svName}Scan").getDsoInfo().svParty }
+      val svParty = eventuallySucceeds() { scancl(s"${svName}Scan").getSvInfo().svParty }
 
       val votedSvParties =
         coreSvIngressNames.keys
           .filter(_ != svName)
           .toSeq
-          .map(other => eventuallySucceeds() { scancl(s"${other}Scan").getDsoInfo().svParty })
+          .map(other => eventuallySucceeds() { scancl(s"${other}Scan").getSvInfo().svParty })
 
       withFrontEnd("sv") { implicit webDriver =>
         testSvUi(

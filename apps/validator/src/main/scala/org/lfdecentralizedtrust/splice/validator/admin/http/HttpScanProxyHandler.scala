@@ -45,19 +45,6 @@ class HttpScanProxyHandler(
     }
   }
 
-  override def getDsoInfo(
-      respond: v0.ScanproxyResource.GetDsoInfoResponse.type
-  )()(tUser: AuthenticatedRequest): Future[v0.ScanproxyResource.GetDsoInfoResponse] = {
-    implicit val AuthenticatedRequest(_, traceContext) = tUser
-    withSpan(s"$workflowId.getDsoInfo") { implicit traceContext => _ =>
-      for {
-        dsoInfo <- scanConnection.getDsoInfo()
-      } yield {
-        respond.OK(dsoInfo.toHttp)
-      }
-    }
-  }
-
   override def getDsoInfoV1(
       respond: v0.ScanproxyResource.GetDsoInfoV1Response.type
   )()(tUser: AuthenticatedRequest): Future[v0.ScanproxyResource.GetDsoInfoV1Response] = {

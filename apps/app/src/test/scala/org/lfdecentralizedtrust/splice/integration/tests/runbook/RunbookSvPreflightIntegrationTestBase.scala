@@ -79,8 +79,8 @@ abstract class RunbookSvPreflightIntegrationTestBase
     val svScanClient = scancl("svScan")
     val sv1ScanClient = scancl("sv1Scan")
 
-    val dsoInfo = svScanClient.getDsoInfo()
-    val svParty = dsoInfo.svParty.toProtoPrimitive
+    val dsoInfo = svScanClient.getDsoInfoV1()
+    val svParty = svScanClient.getSvInfo().svParty.toProtoPrimitive
     val svInfo = dsoInfo.dsoRules.payload.svs.asScala.get(svParty).value
     val joinedAsOfRound = svInfo.joinedAsOfRound.number
     val earliestOpenRound =
