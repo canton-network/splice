@@ -33,7 +33,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
 
   private val partiallySeeded = IncrementalAcsSnapshot(
     snapshotId = 1L,
-    getAcsSnapshotObjects historyId = 1L,
+    historyId = 1L,
     tableName = AcsSnapshotStore.IncrementalAcsSnapshotTable.NextV2.tableName,
     recordTime = seedTime,
     migrationId = migrationId,
