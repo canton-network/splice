@@ -10,5 +10,6 @@
   },
   "name": "google-managed-services-default-connection",
   "provider": "",
+  "transforms": [],
   "type": "gcp:servicenetworking/connection:Connection"
 }

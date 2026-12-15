@@ -8,5 +8,6 @@
   },
   "name": "mock-sv-bulk-committed-sa-role-reader",
   "provider": "",
+  "transforms": [],
   "type": "gcp:storage/bucketIAMMember:BucketIAMMember"
 }

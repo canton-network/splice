@@ -54,5 +54,6 @@
   },
   "name": "sv-da-1-mediator-9-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

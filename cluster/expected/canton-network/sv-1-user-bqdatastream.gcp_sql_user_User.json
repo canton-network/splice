@@ -10,5 +10,6 @@
   },
   "name": "sv-1-user-bqdatastream",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

@@ -32,5 +32,6 @@
   },
   "name": "grafana-dashboards-canton-network",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

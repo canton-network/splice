@@ -53,5 +53,6 @@
   },
   "name": "splitwell-validator-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

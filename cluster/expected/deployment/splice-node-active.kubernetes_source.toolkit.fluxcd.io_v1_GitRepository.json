@@ -105,5 +105,6 @@
   },
   "name": "splice-node-active",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:source.toolkit.fluxcd.io/v1:GitRepository"
 }

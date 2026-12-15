@@ -6,5 +6,6 @@
   },
   "name": "sv-da-1-db-sequencer-bft-8-pg-cantonnet",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/database:Database"
 }

@@ -6,5 +6,6 @@
   },
   "name": "update-pulumi-operator-crd-2.11.0",
   "provider": "",
+  "transforms": [],
   "type": "command:local:Command"
 }

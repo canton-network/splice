@@ -8,5 +8,6 @@
   },
   "name": "waf-whitelist-throttle-ban-mock",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicy:RegionSecurityPolicy"
 }

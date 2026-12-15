@@ -59,5 +59,6 @@
   },
   "name": "validator1-portfolio",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

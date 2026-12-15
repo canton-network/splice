@@ -54,5 +54,6 @@
   },
   "name": "sv-apps-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

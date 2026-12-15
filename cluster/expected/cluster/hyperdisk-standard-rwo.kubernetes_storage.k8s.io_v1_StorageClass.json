@@ -16,5 +16,6 @@
   },
   "name": "hyperdisk-standard-rwo",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:storage.k8s.io/v1:StorageClass"
 }

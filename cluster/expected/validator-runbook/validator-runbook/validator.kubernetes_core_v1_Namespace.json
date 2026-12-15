@@ -13,5 +13,6 @@
   },
   "name": "validator",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:Namespace"
 }

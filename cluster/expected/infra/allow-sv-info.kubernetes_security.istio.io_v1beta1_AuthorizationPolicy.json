@@ -37,5 +37,6 @@
   },
   "name": "allow-sv-info",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:security.istio.io/v1beta1:AuthorizationPolicy"
 }

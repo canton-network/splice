@@ -238,5 +238,6 @@
   },
   "name": "sv-da-1-scan-app-rate-limit",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1alpha3:EnvoyFilter"
 }

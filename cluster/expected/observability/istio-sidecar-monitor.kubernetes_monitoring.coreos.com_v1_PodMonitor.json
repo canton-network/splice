@@ -126,5 +126,6 @@
   },
   "name": "istio-sidecar-monitor",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:monitoring.coreos.com/v1:PodMonitor"
 }

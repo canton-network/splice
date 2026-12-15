@@ -30,5 +30,6 @@
   },
   "name": "multi-validator-4-service-monitor",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:monitoring.coreos.com/v1:ServiceMonitor"
 }

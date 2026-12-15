@@ -52,5 +52,6 @@
   },
   "name": "quotaExceededAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

@@ -17,5 +17,6 @@
   },
   "name": "sv-1-scan-update-history-cxn",
   "provider": "",
+  "transforms": [],
   "type": "gcp:datastream/connectionProfile:ConnectionProfile"
 }
