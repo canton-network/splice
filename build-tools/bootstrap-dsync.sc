@@ -23,6 +23,12 @@ val numNodes = 4
 val synchronizerName = "dedicated"
 // We have a threshold of three, so signing the bootstrapping transactions only with the first three sequencers.
 val numSigningSequencers = 3
+// The serial of the physical synchronizer, which is the migration id of the nodes the dsync is bootstrapped on.
+val serial: NonNegativeInt = NonNegativeInt.tryCreate(
+  sys.env
+    .getOrElse("DSYNC_SERIAL", sys.error("DSYNC_SERIAL must be set to the migration id of the nodes"))
+    .toInt
+)
 
 case class DsyncNode(
     index: Int,
@@ -229,7 +235,7 @@ nodes.foreach { node =>
 // ---------------------------------------------------------------------------------------------------------------
 
 StaticSynchronizerParameters
-  .defaultsWithoutKMS(ProtocolVersion.latest)
+  .defaultsWithoutKMS(ProtocolVersion.latest, serial = serial)
   .writeToFile(exchangeFile("params.proto"))
 
 // ---------------------------------------------------------------------------------------------------------------

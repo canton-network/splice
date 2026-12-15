@@ -21,7 +21,7 @@ import requests
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Bootstrap a dedicated sync in the Kubernetes cluster.")
     parser.add_argument("--dsync-name", required=True, help="The name of the dedicated sync to bootstrap.")
-    parser.add_argument("--migration-id", required=False, default=1, help="The physical node ID (migration ID) of the dSync to be bootstrapped")
+    parser.add_argument("--migration-id", type=int, required=True, help="The migration ID of the nodes of the dSync to be bootstrapped, which becomes the serial of its physical synchronizer")
     parser.add_argument("--console-only", action="store_true", help="If set, only the canton console will be started in interactive mode, without running the bootstrap script.")
     return parser.parse_args()
 
@@ -179,7 +179,10 @@ def main(args: argparse.Namespace) -> int:
 
     logging.info("Port forwarding is set up. Starting Canton script.")
     try:
-        result = start_canton(console_only=args.console_only, extra_env=admin_api_tokens)
+        result = start_canton(
+            console_only=args.console_only,
+            extra_env={**admin_api_tokens, "DSYNC_SERIAL": str(args.migration_id)},
+        )
         logging.info("Canton bootstrap exited with code %s.", result.returncode)
         return result.returncode
     finally:

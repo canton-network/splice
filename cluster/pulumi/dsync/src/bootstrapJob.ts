@@ -118,7 +118,10 @@ export function installBootstrapJob(
                   '/tokens/tokens.conf',
                   `/config/${bootstrapScriptFile}`,
                 ],
-                env: [{ name: 'DSYNC_EXCHANGE_DIR', value: '/exchange' }],
+                env: [
+                  { name: 'DSYNC_EXCHANGE_DIR', value: '/exchange' },
+                  { name: 'DSYNC_SERIAL', value: migrationId.toString() },
+                ],
                 volumeMounts: [
                   { name: 'config', mountPath: '/config', readOnly: true },
                   { name: 'tokens', mountPath: '/tokens', readOnly: true },

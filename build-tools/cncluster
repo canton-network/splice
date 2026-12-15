@@ -2056,7 +2056,13 @@ function subcmd_bootstrap_dsync() {
         _error "Usage: $SCRIPTNAME bootstrap_dsync <dsync_name>"
     fi
 
-    "$SPLICE_ROOT/build-tools/bootstrap-dsync.py" --dsync "$DSYNC_NAME"
+    local migration_id
+    migration_id=$("${SPLICE_ROOT}/cluster/scripts/get-resolved-config.sh" | DSYNC_NAME="$DSYNC_NAME" yq '.dsyncs[strenv(DSYNC_NAME)].migration.active.id')
+    if [ -z "$migration_id" ] || [ "$migration_id" = "null" ]; then
+        _error "No dsync $DSYNC_NAME with an active migration in the cluster config"
+    fi
+
+    "$SPLICE_ROOT/build-tools/bootstrap-dsync.py" --dsync "$DSYNC_NAME" --migration-id "$migration_id"
 }
 
 function _get_single_pod() {
