@@ -33,7 +33,7 @@ on:
       review_final:
         description: "Review the final calendar: create only missing/deviating events in staging and list final events to delete"
         required: true
-        default: false
+        default: true
         type: boolean
 
 permissions:
