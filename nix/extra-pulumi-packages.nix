@@ -100,6 +100,10 @@
         sha256 = "59ad235dd20ca6f9cc4119e35c7feb7687563d5f5c448e386d8f8e1643044a69";
       }
       {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-linux-amd64.tar.gz";
+        sha256 = "b2a3471a897d8d4aa5c6f0ea2933d363dfa72bee8ed651a16246a09e3e728bb6";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-linux-amd64.tar.gz";
         sha256 = "d7f0dd82911e62b33d76558dfdb3c1605fb2b55cc2685015984b3e31211dd608";
       }
@@ -240,6 +244,10 @@
       {
         url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.28.0/pulumi-resource-kubernetes-v4.28.0-darwin-amd64.tar.gz";
         sha256 = "bf19238cdb0b21d3e62331894e36b112a91ef283a80a1a3e2682998f6db9edef";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-darwin-amd64.tar.gz";
+        sha256 = "5b2f490a5d3a851a4e2a404bcd5e5558b0b63ce019f015c8d11a1a2af4d685e4";
       }
       {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-darwin-amd64.tar.gz";
@@ -384,6 +392,10 @@
         sha256 = "8712ece90af895304ffafb2c8c60da63b68b8a97d4961cc1cf44d4a85c84624c";
       }
       {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-linux-arm64.tar.gz";
+        sha256 = "1456c1f9624c4cd68caf03928d4c34d6807cbe668fd917c6220ecc09eab70d26";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-linux-arm64.tar.gz";
         sha256 = "5fe23d29e6cf73a8543d5d56bf98ac231864e05a3f9c9258e4b6345c8d3e40a6";
       }
@@ -524,6 +536,10 @@
       {
         url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.28.0/pulumi-resource-kubernetes-v4.28.0-darwin-arm64.tar.gz";
         sha256 = "0a2c100b300e47ca739fd823148b7ac5fce4725452487c996b8e3842f23af270";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-darwin-arm64.tar.gz";
+        sha256 = "6bc207227118b6bbffb9f5a1e0f52a917fd6c06296d374dc270e4354358dab33";
       }
       {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-darwin-arm64.tar.gz";
