@@ -292,10 +292,10 @@ export async function installSplitwellAppSecrets(
   ];
 }
 
-async function installParticipantAdminApiSecret(
+export async function installParticipantAdminApiSecret(
   auth0Client: Auth0Client,
   xns: ExactNamespace,
-  clientName: 'sv' | 'validator' | 'splitwell'
+  clientName: 'sv' | 'validator' | 'splitwell' | 'dsync'
 ): Promise<k8s.core.v1.Secret> {
   const secrets = await auth0Client.getSecrets();
   const secret = await participantAdminApiSecretContent(
@@ -320,7 +320,7 @@ async function installParticipantAdminApiSecret(
 async function participantAdminApiSecretContent(
   auth0Client: Auth0Client,
   allSecrets: Auth0SecretMap,
-  clientName: 'sv' | 'validator' | 'splitwell',
+  clientName: 'sv' | 'validator' | 'splitwell' | 'dsync',
   namespace: string
 ): Promise<Record<string, string>> {
   const cfg = auth0Client.getCfg();

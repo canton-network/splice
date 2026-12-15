@@ -14,7 +14,8 @@ from typing import Any, NamedTuple
 from kubernetes import client, config  # type: ignore[import-untyped]  # no stubs available
 import time
 import os
-
+import base64
+import requests
 
 
 def parse_args() -> argparse.Namespace:
@@ -113,7 +114,45 @@ def setup_port_forwarding(pods: list[NodePods]) -> list[subprocess.Popen[bytes]]
     return processes
 
 
-def start_canton(console_only: bool = False) -> subprocess.CompletedProcess[bytes]:
+def require_env(key: str) -> str:
+    value = os.getenv(key)
+    if not value:
+        raise RuntimeError(f"Environment variable {key} is undefined")
+    return value
+
+def read_admin_api_secret(namespace: str) -> dict[str, str]:
+    secret = client.CoreV1Api().read_namespaced_secret("splice-app-dsync-participant-admin-api-auth", namespace)
+    return {k: base64.b64decode(v).decode() for k, v in secret.data.items()}
+
+def get_participant_admin_api_tokens(pods: list[NodePods]) -> dict[str, str]:
+    """
+    Returns, for each participant, the env var (PARTICIPANT<i>_ADMIN_API_AUTH_TOKEN, referenced from local-dsync.conf)
+    holding a token for its admin API, fetched from Auth0 with the credentials installed by Pulumi in the node's namespace.
+    """
+    tokens: dict[str, str] = {}
+    for idx, node_pods in enumerate(pods):
+        pod = node_pods.participant
+        creds = read_admin_api_secret(pod.metadata.namespace)
+        if "token" in creds:  # fixed tokens
+            tokens[f"PARTICIPANT{idx+1}_ADMIN_API_AUTH_TOKEN"] = creds["token"]
+            continue
+        token_url = creds["url"].replace("/.well-known/openid-configuration", "/oauth/token")
+        response = requests.post(
+            token_url,
+            json={
+                "client_id": creds["client-id"],
+                "client_secret": creds["client-secret"],
+                "audience": creds["audience"],
+                "grant_type": "client_credentials",
+            },
+            timeout=30,
+        )
+        response.raise_for_status()
+        tokens[f"PARTICIPANT{idx+1}_ADMIN_API_AUTH_TOKEN"] = response.json()["access_token"]
+        logging.info(f"Got admin API token for participant pod '{pod.metadata.name}' (client ID '{creds['client-id']}')")
+    return tokens
+
+def start_canton(console_only: bool = False, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
     config_file = os.path.join(os.path.dirname(__file__), "local-dsync.conf")
     bootstrap_file = os.path.join(os.path.dirname(__file__), "bootstrap-dsync.sc")
     return subprocess.run(
@@ -121,6 +160,7 @@ def start_canton(console_only: bool = False) -> subprocess.CompletedProcess[byte
         stdout=sys.stdout,
         stderr=sys.stderr,
         check=False,
+        env={**os.environ, **(extra_env or {})},
     )
 
 def main(args: argparse.Namespace) -> int:
@@ -134,11 +174,12 @@ def main(args: argparse.Namespace) -> int:
         raise RuntimeError(f"Expected exactly 4 namespaces for dsync '{args.dsync_name}', but found {len(node_namespaces)}: {node_namespaces}")
 
     pods = [wait_and_get_node_pods(node_namespace, args.migration_id) for node_namespace in node_namespaces]
+    admin_api_tokens = get_participant_admin_api_tokens(pods)
     processes = setup_port_forwarding(pods)
 
     logging.info("Port forwarding is set up. Starting Canton script.")
     try:
-        result = start_canton(console_only=args.console_only)
+        result = start_canton(console_only=args.console_only, extra_env=admin_api_tokens)
         logging.info("Canton bootstrap exited with code %s.", result.returncode)
         return result.returncode
     finally:
