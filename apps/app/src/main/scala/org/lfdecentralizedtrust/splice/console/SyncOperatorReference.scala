@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.console
 
 import com.digitalasset.canton.console.{BaseInspection, Help}
+import com.digitalasset.canton.data.CantonTimestamp
 import org.lfdecentralizedtrust.splice.auth.AuthUtil
 import org.lfdecentralizedtrust.splice.config.NetworkAppClientConfig
 import org.lfdecentralizedtrust.splice.environment.SpliceConsoleEnvironment
@@ -23,11 +24,15 @@ abstract class SyncOperatorAppReference(
 
   override def basePath = "/api/syncoperator"
 
-  // TODO(ChainSafe/canton-extending-mainnet#152): replace this placeholder with the traffic report
-  @Help.Summary("Check the token: return the user it authenticates")
-  def checkAuth(): definitions.CheckAuthResponse =
+  @Help.Summary(
+    "Get the traffic charged to participants per interval, for the first page of [start, end)"
+  )
+  def getTrafficReport(
+      start: CantonTimestamp,
+      end: CantonTimestamp,
+  ): definitions.GetTrafficReportResponse =
     consoleEnvironment.run {
-      httpCommand(HttpSyncOperatorAppClient.CheckAuth)
+      httpCommand(HttpSyncOperatorAppClient.GetTrafficReport(start, end))
     }
 }
 

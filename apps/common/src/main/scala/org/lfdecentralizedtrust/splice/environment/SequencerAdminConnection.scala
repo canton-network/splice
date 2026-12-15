@@ -32,6 +32,8 @@ import com.digitalasset.canton.sequencer.admin.v30.{
 import com.digitalasset.canton.sequencing.protocol
 import com.digitalasset.canton.synchronizer.sequencer.SequencerPruningStatus
 import com.digitalasset.canton.synchronizer.sequencer.admin.grpc.InitializeSequencerResponse
+import com.digitalasset.canton.synchronizer.sequencer.traffic.TimestampSelector
+import com.digitalasset.canton.synchronizer.sequencer.traffic.TimestampSelector.TimestampSelector
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.{
   Member,
@@ -336,11 +338,14 @@ class SequencerAdminConnection(
       .andThen(_ => inputStream.close())
   }
 
-  def listSequencerTrafficControlState(filterMembers: Seq[Member] = Seq.empty)(implicit
+  def listSequencerTrafficControlState(
+      filterMembers: Seq[Member] = Seq.empty,
+      timestampSelector: TimestampSelector = TimestampSelector.LatestSafe,
+  )(implicit
       traceContext: TraceContext
   ): Future[Seq[TrafficState]] =
     runCmd(
-      SequencerAdminCommands.GetTrafficControlState(filterMembers)
+      SequencerAdminCommands.GetTrafficControlState(filterMembers, timestampSelector)
     ).map(
       _.trafficStates
         .map { case (member, trafficState) =>

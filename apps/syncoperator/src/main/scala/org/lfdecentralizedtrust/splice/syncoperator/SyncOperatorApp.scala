@@ -140,14 +140,19 @@ class SyncOperatorApp(
             RSAVerifier.TimeoutsConfig(connectionTimeout, readTimeout),
           )
       }
+      trafficReport = TrafficReport(config.trafficReportIntervalLength.asJava)
+      handler = new HttpSyncOperatorHandler(
+        trafficReport,
+        new TrafficReportReader(
+          trafficReport,
+          synchronizerId,
+          sequencerAdminConnection,
+          synchronizerNodes.successor.map(_.sequencerAdminConnection),
+        ),
+      )
       _ = adminRoutes.updateRoute(withTraceContext { implicit traceContext =>
         HttpErrorHandler(loggerFactory)(traceContext) {
-          SyncOperatorApp.routes(
-            new HttpSyncOperatorHandler,
-            verifier,
-            metrics.httpServerMetrics,
-            loggerFactory,
-          )
+          SyncOperatorApp.routes(handler, verifier, metrics.httpServerMetrics, loggerFactory)
         }
       })
     } yield {
