@@ -42,6 +42,7 @@ org.lfdecentralizedtrust.splice.scan.store.DbAppActivityRecordStoreTest
 org.lfdecentralizedtrust.splice.scan.store.DbScanAppRewardsStoreTest
 org.lfdecentralizedtrust.splice.scan.store.QueryAcsSnapshotPaginationTokenTest
 org.lfdecentralizedtrust.splice.scan.store.ScanEventStoreTest
+org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistoryTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkObjectsAvailabilityTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageUpdateDecoderTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageWritersGateTest

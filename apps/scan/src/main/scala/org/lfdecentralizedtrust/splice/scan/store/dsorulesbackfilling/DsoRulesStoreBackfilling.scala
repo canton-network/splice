@@ -31,6 +31,7 @@ import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.LocalDsoRu
   CompleteHistory,
   Incomplete,
   LocalHistory,
+  Truncated,
 }
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -235,7 +236,8 @@ object DsoRulesStoreBackfilling {
 
   /** Chooses where to read the DsoRules before `firstIngested` from: the update history of this Scan if
     * it has every update since the start of the network, i.e., if
-    * - the backfilling of the update history from peers completed, or
+    * - the backfilling of the update history from peers completed, and the update history still starts with
+    *   the founding transaction, i.e., it was not pruned since (see [[LocalDsoRulesSource.Truncated]]), or
     * - this is the Scan of the founding SV, and its update history starts with the founding transaction,
     *   see [[FoundingSvHistory.choose]].
     * Otherwise, e.g., while the update history is backfilled, or if it is loaded from bulk storage, the
@@ -253,6 +255,12 @@ object DsoRulesStoreBackfilling {
           Use(FromLocalHistory(complete), "the backfilling of the update history is complete")
         else
           WaitFor(s"The update history has not ingested up to $firstIngested yet ($ingestedUpTo)")
+      case Truncated =>
+        Use(
+          FromPeers,
+          "the backfilling of the update history is complete, but it does not start with the founding " +
+            "transaction of the network anymore, e.g., because it was pruned",
+        )
       case Incomplete(start) =>
         FoundingSvHistory.choose(
           isFoundingSv,

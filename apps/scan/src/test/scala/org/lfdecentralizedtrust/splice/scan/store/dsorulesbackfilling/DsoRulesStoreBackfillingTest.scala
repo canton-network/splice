@@ -27,6 +27,7 @@ import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.LocalDsoRu
   Incomplete,
   LocalHistory,
   Page,
+  Truncated,
 }
 import org.scalatest.wordspec.AsyncWordSpec
 
@@ -98,7 +99,7 @@ class DsoRulesStoreBackfillingTest
   private val synchronizerId = SynchronizerId.tryFromString("synchronizer::id")
 
   private def fromGenesis(foundingSeconds: Int, ingestedUpTo: Option[Int]) =
-    FoundingSvHistory.FromGenesis(synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
+    FoundingSvHistory.FromGenesis(0, synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
 
   private def incomplete(start: FoundingSvHistory.HistoryStart): LocalHistory = Incomplete(start)
 
@@ -251,6 +252,22 @@ class DsoRulesStoreBackfillingTest
       }
     }
 
+    "not copy from an update history that no longer starts with the founding transaction" in {
+      Future
+        .traverse(Seq(false, true)) { isFoundingSv =>
+          val store = new FakeStore(Some(ts(100)))
+          val local = new ScriptedLocal(Seq(Some(Truncated)))()
+          service(store, local, isFoundingSv).mksrc().take(3).runWith(Sink.seq).map { steps =>
+            // Backfilling from peers is not implemented yet
+            steps shouldBe Seq.fill(3)(WaitingForUpdateHistory)
+            local.calls.get() shouldBe empty
+            local.importCalls.get() shouldBe 0
+            store.completions.get() shouldBe 0
+          }
+        }
+        .map(_ => succeed)
+    }
+
     "resume from the persisted cursor" in {
       val store = new FakeStore(Some(ts(100)), initialCursor = Some(cursor(60)))
       val local = new ScriptedLocal(
@@ -354,6 +371,29 @@ class DsoRulesStoreBackfillingTest
           source shouldBe FromPeers
         }
       }
+    }
+  }
+
+  "LocalDsoRulesSource.localHistory" should {
+    import LocalDsoRulesSource.localHistory
+
+    "use a completely backfilled update history only if it starts with the founding transaction" in {
+      localHistory(backfillingComplete = true, fromGenesis(10, ingestedUpTo = Some(100))) shouldBe
+        Some(complete(10, ingestedUpTo = Some(100)))
+      localHistory(backfillingComplete = true, FoundingSvHistory.NotFromGenesis) shouldBe
+        Some(Truncated)
+      localHistory(backfillingComplete = true, FoundingSvHistory.NotIngested) shouldBe None
+    }
+
+    "leave the update history of an incomplete backfilling to the founding SV check" in {
+      val starts = Seq(
+        fromGenesis(10, ingestedUpTo = Some(100)),
+        FoundingSvHistory.NotFromGenesis,
+        FoundingSvHistory.NotIngested,
+      )
+      starts.map(localHistory(backfillingComplete = false, _)) shouldBe starts.map(start =>
+        Some(incomplete(start))
+      )
     }
   }
 }

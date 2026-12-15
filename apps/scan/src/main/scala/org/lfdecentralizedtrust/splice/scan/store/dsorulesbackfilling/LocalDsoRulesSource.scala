@@ -10,7 +10,12 @@ import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.environment.ledger.api.TransactionTreeUpdate
 import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory
-import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory.HistoryStart
+import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory.{
+  FromGenesis,
+  HistoryStart,
+  NotFromGenesis,
+  NotIngested,
+}
 import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore
 import org.lfdecentralizedtrust.splice.store.{PageLimit, UpdateHistory}
 
@@ -42,7 +47,7 @@ object LocalDsoRulesSource {
   sealed trait LocalHistory extends Product with Serializable
 
   /** The update history has everything since the start of the network: the backfilling of the update
-    * history from peers completed.
+    * history from peers completed, and its first update is still the founding transaction of the network.
     *
     * @param ingestedUpTo up to where it has ingested, if it has ingested anything since the app started
     */
@@ -55,6 +60,12 @@ object LocalDsoRulesSource {
     */
   final case class Incomplete(start: HistoryStart) extends LocalHistory
 
+  /** The backfilling of the update history from peers completed, but its first update is not the founding
+    * transaction of the network anymore, e.g., because the update history was pruned afterwards. The DsoRules
+    * from before that update are only available from peers.
+    */
+  case object Truncated extends LocalHistory
+
   /** @param firstRecordTime the record time of the first update that is not an import update */
   final case class CompleteHistory(firstRecordTime: CantonTimestamp)
 
@@ -62,12 +73,23 @@ object LocalDsoRulesSource {
     *                      is in `transactions`
     */
   final case class Page(transactions: Seq[Transaction], coveredDownTo: CantonTimestamp)
+
+  /** What the update history has, given whether its backfilling completed and where it starts, or `None` if
+    * it has not ingested anything yet.
+    */
+  def localHistory(backfillingComplete: Boolean, start: HistoryStart): Option[LocalHistory] =
+    start match {
+      case NotIngested if backfillingComplete => None
+      case NotFromGenesis if backfillingComplete => Some(Truncated)
+      case FromGenesis(_, _, foundingRecordTime, ingestedUpTo) if backfillingComplete =>
+        Some(Complete(CompleteHistory(foundingRecordTime), ingestedUpTo))
+      case _ => Some(Incomplete(start))
+    }
 }
 
 class UpdateHistoryDsoRulesSource(
     updateHistory: UpdateHistory,
     dsoParty: PartyId,
-    migrationId: Long,
     // How much of the partitioned update history to read at once: it has no index on the template.
     window: java.time.Duration,
     override protected val loggerFactory: NamedLoggerFactory,
@@ -79,21 +101,11 @@ class UpdateHistoryDsoRulesSource(
   override def history()(implicit tc: TraceContext): Future[Option[LocalHistory]] =
     if (!updateHistory.isReady) Future.successful(None)
     else
-      updateHistory.getBackfillingState().flatMap {
-        case UpdateHistory.BackfillingState.Complete =>
-          updateHistory
-            .getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1))
-            .map(_.headOption.map { first =>
-              Complete(
-                CompleteHistory(first.update.update.recordTime),
-                updateHistory.lastIngestedRecordTime,
-              )
-            })
-        case _ =>
-          FoundingSvHistory
-            .historyStart(updateHistory, dsoParty, migrationId)
-            .map(start => Some(Incomplete(start)))
-      }
+      for {
+        state <- updateHistory.getBackfillingState()
+        // The DsoRules are read by record time, across migration ids, so the founding transaction can be in any
+        start <- FoundingSvHistory.historyStart(updateHistory, dsoParty)
+      } yield localHistory(state == UpdateHistory.BackfillingState.Complete, start)
 
   override def transactionsBefore(
       history: CompleteHistory,

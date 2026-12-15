@@ -8,7 +8,7 @@ import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.scan.store.ScanHistoryBackfilling
-import org.lfdecentralizedtrust.splice.store.{PageLimit, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.{PageLimit, TreeUpdateWithMigrationId, UpdateHistory}
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -23,18 +23,21 @@ object FoundingSvHistory {
   /** The update history has not ingested anything yet, so it is not known where it starts. */
   case object NotIngested extends HistoryStart
 
-  /** The update history does not start with the founding transaction of the network in the current
-    * migration id, e.g., because the SV joined later, because the participant was pruned before this Scan
-    * started ingesting, or because the network went through a hard synchronizer migration.
+  /** The update history does not start with the founding transaction of the network, e.g., because the SV
+    * joined later, because the participant was pruned before this Scan started ingesting, or because the
+    * update history was pruned. A store that only reads the current migration id also treats a founding
+    * transaction in an older migration id like this, see `UpdateHistoryVotesSource`.
     */
   case object NotFromGenesis extends HistoryStart
 
   /** The update history starts with the transaction that founded the network. It may still have gaps
     * after it, see [[historyStart]].
     *
+    * @param migrationId the migration id of the founding transaction, which may be older than the current one
     * @param ingestedUpTo up to where it has ingested, if it has ingested anything since the app started
     */
   final case class FromGenesis(
+      migrationId: Long,
       synchronizerId: SynchronizerId,
       foundingRecordTime: CantonTimestamp,
       ingestedUpTo: Option[CantonTimestamp],
@@ -50,9 +53,14 @@ object FoundingSvHistory {
     * The founding transaction is the first update that is visible to the DSO party: before it,
     * `SV1Initializer` only allocates parties, vets packages and changes the topology, none of which is
     * an update of the DSO party. So it is enough to look at the first update of the update history
-    * (import updates aside, which only exist after a hard synchronizer migration).
+    * (import updates aside, which only exist after a hard synchronizer migration). The update history is
+    * ordered by migration id first, so that is in the lowest migration id it has. The founding transaction is
+    * recognized by its content, so this does not need to know which migration id the network was founded in.
     */
-  def historyStart(updateHistory: UpdateHistory, dsoParty: PartyId, migrationId: Long)(implicit
+  def historyStart(
+      updateHistory: UpdateHistory,
+      dsoParty: PartyId,
+  )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[HistoryStart] =
@@ -60,20 +68,33 @@ object FoundingSvHistory {
     else
       updateHistory
         .getUpdatesWithoutImportUpdates(None, PageLimit.tryCreate(1))
-        .map(_.headOption match {
-          case None => NotIngested
-          case Some(first)
-              // Reading backwards from the store to the founding transaction stays within one migration id
-              if first.migrationId == migrationId &&
-                ScanHistoryBackfilling
-                  .isFoundingTransactionTreeUpdate(first.update, dsoParty.toProtoPrimitive) =>
-            FromGenesis(
-              first.update.synchronizerId,
-              first.update.update.recordTime,
-              updateHistory.lastIngestedRecordTime,
-            )
-          case Some(_) => NotFromGenesis
-        })
+        .map(first =>
+          fromFirstUpdate(
+            first.headOption,
+            dsoParty,
+            updateHistory.lastIngestedRecordTime,
+          )
+        )
+
+  /** Where the update history starts, given its first update that is not an import update, see [[historyStart]]. */
+  def fromFirstUpdate(
+      first: Option[TreeUpdateWithMigrationId],
+      dsoParty: PartyId,
+      ingestedUpTo: Option[CantonTimestamp],
+  ): HistoryStart =
+    first match {
+      case None => NotIngested
+      case Some(first)
+          if ScanHistoryBackfilling
+            .isFoundingTransactionTreeUpdate(first.update, dsoParty.toProtoPrimitive) =>
+        FromGenesis(
+          first.migrationId,
+          first.update.synchronizerId,
+          first.update.update.recordTime,
+          ingestedUpTo,
+        )
+      case Some(_) => NotFromGenesis
+    }
 
   sealed trait BackfillingSource[+A] extends Product with Serializable
   case object FromPeers extends BackfillingSource[Nothing] {
@@ -119,7 +140,8 @@ object FoundingSvHistory {
       case NotFromGenesis =>
         Use(
           FromPeers,
-          "the update history does not start with the founding transaction in the current migration id",
+          "the update history does not start with the founding transaction of the network, " +
+            "or not in a migration id that this store can read",
         )
       case start: FromGenesis =>
         val localHistory =

@@ -12,6 +12,7 @@ import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory
 import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory.{
   FromGenesis,
   HistoryStart,
+  NotFromGenesis,
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.PeerVoteResult
@@ -52,7 +53,12 @@ class UpdateHistoryVotesSource(
   import LocalVotesSource.*
 
   override def historyStart()(implicit tc: TraceContext): Future[HistoryStart] =
-    FoundingSvHistory.historyStart(updateHistory, dsoParty, migrationId)
+    FoundingSvHistory.historyStart(updateHistory, dsoParty).map {
+      // votesBefore reads backwards from the store to the founding transaction within the current migration id,
+      // so it cannot reach a founding transaction in an older one
+      case start: FromGenesis if start.migrationId != migrationId => NotFromGenesis
+      case start => start
+    }
 
   override def votesBefore(start: FromGenesis, before: CantonTimestamp, count: Int)(implicit
       tc: TraceContext

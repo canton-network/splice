@@ -127,7 +127,7 @@ class VotesStoreBackfillingTest
 
   /** An update history that starts with the founding transaction at `foundingSeconds`. */
   private def fromGenesis(foundingSeconds: Int, ingestedUpTo: Option[Int]) =
-    FoundingSvHistory.FromGenesis(synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
+    FoundingSvHistory.FromGenesis(0, synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
 
   /** Answers `historyStart` in order, staying at the last answer, and the page requests in order. */
   private class ScriptedLocal(

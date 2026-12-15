@@ -317,7 +317,6 @@ class ScanApp(
           new UpdateHistoryDsoRulesSource(
             updateHistory,
             store.key.dsoParty,
-            domainMigrationId,
             config.dsoRulesStoreBackfillingWindow.asJava,
             loggerFactory,
           ),
