@@ -18,6 +18,7 @@ import org.lfdecentralizedtrust.splice.automation.{
 }
 import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger.PrunableDay
 import org.lfdecentralizedtrust.splice.scan.metrics.UpdateHistoryPruningMetrics
+import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{BulkObjectKind, BulkStorageReader}
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
@@ -29,6 +30,7 @@ class PruneUpdateHistoryTrigger(
     updateHistory: UpdateHistory,
     bulkStorage: BulkStorageReader,
     historyReadiness: HistoryReadiness,
+    acsSnapshotStore: AcsSnapshotStore,
     protected val context: TriggerContext,
 )(implicit
     ec: ExecutionContextExecutor,
@@ -57,9 +59,18 @@ class PruneUpdateHistoryTrigger(
                 committed <- bulkStorage.getCommittedProgressTimestamp(
                   Some(BulkObjectKind.Updates)
                 )
+                latestSnapshot <- acsSnapshotStore.lookupSnapshotAtOrBefore(
+                  updateHistory.domainMigrationId,
+                  CantonTimestamp.MaxValue,
+                )
                 days <- updateHistory.listDatesWithAnyPartition()
               } yield PruneUpdateHistoryTrigger
-                .prunable(days, updateHistory.startAnalyzableTimeWindow, committed)
+                .prunable(
+                  days,
+                  updateHistory.startAnalyzableTimeWindow,
+                  committed,
+                  latestSnapshot.map(_.snapshotRecordTime),
+                )
                 .map(PrunableDay(_))
                 .toList
           }
@@ -92,19 +103,22 @@ object PruneUpdateHistoryTrigger {
     CantonTimestamp.assertFromInstant(day.atStartOfDay(ZoneOffset.UTC).toInstant)
 
   /** The oldest day whose partitions can be dropped: it ends before the start
-    * of the analyzable time window and is committed to bulk storage. Only
-    * asked once no legacy tables exist and the update history is not being
-    * loaded ([[HistoryReadiness.isUpdateHistoryBeingLoaded]]): the load
-    * creates partitions for the days it loads, and inserts into them.
+    * of the analyzable time window, is committed to bulk storage, and the ACS
+    * snapshots no longer need its updates. Only asked once no legacy tables
+    * exist and the update history is not being loaded
+    * ([[HistoryReadiness.isUpdateHistoryBeingLoaded]]): the load creates
+    * partitions for the days it loads, and inserts into them.
     */
   private[automation] def prunable(
       days: Set[LocalDate],
       startAtw: Option[CantonTimestamp],
       committedInBulkStorage: CantonTimestamp,
+      acsSnapshotsUpTo: Option[CantonTimestamp],
   ): Option[LocalDate] =
     for {
       atw <- startAtw
-      upTo = atw min committedInBulkStorage
+      snapshots <- acsSnapshotsUpTo
+      upTo = atw min committedInBulkStorage min snapshots
       day <- days.filter(day => startOf(day.plusDays(1)) <= upTo).minOption
     } yield day
 }

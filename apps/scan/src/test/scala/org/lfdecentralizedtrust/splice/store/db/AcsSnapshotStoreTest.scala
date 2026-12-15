@@ -41,7 +41,11 @@ import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
   AcsSnapshot,
 }
 import org.lfdecentralizedtrust.splice.scan.automation.PruneAcsSnapshotsTrigger
-import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
+import org.lfdecentralizedtrust.splice.http.v0.definitions.ActiveContract
+import org.lfdecentralizedtrust.splice.scan.admin.http.ScanHttpEncodings
+import org.lfdecentralizedtrust.splice.scan.config.{AnalyzableTimeWindowConfig, ScanStorageConfig}
+import org.lfdecentralizedtrust.splice.scan.store.bulk.AcsSnapshotSeed
+import io.circe.syntax.*
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfigs.scanStorageConfigV1
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 
@@ -1635,6 +1639,101 @@ class AcsSnapshotStoreTest extends AcsSnapshotStoreTests {
         Seq(acs(0), c2, c3),
       ).map(_.map(_.contractId.contractId))
       cut shouldBe uncut
+    }
+  }
+
+  "seed an incremental snapshot from a bulk ACS snapshot and roll it forward as the peer that wrote it" in {
+    val acs = Seq(openMiningRound(dsoParty, 0L, 1.0), openMiningRound(dsoParty, 1L, 1.0))
+    val held = amulet(providerParty(1), 10, 1L, 1.0)
+    val c1 = openMiningRound(dsoParty, 2L, 1.0)
+    val c2 = openMiningRound(dsoParty, 3L, 1.0)
+    val encodings =
+      ScanHttpEncodings.fromDamlValueEncoding(
+        ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding
+      )
+
+    def bulkLines(store: AcsSnapshotStore, at: CantonTimestamp) =
+      queryAll(store, at).map(_.createdEventsInPage.map { e =>
+        encodings.javaToHttpActiveContract(e.eventId, e.recordTime, e.event).asJson.noSpacesSortKeys
+      })
+
+    def contractIds(store: AcsSnapshotStore, at: CantonTimestamp) =
+      queryAll(store, at).map(_.createdEventsInPage.map(_.event.getContractId))
+
+    def rollForward(history: UpdateHistory) =
+      for {
+        _ <- ingestArchive(history, acs(1), timestamp2.minusSeconds(20L))
+        _ <- ingestCreate(history, c2, timestamp2.minusSeconds(5L))
+      } yield ()
+
+    for {
+      peerHistory <- mkUpdateHistory()
+      peer = mkStore(peerHistory)
+      _ <- ingestAcs(peerHistory, acs)
+      _ <- ingestCreate(
+        peerHistory,
+        held,
+        timestamp1.minusSeconds(10L),
+        Seq(providerParty(1), dsoParty),
+      )
+      _ <- ingestCreate(peerHistory, c1, timestamp1.minusSeconds(5L))
+      _ <- peer.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp1)
+      _ <- indexSnapshot(peer, DefaultMigrationId, timestamp1)
+      lines <- bulkLines(peer, timestamp1)
+      peerSnapshot <- peer.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp1)
+
+      joinerHistory <- mkUpdateHistory(participantId = "joiner")
+      joiner = mkStore(joinerHistory)
+      seeded <- joiner.initializeIncrementalSnapshotForSeed(
+        nextTable,
+        timestamp1,
+        DefaultMigrationId,
+      )
+      seededAgain <- joiner.initializeIncrementalSnapshotForSeed(
+        nextTable,
+        timestamp1,
+        DefaultMigrationId,
+      )
+      seededElsewhere <- joiner
+        .initializeIncrementalSnapshotForSeed(nextTable, timestamp2, DefaultMigrationId)
+        .failed
+      seedContracts = lines.map(line =>
+        AcsSnapshotSeed.seedContract(
+          io.circe.parser.decode[ActiveContract](line).valueOrFail("decode")
+        )
+      )
+      insertedFirst <- joiner.insertSeedContracts(nextTable, seeded, seedContracts.take(2))
+      inserted <- joiner.insertSeedContracts(nextTable, seeded, seedContracts)
+      _ <- joiner.saveIncrementalSnapshot(nextTable, seeded, timestamp2)
+      _ <- indexSnapshot(joiner, DefaultMigrationId, timestamp1)
+      joinerLines <- bulkLines(joiner, timestamp1)
+      joinerSnapshot <- joiner.lookupSnapshotAtOrBefore(DefaultMigrationId, timestamp1)
+
+      _ <- rollForward(peerHistory)
+      _ <- peer.insertNewSnapshot(nextTable, DefaultMigrationId, timestamp2)
+      _ <- indexSnapshot(peer, DefaultMigrationId, timestamp2)
+      _ <- rollForward(joinerHistory)
+      incremental <- joiner.getIncrementalSnapshot(nextTable)
+      _ <- joiner.updateIncrementalSnapshot(nextTable, incremental.value, timestamp2)
+      updated <- joiner.getIncrementalSnapshot(nextTable)
+      _ <- joiner.saveIncrementalSnapshot(nextTable, updated.value, timestamp3)
+      _ <- indexSnapshot(joiner, DefaultMigrationId, timestamp2)
+      peerAt2 <- contractIds(peer, timestamp2)
+      joinerAt2 <- contractIds(joiner, timestamp2)
+    } yield {
+      seededAgain shouldBe seeded
+      seededElsewhere shouldBe an[IllegalStateException]
+      lines should have size (acs.size + 2).toLong
+      insertedFirst shouldBe 2
+      inserted shouldBe lines.size - 2
+      joinerLines shouldBe lines
+      joinerSnapshot.value.unlockedAmuletBalance shouldBe peerSnapshot.value.unlockedAmuletBalance
+      joinerSnapshot.value.unlockedAmuletBalance shouldBe Some(BigDecimal(10))
+      joinerSnapshot.value.lockedAmuletBalance shouldBe peerSnapshot.value.lockedAmuletBalance
+      peerAt2 should contain theSameElementsAs Seq(acs(0), held, c1, c2).map(
+        _.contractId.contractId
+      )
+      joinerAt2 shouldBe peerAt2
     }
   }
 

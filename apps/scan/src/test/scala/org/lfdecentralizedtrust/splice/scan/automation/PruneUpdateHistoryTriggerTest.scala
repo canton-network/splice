@@ -27,6 +27,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             "days",
             "startAtw",
             "committed",
+            "acsSnapshotsUpTo",
             "expected",
           ),
           (
@@ -34,6 +35,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(muchLater),
             CantonTimestamp.MinValue,
+            Some(muchLater),
             None,
           ),
           (
@@ -41,6 +43,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             None,
             muchLater,
+            Some(muchLater),
             None,
           ),
           (
@@ -48,6 +51,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(muchLater),
             endOfDay1.minusSeconds(1),
+            Some(muchLater),
             None,
           ),
           (
@@ -55,6 +59,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(endOfDay1.minusSeconds(1)),
             muchLater,
+            Some(muchLater),
             None,
           ),
           (
@@ -62,6 +67,31 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(endOfDay1),
             endOfDay1,
+            Some(muchLater),
+            Some(day1),
+          ),
+          (
+            "be nothing while there is no ACS snapshot",
+            days,
+            Some(muchLater),
+            muchLater,
+            None,
+            None,
+          ),
+          (
+            "be nothing while the latest ACS snapshot is before the end of the first day",
+            days,
+            Some(muchLater),
+            muchLater,
+            Some(endOfDay1.minusSeconds(1)),
+            None,
+          ),
+          (
+            "be the oldest day once the latest ACS snapshot is past it",
+            days,
+            Some(muchLater),
+            muchLater,
+            Some(endOfDay1),
             Some(day1),
           ),
           (
@@ -69,6 +99,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             days,
             Some(muchLater),
             muchLater,
+            Some(muchLater),
             Some(day1),
           ),
           (
@@ -76,11 +107,12 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Set.empty[LocalDate],
             Some(muchLater),
             muchLater,
+            Some(muchLater),
             None,
           ),
         )
-      ) { (_, days, startAtw, committed, expected) =>
-        prunable(days, startAtw, committed) shouldBe expected
+      ) { (_, days, startAtw, committed, acsSnapshotsUpTo, expected) =>
+        prunable(days, startAtw, committed, acsSnapshotsUpTo) shouldBe expected
       }
     }
   }
