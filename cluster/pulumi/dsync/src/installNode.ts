@@ -13,11 +13,15 @@ import {
 } from '@canton-network/splice-pulumi-common';
 import {
   configForDSyncNode,
+  dSyncBootstrapNodeName,
   dSyncMigrationConfigForNode,
+  dSyncNodeNamesInSameDSync,
   installLoopback,
   installParticipant,
 } from '@canton-network/splice-pulumi-common-sv';
 
+import { installBootstrapConfigMap } from './bootstrapConfig';
+import { installBootstrapJob } from './bootstrapJob';
 import { installSyncOperator, installSyncOperatorIngress } from './syncOperator';
 
 function installIngress(xns: ExactNamespace) {
@@ -51,16 +55,37 @@ function installIngress(xns: ExactNamespace) {
   );
 }
 
+// The bootstrap job runs in the namespace of this node but talks to the participants of all nodes of the dsync, and
+// secrets cannot be mounted across namespaces, so it gets copies of their admin API credentials.
+export function bootstrapAdminApiSecretName(nodeName: string): string {
+  return `dsync-participant-admin-api-${nodeName}`;
+}
+
+async function installBootstrapAdminApiSecrets(
+  auth0Client: Auth0Client,
+  xns: ExactNamespace,
+  namespace: string
+) {
+  return Promise.all(
+    dSyncNodeNamesInSameDSync(namespace).map(nodeName =>
+      installParticipantAdminApiSecret(auth0Client, xns, 'dsync', {
+        namespace: nodeName,
+        secretName: bootstrapAdminApiSecretName(nodeName),
+      })
+    )
+  );
+}
+
 export async function installNode(auth0Client: Auth0Client, namespace: string): Promise<void> {
   const xns = exactNamespace(namespace, false);
   const imagePullDeps = imagePullSecret(xns);
-  installLoopback(xns);
-  installIngress(xns);
+  const loopback = installLoopback(xns);
+  const ingress = installIngress(xns);
 
   const config = configForDSyncNode(namespace);
   const dsyncMigrationConfig = dSyncMigrationConfigForNode(namespace);
   const ledgerApiUserSecret = await installLedgerApiUserSecret(auth0Client, xns, 'dsync', 'dsync');
-  await installParticipantAdminApiSecret(auth0Client, xns, 'dsync');
+  const adminApiSecret = await installParticipantAdminApiSecret(auth0Client, xns, 'dsync');
   const participant = await installParticipant(
     {
       xns,
@@ -85,5 +110,37 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
     participant.db,
     { dependsOn: [...imagePullDeps, participant.chart] }
   );
-  installSyncOperatorIngress(xns, [syncOperator]);
+  const syncOperatorIngress = installSyncOperatorIngress(xns, [syncOperator]);
+
+  // Installed last: the job needs everything this stack installs to be up (the other nodes of the dsync are installed by
+  // their own stacks, so it cannot depend on those; the script waits for them itself).
+  if (namespace === dSyncBootstrapNodeName(namespace)) {
+    const nodeNames = dSyncNodeNamesInSameDSync(namespace);
+    const migrationId = dsyncMigrationConfig.activeMigrationId;
+    const bootstrapAdminApiSecrets = await installBootstrapAdminApiSecrets(
+      auth0Client,
+      xns,
+      namespace
+    );
+    const configMap = installBootstrapConfigMap(xns, nodeNames, migrationId);
+    installBootstrapJob(
+      xns,
+      nodeNames,
+      migrationId,
+      dsyncMigrationConfig.active.version,
+      bootstrapAdminApiSecretName,
+      configMap,
+      [
+        ...imagePullDeps,
+        ...bootstrapAdminApiSecrets,
+        ledgerApiUserSecret,
+        adminApiSecret,
+        ...loopback,
+        ingress,
+        participant.chart,
+        syncOperator,
+        syncOperatorIngress,
+      ]
+    );
+  }
 }
