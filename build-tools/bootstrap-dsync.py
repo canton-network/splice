@@ -21,7 +21,7 @@ import requests
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Bootstrap a dedicated sync in the Kubernetes cluster.")
     parser.add_argument("--dsync-name", required=True, help="The name of the dedicated sync to bootstrap.")
-    parser.add_argument("--migration-id", type=int, required=True, help="The migration ID of the nodes of the dSync to be bootstrapped, which becomes the serial of its physical synchronizer")
+    parser.add_argument("--serial-id", type=int, required=True, help="The serial ID of the nodes of the dSync to be bootstrapped, which becomes the serial of its physical synchronizer")
     parser.add_argument("--console-only", action="store_true", help="If set, only the canton console will be started in interactive mode, without running the bootstrap script.")
     return parser.parse_args()
 
@@ -43,22 +43,22 @@ def wait_for_pod_to_be_running(pod: Any, namespace: str) -> None:
         if time.time() - start_time > 600:
             raise TimeoutError(f"Timed out waiting for pod '{pod.metadata.name}' in namespace '{namespace}' to be running.")
 
-def wait_and_get_node_pods(node_namespace: str, migration_id: int) -> NodePods:
+def wait_and_get_node_pods(node_namespace: str, serial_id: int) -> NodePods:
     api_instance = client.CoreV1Api()
-    # For every namespace, find the sequencer and mediator pods with the given migration ID, and the participant pod
-    sequencers = api_instance.list_namespaced_pod(namespace=node_namespace, label_selector=f"splice-component=sequencer,migration_id={migration_id}")
-    mediators = api_instance.list_namespaced_pod(namespace=node_namespace, label_selector=f"splice-component=mediator,migration_id={migration_id}")
+    # For every namespace, find the sequencer and mediator pods with the given serial ID, and the participant pod
+    sequencers = api_instance.list_namespaced_pod(namespace=node_namespace, label_selector=f"splice-component=sequencer,serial_id={serial_id}")
+    mediators = api_instance.list_namespaced_pod(namespace=node_namespace, label_selector=f"splice-component=mediator,serial_id={serial_id}")
     participants = api_instance.list_namespaced_pod(namespace=node_namespace, label_selector="app=participant")
     if not sequencers.items:
-        raise RuntimeError(f"No sequencer pod found for node '{node_namespace}' with migration ID '{migration_id}'")
+        raise RuntimeError(f"No sequencer pod found for node '{node_namespace}' with serial ID '{serial_id}'")
     if not mediators.items:
-        raise RuntimeError(f"No mediator pod found for node '{node_namespace}' with migration ID '{migration_id}'")
+        raise RuntimeError(f"No mediator pod found for node '{node_namespace}' with serial ID '{serial_id}'")
     if not participants.items:
         raise RuntimeError(f"No participant pod found for node '{node_namespace}'")
     if len(sequencers.items) > 1:
-        raise RuntimeError(f"Multiple sequencer pods found for node '{node_namespace}' with migration ID '{migration_id}'")
+        raise RuntimeError(f"Multiple sequencer pods found for node '{node_namespace}' with serial ID '{serial_id}'")
     if len(mediators.items) > 1:
-        raise RuntimeError(f"Multiple mediator pods found for node '{node_namespace}' with migration ID '{migration_id}'")
+        raise RuntimeError(f"Multiple mediator pods found for node '{node_namespace}' with serial ID '{serial_id}'")
     if len(participants.items) > 1:
         raise RuntimeError(f"Multiple participant pods found for node '{node_namespace}'")
     sequencer = sequencers.items[0]
@@ -173,7 +173,7 @@ def main(args: argparse.Namespace) -> int:
     if len(node_namespaces) != 4:
         raise RuntimeError(f"Expected exactly 4 namespaces for dsync '{args.dsync_name}', but found {len(node_namespaces)}: {node_namespaces}")
 
-    pods = [wait_and_get_node_pods(node_namespace, args.migration_id) for node_namespace in node_namespaces]
+    pods = [wait_and_get_node_pods(node_namespace, args.serial_id) for node_namespace in node_namespaces]
     admin_api_tokens = get_participant_admin_api_tokens(pods)
     processes = setup_port_forwarding(pods)
 
@@ -181,7 +181,7 @@ def main(args: argparse.Namespace) -> int:
     try:
         result = start_canton(
             console_only=args.console_only,
-            extra_env={**admin_api_tokens, "DSYNC_SERIAL": str(args.migration_id)},
+            extra_env={**admin_api_tokens, "DSYNC_SERIAL": str(args.serial_id)},
         )
         logging.info("Canton bootstrap exited with code %s.", result.returncode)
         return result.returncode
