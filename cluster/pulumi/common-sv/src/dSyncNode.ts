@@ -37,16 +37,44 @@ const DSyncMigrationSchema = SynchronizerMigrationSchema.extend({
   }).prefault({ ...defaultActiveMigration, bootstrap: false }),
 });
 
-const DSyncSchema = z
+// A planned logical synchronizer upgrade (LSU) of the dsync, from its active to its upgrade migration, scheduled by the
+// sync operators of all its nodes. The serial of the new physical synchronizer is the id of the upgrade migration.
+const DSyncLsuSchema = z
+  .object({
+    topologyFreezeTime: z.iso.datetime(),
+    upgradeTime: z.iso.datetime(),
+    // Canton protocol version, e.g. 35 or "dev"
+    protocolVersion: z.union([z.string(), z.number()]).transform(String),
+  })
+  .strict()
+  .refine(lsu => Date.parse(lsu.topologyFreezeTime) < Date.parse(lsu.upgradeTime), {
+    message: 'topologyFreezeTime must be before upgradeTime',
+    // only if both times are valid, they are reported on their own otherwise
+    when: payload => payload.issues.length === 0,
+  });
+export type DSyncLsuConfig = z.infer<typeof DSyncLsuSchema>;
+
+export const DSyncSchema = z
   .object({
     migration: DSyncMigrationSchema,
+    lsu: DSyncLsuSchema.optional(),
     nodes: z.record(z.string(), DsyncNodeConfigSchema).default({}),
+  })
+  .refine(dsync => !dsync.lsu || dsync.migration.upgrade, {
+    message: 'lsu requires migration.upgrade, the nodes to upgrade to',
+    path: ['lsu'],
+  })
+  // The sync operator knows only its current node and the successor; older nodes are kept running by legacy.
+  .refine(dsync => (dsync.migration.additionalLegacy ?? []).length === 0, {
+    message: 'additionalLegacy is not supported for dsyncs',
+    path: ['migration', 'additionalLegacy'],
   })
   .transform(dsync => {
     const migrationConfig = new DecentralizedSynchronizerMigrationConfig(dsync.migration);
     return {
       migrationConfig,
       bootstrapActiveMigration: dsync.migration.active.bootstrap,
+      lsu: dsync.lsu,
       nodes: Object.fromEntries(
         Object.entries(dsync.nodes).map(([nodeName, nodeConfig]) => [
           nodeName,
@@ -105,6 +133,11 @@ export const dSyncMigrationConfigForNode = (
   dSyncNodeName: string
 ): DecentralizedSynchronizerMigrationConfig => {
   return dsyncForNode(dSyncNodeName).migrationConfig;
+};
+
+// The planned LSU of the dsync of the given node, if one is scheduled
+export const dSyncLsuForNode = (dSyncNodeName: string): DSyncLsuConfig | undefined => {
+  return dsyncForNode(dSyncNodeName).lsu;
 };
 
 // Whether pulumi should bootstrap the dsync of the given node for its active migration

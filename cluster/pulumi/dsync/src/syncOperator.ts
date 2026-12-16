@@ -5,8 +5,7 @@ import * as pulumi from '@pulumi/pulumi';
 import {
   ChartValues,
   CLUSTER_HOSTNAME,
-  CnChartVersion,
-  DomainMigrationIndex,
+  DecentralizedSynchronizerMigrationConfig,
   ExactNamespace,
   HELM_CHART_TIMEOUT_SEC,
   getAdditionalJvmOptions,
@@ -17,27 +16,70 @@ import {
   type InstalledHelmChart,
   type SpliceCustomResourceOptions,
 } from '@canton-network/splice-pulumi-common';
-import { SingleDSyncNodeConfiguration } from '@canton-network/splice-pulumi-common-sv';
+import {
+  DSyncLsuConfig,
+  localSynchronizerNodeValues,
+  SingleDSyncNodeConfiguration,
+  SynchronizerNodes,
+} from '@canton-network/splice-pulumi-common-sv';
 import { Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
 
-// Installs the dSync operator app of a dsync node. It talks to the sequencer of the node, which the sv-canton stack
-// installs in the same namespace, and stores its state in a database of the participant's Postgres instance.
+// The synchronizer nodes the operator runs and the LSU it schedules: the node of the active migration and, if there
+// is one, the node of the upgrade migration as its successor. The serial of each node's physical synchronizer is its
+// migration id. The node of the legacy migration, which sv-canton keeps running after an LSU, is not passed: the
+// operator only needs it for a roll-forward LSU.
+export function syncOperatorSynchronizerValues(
+  migrationConfig: DecentralizedSynchronizerMigrationConfig,
+  lsu: DSyncLsuConfig | undefined,
+  ingressName: string
+): ChartValues {
+  const nodes = new SynchronizerNodes(migrationConfig, ingressName);
+  const upgrade = migrationConfig.upgrade;
+  if (lsu && !upgrade) {
+    throw new Error('An LSU requires an upgrade migration');
+  }
+  return {
+    synchronizers: {
+      current: {
+        ...localSynchronizerNodeValues(nodes.active, migrationConfig.active, ingressName),
+        serial: migrationConfig.active.id,
+      },
+      ...(nodes.upgrade && upgrade
+        ? {
+            successor: {
+              ...localSynchronizerNodeValues(nodes.upgrade, upgrade, ingressName),
+              serial: upgrade.id,
+            },
+          }
+        : {}),
+    },
+    ...(lsu && upgrade
+      ? {
+          lsu: {
+            topologyFreezeTime: lsu.topologyFreezeTime,
+            upgradeTime: lsu.upgradeTime,
+            newPhysicalSynchronizerSerial: upgrade.id,
+            newPhysicalSynchronizerProtocolVersion: lsu.protocolVersion,
+          },
+        }
+      : {}),
+  };
+}
+
+// Installs the dSync operator app of a dsync node. It talks to the sequencers and mediators of the node, which the
+// sv-canton stacks install in the same namespace, and stores its state in a database of the participant's Postgres
+// instance.
 export function installSyncOperator(
   xns: ExactNamespace,
   syncOperator: SingleDSyncNodeConfiguration['syncOperator'],
-  version: CnChartVersion,
-  migrationId: DomainMigrationIndex,
+  migrationConfig: DecentralizedSynchronizerMigrationConfig,
+  lsu: DSyncLsuConfig | undefined,
   auth0: Auth0Config,
   db: Postgres,
   opts?: SpliceCustomResourceOptions
 ): InstalledHelmChart {
   const values: ChartValues = {
-    synchronizers: {
-      current: {
-        sequencerAddress: `global-domain-${migrationId}-sequencer`,
-        mediatorAddress: `global-domain-${migrationId}-mediator`,
-      },
-    },
+    ...syncOperatorSynchronizerValues(migrationConfig, lsu, xns.logicalName),
     auth: {
       audience: getApiAudience('syncOperatorApi', xns.logicalName),
       jwksUrl: `https://${auth0.auth0Domain}/.well-known/jwks.json`,
@@ -59,7 +101,9 @@ export function installSyncOperator(
     'sync-operator',
     'splice-sync-operator',
     values,
-    version,
+    // the operator runs the version of the active migration, like the participant; the successor's nodes run the
+    // version of the upgrade migration
+    migrationConfig.active.version,
     {
       ...(opts ?? {}),
       dependsOn: [...(opts?.dependsOn ?? []), db],

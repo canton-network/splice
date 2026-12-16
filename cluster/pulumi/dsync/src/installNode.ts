@@ -14,6 +14,7 @@ import {
 import {
   configForDSyncNode,
   dSyncBootstrapNodeName,
+  dSyncLsuForNode,
   dSyncMigrationConfigForNode,
   dSyncNodeNamesInSameDSync,
   installLoopback,
@@ -106,9 +107,8 @@ export async function installNode(auth0Client: Auth0Client, namespace: string): 
   const syncOperator = installSyncOperator(
     xns,
     config.syncOperator,
-    dsyncMigrationConfig.active.version,
-    // The sequencer of the active migration, unlike the participant, which keeps the frozen migration id across LSUs.
-    dsyncMigrationConfig.active.id,
+    dsyncMigrationConfig,
+    dSyncLsuForNode(namespace),
     auth0Client.getCfg(),
     participant.db,
     { dependsOn: [...imagePullDeps, participant.chart] }
