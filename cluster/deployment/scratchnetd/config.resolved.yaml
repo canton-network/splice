@@ -76,7 +76,6 @@ deployment:
     - 'sv-canton'
     - 'validator-runbook'
     - 'validator1'
-    - 'sv-runbook'
 infra:
   enableSweetSecurity: true
   gkeGateway:

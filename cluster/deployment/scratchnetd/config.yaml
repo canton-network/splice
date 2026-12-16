@@ -1,4 +1,1 @@
-!include($SPLICE_ROOT/cluster/configs/shared/scratchnet.yaml)
-deployment:
-  projectsToDeploy: !append
-    - sv-runbook
+!include($SPLICE_ROOT/cluster/configs/shared/scratchnet.yaml) {}
