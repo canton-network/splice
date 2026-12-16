@@ -143,11 +143,13 @@ class AcsSnapshotSeedTriggerStoreTest
 
   private def contractIdsByTime(
       store: AcsSnapshotStore
-  ): Future[Seq[(CantonTimestamp, Seq[String])]] =
+  ): Future[Map[CantonTimestamp, Set[String]]] =
     for {
       times <- snapshotTimes(store)
-      ids <- MonadUtil.sequentialTraverse(times)(time => contractIds(store, time).map(time -> _))
-    } yield ids
+      ids <- MonadUtil.sequentialTraverse(times)(time =>
+        contractIds(store, time).map(time -> _.toSet)
+      )
+    } yield ids.toMap
 
   private def founder(): Future[AcsSnapshotStore] =
     for {
@@ -327,69 +329,64 @@ class AcsSnapshotSeedTriggerStoreTest
     }
 
   "AcsSnapshotSeedTrigger" should {
+    "on a migration above 0" should {
 
-    "give a joiner on a migration above 0 the snapshots of its peers, also the contracts from earlier migrations, with a window that reaches genesis" in {
-      // The joiner holds the migration 0 updates that created the imported contracts, but
-      // AcsSnapshotTrigger never reads them for migration 1: it builds migration 1's snapshots
-      // from migration 1's updates only, starting from its import updates, which bulk storage
-      // does not have.
-      val bucket = new CommittedBucket(failingKey = None)
-      for {
-        founder <- founder()
-        _ <- commitBulkSnapshot(founder, bucket, seedTime)
-        founderContracts <- contractIdsByTime(founder)
-        joiner <- joiner(
-          bucket,
-          analyzableTimeWindow = AnalyzableTimeWindowConfig.UnlimitedAtw,
-          loadsEarlierMigration = true,
-        )
-        _ <- runUntilIdle(() => joiner.seedTrigger.performWorkIfAvailable())
-        _ <- runUntilIdle(() => joiner.snapshotTrigger.performWorkIfAvailable())
-        _ <- runUntilIdle(() => joiner.indexTrigger.performWorkIfAvailable())
-        joinerContracts <- contractIdsByTime(joiner.store)
-      } yield {
-        founderContracts.toMap.apply(seedTime) should contain(imported(0).contractId.contractId)
-        joinerContracts should not be empty
-        joinerContracts.map(_._1).lastOption shouldBe founderContracts.map(_._1).lastOption
-        forAll(joinerContracts) { case (time, ids) =>
-          ids should contain theSameElementsAs founderContracts.toMap.apply(time)
+      "give a joiner the snapshots of its peers, also the contracts from earlier migrations, with a window that reaches genesis" in {
+        // The joiner holds the migration 0 updates that created the imported contracts, but
+        // AcsSnapshotTrigger never reads them for migration 1: it builds migration 1's snapshots
+        // from migration 1's updates only, starting from its import updates, which bulk storage
+        // does not have.
+        val bucket = new CommittedBucket(failingKey = None)
+        for {
+          founder <- founder()
+          _ <- commitBulkSnapshot(founder, bucket, seedTime)
+          founderContracts <- contractIdsByTime(founder)
+          joiner <- joiner(
+            bucket,
+            analyzableTimeWindow = AnalyzableTimeWindowConfig.UnlimitedAtw,
+            loadsEarlierMigration = true,
+          )
+          _ <- runUntilIdle(() => joiner.seedTrigger.performWorkIfAvailable())
+          _ <- runUntilIdle(() => joiner.snapshotTrigger.performWorkIfAvailable())
+          _ <- runUntilIdle(() => joiner.indexTrigger.performWorkIfAvailable())
+          joinerContracts <- contractIdsByTime(joiner.store)
+        } yield {
+          founderContracts(seedTime) should contain(imported(0).contractId.contractId)
+          joinerContracts shouldBe founderContracts.filter { case (time, _) => time >= seedTime }
         }
       }
-    }
 
-    "seed a joiner from the bulk ACS snapshot in the bucket, resume after a failure, and give it the snapshots of its peers" in {
-      val failingKey = objectKey(seedTime, 1)
-      val bucket = new CommittedBucket(failingKey = Some(failingKey))
-      for {
-        founder <- founder()
-        keys <- commitBulkSnapshot(founder, bucket, seedTime)
-        founderContracts <- contractIdsByTime(founder)
-        joiner <- joiner(
-          bucket,
-          analyzableTimeWindow = NonNegativeDuration.tryFromDuration(7.hours),
-          loadsEarlierMigration = false,
-        )
-        _ <- loggerFactory.suppressWarningsAndErrors(
-          joiner.seedTrigger.performWorkIfAvailable()
-        )
-        insertedBeforeTheFailure <- joiner.seedProgress.objectsInserted(seedTime)
-        seededAfterTheFailure <- joiner.seedProgress.isSeeded()
-        _ <- runUntilIdle(() => joiner.seedTrigger.performWorkIfAvailable())
-        seeded <- joiner.seedProgress.isSeeded()
-        _ <- runUntilIdle(() => joiner.snapshotTrigger.performWorkIfAvailable())
-        _ <- runUntilIdle(() => joiner.indexTrigger.performWorkIfAvailable())
-        joinerContracts <- contractIdsByTime(joiner.store)
-      } yield {
-        keys should have size 3
-        insertedBeforeTheFailure shouldBe 1
-        seededAfterTheFailure shouldBe false
-        seeded shouldBe true
-        bucket.reads.get(keys(0)) shouldBe Some(1)
-        bucket.reads.get(failingKey) shouldBe Some(2)
-        founderContracts.toMap.apply(seedTime) should contain(imported(0).contractId.contractId)
-        joinerContracts.map(_._1) shouldBe founderContracts.map(_._1).filter(_ >= seedTime)
-        forAll(joinerContracts) { case (time, ids) =>
-          ids should contain theSameElementsAs founderContracts.toMap.apply(time)
+      "seed a joiner from the bulk ACS snapshot in the bucket, resume after a failure, and give it the snapshots of its peers" in {
+        val failingKey = objectKey(seedTime, 1)
+        val bucket = new CommittedBucket(failingKey = Some(failingKey))
+        for {
+          founder <- founder()
+          keys <- commitBulkSnapshot(founder, bucket, seedTime)
+          founderContracts <- contractIdsByTime(founder)
+          joiner <- joiner(
+            bucket,
+            analyzableTimeWindow = NonNegativeDuration.tryFromDuration(7.hours),
+            loadsEarlierMigration = false,
+          )
+          _ <- loggerFactory.suppressWarningsAndErrors(
+            joiner.seedTrigger.performWorkIfAvailable()
+          )
+          insertedBeforeTheFailure <- joiner.seedProgress.objectsInserted(seedTime)
+          seededAfterTheFailure <- joiner.seedProgress.isSeeded()
+          _ <- runUntilIdle(() => joiner.seedTrigger.performWorkIfAvailable())
+          seeded <- joiner.seedProgress.isSeeded()
+          _ <- runUntilIdle(() => joiner.snapshotTrigger.performWorkIfAvailable())
+          _ <- runUntilIdle(() => joiner.indexTrigger.performWorkIfAvailable())
+          joinerContracts <- contractIdsByTime(joiner.store)
+        } yield {
+          keys should have size 3
+          insertedBeforeTheFailure shouldBe 1
+          seededAfterTheFailure shouldBe false
+          seeded shouldBe true
+          bucket.reads.get(keys(0)) shouldBe Some(1)
+          bucket.reads.get(failingKey) shouldBe Some(2)
+          founderContracts(seedTime) should contain(imported(0).contractId.contractId)
+          joinerContracts shouldBe founderContracts.filter { case (time, _) => time >= seedTime }
         }
       }
     }

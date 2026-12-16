@@ -62,20 +62,26 @@ final class AcsSnapshotSeed(
               startOfWindow match {
                 case None => waiting("the start of the analyzable time window to be known")
                 case Some(windowStart) =>
-                  genesisSegmentEnd().flatMap { genesisEnd =>
-                    seedAt(
-                      storageConfig,
-                      windowStart,
-                      genesisEnd,
-                      start.firstOwnSegmentStart(storageConfig),
-                    ) match {
-                      case Seed.FromGenesis => Future.successful(State.Ready(Seed.FromGenesis))
-                      case seed @ Seed.At(at) =>
-                        snapshotObjects(at).flatMap {
-                          case None => waiting(s"the ACS snapshot at $at in bulk storage")
-                          case Some(_) => Future.successful(State.Ready(seed))
+                  currentMigrationStart().flatMap {
+                    case None => waiting("an update of the current migration")
+                    case Some(migrationStart) =>
+                      genesisSegmentEnd().flatMap { genesisEnd =>
+                        seedAt(
+                          storageConfig,
+                          windowStart,
+                          genesisEnd,
+                          migrationStart,
+                          start.firstOwnSegmentStart(storageConfig),
+                        ) match {
+                          case Seed.FromGenesis =>
+                            Future.successful(State.Ready(Seed.FromGenesis))
+                          case seed @ Seed.At(at) =>
+                            snapshotObjects(at).flatMap {
+                              case None => waiting(s"the ACS snapshot at $at in bulk storage")
+                              case Some(_) => Future.successful(State.Ready(seed))
+                            }
                         }
-                    }
+                      }
                   }
               }
         } yield state
@@ -99,6 +105,15 @@ final class AcsSnapshotSeed(
       maxLineBytes,
       readTimeout,
     )(decodeACSSnapshotLine)
+
+  private def currentMigrationStart()(implicit
+      tc: TraceContext
+  ): Future[Option[MigrationStart]] =
+    if (updateHistory.domainMigrationId == 0L) Future.successful(Some(MigrationStart.Genesis))
+    else
+      updateHistory
+        .getRecordTimeRange(updateHistory.domainMigrationId)
+        .map(_.map(range => MigrationStart.AfterEarlierMigrations(range.min)))
 
   private def startOfWindow: Option[CantonTimestamp] =
     updateHistory.startAnalyzableTimeWindow.orElse(
@@ -175,17 +190,34 @@ object AcsSnapshotSeed {
     final case class Ready(seed: Seed) extends State
   }
 
+  sealed trait MigrationStart
+  object MigrationStart {
+    case object Genesis extends MigrationStart
+    final case class AfterEarlierMigrations(firstRecordTime: CantonTimestamp) extends MigrationStart
+  }
+
   def seedAt(
       storageConfig: ScanStorageConfig,
       startOfWindow: CantonTimestamp,
       genesisSegmentEnd: Option[CantonTimestamp],
+      migrationStart: MigrationStart,
       firstOwnSegmentStart: CantonTimestamp,
   ): Seed = {
-    val at =
+    val atOrBeforeWindow =
       if (startOfWindow == CantonTimestamp.MinValue) CantonTimestamp.MinValue
-      else storageConfig.computeBulkSnapshotTimeAtOrBefore(startOfWindow) min firstOwnSegmentStart
-    if (at == CantonTimestamp.MinValue || genesisSegmentEnd.exists(at < _)) Seed.FromGenesis
-    else Seed.At(at)
+      else storageConfig.computeBulkSnapshotTimeAtOrBefore(startOfWindow)
+    migrationStart match {
+      case MigrationStart.Genesis =>
+        val at = atOrBeforeWindow min firstOwnSegmentStart
+        if (at == CantonTimestamp.MinValue || genesisSegmentEnd.exists(at < _)) Seed.FromGenesis
+        else Seed.At(at)
+      case MigrationStart.AfterEarlierMigrations(firstRecordTime) =>
+        Seed.At(
+          (atOrBeforeWindow max storageConfig.computeBulkSnapshotTimeAfter(
+            firstRecordTime
+          )) min firstOwnSegmentStart
+        )
+    }
   }
 
   private[bulk] def decodeACSSnapshotLine(

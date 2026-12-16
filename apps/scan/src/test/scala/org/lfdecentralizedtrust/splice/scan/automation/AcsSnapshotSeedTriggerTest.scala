@@ -122,58 +122,118 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
     val day = cantonTimestamp("2007-12-03T00:00:00.00Z")
     def hours(h: Long) = day.plus(java.time.Duration.ofHours(h))
 
-    "seed from the bulk snapshot at the start of the segment the window starts in" in {
-      AcsSnapshotSeed.seedAt(
-        bulkConfig,
-        startOfWindow = hours(10),
-        genesisSegmentEnd = None,
-        firstOwnSegmentStart = CantonTimestamp.MaxValue,
-      ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
+    "on migration 0" should {
+      "seed from the bulk snapshot at the start of the segment the window starts in" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(10),
+          genesisSegmentEnd = None,
+          migrationStart = AcsSnapshotSeed.MigrationStart.Genesis,
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
+      }
+
+      "seed from the bulk snapshot the window starts at" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(12),
+          genesisSegmentEnd = None,
+          migrationStart = AcsSnapshotSeed.MigrationStart.Genesis,
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(12))
+      }
+
+      "seed from genesis with an unlimited window" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = CantonTimestamp.MinValue,
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.Genesis,
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.FromGenesis
+      }
+
+      "seed from genesis when the window starts in the genesis segment" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(2),
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.Genesis,
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.FromGenesis
+      }
+
+      "seed from a bulk snapshot when the window starts after the genesis segment" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(6),
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.Genesis,
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(4))
+      }
+
+      "seed from the first own segment start when the window starts after it" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(10),
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.Genesis,
+          firstOwnSegmentStart = hours(4),
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(4))
+      }
     }
 
-    "seed from the bulk snapshot the window starts at" in {
-      AcsSnapshotSeed.seedAt(
-        bulkConfig,
-        startOfWindow = hours(12),
-        genesisSegmentEnd = None,
-        firstOwnSegmentStart = CantonTimestamp.MaxValue,
-      ) shouldBe AcsSnapshotSeed.Seed.At(hours(12))
-    }
+    "on a migration above 0" should {
+      "seed from the first bulk snapshot of the current migration with an unlimited window" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = CantonTimestamp.MinValue,
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.AfterEarlierMigrations(hours(5)),
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
+      }
 
-    "seed from genesis with an unlimited window" in {
-      AcsSnapshotSeed.seedAt(
-        bulkConfig,
-        startOfWindow = CantonTimestamp.MinValue,
-        genesisSegmentEnd = Some(hours(4)),
-        firstOwnSegmentStart = CantonTimestamp.MaxValue,
-      ) shouldBe AcsSnapshotSeed.Seed.FromGenesis
-    }
+      "seed from the first bulk snapshot of the current migration when the window starts in an earlier migration" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(6),
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.AfterEarlierMigrations(hours(5)),
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
+      }
 
-    "seed from genesis when the window starts in the genesis segment" in {
-      AcsSnapshotSeed.seedAt(
-        bulkConfig,
-        startOfWindow = hours(2),
-        genesisSegmentEnd = Some(hours(4)),
-        firstOwnSegmentStart = CantonTimestamp.MaxValue,
-      ) shouldBe AcsSnapshotSeed.Seed.FromGenesis
-    }
+      "seed at the next bulk snapshot when the first update of the migration is exactly at a bulk snapshot time" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = CantonTimestamp.MinValue,
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.AfterEarlierMigrations(hours(4)),
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
+      }
 
-    "seed from a bulk snapshot when the window starts after the genesis segment" in {
-      AcsSnapshotSeed.seedAt(
-        bulkConfig,
-        startOfWindow = hours(6),
-        genesisSegmentEnd = Some(hours(4)),
-        firstOwnSegmentStart = CantonTimestamp.MaxValue,
-      ) shouldBe AcsSnapshotSeed.Seed.At(hours(4))
-    }
+      "seed at the last bulk snapshot at or before the window start when that is after the first bulk snapshot of the migration" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(13),
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.AfterEarlierMigrations(hours(1)),
+          firstOwnSegmentStart = CantonTimestamp.MaxValue,
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(12))
+      }
 
-    "seed from the first own segment start when the window starts after it" in {
-      AcsSnapshotSeed.seedAt(
-        bulkConfig,
-        startOfWindow = hours(10),
-        genesisSegmentEnd = Some(hours(4)),
-        firstOwnSegmentStart = hours(4),
-      ) shouldBe AcsSnapshotSeed.Seed.At(hours(4))
+      "seed from the first own segment start when the window starts after it" in {
+        AcsSnapshotSeed.seedAt(
+          bulkConfig,
+          startOfWindow = hours(20),
+          genesisSegmentEnd = Some(hours(4)),
+          migrationStart = AcsSnapshotSeed.MigrationStart.AfterEarlierMigrations(hours(1)),
+          firstOwnSegmentStart = hours(8),
+        ) shouldBe AcsSnapshotSeed.Seed.At(hours(8))
+      }
     }
   }
 }
