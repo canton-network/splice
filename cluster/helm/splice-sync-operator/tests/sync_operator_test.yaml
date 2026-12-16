@@ -12,13 +12,16 @@ chart:
   version: 0.1.1
   appVersion: 0.1.0
 set:
+  synchronizers:
+    current:
+      sequencerAddress: "mock-sequencer-0"
+      mediatorAddress: "mock-mediator-0"
   auth:
     audience: "mock-audience"
     jwksUrl: "https://mock-jwks.example.com/.well-known/jwks.json"
 tests:
   - it: "sets the auth audience and JWKS URL"
     set:
-      sequencerAddress: "dummy"
       persistence.host: "dummy"
     documentSelector:
       path: kind
@@ -37,7 +40,6 @@ tests:
 
   - it: "sets the sequencer pruning config"
     set:
-      sequencerAddress: "dummy"
       persistence.host: "dummy"
       sequencerPruningConfig:
         enabled: true
@@ -57,9 +59,8 @@ tests:
                 retention-period = "30d"
               }
 
-  - it: "sets the sequencer address"
+  - it: "configures the current synchronizer node"
     set:
-      sequencerAddress: "mock-sequencer"
       persistence.host: mock-pg-host
     documentSelector:
       path: kind
@@ -72,15 +73,143 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: SPLICE_APP_SYNC_OPERATOR_SEQUENCER_ADDRESS
-            value: "mock-sequencer"
+            name: ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_CURRENT
+            value: |
+              canton.sync-operator-apps.sync-operator.synchronizer-nodes.current {
+                sequencer {
+                  admin-api {
+                    address = "mock-sequencer-0"
+                    port = 5009
+                  }
+                  internal-api {
+                    address = "mock-sequencer-0"
+                    port = 5008
+                  }
+                }
+                mediator.admin-api {
+                  address = "mock-mediator-0"
+                  port = 5007
+                }
+              }
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_SUCCESSOR')]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_SYNC_OPERATOR_LSU')]
+
+  - it: "configures the current and successor synchronizer nodes and the LSU"
+    set:
+      persistence.host: mock-pg-host
+      synchronizers:
+        current:
+          sequencerPublicUrl: "https://sequencer-1.example.com"
+          serial: 1
+        successor:
+          sequencerAddress: "mock-sequencer-2"
+          mediatorAddress: "mock-mediator-2"
+          sequencerPublicUrl: "https://sequencer-2.example.com"
+          serial: 2
+      lsu:
+        topologyFreezeTime: "2026-01-01T10:00:00Z"
+        upgradeTime: "2026-01-01T12:00:00Z"
+        newPhysicalSynchronizerSerial: 2
+        newPhysicalSynchronizerProtocolVersion: "35"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_CURRENT
+            value: |
+              canton.sync-operator-apps.sync-operator.synchronizer-nodes.current {
+                sequencer {
+                  admin-api {
+                    address = "mock-sequencer-0"
+                    port = 5009
+                  }
+                  internal-api {
+                    address = "mock-sequencer-0"
+                    port = 5008
+                  }
+                  external-public-api-url = "https://sequencer-1.example.com"
+                }
+                mediator.admin-api {
+                  address = "mock-mediator-0"
+                  port = 5007
+                }
+                serial = 1
+              }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_SUCCESSOR
+            value: |
+              canton.sync-operator-apps.sync-operator.synchronizer-nodes.successor {
+                sequencer {
+                  admin-api {
+                    address = "mock-sequencer-2"
+                    port = 5009
+                  }
+                  internal-api {
+                    address = "mock-sequencer-2"
+                    port = 5008
+                  }
+                  external-public-api-url = "https://sequencer-2.example.com"
+                }
+                mediator.admin-api {
+                  address = "mock-mediator-2"
+                  port = 5007
+                }
+                serial = 2
+              }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ADDITIONAL_CONFIG_SYNC_OPERATOR_LSU
+            value: |
+              canton.sync-operator-apps.sync-operator.lsu {
+                topology-freeze-time {
+                  type = "timestamp"
+                  time = "2026-01-01T10:00:00Z"
+                }
+                upgrade-time {
+                  type = "timestamp"
+                  time = "2026-01-01T12:00:00Z"
+                }
+                new-physical-synchronizer-serial = 2
+                new-physical-synchronizer-protocol-version = "35"
+              }
+
+  - it: "renders serial 0"
+    set:
+      persistence.host: mock-pg-host
+      synchronizers.current.serial: 0
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_CURRENT')].value
+          pattern: "serial = 0\\n"
+
+  - it: "requires a successor for an LSU"
+    set:
+      persistence.host: mock-pg-host
+      lsu:
+        topologyFreezeTime: "2026-01-01T10:00:00Z"
+        upgradeTime: "2026-01-01T12:00:00Z"
+        newPhysicalSynchronizerSerial: 2
+        newPhysicalSynchronizerProtocolVersion: "35"
+    asserts:
+      - failedTemplate:
+          errorMessage: ".Values.synchronizers.successor is required if .Values.lsu is set."
 
   - it: "allows overriding sync operator image and initImage"
     set:
       imageRepo: "secure-registry.example.com"
       imageName: "custom-sync-operator"
       persistence.initImageName: "secure-registry.example.com/postgres:18-custom"
-      sequencerAddress: "dummy"
       persistence.host: "dummy"
     documentSelector:
       path: kind
@@ -95,7 +224,6 @@ tests:
 
   - it: "allows overriding sync operator database secret env vars with raw strings and renders zero secretKeyRefs"
     set:
-      sequencerAddress: "dummy"
       persistence:
         host: "dummy"
         secretOverrides:
@@ -116,7 +244,6 @@ tests:
   - it: "injects custom serviceAccountName into Deployment when specified"
     set:
       serviceAccountName: "custom-sync-operator-sa"
-      sequencerAddress: "dummy"
       persistence.host: "dummy"
     documentSelector:
       path: kind
@@ -128,7 +255,6 @@ tests:
 
   - it: "pvc creates volume and mount for heap dumps at /persistent-data"
     set:
-      sequencerAddress: "dummy"
       persistence.host: mock-pg-host
       pvc:
         size: "5Gi"
@@ -151,7 +277,6 @@ tests:
 
   - it: "pvc creates a PersistentVolumeClaim resource"
     set:
-      sequencerAddress: "dummy"
       persistence.host: mock-pg-host
       pvc:
         size: "5Gi"
@@ -176,7 +301,6 @@ tests:
 
   - it: "pvc is not created by default"
     set:
-      sequencerAddress: "dummy"
       persistence.host: mock-pg-host
     documentSelector:
       path: kind
@@ -190,7 +314,6 @@ tests:
 
   - it: "always mounts an emptyDir for the LSU dump and sets lsu-dump-path to a file on it"
     set:
-      sequencerAddress: "dummy"
       persistence.host: mock-pg-host
     documentSelector:
       path: kind
@@ -215,7 +338,6 @@ tests:
 
   - it: "sets default security contexts for pods and containers"
     set:
-      sequencerAddress: "dummy"
       persistence.host: mock-pg-host
     documentSelector:
       path: kind
@@ -253,7 +375,6 @@ tests:
 
   - it: "allows overriding security contexts via values"
     set:
-      sequencerAddress: "dummy"
       persistence.host: mock-pg-host
       securityContexts:
         pod:

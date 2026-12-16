@@ -27,6 +27,28 @@ persistence:
 #  secretOverrides:
 #    postgresPassword: ""
 
+# The synchronizer nodes (sequencer and mediator) the operator runs, by their k8s service names. current is required.
+# synchronizers:
+#   current:
+#     sequencerAddress: "dedicated-sync-0-sequencer"
+#     mediatorAddress: "dedicated-sync-0-mediator"
+#     # The serial of the node's physical synchronizer (optional).
+#     serial: 0
+#   # The node to upgrade to in a logical synchronizer upgrade (LSU), deployed ahead of the upgrade time (optional).
+#   successor:
+#     sequencerAddress: "dedicated-sync-1-sequencer"
+#     mediatorAddress: "dedicated-sync-1-mediator"
+#     # Required for an LSU: published as the successor's sequencer URL, which validators connect to.
+#     sequencerPublicUrl: "https://sequencer-1.example.com"
+#     serial: 1
+
+# The LSU the operator schedules, to the successor (optional, requires synchronizers.successor).
+# lsu:
+#   topologyFreezeTime: "2026-01-01T10:00:00Z"
+#   upgradeTime: "2026-01-01T12:00:00Z"
+#   newPhysicalSynchronizerSerial: 1
+#   newPhysicalSynchronizerProtocolVersion: "35"
+
 # Prunes the sequencer's data older than retentionPeriod, every pruningInterval (optional).
 # Participants offline for longer than retentionPeriod are disabled, including ones the operator
 # runs. A sequencer or mediator that lags that long, on any node, stops pruning instead.

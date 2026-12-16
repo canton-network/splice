@@ -7,7 +7,9 @@
 
 {{ $_ := required ".Values.defaultJvmOptions is required." .Values.defaultJvmOptions }}
 
-{{ $_ := required ".Values.sequencerAddress is required." .Values.sequencerAddress }}
+{{ $_ := required ".Values.synchronizers.current.sequencerAddress is required." ((.Values.synchronizers).current).sequencerAddress }}
+
+{{ $_ := required ".Values.synchronizers.current.mediatorAddress is required." ((.Values.synchronizers).current).mediatorAddress }}
 
 {{ $_ := required ".Values.auth.audience is required." (.Values.auth).audience }}
 

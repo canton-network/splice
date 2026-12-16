@@ -32,7 +32,12 @@ export function installSyncOperator(
   opts?: SpliceCustomResourceOptions
 ): InstalledHelmChart {
   const values: ChartValues = {
-    sequencerAddress: `global-domain-${migrationId}-sequencer`,
+    synchronizers: {
+      current: {
+        sequencerAddress: `global-domain-${migrationId}-sequencer`,
+        mediatorAddress: `global-domain-${migrationId}-mediator`,
+      },
+    },
     auth: {
       audience: getApiAudience('syncOperatorApi', xns.logicalName),
       jwksUrl: `https://${auth0.auth0Domain}/.well-known/jwks.json`,

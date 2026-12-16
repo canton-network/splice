@@ -47,12 +47,55 @@ spec:
         env:
         - name: JAVA_TOOL_OPTIONS
           value: "{{ .Values.defaultJvmOptions }} {{ .Values.additionalJvmOptions }} -Dlogback.configurationFile=/app/logback/logback.xml"
-        - name: SPLICE_APP_SYNC_OPERATOR_SEQUENCER_ADDRESS
-          value: {{ .Values.sequencerAddress | quote }}
         - name: SPLICE_APP_SYNC_OPERATOR_AUTH_AUDIENCE
           value: {{ (.Values.auth).audience | quote }}
         - name: SPLICE_APP_SYNC_OPERATOR_AUTH_JWKS_URL
           value: {{ (.Values.auth).jwksUrl | quote }}
+        {{- range $name := list "current" "successor" }}
+        {{- with (get $.Values.synchronizers $name) }}
+        - name: ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_{{ $name | upper }}
+          value: |
+            canton.sync-operator-apps.sync-operator.synchronizer-nodes.{{ $name }} {
+              sequencer {
+                admin-api {
+                  address = {{ .sequencerAddress | quote }}
+                  port = 5009
+                }
+                internal-api {
+                  address = {{ .sequencerAddress | quote }}
+                  port = 5008
+                }
+                {{- with .sequencerPublicUrl }}
+                external-public-api-url = {{ . | quote }}
+                {{- end }}
+              }
+              mediator.admin-api {
+                address = {{ .mediatorAddress | quote }}
+                port = 5007
+              }
+              {{- if not (kindIs "invalid" .serial) }}
+              serial = {{ .serial }}
+              {{- end }}
+            }
+        {{- end }}
+        {{- end }}
+        {{- with .Values.lsu }}
+        {{- $_ := required ".Values.synchronizers.successor is required if .Values.lsu is set." $.Values.synchronizers.successor }}
+        - name: ADDITIONAL_CONFIG_SYNC_OPERATOR_LSU
+          value: |
+            canton.sync-operator-apps.sync-operator.lsu {
+              topology-freeze-time {
+                type = "timestamp"
+                time = {{ .topologyFreezeTime | quote }}
+              }
+              upgrade-time {
+                type = "timestamp"
+                time = {{ .upgradeTime | quote }}
+              }
+              new-physical-synchronizer-serial = {{ .newPhysicalSynchronizerSerial }}
+              new-physical-synchronizer-protocol-version = {{ .newPhysicalSynchronizerProtocolVersion | quote }}
+            }
+        {{- end }}
         {{- if (.Values.sequencerPruningConfig).enabled }}
         - name: ADDITIONAL_CONFIG_SEQUENCER_PRUNING
           value: |
