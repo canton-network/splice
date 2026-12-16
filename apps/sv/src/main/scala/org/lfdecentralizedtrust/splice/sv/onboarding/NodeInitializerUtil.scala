@@ -46,7 +46,7 @@ import org.lfdecentralizedtrust.splice.sv.config.SvOnboardingConfig.{
 }
 import org.lfdecentralizedtrust.splice.sv.config.{SvAppBackendConfig, SvCantonIdentifierConfig}
 import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvStore, SvSvStore}
-import org.lfdecentralizedtrust.splice.util.{DsoInfoV1, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{DsoInfo, TemplateJsonDecoder}
 
 import scala.concurrent.{ExecutionContext, ExecutionContextExecutor, Future}
 
@@ -398,7 +398,7 @@ trait NodeInitializerUtil extends NamedLogging with Spanning with SynchronizerNo
       httpClient: HttpClient,
       templateDecoder: TemplateJsonDecoder,
       mat: Materializer,
-  ): Future[DsoInfoV1] =
+  ): Future[DsoInfo] =
     for {
       scanConnection <- ScanConnection.singleUncached(
         joiningConfig.scanClient,
@@ -408,7 +408,7 @@ trait NodeInitializerUtil extends NamedLogging with Spanning with SynchronizerNo
         loggerFactory,
         retryConnectionOnInitialFailure = true,
       )
-      dsoInfo <- scanConnection.getDsoInfoV1().andThen(_ => scanConnection.close())
+      dsoInfo <- scanConnection.getDsoInfo().andThen(_ => scanConnection.close())
     } yield dsoInfo
 
   private def setInitialRoundFromSponsor(

@@ -141,7 +141,7 @@ import org.lfdecentralizedtrust.splice.util.{
   Codec,
   Contract,
   ContractWithState,
-  DsoInfoV1,
+  DsoInfo,
   PackageQualifiedName,
   QualifiedName,
 }
@@ -224,12 +224,21 @@ class HttpScanHandler(
     }
   }
 
+  def getDsoInfo(
+      respond: v0.ScanResource.GetDsoInfoResponse.type
+  )()(extracted: TraceContext): Future[v0.ScanResource.GetDsoInfoResponse] = {
+    implicit val tc = extracted
+    withSpan(s"$workflowId.getDsoInfo") { _ => _ =>
+      lookupDsoInfo().map(_.toHttp)
+    }
+  }
+
   def getDsoInfoV1(
       respond: v0.ScanResource.GetDsoInfoV1Response.type
   )()(extracted: TraceContext): Future[v0.ScanResource.GetDsoInfoV1Response] = {
     implicit val tc = extracted
     withSpan(s"$workflowId.getDsoInfoV1") { _ => _ =>
-      lookupDsoInfo().map(_.toHttp)
+      lookupDsoInfo().map(_.toV1.toHttp)
     }
   }
 
@@ -242,13 +251,15 @@ class HttpScanHandler(
     }
   }
 
-  private def lookupDsoInfo()(implicit tc: TraceContext): Future[DsoInfoV1] =
+  private def lookupDsoInfo()(implicit tc: TraceContext): Future[DsoInfo] =
     for {
       latestOpenMiningRound <- store.getLatestActiveOpenMiningRound()
       amuletRules <- store.getAmuletRulesWithState()
       rulesAndStates <- store.getDsoRulesWithStateWithSvNodeStates()
       dsoRules = rulesAndStates.dsoRules
-    } yield DsoInfoV1(
+    } yield DsoInfo(
+      svUser = svUserName,
+      svParty = svParty,
       dsoParty = store.key.dsoParty,
       votingThreshold = Thresholds.requiredNumVotes(dsoRules),
       latestMiningRound = latestOpenMiningRound.toContractWithState,
