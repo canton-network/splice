@@ -19,6 +19,7 @@ import org.lfdecentralizedtrust.splice.store.{
 }
 import org.lfdecentralizedtrust.splice.util.{Contract, HoldingsSummary, PackageQualifiedName}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.FutureUnlessShutdownOps
+import com.digitalasset.canton.config.NonNegativeDuration
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
@@ -49,45 +50,7 @@ import io.circe.syntax.*
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfigs.scanStorageConfigV1
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 
-trait AcsSnapshotStoreTests
-    extends StoreTestBase
-    with HasExecutionContext
-    with StoreErrors
-    with HasActorSystem
-    with SplicePostgresTest
-    with AcsJdbcTypes
-    with AcsTables {
-
-  val nextTable: IncrementalAcsSnapshotTable
-
-  protected val DefaultMigrationId = 0L
-  protected val timestamp1 = CantonTimestamp.Epoch.plusSeconds(3600)
-  protected val timestamp2 = CantonTimestamp.Epoch.plusSeconds(3600 * 2)
-  protected val timestamp3 = CantonTimestamp.Epoch.plusSeconds(3600 * 3)
-  protected val timestamp4 = CantonTimestamp.Epoch.plusSeconds(3600 * 4)
-  protected val timestamps = Seq(timestamp1, timestamp2, timestamp3, timestamp4)
-
-  protected def indexSnapshot(
-      store: AcsSnapshotStore,
-      migrationId: Long,
-      snapshotRecordTime: CantonTimestamp,
-  ) = for {
-    snapshot <- store.lookupSnapshotAtOrBefore(
-      migrationId,
-      snapshotRecordTime,
-    )
-    _ <- snapshot match {
-      case Some(snapshot: AcsSnapshot) =>
-        store.indexSnapshotStakeholdersTable(snapshot)
-      case Some(_) => Future.unit
-      case None =>
-        Future.failed(
-          io.grpc.Status.FAILED_PRECONDITION
-            .withDescription("This should've been just created")
-            .asRuntimeException()
-        )
-    }
-  } yield ()
+trait AcsSnapshotStoreTests extends AcsSnapshotStoreTestHelpers {
 
   "AcsSnapshotStoreTest" should {
 
@@ -1294,6 +1257,47 @@ trait AcsSnapshotStoreTests
       }
     }
   }
+}
+
+trait AcsSnapshotStoreTestHelpers
+    extends StoreTestBase
+    with HasExecutionContext
+    with StoreErrors
+    with HasActorSystem
+    with SplicePostgresTest
+    with AcsJdbcTypes
+    with AcsTables {
+
+  val nextTable: IncrementalAcsSnapshotTable
+
+  protected val DefaultMigrationId = 0L
+  protected val timestamp1 = CantonTimestamp.Epoch.plusSeconds(3600)
+  protected val timestamp2 = CantonTimestamp.Epoch.plusSeconds(3600 * 2)
+  protected val timestamp3 = CantonTimestamp.Epoch.plusSeconds(3600 * 3)
+  protected val timestamp4 = CantonTimestamp.Epoch.plusSeconds(3600 * 4)
+  protected val timestamps = Seq(timestamp1, timestamp2, timestamp3, timestamp4)
+
+  protected def indexSnapshot(
+      store: AcsSnapshotStore,
+      migrationId: Long,
+      snapshotRecordTime: CantonTimestamp,
+  ) = for {
+    snapshot <- store.lookupSnapshotAtOrBefore(
+      migrationId,
+      snapshotRecordTime,
+    )
+    _ <- snapshot match {
+      case Some(snapshot: AcsSnapshot) =>
+        store.indexSnapshotStakeholdersTable(snapshot)
+      case Some(_) => Future.unit
+      case None =>
+        Future.failed(
+          io.grpc.Status.FAILED_PRECONDITION
+            .withDescription("This should've been just created")
+            .asRuntimeException()
+        )
+    }
+  } yield ()
 
   protected def mkUpdateHistory(
       migrationId: Long = DefaultMigrationId,
@@ -1302,6 +1306,7 @@ trait AcsSnapshotStoreTests
       backfillingRequired: BackfillingRequirement = BackfillingRequirement.BackfillingNotRequired,
       timeStart: CantonTimestamp = CantonTimestamp.Epoch,
       partitionRunwayDays: Int = 7,
+      analyzableTimeWindowDuration: NonNegativeDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
   ): Future[UpdateHistory] = {
     for {
       kvStore <- ScanKeyValueStore(
@@ -1319,7 +1324,7 @@ trait AcsSnapshotStoreTests
         backfillingRequired,
         internedStringStore(storage),
         kvStore,
-        analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
+        analyzableTimeWindowDuration = analyzableTimeWindowDuration,
         loggerFactory,
         enableImportUpdateBackfill = true,
         HistoryMetrics(NoOpMetricsFactory, migrationId),
@@ -1398,7 +1403,7 @@ trait AcsSnapshotStoreTests
     )
   }
 
-  private def ingestNonConsuming[TCid <: ContractId[T], T](
+  protected def ingestNonConsuming[TCid <: ContractId[T], T](
       updateHistory: UpdateHistory,
       contract: Contract[TCid, T],
       recordTime: CantonTimestamp,
