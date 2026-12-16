@@ -1,5 +1,7 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
+
+/* eslint-disable @typescript-eslint/no-require-imports */
+
 require('esbuild').build({
   entryPoints: ['./src/test/generate-load.ts'],
   sourcemap: true,

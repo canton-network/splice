@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import { ErrorBoundary } from '@canton-network/splice-common-frontend';
 import ReactDOM from 'react-dom/client';

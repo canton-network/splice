@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiException } from "@canton-network/canton-json-api-v2-openapi";
 import {

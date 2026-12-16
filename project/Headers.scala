@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import de.heikoseeberger.sbtheader.FileType.firstLinePattern
 import sbt.Keys.*
@@ -30,8 +29,7 @@ object Headers {
   val HeaderLicenseText = Some(
     HeaderLicense
       .Custom(
-        """|Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-         |SPDX-License-Identifier: Apache-2.0
+        """|Copyright © Splice contributors
          |""".stripMargin
       )
   )
@@ -183,20 +181,25 @@ object Headers {
         fileName(path) != "example-script.sh"
       }
 
+      val sbtBuild = Seq(base / "build.sbt")
+
       val sbtScalaSources = filesMatching(base / "project", "*.scala")(_ => true)
 
       val mkSources = filesMatching(base, "*.mk")(_ => true)
+
+      val makefile = Seq(base / "Makefile")
 
       val helmSources = filesMatching(base / "cluster" / "helm", "*.yaml")(_ => true)
 
       val prebuiltDarSources = prebuiltDarProjects.flatMap(dir => damlRstSources(base / dir))
 
-      pySources ++ shSources ++ sbtScalaSources ++ mkSources ++ helmSources ++ prebuiltDarSources
+      pySources ++ shSources ++ sbtBuild ++ sbtScalaSources ++ mkSources ++ makefile ++ helmSources ++ prebuiltDarSources
     }
   )
 
   lazy val allHeaderMappings = Map(
     HeaderFileType.scala -> scalaCommentStyle,
+    HeaderFileType("sbt") -> scalaCommentStyle,
     HeaderFileType.sh -> hashCommentStyle,
     HeaderFileType("py", Some(firstLinePattern("#!.*"))) -> hashCommentStyle,
     HeaderFileType("daml") -> dashCommentStyle,
@@ -206,6 +209,7 @@ object Headers {
     HeaderFileType("js") -> tsCommentStyle,
     HeaderFileType("mk") -> hashCommentStyle,
     HeaderFileType("yaml") -> hashCommentStyle,
+    HeaderFileType("", name = "Makefile") -> hashCommentStyle,
   )
 
   lazy val scalaCommentStyle = HeaderCommentStyle(
@@ -244,7 +248,7 @@ object Headers {
           case line => s"$linePrefix $line"
         }
 
-      val pattern = (s"(^${linePrefix} Copyright.*\\n${linePrefix} SPDX.*\\n)([\\s\\S]*)").r
+      val pattern = (s"(^${linePrefix} Copyright.*\\n(?:${linePrefix} SPDX.*\\n)?)([\\s\\S]*)").r
       val existingCommentIfNotCopyright = existingText
         .map({
           case pattern(_, "\n") =>
