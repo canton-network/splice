@@ -37,13 +37,11 @@ const DSyncMigrationSchema = SynchronizerMigrationSchema.extend({
   }).prefault({ ...defaultActiveMigration, bootstrap: false }),
 });
 
-// A planned logical synchronizer upgrade (LSU) of the dsync, from its active to its upgrade migration, scheduled by the
-// sync operators of all its nodes. The serial of the new physical synchronizer is the id of the upgrade migration.
 const DSyncLsuSchema = z
   .object({
     topologyFreezeTime: z.iso.datetime(),
     upgradeTime: z.iso.datetime(),
-    // Canton protocol version, e.g. 35 or "dev"
+    // String or number to support, e.g., 35 or "dev"
     protocolVersion: z.union([z.string(), z.number()]).transform(String),
   })
   .strict()
