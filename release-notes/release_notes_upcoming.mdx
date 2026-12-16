@@ -9,6 +9,8 @@
 
   - SV App
 
+    - Vote requests to burn or allocate unclaimed rewards are rejected when the available unclaimed rewards in the pool cannot cover the amount.
+
     - SV participants are always connected only to their own sequencer now after onboarding,
       mirroring the established practice.
       SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true`

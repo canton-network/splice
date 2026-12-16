@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useDsoInfos } from '../../contexts/SvContext';
 import { useAppForm } from '../../hooks/form';
 import { useProposalMutation } from '../../hooks/useProposalMutation';
+import { UnclaimedRewardsPoolInfo } from './UnclaimedRewardsPoolInfo';
 import {
   CREATE_PROPOSAL_LABEL_AMOUNT,
   CREATE_PROPOSAL_LABEL_BENEFICIARY,
@@ -124,6 +125,10 @@ export const CreateUnallocatedUnclaimedActivityRecordForm: React.FC = _ => {
         actionName={form.state.values.action}
         isReviewStep={showConfirmation}
       >
+        <form.Subscribe
+          selector={state => state.values.amount}
+          children={amount => <UnclaimedRewardsPoolInfo amount={amount} />}
+        />
         {showConfirmation ? (
           <ProposalSummary
             actionName={form.state.values.action}
