@@ -35,7 +35,7 @@
 
     | Breaking API Changes | Protocol Changes  | Daml Model Changes |
     | :------------------- | :---------------- | :----------------- |
-    | no                   | no                | no                 |
+    | no                   | no                | yes                |
 
     Details:
 
@@ -46,3 +46,19 @@
     - Protocol Changes:
 
     - Daml Model Changes:
+
+      - Locked CC backing token standard allocations, transfer instructions,
+        governance locks and ANS subscription payments is now protected from
+        dust expiry until its lock expires, so that the allocation, transfer
+        or payment can still complete. This applies to every `LockedAmulet`
+        with the DSO party as a lock holder.
+
+      - These Daml changes require a Daml upgrade to the following versions:
+
+        | name | version |
+        | :--- | :--- |
+        | amulet | 0.1.27 |
+        | amuletNameService | 0.1.28 |
+        | dsoGovernance | 0.1.33 |
+        | wallet | 0.1.28 |
+        | walletPayments | 0.1.27 |

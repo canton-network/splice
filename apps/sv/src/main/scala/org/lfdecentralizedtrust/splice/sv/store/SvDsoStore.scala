@@ -230,7 +230,9 @@ trait SvDsoStore
     splice.amuletallocationv2.AmuletAllocationV2,
   ]
 
-  /** List locked amulets that are expired and can never be used as transfer input. */
+  /** List locked amulets that are expired and can never be used as transfer input.
+    * Locked amulets whose lock is held by the DSO party are only listed once their lock has expired.
+    */
   def listLockedExpiredAmulets(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet]

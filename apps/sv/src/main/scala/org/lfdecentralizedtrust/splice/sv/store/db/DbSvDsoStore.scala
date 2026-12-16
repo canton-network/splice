@@ -1316,15 +1316,20 @@ class DbSvDsoStore private (
 
   override def listLockedExpiredAmulets(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
-  ): ListExpiredContracts[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet] = {
-    val filterClause: TraceContext => Future[SQLActionBuilder] = implicit tc =>
-      unavailablePartiesClause(
-        unavailablePartiesStore,
-        Seq("create_arguments->'amulet'->>'owner'"),
-        Seq("create_arguments->'lock'->'holders'"),
-      )
-    listExpiredRoundBased(splice.amulet.LockedAmulet.COMPANION, filterClause)
-  }
+  ): ListExpiredContracts[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet] =
+    (now, limit) => {
+      val dsoParty = lengthLimited(key.dsoParty.toProtoPrimitive)
+      val dsoHeldLockNotExpiredClause =
+        sql""" and not (create_arguments->'lock'->'holders' ?? $dsoParty
+              and (create_arguments->'lock'->>'expiresAt')::timestamptz >= ${now.toInstant.toString}::timestamptz)"""
+      val filterClause: TraceContext => Future[SQLActionBuilder] = implicit tc =>
+        unavailablePartiesClause(
+          unavailablePartiesStore,
+          Seq("create_arguments->'amulet'->>'owner'"),
+          Seq("create_arguments->'lock'->'holders'"),
+        ).map(clause => (clause ++ dsoHeldLockNotExpiredClause).toActionBuilder)
+      listExpiredRoundBased(splice.amulet.LockedAmulet.COMPANION, filterClause)(now, limit)
+    }
 
   override def listExpiredAmuletAllocations(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
