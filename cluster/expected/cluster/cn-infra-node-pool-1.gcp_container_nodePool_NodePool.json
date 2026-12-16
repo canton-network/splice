@@ -29,5 +29,6 @@
   },
   "name": "cn-infra-node-pool-1",
   "provider": "",
+  "transforms": [],
   "type": "gcp:container/nodePool:NodePool"
 }

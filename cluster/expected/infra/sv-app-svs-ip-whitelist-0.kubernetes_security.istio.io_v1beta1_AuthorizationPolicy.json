@@ -58,5 +58,6 @@
   },
   "name": "sv-app-svs-ip-whitelist-0",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:security.istio.io/v1beta1:AuthorizationPolicy"
 }

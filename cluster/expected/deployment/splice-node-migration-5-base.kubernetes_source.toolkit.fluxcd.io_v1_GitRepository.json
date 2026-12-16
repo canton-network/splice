@@ -26,5 +26,6 @@
   },
   "name": "splice-node-migration-5-base",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:source.toolkit.fluxcd.io/v1:GitRepository"
 }

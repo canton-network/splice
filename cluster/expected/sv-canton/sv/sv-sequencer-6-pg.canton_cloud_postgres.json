@@ -56,5 +56,6 @@
   },
   "name": "sv-sequencer-6-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

@@ -28,5 +28,6 @@
   },
   "name": "cn-gke-l7-gateway-no-cloud-armor-healthcheck",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.gke.io/v1:HealthCheckPolicy"
 }

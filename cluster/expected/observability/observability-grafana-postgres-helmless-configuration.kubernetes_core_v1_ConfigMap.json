@@ -17,5 +17,6 @@
   },
   "name": "observability-grafana-postgres-helmless-configuration",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

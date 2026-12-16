@@ -22,5 +22,6 @@
   },
   "name": "nat-test-stack-gw",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/routerNat:RouterNat"
 }

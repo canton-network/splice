@@ -74,5 +74,6 @@
   },
   "name": "validator-party-allocator",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

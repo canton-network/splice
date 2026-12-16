@@ -6,5 +6,6 @@
   },
   "name": "update-prometheus-crd-0.94.0",
   "provider": "",
+  "transforms": [],
   "type": "command:local:Command"
 }

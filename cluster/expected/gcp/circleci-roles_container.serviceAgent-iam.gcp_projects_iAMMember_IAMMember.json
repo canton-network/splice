@@ -6,5 +6,6 @@
   },
   "name": "circleci-roles/container.serviceAgent-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

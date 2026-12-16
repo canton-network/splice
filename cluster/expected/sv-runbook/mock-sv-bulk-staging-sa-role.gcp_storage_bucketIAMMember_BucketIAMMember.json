@@ -8,5 +8,6 @@
   },
   "name": "mock-sv-bulk-staging-sa-role",
   "provider": "",
+  "transforms": [],
   "type": "gcp:storage/bucketIAMMember:BucketIAMMember"
 }

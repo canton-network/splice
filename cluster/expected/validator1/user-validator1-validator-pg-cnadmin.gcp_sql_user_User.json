@@ -10,5 +10,6 @@
   },
   "name": "user-validator1-validator-pg-cnadmin",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

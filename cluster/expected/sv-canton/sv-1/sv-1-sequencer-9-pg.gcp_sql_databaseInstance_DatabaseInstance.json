@@ -65,5 +65,6 @@
   },
   "name": "sv-1-sequencer-9-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

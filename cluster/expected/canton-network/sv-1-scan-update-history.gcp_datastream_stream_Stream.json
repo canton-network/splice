@@ -52,5 +52,6 @@
   },
   "name": "sv-1-scan-update-history",
   "provider": "",
+  "transforms": [],
   "type": "gcp:datastream/stream:Stream"
 }

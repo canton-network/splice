@@ -22,5 +22,6 @@
   },
   "name": "cn-gke-l7-gateway-ssl-policy-attachment",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.gke.io/v1:GCPGatewayPolicy"
 }

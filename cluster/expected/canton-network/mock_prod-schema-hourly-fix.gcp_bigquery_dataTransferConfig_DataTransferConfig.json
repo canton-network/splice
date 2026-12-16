@@ -13,5 +13,6 @@
   },
   "name": "mock_prod-schema-hourly-fix",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataTransferConfig:DataTransferConfig"
 }

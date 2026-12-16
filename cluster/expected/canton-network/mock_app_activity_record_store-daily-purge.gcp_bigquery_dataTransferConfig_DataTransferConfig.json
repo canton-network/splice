@@ -13,5 +13,6 @@
   },
   "name": "mock_app_activity_record_store-daily-purge",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataTransferConfig:DataTransferConfig"
 }

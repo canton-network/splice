@@ -30,5 +30,6 @@
   },
   "name": "cn-gke-l7-gateway-cloud-armor-link",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.gke.io/v1:GCPBackendPolicy"
 }

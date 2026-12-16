@@ -64,5 +64,6 @@
   },
   "name": "sv-1-mediator-5-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

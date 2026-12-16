@@ -15,5 +15,6 @@
   },
   "name": "mock-cr",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:mock.example.com/v1:MockResource"
 }

@@ -24,5 +24,6 @@
   },
   "name": "throttle-all-endpoints-per-ip-info",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicyRule:RegionSecurityPolicyRule"
 }
