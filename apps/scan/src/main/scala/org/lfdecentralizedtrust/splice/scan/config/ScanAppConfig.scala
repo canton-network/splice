@@ -94,15 +94,15 @@ final case class BulkStorageConfig(
       * Note that this does not delete any existing data, you usually would want to do that before setting
       * this flag. Also, after restarting the app once with this flag enabled, you'd want to disable it back
       * to avoid having the markers reset on every restart.
-      * TODO(#6251): this makes sense for initial stages of testing&deploying bulk storage, in case of
-      *   encountered issues, but will not make sense when we start pruning the data from scan. We should remove
-      *   this before starting to prune data.
+      * It only works on a Scan that holds its update history from genesis: its history starts at genesis and its
+      * analyzable time window is unlimited, so nothing was pruned. Otherwise the app fails on startup.
       */
     debugForceStartFromGenesis: Boolean = false,
     /** When enabled, the app forgets its recorded history start on startup, so it is determined again from the
       * current data (founding SV, history backfilled from genesis, or the DSO party hosting time). The history start
       * decides where bulk storage backfilling stops and which times this Scan answers as backfilling. If bulk
-      * storage progress was already built on a wrong history start, also set debugForceStartFromGenesis.
+      * storage progress was already built on a wrong history start, also set debugForceStartFromGenesis if this Scan
+      * holds its update history from genesis.
       * As with that flag, restart once with it enabled and then disable it again.
       */
     debugReresolveHistoryStart: Boolean = false,

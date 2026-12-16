@@ -79,6 +79,7 @@ import org.lfdecentralizedtrust.splice.scan.store.{
 import org.lfdecentralizedtrust.splice.PekkoRetryingService
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{
   BulkStorage,
+  ForceStartFromGenesis,
   UpdateHistoryLoadFromBulkStorage,
 }
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
@@ -309,6 +310,11 @@ class ScanApp(
         ),
         forgetRecorded = config.bulkStorage.debugReresolveHistoryStart,
         loggerFactory,
+      )
+      _ <- ForceStartFromGenesis.failIfRefused(
+        config.bulkStorage,
+        () => historyStart.get,
+        updateHistory.analyzableTimeWindowIsUnlimited,
       )
       // The update history load depends on the history start, so it starts
       // again when the history start is determined again.
