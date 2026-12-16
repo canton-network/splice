@@ -21,11 +21,8 @@ import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
-import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.ValidatorRight
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer as decentralizedsynchronizerCodegen
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{DsoRules, DsoRulesConfig}
-import org.lfdecentralizedtrust.splice.codegen.java.splice.cometbft as cometbftCodegen
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
 import org.lfdecentralizedtrust.splice.scan.store.{ScanKeyValueStore, ScanStore}
@@ -52,12 +49,13 @@ import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 
 import java.time.Instant
-import java.util.{Collections, Optional}
+import java.util.Optional
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
 
 class DbDsoRulesStoreTest
     extends StoreTestBase
+    with DsoRulesFixtures
     with HasExecutionContext
     with HasActorSystem
     with SplicePostgresTest {
@@ -334,46 +332,6 @@ class DbDsoRulesStoreTest
   // Ingests in order
   private def sequentially[A, B](as: Seq[A])(f: A => Future[B]): Future[Seq[B]] =
     MonadUtil.sequentialTraverse(as)(f)
-
-  private def dsoRules(epoch: Long): Contract[DsoRules.ContractId, DsoRules] = {
-    val synchronizerId = "synchronizer-id"
-    val payload = new DsoRules(
-      dsoParty.toProtoPrimitive,
-      epoch,
-      Collections.emptyMap(),
-      Collections.emptyMap(),
-      userParty(1).toProtoPrimitive,
-      new DsoRulesConfig(
-        1,
-        1,
-        new RelTime(1),
-        new RelTime(1),
-        new RelTime(1),
-        new RelTime(1),
-        new RelTime(1),
-        new decentralizedsynchronizerCodegen.SynchronizerNodeConfigLimits(
-          new cometbftCodegen.CometBftConfigLimits(1, 1, 1, 1, 1)
-        ),
-        1,
-        new decentralizedsynchronizerCodegen.DsoDecentralizedSynchronizerConfig(
-          Collections.emptyMap(),
-          synchronizerId,
-          synchronizerId,
-        ),
-        Optional.empty(),
-        Optional.empty(), // voteCooldownTime
-        Optional.empty(), // nextScheduledLogicalSynchronizerUpgrade
-        Optional.empty(), // svOperationsSwitchOverTimes
-      ),
-      Collections.emptyMap(),
-      true,
-    )
-    contract(
-      identifier = DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID,
-      contractId = new DsoRules.ContractId(nextCid()),
-      payload = payload,
-    )
-  }
 
   private def validatorRight(n: Int): Contract[ValidatorRight.ContractId, ValidatorRight] =
     contract(
