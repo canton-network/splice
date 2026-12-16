@@ -924,7 +924,24 @@ paths:
       x-jvm-package: scan
       operationId: "listFeaturedAppRights"
       description: |
-        List every `FeaturedAppRight` registered with the DSO on the ledger.
+        List every `FeaturedAppRight` registered with the DSO on the ledger,
+        paginated and ordered by creation (ascending).
+      parameters:
+        - name: "after"
+          description: |
+            A `next_page_token` from a prior response; if absent, return the first page.
+          in: "query"
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: "limit"
+          description: Maximum number of elements to return, 1000 by default.
+          in: "query"
+          required: false
+          schema:
+            type: integer
+            format: int32
       responses:
         "200":
           description: ok
@@ -2094,6 +2111,11 @@ components:
           type: array
           items:
             $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/schemas/Contract"
+        next_page_token:
+          type: integer
+          format: int64
+          description: |
+            Only set by `listFeaturedAppRights`; not used by `listFeaturedAppRightsByProvider`.
     LookupFeaturedAppRightResponse:
       description: |
         If defined, a contract of Daml template `Splice.Amulet.FeaturedAppRight`.

@@ -247,10 +247,27 @@ abstract class ScanAppReference(
   }
 
   @Help.Summary("List all issued featured app rights")
-  def listFeaturedAppRights(): Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]] =
-    consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.ListFeaturedAppRight)
+  def listFeaturedAppRights(): Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]] = {
+    def loop(
+        after: Option[Long],
+        acc: Vector[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]],
+    ): Vector[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]] = {
+      val page = consoleEnvironment.run {
+        httpCommand(HttpScanAppClient.ListFeaturedAppRight(after))
+      }
+      val all = acc ++ page.resultsInPage
+      page.nextPageToken match {
+        case None => all
+        case Some(token) =>
+          require(
+            after.forall(token > _),
+            s"listFeaturedAppRights: next_page_token $token did not advance past after=$after",
+          )
+          loop(Some(token), all)
+      }
     }
+    loop(None, Vector.empty)
+  }
 
   def lookupFeaturedAppRight(
       providerPartyId: PartyId
