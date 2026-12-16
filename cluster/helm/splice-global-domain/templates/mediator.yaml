@@ -37,6 +37,8 @@ spec:
         app.kubernetes.io/component: mediator
         {{- with $.Values.metrics.migration }}
         migration_id: {{ .id | quote }}
+        # The serial of the physical synchronizer, the same as the migration id.
+        serial_id: {{ .id | quote }}
         {{- end }}
     spec:
       {{- include "splice-util-lib.service-account" .Values | nindent 6 }}
