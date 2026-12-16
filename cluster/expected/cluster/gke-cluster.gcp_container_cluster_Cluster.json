@@ -3,6 +3,16 @@
   "id": "projects/da-cn-devnet/locations/europe-west6/clusters/cn-mocknet",
   "inputs": {
     "location": "europe-west6",
+    "masterAuthorizedNetworksConfig": {
+      "cidrBlocks": [
+        {
+          "cidrBlock": "198.51.100.7/32"
+        },
+        {
+          "cidrBlock": "203.0.113.0/24"
+        }
+      ]
+    },
     "name": "cn-mocknet",
     "project": "da-cn-devnet",
     "workloadIdentityConfig": {

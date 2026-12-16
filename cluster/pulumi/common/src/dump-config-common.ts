@@ -435,6 +435,11 @@ export async function initDumpConfig({
                 ...args.inputs,
                 secretData: '["<internal IPs>"]',
               };
+            } else if (args.inputs.secret == 'pulumi-gke-control-plane-networks') {
+              return {
+                ...args.inputs,
+                secretData: '["198.51.100.7/32", "203.0.113.0/24"]',
+              };
             } else if (args.inputs.secret.startsWith('pulumi-user-configs-')) {
               const secretData = JSON.stringify([
                 {
