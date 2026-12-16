@@ -232,5 +232,6 @@
   },
   "name": "sv.sv-1",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

@@ -6,5 +6,6 @@
   },
   "name": "sv-da-1-db-participant-pg-cantonnet",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/database:Database"
 }

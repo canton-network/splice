@@ -11,5 +11,6 @@
   },
   "name": "mock-sv-da-1-kms-roles/cloudkms.admin-\"sv-da-1_participant_mock\"-keyring-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

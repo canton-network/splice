@@ -33,6 +33,25 @@ paths:
   /version:
     $ref: "../../../../common/src/main/openapi/common-external.yaml#/paths/~1version"
 
+  /v0/dso:
+    # TODO (#7882): remove
+    get:
+      deprecated: true
+      tags: [deprecated]
+      x-jvm-package: scan
+      operationId: "getDsoInfo"
+      description: |
+        Deprecated. Please use /v1/dso instead, and /v0/sv-info for the `sv_user` and
+        `sv_party_id` fields. These fields differ between Scan instances, so responses
+        cannot be compared across SVs.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/GetDsoInfoResponse"
+
   /v1/dso:
     get:
       tags: [external, scan]

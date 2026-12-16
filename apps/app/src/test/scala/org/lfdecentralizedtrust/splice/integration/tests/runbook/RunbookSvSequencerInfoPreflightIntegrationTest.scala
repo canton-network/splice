@@ -22,12 +22,10 @@ class RunbookSvSequencerInfoPreflightIntegrationTest
     )
 
   "The SV sequencer public url has been published to DsoRules" in { implicit env =>
-    val svScanClient = scancl("svScan")
     val dsoInfo = eventuallySucceeds() {
-      svScanClient.getDsoInfoV1()
+      scancl("svScan").getDsoInfo()
     }
-    val svParty = svScanClient.getSvInfo().svParty
-    val nodeState: SvNodeState = dsoInfo.svNodeStates.get(svParty).value.payload
+    val nodeState: SvNodeState = dsoInfo.svNodeStates.get(dsoInfo.svParty).value.payload
     val domainConfig = nodeState.state.synchronizerNodes.asScala.values.headOption.value
     val sequencerUrls = domainConfig.physicalSynchronizers.toScala.toList
       .flatMap(_.asScala.values.flatMap(_.sequencer.toScala.map(_.url)))

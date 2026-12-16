@@ -55,5 +55,6 @@
   },
   "name": "sv-mediator-6-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

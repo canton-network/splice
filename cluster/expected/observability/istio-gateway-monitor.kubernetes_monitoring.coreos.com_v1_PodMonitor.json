@@ -35,5 +35,6 @@
   },
   "name": "istio-gateway-monitor",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:monitoring.coreos.com/v1:PodMonitor"
 }

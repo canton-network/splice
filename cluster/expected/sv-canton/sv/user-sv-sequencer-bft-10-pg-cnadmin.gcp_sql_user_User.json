@@ -10,5 +10,6 @@
   },
   "name": "user-sv-sequencer-bft-10-pg-cnadmin",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

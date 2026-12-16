@@ -6,5 +6,6 @@
   },
   "name": "router-test-stack",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/router:Router"
 }

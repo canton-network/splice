@@ -10,5 +10,6 @@
   },
   "name": "mock-sv-1-bulk-committed",
   "provider": "",
+  "transforms": [],
   "type": "gcp:storage/bucket:Bucket"
 }

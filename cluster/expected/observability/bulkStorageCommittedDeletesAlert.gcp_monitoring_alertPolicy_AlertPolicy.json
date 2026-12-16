@@ -39,5 +39,6 @@
   },
   "name": "bulkStorageCommittedDeletesAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

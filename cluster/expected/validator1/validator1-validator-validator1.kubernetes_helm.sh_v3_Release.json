@@ -140,5 +140,6 @@
   },
   "name": "validator1-validator-validator1",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

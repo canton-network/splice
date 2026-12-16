@@ -44,5 +44,6 @@
   },
   "name": "topologyKeyMonitorAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

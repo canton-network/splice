@@ -124,5 +124,6 @@
   },
   "name": "sv-da-1-global-domain-8",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

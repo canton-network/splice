@@ -40,5 +40,6 @@
   },
   "name": "validator1WalletGatewayApp",
   "provider": "urn:pulumi:test-stack::test-project::pulumi:providers:auth0::dev::04da6b54-80e4-46f7-96ec-b56ff0331ba9",
+  "transforms": [],
   "type": "auth0:index/client:Client"
 }

@@ -92,7 +92,7 @@ class ScanTimeBasedIntegrationTest
   )
 
   def firstRound(implicit env: SpliceTests.SpliceTestConsoleEnvironment): Long =
-    sv1ScanBackend.getDsoInfoV1().initialRound match {
+    sv1ScanBackend.getDsoInfo().initialRound match {
       case None => 0L
       case Some(round) => round.toLong
     }

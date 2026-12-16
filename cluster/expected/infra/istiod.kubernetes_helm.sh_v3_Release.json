@@ -92,5 +92,6 @@
   },
   "name": "istiod",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

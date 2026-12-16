@@ -67,5 +67,6 @@
   },
   "name": "sv-1-cn-apps-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

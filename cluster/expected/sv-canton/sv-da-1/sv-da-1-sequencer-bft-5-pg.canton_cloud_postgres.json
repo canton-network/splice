@@ -55,5 +55,6 @@
   },
   "name": "sv-da-1-sequencer-bft-5-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

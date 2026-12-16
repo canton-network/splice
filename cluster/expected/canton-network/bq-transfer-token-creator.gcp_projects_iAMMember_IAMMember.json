@@ -8,5 +8,6 @@
   },
   "name": "bq-transfer-token-creator",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

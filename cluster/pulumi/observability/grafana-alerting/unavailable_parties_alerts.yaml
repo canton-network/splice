@@ -1,0 +1,61 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: unavailable parties
+    folder: canton-network
+    interval: 5m
+    rules:
+      - uid: dunavail0taskfail
+        title: High Rate of Unexpected Unavailable Parties Task Failures
+        condition: task failures threshold exceeded
+        data:
+          - refId: task_failures
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              # Tasks that failed for a reason other than vetting errors or unresponsive parties, which the
+              # unavailable parties detector does not handle by ignoring the parties. They need a manual look,
+              # e.g. to ignore the parties by hand.
+              expr: sum by (namespace, trigger_name, error_code) (increase(splice_sv_task_failures[30m]))
+              instant: true
+              intervalMs: 1000
+              legendFormat: __auto
+              maxDataPoints: 43200
+              range: false
+              refId: task_failures
+          - refId: task failures threshold exceeded
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 5
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: task_failures
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: task failures threshold exceeded
+              type: threshold
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        annotations:
+          severity: warning
+          summary: '{{ index $values "task_failures" }} unavailable parties tasks of {{ index $labels "trigger_name" }} failed with {{ index $labels "error_code" }} in the last 30 minutes in {{ index $labels "namespace" }}. These failures are not caused by vetting errors or unresponsive parties, so the parties are not ignored automatically: check the logs and consider ignoring them manually.'
+        labels: {}
+        isPaused: false

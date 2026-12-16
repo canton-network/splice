@@ -39,5 +39,6 @@
   },
   "name": "quotaAllocationAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

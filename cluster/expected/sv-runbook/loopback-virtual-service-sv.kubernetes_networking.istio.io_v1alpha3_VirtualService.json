@@ -89,5 +89,6 @@
   },
   "name": "loopback-virtual-service-sv",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1alpha3:VirtualService"
 }

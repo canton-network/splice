@@ -20,5 +20,6 @@
   },
   "name": "splice-sv-global-domain-7-sequencer-rate-limit",
   "provider": "",
+  "transforms": [],
   "type": "splice:RateLimit"
 }
