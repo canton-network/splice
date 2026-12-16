@@ -22,7 +22,7 @@ const dsyncStack = (nodeName: string): StackFromRef => ({
 
 const dsyncCantonStack = (nodeName: string, migration: MigrationInfo): StackFromRef => ({
   project: 'sv-canton',
-  stack: `sv-canton.${nodeName}-migration-${migration.id}.${CLUSTER_BASENAME}`,
+  stack: `sv-canton.${nodeName}-serial-${migration.id}.${CLUSTER_BASENAME}`,
 });
 
 export function getDSyncStacksFromMainReference(): StackFromRef[] {
@@ -58,14 +58,14 @@ export function installDSyncStacks(
     dsync.migrationConfig.allMigrations.forEach(migration => {
       const reference = migration.releaseReference
         ? gitRepoForRef(
-            `dsync-${dsyncName}-migration-${migration.id}`,
+            `dsync-${dsyncName}-serial-${migration.id}`,
             migration.releaseReference,
             nodeNames.map(nodeName => dsyncCantonStack(nodeName, migration))
           )
         : mainReference;
       nodeNames.forEach(nodeName => {
         createStackCR(
-          `sv-canton.${nodeName}-migration-${migration.id}`,
+          `sv-canton.${nodeName}-serial-${migration.id}`,
           'sv-canton',
           namespace,
           reference,
