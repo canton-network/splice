@@ -17,5 +17,6 @@
   },
   "name": "multi-validator-postgres-2-helmless-configuration",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

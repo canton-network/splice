@@ -294,5 +294,6 @@
   },
   "name": "multi-participant-4-2",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:apps/v1:Deployment"
 }

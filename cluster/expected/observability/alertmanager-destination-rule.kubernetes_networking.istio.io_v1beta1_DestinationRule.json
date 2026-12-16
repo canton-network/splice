@@ -28,5 +28,6 @@
   },
   "name": "alertmanager-destination-rule",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1beta1:DestinationRule"
 }

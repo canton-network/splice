@@ -22,5 +22,6 @@
   },
   "name": "multi-validator-1-domain-migration-pvc",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:PersistentVolumeClaim"
 }

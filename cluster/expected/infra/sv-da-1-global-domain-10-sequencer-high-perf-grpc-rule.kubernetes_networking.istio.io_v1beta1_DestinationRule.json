@@ -30,5 +30,6 @@
   },
   "name": "sv-da-1-global-domain-10-sequencer-high-perf-grpc-rule",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1beta1:DestinationRule"
 }

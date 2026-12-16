@@ -6,5 +6,6 @@
   },
   "name": "da-cn-example-project-id",
   "provider": "",
+  "transforms": [],
   "type": "cn:gcp:project"
 }

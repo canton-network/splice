@@ -19,5 +19,6 @@
   },
   "name": "slack-notification-provider",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:notification.toolkit.fluxcd.io/v1beta3:Provider"
 }

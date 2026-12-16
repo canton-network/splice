@@ -6,5 +6,6 @@
   },
   "name": "circleci-roles/compute.viewer-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

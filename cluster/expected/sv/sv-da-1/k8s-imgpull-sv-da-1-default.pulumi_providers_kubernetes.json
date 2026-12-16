@@ -6,5 +6,6 @@
   },
   "name": "k8s-imgpull-sv-da-1-default",
   "provider": "",
+  "transforms": [],
   "type": "pulumi:providers:kubernetes"
 }

@@ -21,5 +21,6 @@
   },
   "name": "log_gke_cluster_update",
   "provider": "",
+  "transforms": [],
   "type": "gcp:logging/metric:Metric"
 }

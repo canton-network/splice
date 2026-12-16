@@ -10,5 +10,6 @@
   },
   "name": "app_activity_record_store-append-routine",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/routine:Routine"
 }

@@ -32,5 +32,6 @@
   },
   "name": "legacyBqMaxStalenessAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

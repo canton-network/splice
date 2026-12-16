@@ -26,5 +26,6 @@
   },
   "name": "log_warnings",
   "provider": "",
+  "transforms": [],
   "type": "gcp:logging/metric:Metric"
 }

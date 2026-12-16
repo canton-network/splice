@@ -15,5 +15,6 @@
   },
   "name": "waf-sqli-sessionfixation-generic",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicyRule:RegionSecurityPolicyRule"
 }

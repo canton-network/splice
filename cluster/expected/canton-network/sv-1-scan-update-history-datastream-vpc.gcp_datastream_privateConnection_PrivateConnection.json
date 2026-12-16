@@ -15,5 +15,6 @@
   },
   "name": "sv-1-scan-update-history-datastream-vpc",
   "provider": "",
+  "transforms": [],
   "type": "gcp:datastream/privateConnection:PrivateConnection"
 }
