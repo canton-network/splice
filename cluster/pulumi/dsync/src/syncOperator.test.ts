@@ -74,11 +74,11 @@ describe('sync operator synchronizer values', () => {
     });
   });
 
-  test('after the LSU: the legacy migration is not passed to the operator', async () => {
+  test('after LSUs: the legacy and additionalLegacy migrations are not passed to the operator', async () => {
     const { hostname, values: v } = await values(
-      { legacy: migrationInfo(1), active: migrationInfo(2) },
+      { additionalLegacy: [migrationInfo(1)], legacy: migrationInfo(2), active: migrationInfo(3) },
       false
     );
-    expect(v).toEqual({ synchronizers: { current: node(2, hostname) } });
+    expect(v).toEqual({ synchronizers: { current: node(3, hostname) } });
   });
 });

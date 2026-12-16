@@ -65,11 +65,6 @@ export const DSyncSchema = z
     message: 'lsu requires migration.upgrade, the nodes to upgrade to',
     path: ['lsu'],
   })
-  // The sync operator knows only its current node and the successor; older nodes are kept running by legacy.
-  .refine(dsync => (dsync.migration.additionalLegacy ?? []).length === 0, {
-    message: 'additionalLegacy is not supported for dsyncs',
-    path: ['migration', 'additionalLegacy'],
-  })
   .transform(dsync => {
     const migrationConfig = new DecentralizedSynchronizerMigrationConfig(dsync.migration);
     return {

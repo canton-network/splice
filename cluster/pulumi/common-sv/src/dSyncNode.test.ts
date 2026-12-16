@@ -69,10 +69,16 @@ describe('dsync config', () => {
     expect(result.error?.issues.map(i => i.path)).toEqual([['lsu', 'upgradeTime']]);
   });
 
-  test('additionalLegacy is rejected', async () => {
+  test('legacy and additionalLegacy keep older nodes running', async () => {
     const result = await parse({
-      migration: { ...migration, additionalLegacy: [{ id: 0, version: '0.4.0' }] },
+      migration: {
+        frozenMigrationId: 1,
+        additionalLegacy: [{ id: 1, version: '0.5.0' }],
+        legacy: { id: 2, version: '0.5.0' },
+        active: { id: 3, version: '0.5.1' },
+      },
     });
-    expect(result.error?.issues.map(i => i.path)).toEqual([['migration', 'additionalLegacy']]);
+    expect(result.error).toBeUndefined();
+    expect(result.data?.migrationConfig.runningMigrations().map(m => m.id)).toEqual([3, 2, 1]);
   });
 });
