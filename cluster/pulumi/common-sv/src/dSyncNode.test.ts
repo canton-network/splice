@@ -31,6 +31,20 @@ describe('dsync config', () => {
     expect(result.data?.migrationConfig.upgrade?.id).toBe(2);
   });
 
+  test('LSU times as YAML loads them unquoted', async () => {
+    const result = await parse({
+      migration,
+      lsu: {
+        ...lsu,
+        topologyFreezeTime: new Date(lsu.topologyFreezeTime),
+        upgradeTime: new Date(lsu.upgradeTime),
+      },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.data?.lsu?.topologyFreezeTime).toBe('2027-01-10T10:00:00.000Z');
+    expect(result.data?.lsu?.upgradeTime).toBe('2027-01-10T12:00:00.000Z');
+  });
+
   test('no LSU', async () => {
     const result = await parse({ migration });
     expect(result.error).toBeUndefined();

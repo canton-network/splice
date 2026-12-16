@@ -37,10 +37,13 @@ const DSyncMigrationSchema = SynchronizerMigrationSchema.extend({
   }).prefault({ ...defaultActiveMigration, bootstrap: false }),
 });
 
+// A timestamp in ISO 8601 (e.g. 2027-01-10T10:00:00Z), quoted or not: YAML loads an unquoted one as a Date.
+const TimestampSchema = z.union([z.date().transform(date => date.toISOString()), z.iso.datetime()]);
+
 const DSyncLsuSchema = z
   .object({
-    topologyFreezeTime: z.iso.datetime(),
-    upgradeTime: z.iso.datetime(),
+    topologyFreezeTime: TimestampSchema,
+    upgradeTime: TimestampSchema,
     // String or number to support, e.g., 35 or "dev"
     protocolVersion: z.union([z.string(), z.number()]).transform(String),
   })
