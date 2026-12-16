@@ -188,6 +188,31 @@ tests:
             name: sync-operator-volume
             mountPath: /persistent-data
 
+  - it: "always mounts an emptyDir for the LSU dump and sets lsu-dump-path to a file on it"
+    set:
+      sequencerAddress: "dummy"
+      persistence.host: mock-pg-host
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: lsu-dump
+            mountPath: /lsu-dump
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: lsu-dump
+            emptyDir: {}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ADDITIONAL_CONFIG_SYNC_OPERATOR_LSU_DUMP_PATH
+            value: |
+              canton.sync-operator-apps.sync-operator.lsu-dump-path = "/lsu-dump/lsu-state"
+
   - it: "sets default security contexts for pods and containers"
     set:
       sequencerAddress: "dummy"

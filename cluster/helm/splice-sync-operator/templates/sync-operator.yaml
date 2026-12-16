@@ -61,6 +61,12 @@ spec:
               retention-period = {{ .Values.sequencerPruningConfig.retentionPeriod | quote }}
             }
         {{- end }}
+        # Scratch file for an LSU: the app exports the state of the current sequencer to it and immediately initializes
+        # the successor from it (re-exporting on retries), so it need not survive restarts. The app only requires it
+        # with a successor or a roll-forward LSU, but accepts it always.
+        - name: ADDITIONAL_CONFIG_SYNC_OPERATOR_LSU_DUMP_PATH
+          value: |
+            canton.sync-operator-apps.sync-operator.lsu-dump-path = "/lsu-dump/lsu-state"
         {{- with .Values.persistence }}
         - name: ADDITIONAL_CONFIG_PERSISTENCE
           value: |
@@ -117,6 +123,8 @@ spec:
             # would not receive configmap updates.
             # see https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#mounted-configmaps-are-updated-automatically
             mountPath: /app/logback
+          - name: lsu-dump
+            mountPath: /lsu-dump
         {{- if .Values.pvc }}
           - name: sync-operator-volume
             mountPath: /persistent-data
@@ -169,6 +177,8 @@ spec:
         - name: logback-config
           configMap:
             name: {{ .Release.Name }}-sync-operator-app-logback-config
+        - name: lsu-dump
+          emptyDir: {}
         {{- if .Values.pvc }}
         - name: sync-operator-volume
           persistentVolumeClaim:
