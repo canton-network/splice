@@ -1788,7 +1788,6 @@ object SvDsoStore {
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
-          // TODO(#5743): use the more precise `expiresAt` time once the minimal `splice-amulet` version contains that field
           contractExpiresAt =
             Some(Timestamp.assertFromInstant(contract.payload.transfer.executeBefore)),
         )
@@ -1798,9 +1797,11 @@ object SvDsoStore {
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
-          // TODO(#5743): use the more precise `expiresAt` time once the minimal `splice-amulet` version contains that field
-          contractExpiresAt =
-            Some(Timestamp.assertFromInstant(contract.payload.allocation.settlement.settleBefore)),
+          contractExpiresAt = Some(
+            Timestamp.assertFromInstant(
+              contract.payload.expiresAt.orElse(contract.payload.allocation.settlement.settleBefore)
+            )
+          ),
         )
       },
       mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(co =>
