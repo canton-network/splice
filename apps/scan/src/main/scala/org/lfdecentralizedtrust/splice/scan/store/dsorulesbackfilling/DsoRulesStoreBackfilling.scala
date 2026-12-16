@@ -103,7 +103,7 @@ class DsoRulesStoreBackfilling(
         chooseSource(firstIngested).flatMap {
           case None => waitThen(NotStarted, WaitingForUpdateHistory)
           case Some(FromPeers) =>
-            logger.info(
+            logger.debug(
               "Backfilling the DsoRules store from peers is not supported yet, waiting"
             )
             waitThen(NotStarted, WaitingForUpdateHistory)

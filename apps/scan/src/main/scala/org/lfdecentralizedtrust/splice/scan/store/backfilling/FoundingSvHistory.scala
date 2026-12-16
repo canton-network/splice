@@ -153,10 +153,13 @@ object FoundingSvHistory {
               s"but that is more than $maxLocalHistory before $store started ingesting at $firstIngested, " +
               "which is too much update history to read",
           )
+        // The update history starts with the founding transaction (see FromGenesis). It must also have ingested
+        // up to where the store started ingesting, so that no update is missing between the two.
         else if (start.ingestedUpTo.exists(_ >= firstIngested))
           Use(
             FromLocalHistory(start),
-            s"the update history starts with the founding transaction at ${start.foundingRecordTime}",
+            s"the update history starts with the founding transaction at ${start.foundingRecordTime}, " +
+              s"and has ingested up to where $store started ingesting at $firstIngested",
           )
         else
           WaitFor(
