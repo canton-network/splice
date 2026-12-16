@@ -19,7 +19,8 @@
       "type": "object",
       "properties": {
         "current": { "$ref": "#/definitions/synchronizerNode" },
-        "successor": { "$ref": "#/definitions/synchronizerNode" }
+        "successor": { "$ref": "#/definitions/synchronizerNode" },
+        "legacy": { "$ref": "#/definitions/synchronizerNode" }
       },
       "required": ["current"],
       "additionalProperties": false

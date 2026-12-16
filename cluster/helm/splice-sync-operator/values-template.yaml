@@ -41,6 +41,11 @@ persistence:
 #     # Required for an LSU: published as the successor's sequencer URL, which validators connect to.
 #     sequencerPublicUrl: "https://sequencer-1.example.com"
 #     serial: 1
+#   # The node of the previous physical synchronizer, kept running after an LSU (optional). Used by a roll-forward LSU,
+#   # which initializes current from it.
+#   legacy:
+#     sequencerAddress: "dedicated-sync-prev-sequencer"
+#     mediatorAddress: "dedicated-sync-prev-mediator"
 
 # The LSU the operator schedules, to the successor (optional, requires synchronizers.successor).
 # lsu:

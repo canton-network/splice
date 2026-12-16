@@ -24,10 +24,10 @@ import {
 } from '@canton-network/splice-pulumi-common-sv';
 import { Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
 
-// The synchronizer nodes the operator runs and the LSU it schedules: the node of the active migration and, if there
-// is one, the node of the upgrade migration as its successor. The serial of each node's physical synchronizer is its
-// migration id. The nodes of the legacy and additionalLegacy migrations, which sv-canton keeps running after LSUs, are
-// not passed: the operator only needs the legacy node for a roll-forward LSU.
+// The synchronizer nodes the operator runs and the LSU it schedules: the nodes of the active, upgrade (successor) and
+// legacy migrations, like the SV app's. The serial of each node's physical synchronizer is its migration id. The
+// operator uses the legacy node only for a roll-forward LSU. The nodes of additionalLegacy migrations, which sv-canton
+// also keeps running, are not passed: the operator has no use for them.
 export function syncOperatorSynchronizerValues(
   migrationConfig: DecentralizedSynchronizerMigrationConfig,
   lsu: DSyncLsuConfig | undefined,
@@ -35,6 +35,7 @@ export function syncOperatorSynchronizerValues(
 ): ChartValues {
   const nodes = new SynchronizerNodes(migrationConfig, ingressName);
   const upgrade = migrationConfig.upgrade;
+  const legacy = migrationConfig.legacy;
   if (lsu && !upgrade) {
     throw new Error('An LSU requires an upgrade migration');
   }
@@ -49,6 +50,14 @@ export function syncOperatorSynchronizerValues(
             successor: {
               ...localSynchronizerNodeValues(nodes.upgrade, upgrade, ingressName),
               serial: upgrade.id,
+            },
+          }
+        : {}),
+      ...(nodes.legacy && legacy
+        ? {
+            legacy: {
+              ...localSynchronizerNodeValues(nodes.legacy, legacy, ingressName),
+              serial: legacy.id,
             },
           }
         : {}),

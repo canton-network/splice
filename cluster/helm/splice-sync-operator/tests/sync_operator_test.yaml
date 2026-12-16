@@ -181,6 +181,41 @@ tests:
                 new-physical-synchronizer-protocol-version = "35"
               }
 
+  - it: "configures the legacy synchronizer node"
+    set:
+      persistence.host: mock-pg-host
+      synchronizers:
+        legacy:
+          sequencerAddress: "mock-sequencer-1"
+          mediatorAddress: "mock-mediator-1"
+          serial: 1
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_LEGACY
+            value: |
+              canton.sync-operator-apps.sync-operator.synchronizer-nodes.legacy {
+                sequencer {
+                  admin-api {
+                    address = "mock-sequencer-1"
+                    port = 5009
+                  }
+                  internal-api {
+                    address = "mock-sequencer-1"
+                    port = 5008
+                  }
+                }
+                mediator.admin-api {
+                  address = "mock-mediator-1"
+                  port = 5007
+                }
+                serial = 1
+              }
+
   - it: "renders serial 0"
     set:
       persistence.host: mock-pg-host

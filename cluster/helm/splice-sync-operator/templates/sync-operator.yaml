@@ -51,7 +51,7 @@ spec:
           value: {{ (.Values.auth).audience | quote }}
         - name: SPLICE_APP_SYNC_OPERATOR_AUTH_JWKS_URL
           value: {{ (.Values.auth).jwksUrl | quote }}
-        {{- range $name := list "current" "successor" }}
+        {{- range $name := list "current" "successor" "legacy" }}
         {{- with (get $.Values.synchronizers $name) }}
         - name: ADDITIONAL_CONFIG_SYNC_OPERATOR_SYNCHRONIZER_{{ $name | upper }}
           value: |
