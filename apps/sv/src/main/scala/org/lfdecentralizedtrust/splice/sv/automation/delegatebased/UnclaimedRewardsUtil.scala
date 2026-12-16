@@ -18,6 +18,14 @@ object UnclaimedRewardsUtil {
 
   private val UnclaimedRewardsLimit = PageLimit.tryCreate(100)
 
+  def getAvailableUnclaimedRewardsAmount(store: SvDsoStore)(implicit
+      tc: TraceContext,
+      ec: ExecutionContext,
+  ): Future[BigDecimal] =
+    store
+      .listUnclaimedRewards(UnclaimedRewardsLimit)
+      .map(_.map(reward => BigDecimal(reward.payload.amount)).sum)
+
   def collectSufficientUnclaimedRewards(store: SvDsoStore, requiredAmount: BigDecimal)(implicit
       tc: TraceContext,
       ec: ExecutionContext,
