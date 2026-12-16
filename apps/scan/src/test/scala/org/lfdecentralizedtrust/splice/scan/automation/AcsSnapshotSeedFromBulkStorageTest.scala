@@ -57,7 +57,7 @@ import scala.collection.concurrent.TrieMap
 import scala.concurrent.{ExecutionContext, Future}
 import scala.concurrent.duration.*
 
-class AcsSnapshotSeedTriggerStoreTest
+class AcsSnapshotSeedFromBulkStorageTest
     extends StoreTestBase
     with HasS3Mock
     with AcsSnapshotStoreTestHelpers {
