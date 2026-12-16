@@ -3,9 +3,10 @@
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
+import { AuthClient } from '@auth0/auth0-auth-js';
 import { KubeConfig, CoreV1Api } from '@kubernetes/client-node';
 import { Output } from '@pulumi/pulumi';
-import { AuthenticationClient, ManagementClient, withRetries } from 'auth0';
+import { ManagementClient, withRetries } from 'auth0';
 
 import { config, isMainNet } from '../config';
 import { StackReferences } from '../stackReferences';
@@ -117,19 +118,18 @@ export class Auth0Fetch implements Auth0Client {
       await pulumi.log.debug(
         `Requesting a new fixed [${api}] token (audience: [${audience}]) for [${clientId}] from Auth0.`
       );
-      const auth0 = new AuthenticationClient({
+      const auth0 = new AuthClient({
         domain: this.cfg.auth0Domain,
         clientId: clientId,
         clientSecret: clientSecret,
       });
 
-      const tokenResponse = await auth0.oauth.clientCredentialsGrant({
-        audience,
-      });
+      const tokenResponse = await auth0.getTokenByClientCredentials({ audience });
 
       return {
-        accessToken: tokenResponse.data.access_token,
-        expiry: new Date(Date.now() + tokenResponse.data.expires_in * 1000),
+        accessToken: tokenResponse.accessToken,
+        // expiresAt is an absolute Unix timestamp in seconds, unlike the relative expires_in of auth0 v6
+        expiry: new Date(tokenResponse.expiresAt * 1000),
       };
     });
   }
