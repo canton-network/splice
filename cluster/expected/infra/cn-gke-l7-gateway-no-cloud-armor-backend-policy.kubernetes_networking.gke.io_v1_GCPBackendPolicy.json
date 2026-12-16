@@ -25,5 +25,6 @@
   },
   "name": "cn-gke-l7-gateway-no-cloud-armor-backend-policy",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.gke.io/v1:GCPBackendPolicy"
 }

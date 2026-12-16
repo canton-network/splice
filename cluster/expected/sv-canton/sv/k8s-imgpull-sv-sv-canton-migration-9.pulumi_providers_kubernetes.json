@@ -6,5 +6,6 @@
   },
   "name": "k8s-imgpull-sv-sv-canton-migration-9",
   "provider": "",
+  "transforms": [],
   "type": "pulumi:providers:kubernetes"
 }

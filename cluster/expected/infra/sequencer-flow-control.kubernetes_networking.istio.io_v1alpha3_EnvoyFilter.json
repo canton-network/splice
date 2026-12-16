@@ -248,5 +248,6 @@
   },
   "name": "sequencer-flow-control",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1alpha3:EnvoyFilter"
 }

@@ -10,5 +10,6 @@
   },
   "name": "google-managed-services-default",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/globalAddress:GlobalAddress"
 }

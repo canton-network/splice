@@ -139,5 +139,6 @@
   },
   "name": "sv-1-scan",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

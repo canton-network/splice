@@ -33,5 +33,6 @@
   },
   "name": "cn-apps-node-pool-1-hd",
   "provider": "",
+  "transforms": [],
   "type": "gcp:container/nodePool:NodePool"
 }

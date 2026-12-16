@@ -6,5 +6,6 @@
   },
   "name": "sv-1-db-sequencer-7-pg-cantonnet",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/database:Database"
 }

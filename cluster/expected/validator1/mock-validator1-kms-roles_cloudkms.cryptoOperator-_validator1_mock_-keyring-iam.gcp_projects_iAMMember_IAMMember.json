@@ -11,5 +11,6 @@
   },
   "name": "mock-validator1-kms-roles/cloudkms.cryptoOperator-\"validator1_mock\"-keyring-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

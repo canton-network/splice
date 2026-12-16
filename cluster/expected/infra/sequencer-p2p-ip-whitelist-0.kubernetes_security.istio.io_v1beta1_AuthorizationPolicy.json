@@ -92,5 +92,6 @@
   },
   "name": "sequencer-p2p-ip-whitelist-0",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:security.istio.io/v1beta1:AuthorizationPolicy"
 }

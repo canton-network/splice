@@ -14,15 +14,17 @@ SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 declare -a plugins
 plugins=(
   # currently used
-  "pulumi/command=1.2.1"
+  "pulumi/command=1.3.0"
   "pulumi/gcp=9.18.0"
   "pulumi/kubernetes=4.28.0"
-  "pulumi/random=4.19.2"
-  "pulumi/std=2.3.2"
-  "pulumi/auth0=3.39.0"
+  "pulumi/random=4.21.6"
+  "pulumi/std=2.3.3"
+  "pulumi/auth0=3.59.0"
   "pulumi/command=1.1.3"
-  "pulumi/kubernetes-cert-manager=0.2.0"
-  "pulumi/github=6.13.1"
+  "pulumi/kubernetes-cert-manager=0.3.0"
+  # the kubernetes provider version used by kubernetes-cert-manager 0.3.0 for its child resources
+  "pulumi/kubernetes=4.34.2"
+  "pulumi/github=6.15.1"
   "pulumiverse/grafana=0.16.3"
   # old versions so that old pulumi state can be interpreted
   # each can be removed once MainNet uses a newer version
@@ -33,6 +35,12 @@ plugins=(
   "pulumi/command=1.1.0"
   "pulumi/gcp=8.32.1"
   # Post upgrade
+  "pulumi/command=1.2.1"
+  "pulumi/random=4.19.2"
+  "pulumi/std=2.3.2"
+  "pulumi/auth0=3.39.0"
+  "pulumi/kubernetes-cert-manager=0.2.0"
+  "pulumi/github=6.13.1"
   "pulumi/gcp=9.17.0"
   "pulumi/auth0=3.38.0"
   "pulumi/gcp=9.15.0"

@@ -10,5 +10,6 @@
   },
   "name": "user-splitwell-validator-pg-cnadmin",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

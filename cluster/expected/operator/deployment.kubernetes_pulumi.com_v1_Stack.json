@@ -226,5 +226,6 @@
   },
   "name": "deployment",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

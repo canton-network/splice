@@ -46,5 +46,6 @@
   },
   "name": "grafana-alerting",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

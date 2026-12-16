@@ -20,6 +20,10 @@
         sha256 = "867823bc3df601aef41c068a9aa5673081eaae5aba28445f747d31890a78ddc1";
       }
       {
+        url = "https://github.com/pulumi/pulumi-auth0/releases/download/v3.59.0/pulumi-resource-auth0-v3.59.0-linux-amd64.tar.gz";
+        sha256 = "8d82039520f6f3b66406dbcd00d2a9926dbb0ae6944a5399f38d97a594a97b6b";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.1.0/pulumi-resource-command-v1.1.0-linux-amd64.tar.gz";
         sha256 = "2b4785052f935178cd471dde5eb3ad00d8d20cd5529218805ed127cf5aca236b";
       }
@@ -34,6 +38,10 @@
       {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.2.1/pulumi-resource-command-v1.2.1-linux-amd64.tar.gz";
         sha256 = "71377999d1da39f54e94d9fe2950f6bb9a0a090a577094866373397dcad2e800";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-command/releases/download/v1.3.0/pulumi-resource-command-v1.3.0-linux-amd64.tar.gz";
+        sha256 = "f866ea8bf091d23630771ab64981d7e983a0f0b5c228407450662c3b04b28561";
       }
       {
         url = "https://github.com/pulumi/pulumi-gcp/releases/download/v8.32.1/pulumi-resource-gcp-v8.32.1-linux-amd64.tar.gz";
@@ -64,6 +72,10 @@
         sha256 = "0eabd8ab218b262185eae59e4dd754658e2715d6e2a570fc03230280dadc74e9";
       }
       {
+        url = "https://github.com/pulumi/pulumi-github/releases/download/v6.15.1/pulumi-resource-github-v6.15.1-linux-amd64.tar.gz";
+        sha256 = "c932b9cf66b87d79d0471ffc4d9e2c63ca70d842de5eed37f639a8eba6899538";
+      }
+      {
         url = "https://github.com/pulumiverse/pulumi-grafana/releases/download/v0.16.3/pulumi-resource-grafana-v0.16.3-linux-amd64.tar.gz";
         sha256 = "4bbb9ad5ff6be2d74ad678c0dba925f95b770d05b5b2845829cea1871c863144";
       }
@@ -88,8 +100,16 @@
         sha256 = "59ad235dd20ca6f9cc4119e35c7feb7687563d5f5c448e386d8f8e1643044a69";
       }
       {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-linux-amd64.tar.gz";
+        sha256 = "b2a3471a897d8d4aa5c6f0ea2933d363dfa72bee8ed651a16246a09e3e728bb6";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-linux-amd64.tar.gz";
         sha256 = "d7f0dd82911e62b33d76558dfdb3c1605fb2b55cc2685015984b3e31211dd608";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.3.0/pulumi-resource-kubernetes-cert-manager-v0.3.0-linux-amd64.tar.gz";
+        sha256 = "ce82fc5364439891801255a6768579e73a5b41210adb86881c94f8c3f7fade35";
       }
       {
         url = "https://github.com/pulumi/pulumi-random/releases/download/v4.18.2/pulumi-resource-random-v4.18.2-linux-amd64.tar.gz";
@@ -108,12 +128,20 @@
         sha256 = "89065248950ea63d206ca17c7ec3d6b68bcb1460948ffc13a0ded7292d7b528a";
       }
       {
+        url = "https://github.com/pulumi/pulumi-random/releases/download/v4.21.6/pulumi-resource-random-v4.21.6-linux-amd64.tar.gz";
+        sha256 = "d23098a615cd8590e026ec3d36c95f00617d93b0af14164162b81cf1af808174";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.2.0/pulumi-resource-std-v2.2.0-linux-amd64.tar.gz";
         sha256 = "bac7be222d0d6d2724c7614e2ec12ae2ec4097fa228e147fd050d1b30a47ac7f";
       }
       {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.2/pulumi-resource-std-v2.3.2-linux-amd64.tar.gz";
         sha256 = "f8fbf60e148a335eed902e20f2266ed6abce88ac453bd300acc582ebc8ee1abf";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.3/pulumi-resource-std-v2.3.3-linux-amd64.tar.gz";
+        sha256 = "1d3e27ff39ad71a9e2fd3c8117a76b1c3702e431cc0aeea96b8a12f6380677c8";
       }
       {
         url = "https://github.com/pulumi/pulumi-tls/releases/download/v5.6.3/pulumi-resource-tls-v5.6.3-linux-amd64.tar.gz";
@@ -138,6 +166,10 @@
         sha256 = "35491419ec777d264d47210336a275a431e0568fda88101bb7b41b5579445f38";
       }
       {
+        url = "https://github.com/pulumi/pulumi-auth0/releases/download/v3.59.0/pulumi-resource-auth0-v3.59.0-darwin-amd64.tar.gz";
+        sha256 = "9f5fb3c47ca4b83f54d587b4b2ab9e4ce97f4ff8792d41d32f49a032920e4c24";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.1.0/pulumi-resource-command-v1.1.0-darwin-amd64.tar.gz";
         sha256 = "48d97828a34c68a0452aa732786cfee70f02c1a9eb37c3cc9d5e478ccd857876";
       }
@@ -152,6 +184,10 @@
       {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.2.1/pulumi-resource-command-v1.2.1-darwin-amd64.tar.gz";
         sha256 = "27d46196895697a363a2cee96e6a3691eda70cd529fcb183e3b3e8c5cfd73617";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-command/releases/download/v1.3.0/pulumi-resource-command-v1.3.0-darwin-amd64.tar.gz";
+        sha256 = "b3d92b30bec95e0fa84fa3b54307b4a35761fbe3aec7d154c65aebe76a1a2d7f";
       }
       {
         url = "https://github.com/pulumi/pulumi-gcp/releases/download/v8.32.1/pulumi-resource-gcp-v8.32.1-darwin-amd64.tar.gz";
@@ -182,6 +218,10 @@
         sha256 = "5883098cba452a9b0200e76ff8bd9d4de4da171bc57c823bc1828b6d5fb7ba39";
       }
       {
+        url = "https://github.com/pulumi/pulumi-github/releases/download/v6.15.1/pulumi-resource-github-v6.15.1-darwin-amd64.tar.gz";
+        sha256 = "9e466c03e16b9d67e03d4caf13da26dde22bb22e8bc7e3b7f6d2af8c6c431cdb";
+      }
+      {
         url = "https://github.com/pulumiverse/pulumi-grafana/releases/download/v0.16.3/pulumi-resource-grafana-v0.16.3-darwin-amd64.tar.gz";
         sha256 = "769e1c309bb8def7724f47e2cb6a7bcc01884e3bb3f3f718bd71749a1054d968";
       }
@@ -206,8 +246,16 @@
         sha256 = "bf19238cdb0b21d3e62331894e36b112a91ef283a80a1a3e2682998f6db9edef";
       }
       {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-darwin-amd64.tar.gz";
+        sha256 = "5b2f490a5d3a851a4e2a404bcd5e5558b0b63ce019f015c8d11a1a2af4d685e4";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-darwin-amd64.tar.gz";
         sha256 = "1da3dfe8b9d3688924abe389af6a662144a822104f309b75253a71d628b9e851";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.3.0/pulumi-resource-kubernetes-cert-manager-v0.3.0-darwin-amd64.tar.gz";
+        sha256 = "4b789bbb3357a1da5c5579683fa775f4fbca4099c37164c7a52a632a46abf980";
       }
       {
         url = "https://github.com/pulumi/pulumi-random/releases/download/v4.18.2/pulumi-resource-random-v4.18.2-darwin-amd64.tar.gz";
@@ -226,12 +274,20 @@
         sha256 = "a556b0daa3dcdc80312fb34bc775afc8a92dc62ae77a363d63b215ff54f7f461";
       }
       {
+        url = "https://github.com/pulumi/pulumi-random/releases/download/v4.21.6/pulumi-resource-random-v4.21.6-darwin-amd64.tar.gz";
+        sha256 = "6c352166709f3539475ce61a098b0b7f152f40f830eae21fe895fd7ab3ada191";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.2.0/pulumi-resource-std-v2.2.0-darwin-amd64.tar.gz";
         sha256 = "52e081a41c0e82c185b54534bfab54cd8de678412bd8e2e7092fde2e2298fac4";
       }
       {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.2/pulumi-resource-std-v2.3.2-darwin-amd64.tar.gz";
         sha256 = "7565dfad5550c680ef7e966bc5098aa95c64d02243c81c4452db30781474dcca";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.3/pulumi-resource-std-v2.3.3-darwin-amd64.tar.gz";
+        sha256 = "0d61879737268ab69d7ba6f87141131d86df6d68e0d209dfbc231b140ae4b5c4";
       }
       {
         url = "https://github.com/pulumi/pulumi-tls/releases/download/v5.6.3/pulumi-resource-tls-v5.6.3-darwin-amd64.tar.gz";
@@ -256,6 +312,10 @@
         sha256 = "946a4f4e903e8d40e4159c3053bf10acef0c26da114c10c52b9f3a3e7c304abd";
       }
       {
+        url = "https://github.com/pulumi/pulumi-auth0/releases/download/v3.59.0/pulumi-resource-auth0-v3.59.0-linux-arm64.tar.gz";
+        sha256 = "5e0660ad35becc34b77b5eee7471a16449417774123f4f44f92491a31a713770";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.1.0/pulumi-resource-command-v1.1.0-linux-arm64.tar.gz";
         sha256 = "13b2b8c5b3539bf3582f8e1bd4cb54744437ca7b7962ab3144c3fb46471d9661";
       }
@@ -270,6 +330,10 @@
       {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.2.1/pulumi-resource-command-v1.2.1-linux-arm64.tar.gz";
         sha256 = "d294ee36cc97499bc8c5d7905c6affeb4b768af50c26d6aeaa9a8f38d06fa558";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-command/releases/download/v1.3.0/pulumi-resource-command-v1.3.0-linux-arm64.tar.gz";
+        sha256 = "60462f9c1fac23422688ade3a60d928d8f372ffb6543b7ff4723dd871dfbdaf2";
       }
       {
         url = "https://github.com/pulumi/pulumi-gcp/releases/download/v8.32.1/pulumi-resource-gcp-v8.32.1-linux-arm64.tar.gz";
@@ -300,6 +364,10 @@
         sha256 = "d36842a8fc03f9a5753b9b6fad7c4ac0e42f0190ed6d6043ce5205a5c0cab348";
       }
       {
+        url = "https://github.com/pulumi/pulumi-github/releases/download/v6.15.1/pulumi-resource-github-v6.15.1-linux-arm64.tar.gz";
+        sha256 = "1037dcd19d3915961e0fe93cb48a761f8538c15928d481179912faadb45ad880";
+      }
+      {
         url = "https://github.com/pulumiverse/pulumi-grafana/releases/download/v0.16.3/pulumi-resource-grafana-v0.16.3-linux-arm64.tar.gz";
         sha256 = "993abf5c2d4e0fe4d3e36523eecb864503426c9c2ebfce1dde830d3f51f0faf4";
       }
@@ -324,8 +392,16 @@
         sha256 = "8712ece90af895304ffafb2c8c60da63b68b8a97d4961cc1cf44d4a85c84624c";
       }
       {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-linux-arm64.tar.gz";
+        sha256 = "1456c1f9624c4cd68caf03928d4c34d6807cbe668fd917c6220ecc09eab70d26";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-linux-arm64.tar.gz";
         sha256 = "5fe23d29e6cf73a8543d5d56bf98ac231864e05a3f9c9258e4b6345c8d3e40a6";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.3.0/pulumi-resource-kubernetes-cert-manager-v0.3.0-linux-arm64.tar.gz";
+        sha256 = "cd5902d75e7a01c6fe6a28bcc209d6e3c494830a633b3c55881251f80b98e628";
       }
       {
         url = "https://github.com/pulumi/pulumi-random/releases/download/v4.18.2/pulumi-resource-random-v4.18.2-linux-arm64.tar.gz";
@@ -344,12 +420,20 @@
         sha256 = "462177d49a87115871e343432f40c9bfd4cca774986dcb604cc019c1b8faac0c";
       }
       {
+        url = "https://github.com/pulumi/pulumi-random/releases/download/v4.21.6/pulumi-resource-random-v4.21.6-linux-arm64.tar.gz";
+        sha256 = "ca8f2f5cb0a9e162be0fa559b90b3e35c9283df763e27c49ea78638b633984bd";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.2.0/pulumi-resource-std-v2.2.0-linux-arm64.tar.gz";
         sha256 = "73d4a6b03541ffa9baf53e2931e3b31d6b3da61ce0d1e5c19fffd314adcd47eb";
       }
       {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.2/pulumi-resource-std-v2.3.2-linux-arm64.tar.gz";
         sha256 = "78ac2d71b32529358b445ac4a4fd14a95615572a33cbc179c9009ab33b28a4ee";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.3/pulumi-resource-std-v2.3.3-linux-arm64.tar.gz";
+        sha256 = "326c5eadcc5764805591715357c573399454c674cc7e86805a7f893ecd2068d4";
       }
       {
         url = "https://github.com/pulumi/pulumi-tls/releases/download/v5.6.3/pulumi-resource-tls-v5.6.3-linux-arm64.tar.gz";
@@ -374,6 +458,10 @@
         sha256 = "a8f959c9d3763bd8c1cb00e76826e49c1d1d92fe119242486c7828e840bbf150";
       }
       {
+        url = "https://github.com/pulumi/pulumi-auth0/releases/download/v3.59.0/pulumi-resource-auth0-v3.59.0-darwin-arm64.tar.gz";
+        sha256 = "2c77d98d55def3a060910b110bb3dff0f15f1bb674bbe99e1fc93543f8bbde43";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.1.0/pulumi-resource-command-v1.1.0-darwin-arm64.tar.gz";
         sha256 = "80c147a2acb0b91f2b7a6f21256b08a3883f3948b1ae245e479c9c19e56740ca";
       }
@@ -388,6 +476,10 @@
       {
         url = "https://github.com/pulumi/pulumi-command/releases/download/v1.2.1/pulumi-resource-command-v1.2.1-darwin-arm64.tar.gz";
         sha256 = "23818e0f6e20e4ac54ae4f69fbc80665fe35a197485dcb677303cb4185d4a6e0";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-command/releases/download/v1.3.0/pulumi-resource-command-v1.3.0-darwin-arm64.tar.gz";
+        sha256 = "a5bfffcfe6507f4e841aabe2548142415d330857d244504ac2d88132b5101a17";
       }
       {
         url = "https://github.com/pulumi/pulumi-gcp/releases/download/v8.32.1/pulumi-resource-gcp-v8.32.1-darwin-arm64.tar.gz";
@@ -418,6 +510,10 @@
         sha256 = "44893e8d79c2cc45e5ff22fdcb8266ae74a780b5da6b5b79a29d191c232bdfbb";
       }
       {
+        url = "https://github.com/pulumi/pulumi-github/releases/download/v6.15.1/pulumi-resource-github-v6.15.1-darwin-arm64.tar.gz";
+        sha256 = "79ac90269033da38febe20fdd7feb0eca8709642d538476fd3843cea8519878e";
+      }
+      {
         url = "https://github.com/pulumiverse/pulumi-grafana/releases/download/v0.16.3/pulumi-resource-grafana-v0.16.3-darwin-arm64.tar.gz";
         sha256 = "a047ae041dd0814b3b76a06cdf16b2323f1e8c8fbce4321295da73430bd26379";
       }
@@ -442,8 +538,16 @@
         sha256 = "0a2c100b300e47ca739fd823148b7ac5fce4725452487c996b8e3842f23af270";
       }
       {
+        url = "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.34.2/pulumi-resource-kubernetes-v4.34.2-darwin-arm64.tar.gz";
+        sha256 = "6bc207227118b6bbffb9f5a1e0f52a917fd6c06296d374dc270e4354358dab33";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.2.0/pulumi-resource-kubernetes-cert-manager-v0.2.0-darwin-arm64.tar.gz";
         sha256 = "039dc2334e253bf0741f44732fa80760913a9755d7fd0d9b6ace06bbd35e2638";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-kubernetes-cert-manager/releases/download/v0.3.0/pulumi-resource-kubernetes-cert-manager-v0.3.0-darwin-arm64.tar.gz";
+        sha256 = "b161ddd212bdd2912c732fb3a05c2cd691d414c7ef2fc392a86d3c1f6c8894c4";
       }
       {
         url = "https://github.com/pulumi/pulumi-random/releases/download/v4.18.2/pulumi-resource-random-v4.18.2-darwin-arm64.tar.gz";
@@ -462,12 +566,20 @@
         sha256 = "78e9bb9b0508446f481825d091457c0a2a3f7a16a49e4f91c533d910e847fcaf";
       }
       {
+        url = "https://github.com/pulumi/pulumi-random/releases/download/v4.21.6/pulumi-resource-random-v4.21.6-darwin-arm64.tar.gz";
+        sha256 = "f2228a848abed33e3cdd9eb14d501a2861525cfbcc81ccefd371ae642784b456";
+      }
+      {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.2.0/pulumi-resource-std-v2.2.0-darwin-arm64.tar.gz";
         sha256 = "636364287f9c20227bf7ab90a6285e28784c3a4c5e2c6deb425a832b54f57573";
       }
       {
         url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.2/pulumi-resource-std-v2.3.2-darwin-arm64.tar.gz";
         sha256 = "196203b08d5a73ce6a5da2f15dce68fc30987b7ee4fe715fd3aabf6b9a14d2c8";
+      }
+      {
+        url = "https://github.com/pulumi/pulumi-std/releases/download/v2.3.3/pulumi-resource-std-v2.3.3-darwin-arm64.tar.gz";
+        sha256 = "ffabcdb920b5d603d3277f361d817150b6700f222e41907959469e83f7da0a54";
       }
       {
         url = "https://github.com/pulumi/pulumi-tls/releases/download/v5.6.3/pulumi-resource-tls-v5.6.3-darwin-arm64.tar.gz";

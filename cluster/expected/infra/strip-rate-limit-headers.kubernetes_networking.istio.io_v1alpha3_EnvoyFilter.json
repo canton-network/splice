@@ -38,5 +38,6 @@
   },
   "name": "strip-rate-limit-headers",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1alpha3:EnvoyFilter"
 }
