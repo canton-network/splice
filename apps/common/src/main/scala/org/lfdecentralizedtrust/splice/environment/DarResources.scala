@@ -5557,7 +5557,7 @@ object DarResources {
   )
   lazy val dsoGovernance_0_1_33 = DarResource(
     "splice-dso-governance-0.1.33.dar",
-    "10b23733a2fa4057b77984e660106f4723deca5f074396c55fd96aa7bd01e799",
+    "e2e334858bae95ccb1903ec926d0b3178201b3cc45fe54134f2151b5e5e8ac76",
     PackageMetadata(
       PackageName.assertFromString("splice-dso-governance"),
       PackageVersion.assertFromString("0.1.33"),
@@ -5623,7 +5623,7 @@ object DarResources {
   )
   lazy val dsoGovernance_current = DarResource(
     "splice-dso-governance-current.dar",
-    "10b23733a2fa4057b77984e660106f4723deca5f074396c55fd96aa7bd01e799",
+    "e2e334858bae95ccb1903ec926d0b3178201b3cc45fe54134f2151b5e5e8ac76",
     PackageMetadata(
       PackageName.assertFromString("splice-dso-governance"),
       PackageVersion.assertFromString("0.1.33"),

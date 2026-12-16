@@ -3,8 +3,10 @@
 
 module Splice.Scripts.TestFeaturedAppUnderlock where
 
-import DA.Action (when)
+import DA.Action (unless)
 import DA.Assert
+import DA.Optional (fromOptional)
+import DA.TextMap qualified as TextMap
 import DA.Time
 import Daml.Script
 
@@ -21,7 +23,6 @@ import Splice.Scripts.Util
 
 defaultGovernanceLockManagementConfig : GovernanceLockManagementConfig
 defaultGovernanceLockManagementConfig = GovernanceLockManagementConfig with
-  featuredAppUnderlockEnforcementEnabled = None
   featuredAppBasicLockThreshold = None
   featuredAppAssetMovingLockThreshold = None
   featuredAppAssetLockThreshold = None
@@ -60,9 +61,37 @@ underlockPermanentAtOf app provider = do
   Some right <- queryContractId app.dso cid
   pure right.underlockPermanentAt
 
+-- | Sets the underlock enforcement switch-over to `switchOverTime`, keeping the other switch-over times.
+setUnderlockEnforcementSwitchOver : AmuletApp -> Time -> Script ()
+setUnderlockEnforcementSwitchOver app switchOverTime = do
+  [(_, dsoRules)] <- query @DsoRules app.dso
+  let switchOverTimes = fromOptional TextMap.empty dsoRules.config.svOperationsSwitchOverTimes
+  confirmAndExecutionAction app $ ARC_DsoRules with
+    dsoAction = SRARC_SetConfig DsoRules_SetConfig with
+      newConfig = dsoRules.config with
+        svOperationsSwitchOverTimes = Some (TextMap.insert enableFeaturedAppUnderlockEnforcementSwitchOverKey switchOverTime switchOverTimes)
+      baseConfig = Some dsoRules.config
+
+-- | Enables underlock enforcement as of now.
+enableUnderlockEnforcement : AmuletApp -> Script ()
+enableUnderlockEnforcement app = getTime >>= setUnderlockEnforcementSwitchOver app
+
+-- | Moves the underlock enforcement switch-over a year into the future, as SVs would to pause enforcement.
+disableUnderlockEnforcement : AmuletApp -> Script ()
+disableUnderlockEnforcement app = do
+  now <- getTime
+  setUnderlockEnforcementSwitchOver app (now `addRelTime` days 365)
+
+-- | `initMainNet` with underlock enforcement enabled.
+initMainNetWithUnderlockEnforcement : Script (AmuletApp, Party, (Party, Party, Party, Party))
+initMainNetWithUnderlockEnforcement = do
+  result@(app, _, _) <- initMainNet
+  enableUnderlockEnforcement app
+  pure result
+
 testUnderlockSuspend : Script ()
 testUnderlockSuspend = do
-  (app, _, (sv1, _, _, _)) <- initMainNet
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
 
   _ <- grantFeaturedAppRight app provider
@@ -86,7 +115,7 @@ testUnderlockSuspend = do
 
 testUnderlockEnforceBeforeDeadlineFails : Script ()
 testUnderlockEnforceBeforeDeadlineFails = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
   setUnderlockStatus app sv1 provider True
@@ -104,21 +133,16 @@ testUnderlockEnforceBeforeDeadlineFails = do
 
 setupUnderlockEnforcePermanent : Bool -> Script (AmuletApp, Party, Party, ContractId FeaturedAppRight)
 setupUnderlockEnforcePermanent enable = do
-  (app, _, (sv1, _, _, _)) <- initMainNet
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
   setUnderlockStatus app sv1 provider True
 
-  passTime (defaultGovernanceLockFeaturedAppUnderlockGracePeriod + seconds 1)
+  -- If not enabled, the SVs move the switch-over into the future, so the deadline passes while
+  -- enforcement is disabled.
+  unless enable $ disableUnderlockEnforcement app
 
-  when enable do
-    [(_, dsoRules)] <- query @DsoRules app.dso
-    confirmAndExecutionAction app $ ARC_DsoRules with
-      dsoAction = SRARC_SetConfig DsoRules_SetConfig with
-        newConfig = dsoRules.config with
-          governanceLockManagementConfig = Some defaultGovernanceLockManagementConfig with
-            featuredAppUnderlockEnforcementEnabled = Some True
-        baseConfig = Some dsoRules.config
+  passTime (defaultGovernanceLockFeaturedAppUnderlockGracePeriod + seconds 1)
 
   Some rightCid <- getFeaturedAppRight app provider
   pure (app, sv1, provider, rightCid)
@@ -151,7 +175,7 @@ testUnderlockEnforcePermanentDisabled = do
 
 testUnderlockCure : Script ()
 testUnderlockCure = do
-  (app, _, (sv1, _, _, _)) <- initMainNet
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
 
@@ -164,7 +188,7 @@ testUnderlockCure = do
 
 testUnderlockReobservationIsNoOp : Script ()
 testUnderlockReobservationIsNoOp = do
-  (app, _, (sv1, _, _, _)) <- initMainNet
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
   setUnderlockStatus app sv1 provider True
@@ -182,7 +206,7 @@ testUnderlockReobservationIsNoOp = do
 
 testUnderlockShorterGracePeriodTakesMinimum : Script ()
 testUnderlockShorterGracePeriodTakesMinimum = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
   setUnderlockStatus app sv1 provider True
@@ -206,7 +230,7 @@ testUnderlockShorterGracePeriodTakesMinimum = do
 
 testUnderlockSuspendedCreatesNoMarkers : Script ()
 testUnderlockSuspendedCreatesNoMarkers = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
 
@@ -232,7 +256,7 @@ testUnderlockSuspendedCreatesNoMarkers = do
 
 testUnderlockWrongProviderFails : Script ()
 testUnderlockWrongProviderFails = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   alice <- allocateParty "alice"
   bob <- allocateParty "bob"
   _ <- grantFeaturedAppRight app alice
@@ -254,7 +278,7 @@ testUnderlockWrongProviderFails = do
 
 testUnderlockSuspendedCreatesNoMarkersV2 : Script ()
 testUnderlockSuspendedCreatesNoMarkersV2 = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
 
@@ -293,7 +317,7 @@ testUnderlockCureWhenNotSuspendedIsNoOp = do
 
 testUnderlockEnforceNotUnderlockedFails : Script ()
 testUnderlockEnforceNotUnderlockedFails = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   (rightCid, _) <- grantFeaturedAppRight app provider
 
@@ -305,7 +329,7 @@ testUnderlockEnforceNotUnderlockedFails = do
 
 testUnderlockEnforceAfterCureFails : Script ()
 testUnderlockEnforceAfterCureFails = do
-  (app, dso, (sv1, _, _, _)) <- initMainNet
+  (app, dso, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
   provider <- allocateParty "provider"
   _ <- grantFeaturedAppRight app provider
 
@@ -386,3 +410,92 @@ testUnderlockRegrantedRightNotEnforceable = do
     exerciseCmd dsoRulesCid DsoRules_EnforceFeaturedAppPermanentUnderlock with
       rightCid = newRight
       sv = sv1
+
+-- | Executes the provider's only underlock instruction and expects it to fail.
+executeUnderlockInstructionMustFail : AmuletApp -> Party -> Party -> Script ()
+executeUnderlockInstructionMustFail app sv provider = do
+  [(instructionCid, _)] <- queryFilter @FeaturedAppUnderlockInstruction app.dso (\i -> i.provider == provider)
+  Some rightCid <- getFeaturedAppRight app provider
+  [(dsoRulesCid, _)] <- query @DsoRules app.dso
+  submitMustFail (actAs sv <> readAs app.dso) $
+    exerciseCmd dsoRulesCid DsoRules_ExecuteFeaturedAppUnderlockInstruction with
+      instructionCid; rightCid; sv
+
+testUnderlockSuspendWithoutSwitchOverFails : Script ()
+testUnderlockSuspendWithoutSwitchOverFails = do
+  (app, _, (sv1, _, _, _)) <- initMainNet
+  provider <- allocateParty "provider"
+  _ <- grantFeaturedAppRight app provider
+  createUnderlockInstruction app provider True
+
+  executeUnderlockInstructionMustFail app sv1 provider
+
+  state <- underlockPermanentAtOf app provider
+  state === None
+
+testUnderlockSuspendAfterSwitchOverMovedFails : Script ()
+testUnderlockSuspendAfterSwitchOverMovedFails = do
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
+  provider <- allocateParty "provider"
+  _ <- grantFeaturedAppRight app provider
+  -- The SVs confirm the suspension while enforcement is enabled ...
+  createUnderlockInstruction app provider True
+  -- ... and then move the switch-over into the future before an SV executes it.
+  disableUnderlockEnforcement app
+
+  executeUnderlockInstructionMustFail app sv1 provider
+
+  state <- underlockPermanentAtOf app provider
+  state === None
+
+testUnderlockReobservationWithSwitchOverInFutureFails : Script ()
+testUnderlockReobservationWithSwitchOverInFutureFails = do
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
+  provider <- allocateParty "provider"
+  _ <- grantFeaturedAppRight app provider
+  setUnderlockStatus app sv1 provider True
+  Some deadline <- underlockPermanentAtOf app provider
+
+  disableUnderlockEnforcement app
+
+  -- A re-observation can shorten the deadline, so it is gated like a new suspension.
+  createUnderlockInstruction app provider True
+  executeUnderlockInstructionMustFail app sv1 provider
+
+  state <- underlockPermanentAtOf app provider
+  state === Some deadline
+
+testUnderlockLiftWithSwitchOverInFuture : Script ()
+testUnderlockLiftWithSwitchOverInFuture = do
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
+  provider <- allocateParty "provider"
+  _ <- grantFeaturedAppRight app provider
+  setUnderlockStatus app sv1 provider True
+  Some deadline <- underlockPermanentAtOf app provider
+
+  disableUnderlockEnforcement app
+  passTime (days 1)
+
+  -- The suspension stays while enforcement is disabled ...
+  stillSuspended <- underlockPermanentAtOf app provider
+  stillSuspended === Some deadline
+
+  -- ... until a lift, which is not gated.
+  setUnderlockStatus app sv1 provider False
+  state <- underlockPermanentAtOf app provider
+  state === None
+
+testUnderlockEnforcePermanentAfterReEnable : Script ()
+testUnderlockEnforcePermanentAfterReEnable = do
+  -- The deadline passed while enforcement was disabled.
+  (app, sv1, provider, rightCid) <- setupUnderlockEnforcePermanent False
+
+  -- Once enforcement is enabled again, the right can be archived at once.
+  enableUnderlockEnforcement app
+  _ <- svSubmits app sv1 $ \dsoRulesCid ->
+    exerciseCmd dsoRulesCid DsoRules_EnforceFeaturedAppPermanentUnderlock with
+      rightCid
+      sv = sv1
+
+  None <- getFeaturedAppRight app provider
+  pure ()

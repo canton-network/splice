@@ -2335,7 +2335,10 @@ class DbSvDsoStore private (
         )
       }
 
-  override def listFeaturedAppUnderlockInstructionSample(limit: Limit)(implicit
+  override def listFeaturedAppUnderlockInstructionSample(
+      limit: Limit,
+      includeSuspensions: Boolean,
+  )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]] =
     waitUntilAcsIngested {
@@ -2370,6 +2373,8 @@ class DbSvDsoStore private (
                  and acs.template_id_qualified_name = ${QualifiedName(
                 FeaturedAppUnderlockInstruction.TEMPLATE_ID_WITH_PACKAGE_ID
               )}
+                 and (${includeSuspensions}
+                   or not (acs.create_arguments->>'underlocked')::boolean)
                limit greatest(1000, ${10 * sqlLimit(limit)})
              ) sample
              order by random()
@@ -2406,6 +2411,8 @@ class DbSvDsoStore private (
       // updates the right. Expired instructions count too, as they can still be executed.
       // Duplicate rights get the threshold of their highest app kind, as in
       // DsoRules_MergeFeaturedAppRights; 0, 1, 2 follow FeaturedAppKind's Ord instance.
+      // The enforcement switch-over only gates new suspensions: a suspended provider is lifted once it
+      // locks enough, and stays suspended otherwise, whatever config.enforcementEnabled says.
       for {
         rows <- storage.query(
           (sql"""
@@ -2433,8 +2440,8 @@ class DbSvDsoStore private (
             statuses as (
               select rights.provider,
                      rights.recorded_underlocked,
-                     (${config.enforcementEnabled}
-                       and coalesce(locks.locked_amount, 0) < rights.lock_threshold) as underlocked
+                     (coalesce(locks.locked_amount, 0) < rights.lock_threshold
+                       and (rights.recorded_underlocked or ${config.enforcementEnabled})) as underlocked
               from rights
               left join lateral (
                 select sum((gl.create_arguments->>'amount')::numeric) as locked_amount

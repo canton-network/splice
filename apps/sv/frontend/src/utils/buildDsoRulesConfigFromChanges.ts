@@ -60,11 +60,6 @@ export function buildDsoRulesConfigFromChanges(dsoConfigChanges: ConfigChange[])
     getValue('svOperationsSwitchOverTimes', true)
   );
 
-  const governanceLockManagementFeaturedAppUnderlockEnforcementEnabled = getValue(
-    'governanceLockManagementFeaturedAppUnderlockEnforcementEnabled',
-    false
-  );
-
   const dsoConfig: DsoRulesConfig = {
     numUnclaimedRewardsThreshold: getValue('numUnclaimedRewardsThreshold', false),
     numMemberTrafficContractsThreshold: getValue('numMemberTrafficContractsThreshold', false),
@@ -133,11 +128,6 @@ export function buildDsoRulesConfigFromChanges(dsoConfigChanges: ConfigChange[])
     voteCooldownTime: voteCooldownTime === null ? null : { microseconds: voteCooldownTime },
     svOperationsSwitchOverTimes: svOperationsSwitchOverTimes,
     governanceLockManagementConfig: nullIfAllNull({
-      featuredAppUnderlockEnforcementEnabled:
-        governanceLockManagementFeaturedAppUnderlockEnforcementEnabled === null ||
-        governanceLockManagementFeaturedAppUnderlockEnforcementEnabled === ''
-          ? null
-          : governanceLockManagementFeaturedAppUnderlockEnforcementEnabled === 'true',
       featuredAppBasicLockThreshold: getValue(
         'governanceLockManagementConfigFeaturedAppBasicLockThreshold',
         true

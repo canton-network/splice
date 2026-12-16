@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.sv.automation.confirmation
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
@@ -35,6 +36,9 @@ import scala.concurrent.{ExecutionContext, Future}
 
 /** Confirms the creation of a `FeaturedAppUnderlockInstruction` for each featured app provider whose
   * underlock status, computed from its governance locks, differs from the one on its `FeaturedAppRight`.
+  *
+  * New suspensions need the `cip-127/enable-featured-app-underlock-enforcement` switch-over to have
+  * passed as of `FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf`. Lifts do not.
   */
 class FeaturedAppUnderlockStatusUpdateTrigger(
     baseContext: TriggerContext,
@@ -60,11 +64,15 @@ class FeaturedAppUnderlockStatusUpdateTrigger(
     for {
       featuredAppUnderlocking <- packageVersionSupport.supportsFeaturedAppUnderlock(
         Seq(svParty, dsoParty),
-        context.clock.now.minus(context.config.clockSkewAutomationDelay.asJava),
+        FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context),
       )
       statusChanges <-
         if (featuredAppUnderlocking.supported)
-          FeaturedAppUnderlockStatusUpdateTrigger.listStatusChanges(store, provider = None)
+          FeaturedAppUnderlockStatusUpdateTrigger.listStatusChanges(
+            store,
+            provider = None,
+            FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context),
+          )
         else Future.successful(Seq.empty)
     } yield statusChanges
 
@@ -107,22 +115,32 @@ class FeaturedAppUnderlockStatusUpdateTrigger(
   override def isStaleTask(task: FeaturedAppUnderlockStatus)(implicit
       tc: TraceContext
   ): Future[Boolean] =
-    FeaturedAppUnderlockStatusUpdateTrigger.isCurrent(store, task).map(!_)
+    FeaturedAppUnderlockStatusUpdateTrigger
+      .isCurrent(store, task, FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context))
+      .map(!_)
 }
 
 object FeaturedAppUnderlockStatusUpdateTrigger {
 
-  /** List the status changes of all featured app providers, or only of `provider`, under the
-    * current `DsoRules` config.
+  /** The time as of which automation checks the underlock enforcement switch-over:
+    * `clockSkewAutomationDelay` before now. Daml checks the switch-over on the ledger time, which can
+    * differ from our clock by up to that delay, so an action we start then also passes in Daml.
     */
-  def listStatusChanges(store: SvDsoStore, provider: Option[PartyId])(implicit
+  def enforcementGateAsOf(context: TriggerContext): CantonTimestamp =
+    context.clock.now.minus(context.config.clockSkewAutomationDelay.asJava)
+
+  /** List the status changes of all featured app providers, or only of `provider`, under the
+    * current `DsoRules` config, with the enforcement switch-over checked as of `gateAsOf`.
+    */
+  def listStatusChanges(store: SvDsoStore, provider: Option[PartyId], gateAsOf: CantonTimestamp)(
+      implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Seq[FeaturedAppUnderlockStatus]] =
     for {
       dsoRules <- store.getDsoRules()
       statusChanges <- store.listFeaturedAppUnderlockStatusChanges(
-        FeaturedAppUnderlockConfig.fromDsoRulesConfig(dsoRules.payload.config),
+        FeaturedAppUnderlockConfig.fromDsoRulesConfig(dsoRules.payload.config, gateAsOf),
         provider,
       )
     } yield statusChanges
@@ -130,11 +148,12 @@ object FeaturedAppUnderlockStatusUpdateTrigger {
   /** Whether `status` is still a change to make: the provider's computed status still differs from
     * the one on its right, and no instruction awaits execution.
     */
-  def isCurrent(store: SvDsoStore, status: FeaturedAppUnderlockStatus)(implicit
+  def isCurrent(store: SvDsoStore, status: FeaturedAppUnderlockStatus, gateAsOf: CantonTimestamp)(
+      implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Boolean] =
-    listStatusChanges(store, Some(status.provider)).map(_.contains(status))
+    listStatusChanges(store, Some(status.provider), gateAsOf).map(_.contains(status))
 
   def createInstructionAction(status: FeaturedAppUnderlockStatus): ActionRequiringConfirmation =
     new ARC_DsoRules(

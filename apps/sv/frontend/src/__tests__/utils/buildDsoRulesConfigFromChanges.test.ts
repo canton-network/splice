@@ -170,7 +170,6 @@ describe('buildDsoRulesConfigFromChanges governance lock management config', () 
 
   it('builds the config from the provided changes', () => {
     const result = buildDsoRulesConfigFromChanges([
-      change('governanceLockManagementFeaturedAppUnderlockEnforcementEnabled', 'true'),
       change('governanceLockManagementConfigFeaturedAppBasicLockThreshold', '5000000'),
       change('governanceLockManagementConfigFeaturedAppAssetMovingLockThreshold', '6000000'),
       change('governanceLockManagementConfigFeaturedAppAssetLockThreshold', '25000000'),
@@ -178,7 +177,6 @@ describe('buildDsoRulesConfigFromChanges governance lock management config', () 
     ]);
 
     expect(result.governanceLockManagementConfig).toEqual({
-      featuredAppUnderlockEnforcementEnabled: true,
       featuredAppBasicLockThreshold: '5000000',
       featuredAppAssetMovingLockThreshold: '6000000',
       featuredAppAssetLockThreshold: '25000000',
@@ -186,20 +184,10 @@ describe('buildDsoRulesConfigFromChanges governance lock management config', () 
     });
   });
 
-  it('parses the enforcement flag case-insensitively', () => {
-    const result = buildDsoRulesConfigFromChanges([
-      change('governanceLockManagementFeaturedAppUnderlockEnforcementEnabled', 'FALSE'),
-    ]);
-    expect(result.governanceLockManagementConfig?.featuredAppUnderlockEnforcementEnabled).toBe(
-      false
-    );
-  });
-
   it('uses null when the fields are absent or empty`', () => {
     expect(buildDsoRulesConfigFromChanges([]).governanceLockManagementConfig).toEqual(null);
     expect(
       buildDsoRulesConfigFromChanges([
-        change('governanceLockManagementFeaturedAppUnderlockEnforcementEnabled', ''),
         change('governanceLockManagementConfigFeaturedAppBasicLockThreshold', ''),
         change('governanceLockManagementConfigFeaturedAppAssetMovingLockThreshold', ''),
         change('governanceLockManagementConfigFeaturedAppAssetLockThreshold', ''),
@@ -210,16 +198,14 @@ describe('buildDsoRulesConfigFromChanges governance lock management config', () 
 
   it('serializes empty values as null', () => {
     const result = buildDsoRulesConfigFromChanges([
-      change('governanceLockManagementFeaturedAppUnderlockEnforcementEnabled', 'true'),
-      change('governanceLockManagementConfigFeaturedAppBasicLockThreshold', ''),
+      change('governanceLockManagementConfigFeaturedAppBasicLockThreshold', '5000000'),
       change('governanceLockManagementConfigFeaturedAppAssetMovingLockThreshold', ''),
       change('governanceLockManagementConfigFeaturedAppAssetLockThreshold', ''),
       change('governanceLockManagementConfigFeaturedAppUnderlockGracePeriod', ''),
     ]);
 
     expect(result.governanceLockManagementConfig).toEqual({
-      featuredAppUnderlockEnforcementEnabled: true,
-      featuredAppBasicLockThreshold: null,
+      featuredAppBasicLockThreshold: '5000000',
       featuredAppAssetMovingLockThreshold: null,
       featuredAppAssetLockThreshold: null,
       featuredAppUnderlockGracePeriod: null,

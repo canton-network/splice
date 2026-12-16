@@ -5,7 +5,7 @@
 module Splice.DsoRules where
 
 import Prelude hiding (all)
-import DA.Action (void, unless)
+import DA.Action (void, unless, when)
 import DA.Assert
 import DA.Either (partitionEithers)
 import DA.Foldable (forA_, all)
@@ -667,6 +667,14 @@ getVoteCooldownTime config = fromOptional (minutes 1) config.voteCooldownTime
 hideFeaturedAppRightFromProviderSwitchOverKey : Text
 hideFeaturedAppRightFromProviderSwitchOverKey = "cip-127/hide-featured-app-right-from-provider"
 
+-- | Key of the `svOperationsSwitchOverTimes` entry that gates featured app underlock enforcement.
+-- It gates new suspensions of underlocked featured app rights and the archival of suspended rights
+-- whose grace period has passed. Lifting a suspension is not gated: a suspension stays until the
+-- provider locks enough, whatever this switch-over says. If the switch-over moves into the future,
+-- new suspensions and archives stop until it passes again.
+enableFeaturedAppUnderlockEnforcementSwitchOverKey : Text
+enableFeaturedAppUnderlockEnforcementSwitchOverKey = "cip-127/enable-featured-app-underlock-enforcement"
+
 -- | Whether the switch-over for `key` configured in the `DsoRulesConfig` happened at or before `now`.
 hasSwitchedOverAsOf : DsoRulesConfig -> Text -> Time -> Bool
 hasSwitchedOverAsOf config key now =
@@ -674,11 +682,13 @@ hasSwitchedOverAsOf config key now =
     None -> False
     Some switchOverTime -> now >= switchOverTime
 
+hasSwitchedOverAsOfNow : DsoRulesConfig -> Text -> Update Bool
+hasSwitchedOverAsOfNow config key = hasSwitchedOverAsOf config key <$> getTime
+
 -- | The `providerIsObserver` value of featured app rights based on the switch over time.
 featuredAppRightProviderIsObserverTarget : DsoRulesConfig -> Update (Optional Bool)
 featuredAppRightProviderIsObserverTarget config = do
-  now <- getTime
-  let switchedOver = hasSwitchedOverAsOf config hideFeaturedAppRightFromProviderSwitchOverKey now
+  switchedOver <- hasSwitchedOverAsOfNow config hideFeaturedAppRightFromProviderSwitchOverKey
   pure $ if switchedOver then Some False else None
 
 
@@ -1425,8 +1435,13 @@ template DsoRules with
         right <- fetchButArchiveLater (ForOwner with dso; owner = instruction.provider) rightCid
         now <- getTime
 
-        -- We don't check whether FA underlock enforcement is enabled here because it is checked in both
-        -- the permanent enforcement below and in the automation that creates the instruction
+        -- The enforcement switch-over gates new suspensions, including a re-observation that can
+        -- shorten the deadline. Lifts are not gated: a suspension stays until the provider recovers,
+        -- whatever the switch-over says.
+        when instruction.underlocked $
+          require "featured app underlock enforcement is enabled" $
+            hasSwitchedOverAsOf config enableFeaturedAppUnderlockEnforcementSwitchOverKey now
+
         let grace = governanceLockFeaturedAppUnderlockGracePeriod config.governanceLockManagementConfig
             newDeadline = now `addRelTime` grace
             newUnderlockPermanentAt
@@ -1449,8 +1464,8 @@ template DsoRules with
       do
         void $ getAndValidateSvParty this (Some sv)
         void $ fetchChecked (ForDso with dso) rightCid
-        require "featured app underlock enforcement is enabled" $
-          governanceLockFeaturedAppUnderlockEnforcementEnabled config.governanceLockManagementConfig
+        enabled <- hasSwitchedOverAsOfNow config enableFeaturedAppUnderlockEnforcementSwitchOverKey
+        require "featured app underlock enforcement is enabled" enabled
         void $ exercise rightCid FeaturedAppRight_EnforcePermanentUnderlock
         pure DsoRules_EnforceFeaturedAppPermanentUnderlockResult
 
@@ -2775,11 +2790,3 @@ instance Patchable LogicalSynchronizerUpgradeSchedule where
         upgradeTime = patch new.upgradeTime base.upgradeTime current.upgradeTime
         newPhysicalSynchronizerSerial = patch new.newPhysicalSynchronizerSerial base.newPhysicalSynchronizerSerial current.newPhysicalSynchronizerSerial
         newPhysicalSynchronizerProtocolVersion = patch new.newPhysicalSynchronizerProtocolVersion base.newPhysicalSynchronizerProtocolVersion current.newPhysicalSynchronizerProtocolVersion
-
-instance Patchable GovernanceLockManagementConfig where
-  patch new base current = GovernanceLockManagementConfig with
-    featuredAppUnderlockEnforcementEnabled = patchScalar new.featuredAppUnderlockEnforcementEnabled base.featuredAppUnderlockEnforcementEnabled current.featuredAppUnderlockEnforcementEnabled
-    featuredAppBasicLockThreshold = patch new.featuredAppBasicLockThreshold base.featuredAppBasicLockThreshold current.featuredAppBasicLockThreshold
-    featuredAppAssetMovingLockThreshold = patch new.featuredAppAssetMovingLockThreshold base.featuredAppAssetMovingLockThreshold current.featuredAppAssetMovingLockThreshold
-    featuredAppAssetLockThreshold = patch new.featuredAppAssetLockThreshold base.featuredAppAssetLockThreshold current.featuredAppAssetLockThreshold
-    featuredAppUnderlockGracePeriod = patch new.featuredAppUnderlockGracePeriod base.featuredAppUnderlockGracePeriod current.featuredAppUnderlockGracePeriod

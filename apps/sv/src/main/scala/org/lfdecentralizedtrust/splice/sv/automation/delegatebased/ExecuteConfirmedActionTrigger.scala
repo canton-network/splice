@@ -83,7 +83,7 @@ class ExecuteConfirmedActionTrigger(
       if (isStale)
         Future.successful(
           TaskSuccess(
-            show"Skipping as the confirmed $action has already been executed"
+            show"Skipping as the confirmed $action is stale: it was already executed or no longer applies"
           )
         )
       else {
@@ -98,7 +98,7 @@ class ExecuteConfirmedActionTrigger(
             if (isStale)
               Future.successful(
                 TaskSuccess(
-                  show"Skipping as the confirmed $action has already been executed"
+                  show"Skipping as the confirmed $action is stale: it was already executed or no longer applies"
                 )
               )
             else
@@ -267,7 +267,13 @@ class ExecuteConfirmedActionTrigger(
               ),
               action.dsoRules_CreateFeaturedAppUnderlockInstructionValue.underlocked,
             )
-            FeaturedAppUnderlockStatusUpdateTrigger.isCurrent(store, status).map(!_)
+            FeaturedAppUnderlockStatusUpdateTrigger
+              .isCurrent(
+                store,
+                status,
+                FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context),
+              )
+              .map(!_)
           case action =>
             throw new UnsupportedOperationException(
               show"DsoRules $action is not yet supported"

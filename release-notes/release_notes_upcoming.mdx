@@ -19,12 +19,18 @@
 
     - SV app automation now detects featured app providers whose full featured app locks are below the
       lock threshold of their app kind, and votes to suspend their featured app right, or to lift the
-      suspension once they lock enough. It only acts while `featuredAppUnderlockEnforcementEnabled` is set in
-      the `governanceLockManagementConfig` of the `DsoRules` config, and checks every minute by default
-      (`featured-app-underlock-status-update-interval`).
+      suspension once they lock enough. It checks every minute by default (`featured-app-underlock-status-update-interval`).
 
-    - SV app automation now archives a suspended featured app right once its underlock grace period
-      has passed, while `featuredAppUnderlockEnforcementEnabled` is true.
+      Once the featured app right's underlock grace period has passed, SV app automation archives the suspended right.
+
+      New suspensions and archives are gated on the `cip-127/enable-featured-app-underlock-enforcement` switch-over time
+      in the `svOperationsSwitchOverTimes` of the `DsoRules` config. Until the SVs set it, nothing changes.
+      Lifting a suspension is not gated. If the SVs move the switch-over time into the future, new suspensions and
+      archives stop, but current suspensions stay until the provider locks enough. A right whose grace period ended
+      in that time is archived as soon as the switch-over time passes again.
+      While the switch-over time is in the future, SVs can still lift a suspension with an
+      `SRARC_CreateFeaturedAppUnderlockInstruction` vote with `underlocked = false`. Once the switch-over time
+      passes again, automation suspends a provider that is still underlocked, with a new grace period.
 
     - SV app automation now executes `RevokeFeaturedAppRightInstruction`s, archiving the provider's
       featured app right. It also archives instructions that expire before they are executed.
@@ -45,8 +51,7 @@
       for the `sv_user` and `sv_party_id` fields.
 
     - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
-      because the provider is underlocked. This applies to rounds that open while `featuredAppUnderlockEnforcementEnabled`
-      is set in the `governanceLockManagementConfig` of the `DsoRules` config.
+      because the provider is underlocked.
 
   - Validator App
 
@@ -122,9 +127,13 @@
           that records that SVs observed a provider to be underlocked, or to have recovered from an underlock.
           SVs execute it with `DsoRules_ExecuteFeaturedAppUnderlockInstruction`, which sets
           `underlockPermanentAt` to the end of the grace period, or clears it after a recovery.
+          Executing an instruction that records an underlock fails until the `cip-127/enable-featured-app-underlock-enforcement`
+          switch-over time in the `svOperationsSwitchOverTimes` of the `DsoRules` config has passed.
+          An instruction that records a recovery has no such condition.
 
         - Add `DsoRules_EnforceFeaturedAppPermanentUnderlock`, which archives a suspended featured app right
-          after its `underlockPermanentAt` deadline passes.
+          after its `underlockPermanentAt` deadline passes. It fails until the `cip-127/enable-featured-app-underlock-enforcement`
+          switch-over time in the `svOperationsSwitchOverTimes` of the `DsoRules` config has passed.
 
         - Add the `SRARC_CreateRevokeFeaturedAppRightInstruction` vote action. It creates a `RevokeFeaturedAppRightInstruction`,
           which SVs execute with `DsoRules_ExecuteRevokeFeaturedAppRightInstruction` to archive the featured app right of a provider.

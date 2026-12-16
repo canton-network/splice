@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
+import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
 import org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesGuard
 import com.digitalasset.canton.tracing.TraceContext
 import io.opentelemetry.api.trace.Tracer
@@ -13,6 +14,7 @@ import org.lfdecentralizedtrust.splice.environment.PackageIdResolver
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
+import org.lfdecentralizedtrust.splice.sv.store.FeaturedAppUnderlockConfig
 import org.lfdecentralizedtrust.splice.sv.util.ContractStakeholders
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -23,8 +25,10 @@ import ExpireFeaturedAppUnderlockInstructionTrigger.{Task, getStakeholders}
 /** Archives the `FeaturedAppUnderlockInstruction`s past their `expiresAt`.
   *
   * An expired instruction could not be executed for its whole lifetime, so
-  * each expiry is logged as a warning. If the provider is still underlocked,
-  * then the status update automation votes again.
+  * each expiry is logged as a warning. The exception is a suspension that the
+  * enforcement switch-over blocks: it is expected to expire, so its expiry is
+  * logged at INFO. If the provider is still underlocked, then the status
+  * update automation votes again.
   */
 class ExpireFeaturedAppUnderlockInstructionTrigger(
     override protected val svConfig: SvAppBackendConfig,
@@ -88,13 +92,20 @@ class ExpireFeaturedAppUnderlockInstructionTrigger(
         .withSynchronizerId(dsoRules.domain)
         .yieldUnit()
     } yield {
-      instructions.foreach(instruction =>
-        logger.warn(
-          "Expired FeaturedAppUnderlockInstruction " +
-            s"${instruction.contractId.contractId} " +
-            s"for provider ${instruction.payload.provider}"
+      val enforcementEnabled = FeaturedAppUnderlockConfig
+        .fromDsoRulesConfig(
+          dsoRules.payload.config,
+          FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context),
         )
-      )
+        .enforcementEnabled
+      instructions.foreach { instruction =>
+        val msg = "Expired FeaturedAppUnderlockInstruction " +
+          s"${instruction.contractId.contractId} " +
+          s"for provider ${instruction.payload.provider}"
+        if (instruction.payload.underlocked && !enforcementEnabled)
+          logger.info(s"$msg, blocked by the underlock enforcement switch-over")
+        else logger.warn(msg)
+      }
       TaskSuccess(s"expired ${instructions.size} underlock instructions")
     }
   }

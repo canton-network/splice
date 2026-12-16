@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.NonNegativeNumeric
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppUnderlockInstruction
@@ -14,6 +15,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   TestCommon,
 }
 import org.lfdecentralizedtrust.splice.sv.config.InitialGovernanceLockManagementConfig
+import org.lfdecentralizedtrust.splice.util.SwitchOverTimes
 
 trait FeaturedAppUnderlockTestUtil extends TestCommon {
 
@@ -21,15 +23,18 @@ trait FeaturedAppUnderlockTestUtil extends TestCommon {
       basicLockThreshold: Option[BigDecimal] = None,
       gracePeriod: Option[NonNegativeFiniteDuration] = None,
   ): ConfigTransform =
-    ConfigTransforms.updateAllSvAppFoundDsoConfigs_(
-      _.copy(
+    ConfigTransforms.updateAllSvAppFoundDsoConfigs_(config =>
+      config.copy(
+        initialSvOperationsSwitchOverTimes = Some(
+          config.initialSvOperationsSwitchOverTimes.getOrElse(Map.empty) +
+            (SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement -> CantonTimestamp.Epoch)
+        ),
         initialGovernanceLockManagementConfig = Some(
           InitialGovernanceLockManagementConfig(
-            featuredAppUnderlockEnforcementEnabled = Some(true),
             featuredAppBasicLockThreshold = basicLockThreshold.map(NonNegativeNumeric.tryCreate(_)),
             featuredAppUnderlockGracePeriod = gracePeriod,
           )
-        )
+        ),
       )
     )
 
