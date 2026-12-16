@@ -46,7 +46,7 @@ export async function stackForMigration(
 ): Promise<automation.Stack> {
   return stack(
     'sv-canton',
-    `sv-canton.${nodeName}-migration-${migrationId}`,
+    `sv-canton.${nodeName}-${nodeType === 'dsync' ? 'serial' : 'migration'}-${migrationId}`,
     requiresExistingStack,
     {
       SPLICE_MIGRATION_ID: migrationId.toString(),

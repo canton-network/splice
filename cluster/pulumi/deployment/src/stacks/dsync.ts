@@ -13,7 +13,8 @@ import { createStackCR, EnvRefs } from '@canton-network/splice-pulumi-common/src
 
 // The stacks of the dsyncs in the cluster config, named as in the non-operator flow
 // (dsync/pulumi.ts and sv-canton/pulumi.ts): a `dsync` stack per dsync node, and an
-// `sv-canton` stack per dsync node and migration of its dsync.
+// `sv-canton` stack per dsync node and migration of its dsync. Unlike those of SVs, the
+// `sv-canton` stacks of dsync nodes are named `<node>-serial-<id>` rather than `<node>-migration-<id>`.
 
 const dsyncStack = (nodeName: string): StackFromRef => ({
   project: 'dsync',
