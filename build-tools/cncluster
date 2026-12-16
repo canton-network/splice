@@ -2056,7 +2056,6 @@ function subcmd_bootstrap_dsync() {
         _error "Usage: $SCRIPTNAME bootstrap_dsync <dsync_name>"
     fi
 
-    # The id of the active migration of the dsync nodes is the serial of the physical synchronizer.
     local serial_id
     serial_id=$("${SPLICE_ROOT}/cluster/scripts/get-resolved-config.sh" | DSYNC_NAME="$DSYNC_NAME" yq '.dsyncs[strenv(DSYNC_NAME)].migration.active.id')
     if [ -z "$serial_id" ] || [ "$serial_id" = "null" ]; then
