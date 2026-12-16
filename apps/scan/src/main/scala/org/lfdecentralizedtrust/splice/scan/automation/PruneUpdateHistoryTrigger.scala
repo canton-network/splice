@@ -16,7 +16,10 @@ import org.lfdecentralizedtrust.splice.automation.{
   TaskSuccess,
   TriggerContext,
 }
-import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger.PrunableDay
+import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger.{
+  CannotPruneReason,
+  PrunableDay,
+}
 import org.lfdecentralizedtrust.splice.scan.metrics.UpdateHistoryPruningMetrics
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{BulkObjectKind, BulkStorageReader}
@@ -64,15 +67,30 @@ class PruneUpdateHistoryTrigger(
                   CantonTimestamp.MaxValue,
                 )
                 days <- updateHistory.listDatesWithAnyPartition()
-              } yield PruneUpdateHistoryTrigger
-                .prunable(
-                  days,
-                  updateHistory.startAnalyzableTimeWindow,
-                  committed,
-                  latestSnapshot.map(_.snapshotRecordTime),
-                )
-                .map(PrunableDay(_))
-                .toList
+              } yield PruneUpdateHistoryTrigger.prunable(
+                days,
+                updateHistory.startAnalyzableTimeWindow,
+                committed,
+                latestSnapshot.map(_.snapshotRecordTime),
+              ) match {
+                case Right(day) => Seq(PrunableDay(day))
+                case Left(CannotPruneReason.NeededByAcsSnapshots(day, None)) =>
+                  logger.info(
+                    s"Not pruning the update history of $day yet: the ACS snapshots need its updates, and there is no ACS snapshot yet"
+                  )
+                  Seq.empty
+                case Left(CannotPruneReason.NeededByAcsSnapshots(day, Some(latestSnapshot))) =>
+                  logger.info(
+                    s"Not pruning the update history of $day yet: the ACS snapshots need its updates, and the latest ACS snapshot is at $latestSnapshot"
+                  )
+                  Seq.empty
+                case Left(
+                      reason @ (CannotPruneReason.UnlimitedAnalyzableTimeWindow |
+                      CannotPruneReason.NoDayBeforeWindowAndCommitted)
+                    ) =>
+                  logger.debug(s"Not pruning the update history: $reason")
+                  Seq.empty
+              }
           }
       }
 
@@ -99,6 +117,14 @@ object PruneUpdateHistoryTrigger {
     override def pretty: Pretty[PrunableDay] = prettyOfClass(param("day", _.day.toString.unquoted))
   }
 
+  sealed trait CannotPruneReason extends Product with Serializable
+  object CannotPruneReason {
+    case object UnlimitedAnalyzableTimeWindow extends CannotPruneReason
+    case object NoDayBeforeWindowAndCommitted extends CannotPruneReason
+    final case class NeededByAcsSnapshots(day: LocalDate, latestSnapshot: Option[CantonTimestamp])
+        extends CannotPruneReason
+  }
+
   def startOf(day: LocalDate): CantonTimestamp =
     CantonTimestamp.assertFromInstant(day.atStartOfDay(ZoneOffset.UTC).toInstant)
 
@@ -114,11 +140,19 @@ object PruneUpdateHistoryTrigger {
       startAtw: Option[CantonTimestamp],
       committedInBulkStorage: CantonTimestamp,
       acsSnapshotsUpTo: Option[CantonTimestamp],
-  ): Option[LocalDate] =
+  ): Either[CannotPruneReason, LocalDate] = {
+    def end(day: LocalDate) = startOf(day.plusDays(1))
     for {
-      atw <- startAtw
-      snapshots <- acsSnapshotsUpTo
-      upTo = atw min committedInBulkStorage min snapshots
-      day <- days.filter(day => startOf(day.plusDays(1)) <= upTo).minOption
+      atw <- startAtw.toRight(CannotPruneReason.UnlimitedAnalyzableTimeWindow)
+      day <- days
+        .filter(day => end(day) <= (atw min committedInBulkStorage))
+        .minOption
+        .toRight(CannotPruneReason.NoDayBeforeWindowAndCommitted)
+      _ <- Either.cond(
+        acsSnapshotsUpTo.exists(end(day) <= _),
+        (),
+        CannotPruneReason.NeededByAcsSnapshots(day, acsSnapshotsUpTo),
+      )
     } yield day
+  }
 }

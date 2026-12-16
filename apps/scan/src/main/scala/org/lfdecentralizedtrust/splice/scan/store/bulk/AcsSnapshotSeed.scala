@@ -262,6 +262,9 @@ object AcsSnapshotSeed {
     AcsSnapshotStore.SeedContract(
       contractId = contract.contractId,
       eventId = eventId,
+      // Bulk snapshots carry no record time, so this stores the ledger effective time as record time, or MinValue for contracts
+      // created in earlier migrations. The only reader today is the MinValue check in javaToHttpActiveContract,
+      // but any later reader of record_time would get a wrong time for the contracts of a seeded snapshot.
       recordTime = contract.createdInUpdateId.fold(CantonTimestamp.MinValue)(_ => createdAt),
       templateId = event.getTemplateId,
       packageName = contract.packageName,

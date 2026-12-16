@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.scan.automation
 import com.digitalasset.canton.BaseTest
 import com.digitalasset.canton.data.CantonTimestamp
 import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger.{prunable, startOf}
+import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger.CannotPruneReason.*
 import org.scalatest.wordspec.AnyWordSpec
 
 import java.time.LocalDate
@@ -36,7 +37,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             CantonTimestamp.MinValue,
             Some(muchLater),
-            None,
+            Left(NoDayBeforeWindowAndCommitted),
           ),
           (
             "be nothing with an unlimited analyzable time window",
@@ -44,7 +45,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             None,
             muchLater,
             Some(muchLater),
-            None,
+            Left(UnlimitedAnalyzableTimeWindow),
           ),
           (
             "be nothing while the first day is not fully committed to bulk storage",
@@ -52,7 +53,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             endOfDay1.minusSeconds(1),
             Some(muchLater),
-            None,
+            Left(NoDayBeforeWindowAndCommitted),
           ),
           (
             "be nothing while the first day ends inside the analyzable time window",
@@ -60,7 +61,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(endOfDay1.minusSeconds(1)),
             muchLater,
             Some(muchLater),
-            None,
+            Left(NoDayBeforeWindowAndCommitted),
           ),
           (
             "be the oldest day once it is committed and before the analyzable time window",
@@ -68,7 +69,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(endOfDay1),
             endOfDay1,
             Some(muchLater),
-            Some(day1),
+            Right(day1),
           ),
           (
             "be nothing while there is no ACS snapshot",
@@ -76,7 +77,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             muchLater,
             None,
-            None,
+            Left(NeededByAcsSnapshots(day1, None)),
           ),
           (
             "be nothing while the latest ACS snapshot is before the end of the first day",
@@ -84,7 +85,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             muchLater,
             Some(endOfDay1.minusSeconds(1)),
-            None,
+            Left(NeededByAcsSnapshots(day1, Some(endOfDay1.minusSeconds(1)))),
           ),
           (
             "be the oldest day once the latest ACS snapshot is past it",
@@ -92,7 +93,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             muchLater,
             Some(endOfDay1),
-            Some(day1),
+            Right(day1),
           ),
           (
             "be the oldest day when several days are prunable",
@@ -100,7 +101,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             muchLater,
             Some(muchLater),
-            Some(day1),
+            Right(day1),
           ),
           (
             "be nothing without partitions",
@@ -108,7 +109,7 @@ class PruneUpdateHistoryTriggerTest extends AnyWordSpec with BaseTest {
             Some(muchLater),
             muchLater,
             Some(muchLater),
-            None,
+            Left(NoDayBeforeWindowAndCommitted),
           ),
         )
       ) { (_, days, startAtw, committed, acsSnapshotsUpTo, expected) =>

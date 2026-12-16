@@ -65,7 +65,8 @@ class AcsSnapshotSeedTrigger(
           case Task.Finished =>
             finished.set(true)
             Seq.empty
-          case Task.Run(task) => task.toList
+          case Task.Wait => Seq.empty
+          case Task.Run(task) => Seq(task)
         }
 
   override protected def completeTask(
@@ -181,7 +182,8 @@ object AcsSnapshotSeedTrigger {
   sealed trait Task
   object Task {
     case object Finished extends Task
-    final case class Run(task: Option[SeedTask]) extends Task
+    case object Wait extends Task
+    final case class Run(task: SeedTask) extends Task
   }
 
   def retrieveTasks(
@@ -194,23 +196,23 @@ object AcsSnapshotSeedTrigger {
     snapshotsMayStart(migrationId).flatMap {
       case true => Future.successful(Task.Finished)
       case false =>
-        def resumeOrElse(task: Option[SeedTask]): Future[Task] =
+        def resumeOrElse(otherwise: Task): Future[Task] =
           getIncrementalSnapshot().map {
             case Some(partiallySeeded) =>
               logger.info(
                 s"Resuming the seed of the ACS snapshots into the incremental snapshot $partiallySeeded"
               )
-              Task.Run(Some(ResumeSeed(partiallySeeded)))
-            case None => Task.Run(task)
+              Task.Run(ResumeSeed(partiallySeeded))
+            case None => otherwise
           }
         seedState().flatMap {
           case AcsSnapshotSeed.State.NotNeeded => Future.successful(Task.Finished)
-          case AcsSnapshotSeed.State.Waiting(_) => resumeOrElse(None)
+          case AcsSnapshotSeed.State.Waiting(_) => resumeOrElse(Task.Wait)
           // History reaches back to genesis, so there's nothing to seed
           case AcsSnapshotSeed.State.Ready(AcsSnapshotSeed.Seed.FromGenesis) =>
-            resumeOrElse(Some(MarkAsSeeded))
+            resumeOrElse(Task.Run(MarkAsSeeded))
           case AcsSnapshotSeed.State.Ready(AcsSnapshotSeed.Seed.At(at)) =>
-            resumeOrElse(Some(SeedSnapshots(at, migrationId)))
+            resumeOrElse(Task.Run(SeedSnapshots(at, migrationId)))
         }
     }
 }

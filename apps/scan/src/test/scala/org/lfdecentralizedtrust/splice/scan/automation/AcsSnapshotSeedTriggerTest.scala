@@ -73,7 +73,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
 
     "do nothing while the seed is waiting" in {
       tasks(mayStart = false, AcsSnapshotSeed.State.Waiting("bulk storage"), None)
-        .map(_ shouldBe AcsSnapshotSeedTrigger.Task.Run(None))
+        .map(_ shouldBe AcsSnapshotSeedTrigger.Task.Wait)
     }
 
     "seed the snapshots once the seed is ready" in {
@@ -83,7 +83,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         None,
       ).map(
         _ shouldBe AcsSnapshotSeedTrigger.Task.Run(
-          Some(AcsSnapshotSeedTrigger.SeedSnapshots(seedTime, migrationId))
+          AcsSnapshotSeedTrigger.SeedSnapshots(seedTime, migrationId)
         )
       )
     }
@@ -91,7 +91,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
     "mark the snapshots as seeded when they start from genesis" in {
       tasks(mayStart = false, AcsSnapshotSeed.State.Ready(AcsSnapshotSeed.Seed.FromGenesis), None)
         .map(
-          _ shouldBe AcsSnapshotSeedTrigger.Task.Run(Some(AcsSnapshotSeedTrigger.MarkAsSeeded))
+          _ shouldBe AcsSnapshotSeedTrigger.Task.Run(AcsSnapshotSeedTrigger.MarkAsSeeded)
         )
     }
 
@@ -102,7 +102,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
         Some(partiallySeeded),
       ).map(
         _ shouldBe AcsSnapshotSeedTrigger.Task.Run(
-          Some(AcsSnapshotSeedTrigger.ResumeSeed(partiallySeeded))
+          AcsSnapshotSeedTrigger.ResumeSeed(partiallySeeded)
         )
       )
     }
@@ -111,7 +111,7 @@ class AcsSnapshotSeedTriggerTest extends AsyncWordSpec with BaseTest {
       tasks(mayStart = false, AcsSnapshotSeed.State.Waiting("bulk storage"), Some(partiallySeeded))
         .map(
           _ shouldBe AcsSnapshotSeedTrigger.Task.Run(
-            Some(AcsSnapshotSeedTrigger.ResumeSeed(partiallySeeded))
+            AcsSnapshotSeedTrigger.ResumeSeed(partiallySeeded)
           )
         )
     }
