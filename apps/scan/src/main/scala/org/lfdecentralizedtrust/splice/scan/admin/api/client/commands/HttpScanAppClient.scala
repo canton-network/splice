@@ -454,9 +454,6 @@ object HttpScanAppClient {
     }
   }
 
-  /** Fetches one page of `/v0/featured-apps`. Page tokens are specific to the scan that
-    * issued them, so they must only be passed back to that same scan.
-    */
   final case class ListFeaturedAppRight(after: Option[Long] = None, limit: Option[Int] = None)
       extends InternalBaseCommand[
         http.ListFeaturedAppRightsResponse,

@@ -224,14 +224,13 @@ abstract class ScanStoreTest
           _ <- MonadUtil.sequentialTraverse(rights)(
             dummyDomain.create(_)(store.multiDomainAcsStore)
           )
-          // a PageLimit must never log the HardLimit "result exceeded the limit" warning
           pages <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
             for {
               page1 <- store.listFeaturedAppRights(None, pageLimit)
               page2 <- store.listFeaturedAppRights(page1.nextPageToken, pageLimit)
               page3 <- store.listFeaturedAppRights(page2.nextPageToken, pageLimit)
               page4 <- store.listFeaturedAppRights(page3.nextPageToken, pageLimit)
-              // `after` is exclusive: a page after the last token of page 3 is empty
+
               afterAll <- store.listFeaturedAppRights(page3.nextPageToken, PageLimit.Max)
               unpaged <- store.listFeaturedAppRights(None, PageLimit.Max)
             } yield Seq(page1, page2, page3, page4, afterAll, unpaged),
@@ -243,6 +242,7 @@ abstract class ScanStoreTest
           def cids(
               page: ResultsPage[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]
           ) = page.resultsInPage.map(_.contract.contractId.contractId)
+
           val expectedCids = rights.map(_.contractId.contractId)
           cids(page1) shouldBe expectedCids.slice(0, 2)
           cids(page2) shouldBe expectedCids.slice(2, 4)

@@ -411,8 +411,6 @@ class SingleScanConnection private[client] (
       mat: Materializer,
       tc: TraceContext,
   ): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
-    // Page tokens are only meaningful for the scan that issued them, so we always page
-    // through a single scan; the BFT connection relies on this to compare complete lists.
     def loop(
         after: Option[Long],
         acc: Vector[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]],

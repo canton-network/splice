@@ -28,12 +28,7 @@
       for the `sv_user` and `sv_party_id` fields.
 
     - `GET /v0/featured-apps` (`listFeaturedAppRights`) is now paginated, using the optional query parameters
-      `after` and `limit` and the optional response field `next_page_token`, like `GET /v0/admin/validator/licenses`.
-      The default and maximum page size is 1000, and contracts are returned in ascending order of creation.
-      Previously the endpoint silently returned at most 1000 contracts.
-      Clients with more than 1000 featured apps must repeat the request with `after` set to the previous `next_page_token`
-      until no `next_page_token` is returned; clients that ignore `next_page_token` only get the first page.
-      The Scan connection, BFT Scan connection and console `listFeaturedAppRights()` follow all pages automatically.
+      `after` and `limit` and the optional response field `next_page_token`.
 
   - Validator App
 

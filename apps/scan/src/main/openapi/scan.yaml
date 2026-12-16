@@ -926,9 +926,6 @@ paths:
       description: |
         List every `FeaturedAppRight` registered with the DSO on the ledger,
         paginated and ordered by creation (ascending).
-        To retrieve all contracts, repeat the request, passing the `next_page_token`
-        of the previous response as `after`, until `next_page_token` is absent.
-        Clients that ignore `next_page_token` only see the first page.
       parameters:
         - name: "after"
           description: |
@@ -2119,8 +2116,6 @@ components:
           format: int64
           description: |
             Only set by `listFeaturedAppRights`; not used by `listFeaturedAppRightsByProvider`.
-            When requesting the next page of results, pass this as URL query parameter `after`.
-            Absent if the page is empty, i.e. there are no further results.
     LookupFeaturedAppRightResponse:
       description: |
         If defined, a contract of Daml template `Splice.Amulet.FeaturedAppRight`.
