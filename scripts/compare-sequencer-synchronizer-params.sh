@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # Asks every SV sequencer of the given synchronizer serial for its synchronizer parameters,
 # prints the first answer in full, and then only answers that differ from it and SVs that failed.

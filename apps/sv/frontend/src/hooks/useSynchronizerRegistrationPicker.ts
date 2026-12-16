@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { useMemo, useRef, useState } from 'react';
 import { Contract as OpenAPIContract } from '@canton-network/sv-openapi';

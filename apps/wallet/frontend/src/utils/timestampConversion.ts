@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 export const DAML_TIMESTAMP_FORMAT = 'YYYY-MM-DDTHH:mm:ss.SSSSSSZ';
 // eq to the above, but enforces 6 digits for microseconds (as expected in daml)
 // dayjs doesn't, because JS dates don't support microsecond precision

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 """Export GCP log entries for a cn-test-failures ref with gcloud, one JSON file per named query, then tar them.
 

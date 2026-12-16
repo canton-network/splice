@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 """End-to-end test of the PostgreSQL major-version migration documented at
 https://docs.canton.network/global-synchronizer/production-operations/validator-postgres-migration,
