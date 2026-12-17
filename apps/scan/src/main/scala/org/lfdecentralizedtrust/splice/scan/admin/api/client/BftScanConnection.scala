@@ -60,6 +60,7 @@ import org.lfdecentralizedtrust.splice.util.{
   ChoiceContextWithDisclosures,
   Contract,
   ContractWithState,
+  DsoInfo,
   DsoInfoV1,
   FactoryChoiceWithDisclosures,
   TemplateJsonDecoder,
@@ -178,6 +179,15 @@ class BftScanConnection(
       "getDsoPartyId",
     )
 
+  override def getDsoInfo()(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[DsoInfo] =
+    bftCall(
+      _.getDsoInfo(),
+      "getDsoInfo",
+    )
+
   override def getDsoInfoV1()(implicit
       ec: ExecutionContext,
       tc: TraceContext,
@@ -192,7 +202,7 @@ class BftScanConnection(
       tc: TraceContext
   ): Future[Contract[DsoRules.ContractId, DsoRules]] =
     bftCall(
-      _.getDsoInfoV1().map(_.dsoRules.contract),
+      _.getDsoInfo().map(_.dsoRules.contract),
       "getDsoRules",
     )
 

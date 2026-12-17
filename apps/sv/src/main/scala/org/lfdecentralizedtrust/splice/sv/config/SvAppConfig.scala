@@ -135,7 +135,7 @@ object SvOnboardingConfig {
       initialSvOperationsSwitchOverTimes: Option[Map[String, CantonTimestamp]] = Some(
         SwitchOverTimes.defaultSvOperationsSwitchOverTimes
       ),
-      initialProtocolVersion: ProtocolVersion = ProtocolVersion.v37,
+      initialProtocolVersion: ProtocolVersion = ProtocolVersion.v38,
       initialGovernanceLockConfig: Option[InitialGovernanceLockConfig] = None,
       initialGovernanceLockManagementConfig: Option[InitialGovernanceLockManagementConfig] = None,
   ) extends SvOnboardingConfig

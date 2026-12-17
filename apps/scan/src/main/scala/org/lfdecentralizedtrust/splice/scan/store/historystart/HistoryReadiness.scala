@@ -4,7 +4,10 @@
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
 import com.digitalasset.canton.tracing.TraceContext
-import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorage
+import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  AcsSnapshotSeed,
+  UpdateHistoryLoadFromBulkStorage,
+}
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -60,6 +63,7 @@ class ScanHistoryReadiness(
     updateHistory: UpdateHistory,
     scanHistoryStart: ScanHistoryStart,
     updateHistoryLoadProgress: UpdateHistoryLoadFromBulkStorage.ProgressReader,
+    acsSnapshotSeedProgress: AcsSnapshotSeed.Progress,
 )(implicit ec: ExecutionContext)
     extends HistoryReadiness {
 
@@ -73,7 +77,7 @@ class ScanHistoryReadiness(
     scanHistoryStart.get
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
-    Future.successful(false)
+    acsSnapshotSeedProgress.isSeeded()
 
   override private[scan] def isUpdateHistoryBeingLoaded(implicit
       tc: TraceContext

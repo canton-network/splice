@@ -8,10 +8,13 @@ import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.NonNegativeDuration
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.time.SimClock
+import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import org.lfdecentralizedtrust.splice.automation.{TriggerContext, TriggerEnabledSynchronization}
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
+import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
+import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.AcsSnapshot
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{BulkObjectKind, BulkStorageReader}
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   FakeHistoryReadiness,
@@ -63,10 +66,34 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
     val bulkStorage = mock[BulkStorageReader]
     when(bulkStorage.getCommittedProgressTimestamp(Some(BulkObjectKind.Updates)))
       .thenReturn(Future.successful(daysAfter(30)))
+    val acsSnapshotStore = mock[AcsSnapshotStore]
+    when(
+      acsSnapshotStore.lookupSnapshotAtOrBefore(
+        eqTo(store.domainMigrationId),
+        eqTo(CantonTimestamp.MaxValue),
+        eqTo(false),
+      )(any[TraceContext])
+    ).thenReturn(
+      Future.successful(
+        Some(
+          AcsSnapshot(
+            snapshotRecordTime = daysAfter(30),
+            migrationId = store.domainMigrationId,
+            historyId = store.historyId,
+            createsTableName = "creates",
+            stakeholdersTableName = "stakeholders",
+            unlockedAmuletBalance = None,
+            lockedAmuletBalance = None,
+            indexesCreated = true,
+          )
+        )
+      )
+    )
     new PruneUpdateHistoryTrigger(
       store,
       bulkStorage,
       readiness,
+      acsSnapshotStore,
       TriggerContext(
         AutomationConfig(),
         clock,

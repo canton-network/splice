@@ -53,6 +53,7 @@ import org.lfdecentralizedtrust.splice.util.{
   ChoiceContextWithDisclosures,
   Contract,
   ContractWithState,
+  DsoInfo,
   DsoInfoV1,
   FactoryChoiceWithDisclosures,
   TemplateJsonDecoder,
@@ -189,6 +190,13 @@ class SingleScanConnection private[client] (
     }
   }
 
+  override def getDsoInfo()(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[DsoInfo] = {
+    runHttpCmd(config.adminApi.url, HttpScanAppClient.GetDsoInfo(List()))
+  }
+
   override def getDsoInfoV1()(implicit
       ec: ExecutionContext,
       tc: TraceContext,
@@ -255,7 +263,7 @@ class SingleScanConnection private[client] (
   )(implicit
       tc: TraceContext
   ): Future[Contract[DsoRules.ContractId, DsoRules]] = {
-    getDsoInfoV1().map(_.dsoRules.contract)
+    getDsoInfo().map(_.dsoRules.contract)
   }
 
   override def listVoteRequests()(implicit

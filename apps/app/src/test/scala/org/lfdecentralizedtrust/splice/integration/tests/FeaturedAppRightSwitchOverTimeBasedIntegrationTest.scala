@@ -48,7 +48,7 @@ class FeaturedAppRightSwitchOverTimeBasedIntegrationTest
 
       clue("The DSO bootstraps without any switch-over times") {
         sv1ScanBackend
-          .getDsoInfoV1()
+          .getDsoInfo()
           .dsoRules
           .payload
           .config
@@ -80,7 +80,7 @@ class FeaturedAppRightSwitchOverTimeBasedIntegrationTest
         "Scan observes the new DsoRules config",
         _ =>
           sv1ScanBackend
-            .getDsoInfoV1()
+            .getDsoInfo()
             .dsoRules
             .payload
             .config

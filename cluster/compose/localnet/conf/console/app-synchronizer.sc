@@ -2,7 +2,7 @@ val appSynchronizerProtocolVersion =
   sys.env
     .get("CANTON_PROTOCOL_VERSION")
     .filter(_.nonEmpty)
-    .fold[ProtocolVersion](ProtocolVersion.v37)(ProtocolVersion.tryCreate)
+    .fold[ProtocolVersion](ProtocolVersion.v38)(ProtocolVersion.tryCreate)
 
 val appSynchronizerId = bootstrap.synchronizer(
   synchronizerName = "app-synchronizer",

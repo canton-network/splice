@@ -89,16 +89,16 @@ case class EnvironmentDefinition(
       .copy(setup = _ => ())
   }
 
-  def withStandardSetup: EnvironmentDefinition =
-    this
+  def withStandardSetup: EnvironmentDefinition = {
+    val definition = this
       .withAllocatedUsers()
       .withInitializedNodes()
       .withMultiSyncFeatureFlag()
       .withTrafficTopupsEnabled
       .withInitialPackageVersions
-      .withProtocolVersion(ProtocolVersion.v37)
-      .withProtocolVersionFromEnv
       .withEagerAppActivityMarkerConversion
+    EnvironmentDefinition.protocolVersionUnderTest.fold(definition)(definition.withProtocolVersion)
+  }
 
   def withAllocatedUsers(
       extraIgnoredSvPrefixes: Seq[String] = Seq.empty,
@@ -186,11 +186,6 @@ case class EnvironmentDefinition(
           )
         )(config),
     )
-
-  def withProtocolVersionFromEnv: EnvironmentDefinition = {
-    val protocolVersionO = sys.env.get("PROTOCOL_VERSION").filter(_ != "")
-    protocolVersionO.fold(this)(pv => withProtocolVersion(ProtocolVersion.tryCreate(pv)))
-  }
 
   def withProtocolVersion(protocolVersion: ProtocolVersion): EnvironmentDefinition =
     addConfigTransforms((_, config) =>
@@ -576,6 +571,12 @@ case class EnvironmentDefinition(
 
 object EnvironmentDefinition extends CommonAppInstanceReferences {
 
+  lazy val protocolVersionUnderTest: Option[ProtocolVersion] =
+    sys.env
+      .get("PROTOCOL_VERSION")
+      .filter(_.nonEmpty)
+      .map(ProtocolVersion.tryCreate)
+
   // Prefer this to `4Svs` for better test performance (unless your really need >1 SV of course).
   def simpleTopology1Sv(testName: String): EnvironmentDefinition = {
     fromResources(Seq("simple-topology-1sv.conf"), testName).withStandardSetup
@@ -654,7 +655,7 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
   def empty(testName: String): EnvironmentDefinition =
     EnvironmentDefinition(SpliceConfig.empty, context = testName)
 
-  // TODO(DACH-NY/cn-test-failures#11913): This is a workaround. An SV takes about 4 minutes to initialize in these
+  // TODO(DACH-NY/cn-test-failures#12105): This is a workaround. An SV takes about 4 minutes to initialize in these
   // tests on a normal runner, and longer on a slow runner or when sequencing is slow. Shorten this once SV
   // initialization is fast again.
   private val nodeInitializationTimeout = 10.minutes

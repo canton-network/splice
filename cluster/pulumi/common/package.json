@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "main": "src/index.ts",
   "dependencies": {
-    "@dotenvx/dotenvx": "^1.75.1",
-    "@google-cloud/storage": "^7.19.0",
-    "@kubernetes/client-node": "^1.4.0",
+    "@dotenvx/dotenvx": "^2.34.2",
+    "@google-cloud/storage": "^8.4.0",
+    "@kubernetes/client-node": "^2.0.0",
     "@pulumi/command": "1.3.0",
     "@pulumi/gcp": "^9.18.0",
     "@pulumi/github": "6.15.1",

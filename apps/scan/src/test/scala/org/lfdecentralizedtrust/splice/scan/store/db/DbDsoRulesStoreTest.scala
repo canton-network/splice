@@ -21,11 +21,8 @@ import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
-import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.ValidatorRight
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer as decentralizedsynchronizerCodegen
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{DsoRules, DsoRulesConfig}
-import org.lfdecentralizedtrust.splice.codegen.java.splice.cometbft as cometbftCodegen
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
 import org.lfdecentralizedtrust.splice.scan.store.{ScanKeyValueStore, ScanStore}
@@ -52,12 +49,13 @@ import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 
 import java.time.Instant
-import java.util.{Collections, Optional}
+import java.util.Optional
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
 
 class DbDsoRulesStoreTest
     extends StoreTestBase
+    with DsoRulesFixtures
     with HasExecutionContext
     with HasActorSystem
     with SplicePostgresTest {
@@ -189,6 +187,39 @@ class DbDsoRulesStoreTest
       }
     }
 
+    "backfill the DsoRules of transactions that were not ingested, and keep track of the progress" in {
+      val first = dsoRules(1)
+      val second = dsoRules(2)
+      val earlier = createTx(t1, Seq(first))(nextOffset())
+      val cursor =
+        DbDsoRulesStore.DsoRulesBackfillCursor(CantonTimestamp.assertFromInstant(t1), 0, "")
+      for {
+        stores <- mkStores()
+        store = stores.dsoRulesStore
+        ingested <- ingest(stores, createTx(t2, Seq(second)))
+        cursorBefore <- store.getBackfillingCursor()
+        completeBefore <- store.isBackfillingComplete()
+        // The DsoRules that the ingestion has stored already are left as they are
+        _ <- store.insertBackfilledDsoRules(Seq(earlier, ingested), cursor)
+        cursorAfter <- store.getBackfillingCursor()
+        rows <- listAllRows()
+        _ <- store.markBackfillingComplete()
+        completeAfter <- store.isBackfillingComplete()
+      } yield {
+        cursorBefore shouldBe None
+        completeBefore shouldBe false
+        cursorAfter shouldBe Some(cursor)
+        rows.map(_.contractId) shouldBe Seq(first, second).map(_.contractId.contractId)
+        inside(rows.headOption) { case Some(row) =>
+          row.recordTime shouldBe CantonTimestamp.assertFromInstant(t1)
+          row.updateId shouldBe earlier.getUpdateId
+          row.payloadFormat shouldBe DbDsoRulesStore.PayloadFormat.Transcode
+          DsoRules.fromJson(row.payload) shouldBe first.payload
+        }
+        completeAfter shouldBe true
+      }
+    }
+
     "keep the DsoRules and the first ingested record time across a restart" in {
       val r1 = dsoRules(1)
       val r2 = dsoRules(2)
@@ -301,47 +332,6 @@ class DbDsoRulesStoreTest
   // Ingests in order
   private def sequentially[A, B](as: Seq[A])(f: A => Future[B]): Future[Seq[B]] =
     MonadUtil.sequentialTraverse(as)(f)
-
-  private def dsoRules(epoch: Long): Contract[DsoRules.ContractId, DsoRules] = {
-    val synchronizerId = "synchronizer-id"
-    val payload = new DsoRules(
-      dsoParty.toProtoPrimitive,
-      epoch,
-      Collections.emptyMap(),
-      Collections.emptyMap(),
-      userParty(1).toProtoPrimitive,
-      new DsoRulesConfig(
-        1,
-        1,
-        new RelTime(1),
-        new RelTime(1),
-        new RelTime(1),
-        new RelTime(1),
-        new RelTime(1),
-        new decentralizedsynchronizerCodegen.SynchronizerNodeConfigLimits(
-          new cometbftCodegen.CometBftConfigLimits(1, 1, 1, 1, 1)
-        ),
-        1,
-        new decentralizedsynchronizerCodegen.DsoDecentralizedSynchronizerConfig(
-          Collections.emptyMap(),
-          synchronizerId,
-          synchronizerId,
-        ),
-        Optional.empty(),
-        Optional.empty(), // voteCooldownTime
-        Optional.empty(), // nextScheduledLogicalSynchronizerUpgrade
-        Optional.empty(), // svOperationsSwitchOverTimes
-        Optional.empty(), // governanceLockManagementConfig
-      ),
-      Collections.emptyMap(),
-      true,
-    )
-    contract(
-      identifier = DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID,
-      contractId = new DsoRules.ContractId(nextCid()),
-      payload = payload,
-    )
-  }
 
   private def validatorRight(n: Int): Contract[ValidatorRight.ContractId, ValidatorRight] =
     contract(
