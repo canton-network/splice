@@ -3,8 +3,8 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
-import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{FeaturedAppKind, UnclaimedReward}
-import com.daml.ledger.javaapi.data.Identifier
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppKind
+import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.{
   ARC_AmuletRules,
   ARC_DsoRules,
@@ -21,11 +21,16 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   VoteRequest,
 }
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
+import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
+  ConfigurableApp,
+  updateAutomationConfig,
+}
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
-import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
+import org.lfdecentralizedtrust.splice.store.{PageLimit, VoteResultsFilters}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.UnclaimedRewardsBurnInstruction
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
+  AdvanceOpenMiningRoundTrigger,
   CloseVoteRequestTrigger,
   ExecuteUnclaimedRewardsBurnInstructionTrigger,
 }
@@ -56,21 +61,32 @@ class SvFrontendIntegrationTest
         // We deliberately change votes quickly in this test
         (_, config) => ConfigTransforms.withNoVoteCooldown(config)
       )
-
-  override protected lazy val sanityChecksIgnoredRootCreates: Seq[Identifier] = Seq(
-    UnclaimedReward.TEMPLATE_ID_WITH_PACKAGE_ID
-  )
+      .addConfigTransform((_, config) =>
+        ConfigTransforms.updateInitialTickDuration(NonNegativeFiniteDuration.ofMillis(500))(config)
+      )
+      .addConfigTransforms((_, config) =>
+        updateAutomationConfig(ConfigurableApp.Sv)(
+          _.withPausedTrigger[AdvanceOpenMiningRoundTrigger]
+        )(config)
+      )
 
   def testId(id: String) = cssSelector(s"[data-testid='$id']")
 
   private def fundUnclaimedRewardsPool(amount: BigDecimal)(implicit
       env: SpliceTestConsoleEnvironment
-  ): Unit = {
-    createUnclaimedReward(
-      sv1ValidatorBackend.participantClientWithAdminToken,
-      sv1WalletClient.config.ledgerApiUser,
-      amount,
-    )
+  ): Unit = clue(s"Advance rounds until the unclaimed rewards pool holds at least $amount") {
+    val MaxRoundsToFundUnclaimedRewardsPool = 10
+
+    def poolAmount(): BigDecimal =
+      sv1Backend.appState.dsoStore
+        .listUnclaimedRewards(PageLimit.tryCreate(100))
+        .futureValue
+        .map(reward => BigDecimal(reward.payload.amount))
+        .sum
+    Iterator
+      .range(0, MaxRoundsToFundUnclaimedRewardsPool)
+      .takeWhile(_ => poolAmount() < amount)
+      .foreach(_ => advanceRoundsByOneTickViaAutomation())
     waitForSv1UnclaimedRewards(amount)
   }
 
