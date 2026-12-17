@@ -1,6 +1,7 @@
 // Copyright © Splice contributors
 
 /* eslint-disable @typescript-eslint/no-require-imports */
+/* global require:readonly */
 
 require('esbuild').build({
   entryPoints: ['./src/test/generate-load.ts'],
