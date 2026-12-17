@@ -3,6 +3,7 @@
 import {
   Auth0Client,
   auth0UserNameEnvVarSource,
+  CloudSqlConfig,
   DecentralizedSynchronizerMigrationConfig,
   DomainMigrationIndex,
   ExactNamespace,
@@ -59,6 +60,11 @@ export async function installCantonComponents(
     throw new Error(`Migration ${migrationId} not found in migration config`);
   }
   const physicalSynchronizerConfig = svConfig.physicalSynchronizers[migrationId];
+  // Legacy synchronizers only serve reads of historical data, so run their DBs on a cheap instance
+  const cloudSqlConfigFor = (cloudSqlConfig: CloudSqlConfig): CloudSqlConfig =>
+    migrationConfig.isLegacy(migrationId) || !migrationConfig.isStillRunning(migrationId)
+      ? { ...cloudSqlConfig, tier: 'db-custom-2-7680', enterprisePlus: false }
+      : cloudSqlConfig;
   const version = isActiveMigration
     ? (svConfig.versionOverride ?? migrationInfo.version)
     : migrationInfo.version;
@@ -69,7 +75,7 @@ export async function installCantonComponents(
       `mediator-${migrationId}-pg`,
       `mediator-pg`,
       version,
-      physicalSynchronizerConfig.mediator.cloudSql,
+      cloudSqlConfigFor(physicalSynchronizerConfig.mediator.cloudSql),
       physicalSynchronizerConfig.mediator.splicePostgres,
       true,
       {
@@ -85,7 +91,7 @@ export async function installCantonComponents(
       `sequencer-${migrationId}-pg`,
       `sequencer-pg`,
       version,
-      physicalSynchronizerConfig.sequencer.cloudSql,
+      cloudSqlConfigFor(physicalSynchronizerConfig.sequencer.cloudSql),
       physicalSynchronizerConfig.sequencer.splicePostgres,
       true,
       { isActive: migrationStillRunning, migrationId, disableProtection }
@@ -96,7 +102,7 @@ export async function installCantonComponents(
         `sequencer-bft-${migrationId}-pg`,
         `sequencer-bft-pg`,
         version,
-        physicalSynchronizerConfig.cantonBft.cloudSql,
+        cloudSqlConfigFor(physicalSynchronizerConfig.cantonBft.cloudSql),
         physicalSynchronizerConfig.cantonBft.splicePostgres,
         true,
         { isActive: migrationStillRunning, migrationId, disableProtection }
