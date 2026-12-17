@@ -606,7 +606,7 @@ def main() -> int:
         urls = [u.strip().rstrip("/") for u in args.scans.split(",") if u.strip()]
     else:
         seed = ScanClient(NETWORKS.get(args.network, args.network), args)
-        dso = seed.request("GET", "/v0/dso")
+        dso = seed.request("GET", "/v1/dso")
         if dso is None:
             log.error("%s: no DSO info found", seed.url)
             return 1

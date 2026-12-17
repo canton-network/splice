@@ -60,7 +60,6 @@ import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
   DomainRecordTimeRange,
-  DsoInfo,
   DsoInfoV1,
   FactoryChoiceWithDisclosures,
   PackageQualifiedName,
@@ -220,22 +219,6 @@ object HttpScanAppClient {
       response.dsoRulesVoteRequests
         .traverse(c => Contract.fromHttp(VoteRequest.COMPANION)(c))
         .leftMap(_.toString)
-    }
-  }
-
-  case class GetDsoInfo(headers: List[HttpHeader])
-      extends InternalBaseCommand[http.GetDsoInfoResponse, DsoInfo] {
-
-    override def submitRequest(
-        client: ScanClient,
-        headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.GetDsoInfoResponse] =
-      client.getDsoInfo(headers)
-
-    override def handleOk()(implicit
-        decoder: TemplateJsonDecoder
-    ) = { case http.GetDsoInfoResponse.OK(response) =>
-      DsoInfo.fromHttp(response)
     }
   }
 

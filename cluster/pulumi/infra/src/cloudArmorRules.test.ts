@@ -25,7 +25,7 @@ const otherDnsName = 'scratchd.global.canton.network.digitalasset.com';
 
 const scanRateLimits = {
   rateLimits: {
-    '/api/scan/v0/dso': { name: 'dso', type: 'limited' },
+    '/api/scan/v1/dso': { name: 'dso', type: 'limited' },
     '/registry/metadata/v1/info': { name: 'info', type: 'limited' },
     // not externally reachable, so extractPathPrefixes drops it
     '/api/sv/v0/dso': { name: 'sv-dso', type: 'limited' },
@@ -115,8 +115,8 @@ describe('allowedPathsCondition', () => {
       allowedPathsCondition('publicScan', scanRateLimits, '/api/scan', true)
     );
 
-    expect(matches('/api/scan/v0/dso')).toBe(true);
-    expect(matches('/api/scan/v0/dso/extra')).toBe(true);
+    expect(matches('/api/scan/v1/dso')).toBe(true);
+    expect(matches('/api/scan/v1/dso/extra')).toBe(true);
     expect(matches('/api/scan/v0/not-rate-limited')).toBe(false);
     expect(matches('/registry/metadata/v1/info')).toBe(false);
   });
@@ -126,7 +126,7 @@ describe('allowedPathsCondition', () => {
       allowedPathsCondition('tokenRegistry', scanRateLimits, '/registry', true)
     );
     expect(matches('/registry/metadata/v1/info')).toBe(true);
-    expect(matches('/api/scan/v0/dso')).toBe(false);
+    expect(matches('/api/scan/v1/dso')).toBe(false);
   });
 
   test('does not narrow when restrictToRateLimitedPaths is false', () => {
@@ -138,7 +138,7 @@ describe('allowedPathsCondition', () => {
     expect(matches('/com.digitalasset.canton.sequencer.api.v30.SequencerService/Subscribe')).toBe(
       true
     );
-    expect(matches('/api/scan/v0/dso')).toBe(true);
+    expect(matches('/api/scan/v1/dso')).toBe(true);
   });
 
   test('falls back to a prefix match when no rate limited path is under the prefix', () => {
@@ -146,7 +146,7 @@ describe('allowedPathsCondition', () => {
       allowedPathsCondition('other', scanRateLimits, '/api/sv', true)
     );
     expect(matches('/api/sv/v0/dso')).toBe(true);
-    expect(matches('/api/scan/v0/dso')).toBe(false);
+    expect(matches('/api/scan/v1/dso')).toBe(false);
   });
 
   test('throws when the generated path expression is too long', () => {

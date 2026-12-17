@@ -18,7 +18,6 @@ import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAp
 import org.lfdecentralizedtrust.splice.util.{
   ChoiceContextWithDisclosures,
   ContractWithState,
-  DsoInfo,
   DsoInfoV1,
   FactoryChoiceWithDisclosures,
 }
@@ -312,14 +311,6 @@ abstract class ValidatorAppReference(
             ownerPartyIds,
             recordTimeMatch,
           )
-        )
-      }
-    }
-
-    def getDsoInfo(): DsoInfo = {
-      consoleEnvironment.run {
-        httpCommand(
-          HttpScanProxyAppClient.GetDsoInfo
         )
       }
     }
