@@ -48,6 +48,10 @@ export class DecentralizedSynchronizerMigrationConfig {
     return this.runningMigrations().some(info => info.id == id);
   }
 
+  isLegacy(id: DomainMigrationIndex): boolean {
+    return this.legacy?.id === id || this.additionalLegacy.some(info => info.id === id);
+  }
+
   get allMigrations(): MigrationInfo[] {
     return this.runningMigrations().concat(this.archived);
   }
