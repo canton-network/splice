@@ -59,6 +59,12 @@ class BulkStorageReader(
     }
   }
 
+  def getCommittedObjectsForAcsSnapshotAt(
+      timestamp: CantonTimestamp,
+      storageEncodings: NonEmptyList[ScanStorageConfig.Encoding],
+  ): Future[AcsSnapshotObjects] =
+    getAcsSnapshotObjects(timestamp, committedS3Connection, storageConfig, storageEncodings)
+
   def getTimestampOfStagingAcsSnapshotAfter(
       afterTimestamp: CantonTimestamp
   )(implicit tc: TraceContext, ec: ExecutionContext): Future[Option[CantonTimestamp]] = {

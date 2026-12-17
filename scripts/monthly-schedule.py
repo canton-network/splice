@@ -36,7 +36,7 @@ NETWORK_MAINNET = "MainNet"
 ACTIVITY_WEEKLY = "Weekly Upgrades"
 ACTIVITY_DAML = "Splice Daml Model Effectivity"
 ACTIVITY_LSU = "Protocol Upgrades (LSU)"
-ACTIVITY_CONFIG = "Configuration Change"
+ACTIVITY_CONFIG = "Other Network Configuration Change"
 ACTIVITY_RELEASE = "Release Cadence"
 
 _BOARD_CACHE: dict[int, dict[str, Any]] = {}
@@ -76,6 +76,16 @@ def parse_args() -> argparse.Namespace:
         "--dev-only",
         action="store_true",
         help="Only create/update dev events.",
+    )
+
+    parser.add_argument(
+        "--review-final",
+        action="store_true",
+        help=(
+            "Compare the final board (MONDAY_FINAL_BOARD_ID) with the generated schedule: "
+            "create in staging only the events that are missing or deviate there, "
+            "and list the final-board items to delete by hand."
+        ),
     )
 
     args = parser.parse_args()
@@ -140,13 +150,13 @@ def required_env(name: str) -> str:
     return value.strip()
 
 
-def board_id_from_env() -> int:
-    value = required_env("MONDAY_BOARD_ID")
+def board_id_from_env(name: str = "MONDAY_BOARD_ID") -> int:
+    value = required_env(name)
 
     try:
         return int(value)
     except ValueError as exc:
-        raise RuntimeError(f"MONDAY_BOARD_ID must be numeric; got {value!r}") from exc
+        raise RuntimeError(f"{name} must be numeric; got {value!r}") from exc
 
 
 def monday_request(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -668,6 +678,304 @@ def set_dependency(
     )
 
 
+@dataclass(frozen=True)
+class FinalItem:
+    """An item of the final (published) board, reduced to the fields the script sets."""
+
+    item_id: str
+    name: str
+    date: Optional[datetime.date]
+    time: str
+    network: str
+    activity: str
+    minor_versions: frozenset[str]
+    dev: bool
+    depends_on: frozenset[str]
+
+    def describe(self) -> str:
+        when = self.date.isoformat() if self.date else "no date"
+
+        if self.time:
+            when += f" {self.time} ET"
+
+        return f"item {self.item_id}: {self.name!r} ({when})"
+
+
+@dataclass
+class FinalReview:
+    """Result of comparing the final board with the generated schedule.
+
+    `keep` maps titles of events that are correct on the final board to their item there.
+    `recreate` lists the generated events that must be (re)created in staging.
+    `delete` lists final-board items to delete by hand, with the reasons why.
+    """
+
+    keep: dict[str, FinalItem]
+    recreate: list[ScheduledEvent]
+    delete: list[tuple[FinalItem, list[str]]]
+
+
+def parse_json_value(raw: Any) -> Any:
+    if not isinstance(raw, str) or raw == "":
+        return None
+
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def parse_final_item(board: dict[str, Any], item: dict[str, Any]) -> FinalItem:
+    values = {str(value["id"]): value for value in item.get("column_values", [])}
+
+    def column_value(title: str) -> dict[str, Any]:
+        result: dict[str, Any] = values.get(str(get_column(board, title)["id"]), {})
+        return result
+
+    def text(title: str) -> str:
+        return str(column_value(title).get("text") or "").strip()
+
+    def labels(title: str) -> frozenset[str]:
+        return frozenset(label.strip() for label in text(title).split(",") if label.strip())
+
+    date_json = parse_json_value(column_value(DATE_COLUMN_NAME).get("value"))
+    date: Optional[datetime.date] = None
+
+    if isinstance(date_json, dict) and date_json.get("date"):
+        date = datetime.date.fromisoformat(str(date_json["date"]))
+
+    dev_json = parse_json_value(column_value(DEV_COLUMN_NAME).get("value"))
+    dev = isinstance(dev_json, dict) and str(dev_json.get("checked")).lower() == "true"
+
+    dependency = column_value(DEPENDENCY_COLUMN_NAME)
+    linked = dependency.get("linked_item_ids")
+
+    if linked is None:
+        dependency_json = parse_json_value(dependency.get("value"))
+        pulses = dependency_json.get("linkedPulseIds", []) if isinstance(dependency_json, dict) else []
+        linked = [pulse.get("linkedPulseId") for pulse in pulses if isinstance(pulse, dict)]
+
+    return FinalItem(
+        item_id=str(item["id"]),
+        name=str(item["name"]),
+        date=date,
+        time=text(TIME_COLUMN_NAME),
+        network=text(NETWORK_COLUMN_NAME),
+        activity=text(ACTIVITY_COLUMN_NAME),
+        minor_versions=labels(VERSION_COLUMN_NAME),
+        dev=dev,
+        depends_on=frozenset(str(item_id) for item_id in linked if item_id is not None),
+    )
+
+
+def load_final_items(token: str, board_id: int, board: dict[str, Any]) -> list[FinalItem]:
+    column_ids = [
+        str(get_column(board, title)["id"])
+        for title in (
+            DATE_COLUMN_NAME,
+            TIME_COLUMN_NAME,
+            NETWORK_COLUMN_NAME,
+            ACTIVITY_COLUMN_NAME,
+            VERSION_COLUMN_NAME,
+            DEPENDENCY_COLUMN_NAME,
+            DEV_COLUMN_NAME,
+        )
+    ]
+
+    item_fields = """
+          items {
+            id
+            name
+            column_values(ids: $columnIds) {
+              id
+              text
+              value
+              ... on DependencyValue {
+                linked_item_ids
+              }
+            }
+          }
+    """
+
+    query = f"""
+    query FinalItems($boardId: [ID!]!, $columnIds: [String!]) {{
+      boards(ids: $boardId) {{
+        items_page(limit: 500) {{
+          cursor
+          {item_fields}
+        }}
+      }}
+    }}
+    """
+
+    next_query = f"""
+    query MoreFinalItems($cursor: String!, $columnIds: [String!]) {{
+      next_items_page(cursor: $cursor, limit: 500) {{
+        cursor
+        {item_fields}
+      }}
+    }}
+    """
+
+    response = monday_request(token, query, {"boardId": [board_id], "columnIds": column_ids})
+
+    boards = response.get("data", {}).get("boards", [])
+
+    if not boards:
+        raise RuntimeError(f"Board not found: {board_id}")
+
+    page = boards[0].get("items_page") or {}
+
+    raw_items: list[dict[str, Any]] = list(page.get("items", []))
+
+    cursor = page.get("cursor")
+
+    while cursor:
+        response = monday_request(token, next_query, {"cursor": cursor, "columnIds": column_ids})
+
+        page = response.get("data", {}).get("next_items_page") or {}
+
+        raw_items.extend(page.get("items", []))
+
+        cursor = page.get("cursor")
+
+    return [parse_final_item(board, item) for item in raw_items]
+
+
+def field_deviations(event: ScheduledEvent, item: FinalItem) -> list[str]:
+    """Differences in the fields the script sets, except the dependency (see review_final_board)."""
+    expected_time = EVENT_TIME_LABEL if event.timed else ""
+
+    checks: list[tuple[str, str, str]] = [
+        (DATE_COLUMN_NAME, item.date.isoformat() if item.date else "", event.date.isoformat()),
+        (TIME_COLUMN_NAME, item.time, expected_time),
+        (NETWORK_COLUMN_NAME, item.network, event.network),
+        (ACTIVITY_COLUMN_NAME, item.activity, event.activity),
+        (VERSION_COLUMN_NAME, ", ".join(sorted(item.minor_versions)), event.minor_version),
+        (DEV_COLUMN_NAME, "checked" if item.dev else "unchecked", "checked" if event.dev else "unchecked"),
+    ]
+
+    return [
+        f"{column} is {actual or '(empty)'!r}, expected {expected or '(empty)'!r}"
+        for column, actual, expected in checks
+        if actual != expected
+    ]
+
+
+def review_final_board(
+    version: str, events: list[ScheduledEvent], items: list[FinalItem]
+) -> FinalReview:
+    """Compare the final board with the generated events.
+
+    An event is kept if exactly the generated title exists on the final board with matching fields
+    (any further items with that title are duplicates to delete); otherwise it is recreated in staging
+    and all final items with its title are to be deleted. Events linked by a dependency are kept or
+    recreated together, so that the dependency can be set within one board. Final items labeled with
+    `version` and one of the activities the script generates, but without a generated title, are to
+    be deleted as well.
+    """
+    items_by_name: dict[str, list[FinalItem]] = {}
+
+    for item in items:
+        items_by_name.setdefault(item.name, []).append(item)
+
+    events_by_title = {event.title: event for event in events}
+
+    keep: dict[str, FinalItem] = {}
+
+    reasons: dict[str, list[str]] = {}
+
+    for event in events:
+        matches = items_by_name.get(event.title, [])
+
+        for item in matches:
+            deviations = field_deviations(event, item)
+
+            if not deviations and event.title not in keep:
+                keep[event.title] = item
+
+            else:
+                reasons[item.item_id] = deviations or ["duplicate of a correct item with the same name"]
+
+    def replace(title: str, reason: str) -> None:
+        reasons[keep.pop(title).item_id] = [reason]
+
+    changed = True
+
+    while changed:
+        changed = False
+
+        for event in events:
+            if not event.depends_on:
+                continue
+
+            kept = keep.get(event.title)
+
+            dependency = keep.get(event.depends_on)
+
+            if kept and dependency and kept.depends_on != {dependency.item_id}:
+                replace(
+                    event.title,
+                    f"{DEPENDENCY_COLUMN_NAME} does not link exactly item {dependency.item_id}",
+                )
+
+            elif kept and not dependency:
+                replace(event.title, f"its dependency {event.depends_on!r} is recreated in staging")
+
+            elif dependency and not kept:
+                replace(event.depends_on, f"its dependent {event.title!r} is recreated in staging")
+
+            else:
+                continue
+
+            changed = True
+
+    activities = {event.activity for event in events}
+
+    dev_flags = {event.dev for event in events}
+
+    for item in items:
+        if (
+            item.name not in events_by_title
+            and version in item.minor_versions
+            and item.activity in activities
+            and item.dev in dev_flags
+        ):
+            reasons[item.item_id] = [f"not an event the script generates for Splice {version}.x"]
+
+    return FinalReview(
+        keep=keep,
+        recreate=[event for event in events if event.title not in keep],
+        delete=[(item, reasons[item.item_id]) for item in items if item.item_id in reasons],
+    )
+
+
+def review_markdown(final_board: dict[str, Any], review: FinalReview) -> str:
+    lines = [f"## Review of final board {final_board.get('name', '')!r} ({final_board.get('id', '')})", ""]
+
+    lines.append(f"Events correct on the final board: {len(review.keep)}.")
+
+    lines.append("")
+
+    lines.append(f"Events to create or update in staging: {len(review.recreate)}.")
+
+    lines.append("")
+
+    for event in review.recreate:
+        lines.append(f"- {event.title} ({describe_event(event)})")
+
+    lines.append("")
+
+    lines.append(f"Items to delete manually from the final board: {len(review.delete)}.")
+
+    lines.append("")
+
+    for item, item_reasons in review.delete:
+        lines.append(f"- {item.describe()}: " + "; ".join(item_reasons))
+
+    return "\n".join(lines) + "\n"
+
+
 def make_schedule(version: str, canton_version: str, month: str) -> list[ScheduledEvent]:
     events: list[ScheduledEvent] = []
 
@@ -955,6 +1263,9 @@ def main() -> None:
     if args.dev_only:
         print("DEV ONLY — only dev events are created/updated.")
 
+    if args.review_final:
+        print("REVIEW FINAL — only events missing or deviating on the final board are created/updated.")
+
     board, group_id = preflight(token, board_id, group_name)
 
     print(f"Board name: {board.get('name', '')}")
@@ -972,6 +1283,23 @@ def main() -> None:
 
     if args.dry_run:
         write_calendar(args.version, args.canton_version, args.month, events)
+
+    review_summary: Optional[str] = None
+
+    if args.review_final:
+        final_board_id = board_id_from_env("MONDAY_FINAL_BOARD_ID")
+
+        final_board = get_board(token, final_board_id)
+
+        print(f"Final board: {final_board_id} ({final_board.get('name', '')})")
+
+        review = review_final_board(
+            args.version, events, load_final_items(token, final_board_id, final_board)
+        )
+
+        review_summary = review_markdown(final_board, review)
+
+        events = review.recreate
 
     item_ids_by_title: dict[str, str] = {}
 
@@ -1019,9 +1347,22 @@ def main() -> None:
 
     if args.dry_run:
         print("SKIPPED: Website update trigger (dry run)")
+    elif not events:
+        print("SKIPPED: Website update trigger (nothing changed in staging)")
     else:
         trigger_website_update()
         print("TRIGGERED: Website update")
+
+    if review_summary is not None:
+        print()
+
+        print(review_summary)
+
+        summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(review_summary)
 
     print("Done.")
 
