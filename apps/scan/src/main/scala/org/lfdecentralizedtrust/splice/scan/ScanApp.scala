@@ -83,6 +83,10 @@ import org.lfdecentralizedtrust.splice.scan.store.bulk.{
   UpdateHistoryLoadFromBulkStorage,
 }
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.{
+  DsoRulesStoreBackfilling,
+  UpdateHistoryDsoRulesSource,
+}
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
   BftPeerVotesSource,
   UpdateHistoryVotesSource,
@@ -338,6 +342,26 @@ class ScanApp(
         kvStore,
         loggerFactory,
       )
+      dsoRulesStoreBackfillingService = Option.when(config.dsoRulesStoreBackfillingEnabled) {
+        new DsoRulesStoreBackfilling(
+          config.dsoRulesStoreBackfillingPollingInterval,
+          config.dsoRulesStoreBackfillingPageSize,
+          config.isFirstSv,
+          config.dsoRulesStoreBackfillingMaxLocalHistory,
+          new UpdateHistoryDsoRulesSource(
+            updateHistory,
+            store.key.dsoParty,
+            config.dsoRulesStoreBackfillingWindow.asJava,
+            loggerFactory,
+          ),
+          dsoRulesStore,
+          loggerFactory,
+        ).asPekkoRetryingService(
+          config.automation,
+          new WallClock(retryProvider.timeouts, loggerFactory),
+          retryProvider,
+        )
+      }
       votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
         new BftPeerVotesSource(
           new PeerBftScanConnection(
@@ -701,6 +725,7 @@ class ScanApp(
         votesStoreBackfillingService,
         votesPeerSource,
         dsoRulesStore,
+        dsoRulesStoreBackfillingService,
         historyStart,
         verdictAutomation,
         scanEventStore,
@@ -803,6 +828,7 @@ object ScanApp {
       votesStoreBackfillingService: Option[PekkoRetryingService[VotesStoreBackfilling.Step]],
       votesPeerSource: Option[BftPeerVotesSource],
       dsoRulesStore: DbDsoRulesStore,
+      dsoRulesStoreBackfillingService: Option[PekkoRetryingService[DsoRulesStoreBackfilling.Step]],
       historyStart: ScanHistoryStart,
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
@@ -824,6 +850,7 @@ object ScanApp {
           cleanups ++
           bulkStorage.toList ++
           votesStoreBackfillingService.toList ++
+          dsoRulesStoreBackfillingService.toList ++
           votesPeerSource.toList ++
           Seq(
             automation,

@@ -42,6 +42,7 @@ import org.lfdecentralizedtrust.splice.util.{
   DomainRecordTimeRange,
   EventId,
   LegacyOffset,
+  PackageQualifiedName,
   ValueJsonCodecProtobuf as ProtobufCodec,
 }
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
@@ -1485,6 +1486,117 @@ class UpdateHistory private (
         )
       }
     }
+  }
+
+  /** The updates, other than import updates, that created a contract of the template, with a record time in
+    * `[atOrAfter, before)`, newest first.
+    *
+    * Reads the legacy table through its index on the template, and the partitioned table by scanning
+    * the partitions that contain the record times, so keep the time window small, e.g., one day.
+    */
+  def getUpdatesCreating(
+      template: PackageQualifiedName,
+      atOrAfter: CantonTimestamp,
+      before: CantonTimestamp,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[TreeUpdateWithMigrationId]] = {
+    def query(creates: String) = {
+      val transactions =
+        if (creates.endsWith("_legacy")) "update_history_transactions_legacy"
+        else "update_history_transactions"
+      // creates: updt_hist_crea_hi_tidmn_tiden_pn_rid_legacy for the legacy table, no index for the partitioned one.
+      // Distinct, so that the limit counts updates, not creates: callers take a page with fewer updates than the
+      // limit as the end of the window.
+      sql"""
+        select distinct tx.update_id, c.record_time
+        from #$creates c, #$transactions tx
+        where c.history_id = $historyId
+          and c.template_id_module_name = ${template.qualifiedName.moduleName}
+          and c.template_id_entity_name = ${template.qualifiedName.entityName}
+          and c.package_name = ${template.packageName}
+          and c.record_time >= $atOrAfter
+          and c.record_time < $before
+          and c.record_time > ${CantonTimestamp.MinValue}
+          and c.update_row_id = tx.row_id
+          and tx.record_time = c.record_time
+        order by c.record_time desc
+        limit ${limit.limit}
+        """
+    }
+    for {
+      updateIds <- MonadUtil
+        .sequentialTraverse(
+          historyTablesToQuery("update_history_creates", Some(atOrAfter), Some(before))
+        )(table =>
+          storage.query(
+            query(table).toActionBuilder.as[(String, CantonTimestamp)],
+            "getUpdatesCreating",
+          )
+        )
+        .map(_.flatten.distinct.sortBy { case (_, recordTime) => recordTime }.reverse)
+      updates <- MonadUtil.sequentialTraverse(updateIds.take(limit.limit)) { case (updateId, _) =>
+        getUpdate(updateId).map(
+          _.getOrElse(
+            throw new IllegalStateException(
+              s"Update $updateId that created a ${template} is not in the update history"
+            )
+          )
+        )
+      }
+    } yield updates
+  }
+
+  /** The import updates, rewritten like in [[getImportUpdates]], of the creates of the template,
+    * of all migrations, oldest migration first. The creates of all other templates are not read.
+    * There are as many as there are migrations, if the template is a singleton.
+    *
+    * Import updates are in the legacy table if there is one, which has an index on the template.
+    */
+  def getImportUpdatesCreating(
+      template: PackageQualifiedName
+  )(implicit tc: TraceContext): Future[Seq[TreeUpdateWithMigrationId]] = {
+    val creates =
+      historyTableContainingRecordTime("update_history_creates", CantonTimestamp.MinValue)
+    val transactions =
+      historyTableContainingRecordTime("update_history_transactions", CantonTimestamp.MinValue)
+    val query =
+      sql"""
+        select
+          tx.record_time,
+          tx.participant_offset,
+          tx.domain_id,
+          tx.migration_id,
+          tx.effective_at,
+          tx.workflow_id,
+          tx.command_id,
+          c.event_id,
+          c.contract_id,
+          c.created_at,
+          c.template_id_package_id,
+          c.template_id_module_name,
+          c.template_id_entity_name,
+          c.package_name,
+          c.create_arguments,
+          c.signatories,
+          c.observers,
+          c.contract_key
+        from
+          #$creates c,
+          #$transactions tx
+        where
+          c.history_id = $historyId and
+          c.template_id_module_name = ${template.qualifiedName.moduleName} and
+          c.template_id_entity_name = ${template.qualifiedName.entityName} and
+          c.package_name = ${template.packageName} and
+          c.record_time = ${CantonTimestamp.MinValue} and
+          c.update_row_id = tx.row_id
+        order by c.migration_id asc, c.contract_id asc
+         """
+    storage
+      .query(query.toActionBuilder.as[SelectFromImportUpdates], "getImportUpdatesCreating")
+      .map(
+        _.map(row => TreeUpdateWithMigrationId(decodeImportTransaction(row), row.migrationId))
+      )
   }
 
   def getUpdate(
