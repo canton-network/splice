@@ -71,8 +71,12 @@ class EventHistorySanityCheckPlugin(
   ): Unit = {
     val (founders, others) = scans.partition(_.config.isFirstSv)
     val founder = founders.loneElement
+    val dsoRules = founder.getDsoInfo().dsoRules.payload
+    val scansInDsoRules = others.filter { otherScan =>
+      dsoRules.svs.containsKey(otherScan.getSvInfo().svParty.toProtoPrimitive)
+    }
     val completeFounderHistory = paginateEventHistory(founder, None, Chain.empty).toVector
-    forAll(others) { otherScan =>
+    forAll(scansInDsoRules) { otherScan =>
       // we have to exclude all history before the otherScan was onboarded because:
       // - they will be missing verdicts for everything that happened before they joined (we don't do backfilling yet)
       // - they will have extra verdicts that do not involve the DSO party as part of onboarding, so the founder doesn't have them
