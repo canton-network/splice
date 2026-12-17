@@ -64,7 +64,7 @@ Print, in this order:
 2. What was and was not verified.
 3. The PR title (`<Suite or component>: <change>`) and the description in a `~~~` fence: what failed in two or three
    sentences (no triage-dataset references, and nothing from private sources: canton-network-internal,
-   CircleCI or GCP logs), the change, how it was verified, and as last lines
+   GCP logs), the change, how it was verified, and as last lines
    `Fixes DACH-NY/cn-test-failures#<ref>`, one per issue it fixes. The merge then closes the issues.
 
 ## 5. Follow open PRs

@@ -238,5 +238,6 @@
   },
   "name": "sv-canton.sv-migration-8",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

@@ -109,7 +109,7 @@ class UpdateHistory private (
     val updateStreamParty: PartyId,
     val backfillingRequired: BackfillingRequirement,
     internedStringStore: InternedStringStore,
-    analyzableTimeWindowDuration: NonNegativeDuration,
+    val analyzableTimeWindowDuration: NonNegativeDuration,
     override protected val loggerFactory: NamedLoggerFactory,
     enableImportUpdateBackfill: Boolean,
     metrics: HistoryMetrics,

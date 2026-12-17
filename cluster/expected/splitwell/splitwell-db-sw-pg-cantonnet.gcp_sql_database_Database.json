@@ -6,5 +6,6 @@
   },
   "name": "splitwell-db-sw-pg-cantonnet",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/database:Database"
 }

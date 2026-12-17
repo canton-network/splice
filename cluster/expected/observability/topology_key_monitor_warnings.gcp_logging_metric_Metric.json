@@ -26,5 +26,6 @@
   },
   "name": "topology_key_monitor_warnings",
   "provider": "",
+  "transforms": [],
   "type": "gcp:logging/metric:Metric"
 }

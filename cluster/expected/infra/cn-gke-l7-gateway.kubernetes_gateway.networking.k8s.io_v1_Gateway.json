@@ -56,5 +56,6 @@
   },
   "name": "cn-gke-l7-gateway",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:gateway.networking.k8s.io/v1:Gateway"
 }

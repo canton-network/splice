@@ -200,5 +200,6 @@
   },
   "name": "validator-postgres-helmless",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:apps/v1:StatefulSet"
 }

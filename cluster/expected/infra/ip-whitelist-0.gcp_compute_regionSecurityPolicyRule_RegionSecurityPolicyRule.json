@@ -22,5 +22,6 @@
   },
   "name": "ip-whitelist-0",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicyRule:RegionSecurityPolicyRule"
 }

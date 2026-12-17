@@ -65,5 +65,6 @@
   },
   "name": "sv-sequencer-bft-7-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

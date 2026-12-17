@@ -23,5 +23,6 @@
   },
   "name": "grafana-dashboards-canton",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

@@ -193,5 +193,6 @@
   },
   "name": "observability-grafana-postgres-helmless",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:apps/v1:StatefulSet"
 }

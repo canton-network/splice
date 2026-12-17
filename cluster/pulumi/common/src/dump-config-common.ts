@@ -4,6 +4,7 @@ import * as pulumi from '@pulumi/pulumi';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setMocks } from '@pulumi/pulumi/runtime/mocks';
+import { specialSecretSig, specialSigKey } from '@pulumi/pulumi/runtime/rpc';
 import { AsyncLocalStorage } from 'async_hooks';
 
 import {
@@ -29,6 +30,7 @@ export enum PulumiFunction {
   // tokens for functions being called during the test run,
   // these are of the form "package:module:function"
   GCP_GET_PROJECT = 'gcp:organizations/getProject:getProject',
+  GCP_GET_CLIENT_CONFIG = 'gcp:organizations/getClientConfig:getClientConfig',
   GCP_GET_SUB_NETWORK = 'gcp:compute/getSubnetwork:getSubnetwork',
   GCP_GET_SECRET_VERSION = 'gcp:secretmanager/getSecretVersion:getSecretVersion',
   GCP_GET_CLUSTER = 'gcp:container/getCluster:getCluster',
@@ -182,6 +184,33 @@ export function withDumpConfigStack<T>(stack: string, f: () => T): T {
   return dumpConfigStack.run(stack, f);
 }
 
+// Since @pulumi/pulumi 3.2xx, mocks receive a secret whose value is unknown during preview (e.g. the
+// result of an output invoke that depends on another resource) as a bare `{ [sig]: secret }` object
+// instead of omitting it. Returning it as resource state fails deserialization, and older SDKs dropped
+// such values, so drop them here as well to keep the dumped resources unchanged.
+function dropUnknownSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(dropUnknownSecrets);
+  } else if (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    // Only descend into plain objects: resources and outputs must keep their prototype.
+    const record = value as Record<string, unknown>;
+    if (record[specialSigKey] === specialSecretSig && record.value === undefined) {
+      return undefined;
+    }
+    return Object.fromEntries(
+      Object.entries(record)
+        .map(([key, v]) => [key, dropUnknownSecrets(v)])
+        .filter(([, v]) => v !== undefined)
+    );
+  } else {
+    return value;
+  }
+}
+
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sortKeys);
@@ -278,10 +307,14 @@ export async function initDumpConfig({
 
   await setMocks(
     {
-      newResource: function (args: pulumi.runtime.MockResourceArgs): {
+      newResource: function (mockArgs: pulumi.runtime.MockResourceArgs): {
         id: string;
         state: any;
       } {
+        const args = {
+          ...mockArgs,
+          inputs: dropUnknownSecrets(mockArgs.inputs) as Record<string, any>,
+        };
         writeResource(args);
 
         switch (args.type) {
@@ -310,6 +343,8 @@ export async function initDumpConfig({
             };
           case PulumiFunction.GCP_GET_PROJECT:
             return { ...args.inputs, name: projectName, projectId: projectName };
+          case PulumiFunction.GCP_GET_CLIENT_CONFIG:
+            return { ...args.inputs, id: projectName, project: projectName };
           case PulumiFunction.GCP_GET_SUB_NETWORK:
             if (args.inputs.name === `cn-${stackName}net-subnet`) {
               return { ...args.inputs, id: 'subnet-id' };

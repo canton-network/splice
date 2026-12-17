@@ -6,5 +6,6 @@
   },
   "name": "circleci-roles/logging.privateLogViewer-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

@@ -39,5 +39,6 @@
   },
   "name": "natDroppedSentPacketsAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

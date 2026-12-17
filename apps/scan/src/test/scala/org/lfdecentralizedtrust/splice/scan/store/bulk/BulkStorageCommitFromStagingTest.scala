@@ -4,7 +4,6 @@
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
-import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.logging.{LogEntry, SuppressionRule}
@@ -147,8 +146,9 @@ class BulkStorageCommitFromStagingTest
     }
 
     "check more objects than one request may carry in batches, and commit them all" in {
+      val checksumsPerRequest = 10
       val (stagingS3Connection, committedS3Connection, objsWithDigests) =
-        setupTest(HttpRequestLimits.MaxRequestArrayItems + 1, bucketPrefix = "batched-")
+        setupTest(checksumsPerRequest + 1, bucketPrefix = "batched-")
 
       val mockScanConnections = new MockScanConnections(objsWithDigests)
       mockScanConnections.scansAgreeOnRequestedKeys()
@@ -158,16 +158,13 @@ class BulkStorageCommitFromStagingTest
         committedS3Connection,
         objsWithDigests,
         mockScanConnections,
-        config = appConfig.copy(
-          maxParallelObjectCopy = PositiveInt.tryCreate(50),
-          maxParallelObjectDelete = PositiveInt.tryCreate(50),
-        ),
+        checksumsPerRequest = checksumsPerRequest,
       )
 
-      triggerCopyFlowAndAssertCompletion(flow, completionTimeout = 20.seconds)
+      triggerCopyFlowAndAssertCompletion(flow)
 
       withClue(s"largest checksums request for ${objsWithDigests.size} objects: ") {
-        mockScanConnections.largestRequest.get() shouldBe HttpRequestLimits.MaxRequestArrayItems
+        mockScanConnections.largestRequest.get() shouldBe checksumsPerRequest
       }
       clue("Staging is empty and every object is in committed with its checksum") {
         stagingS3Connection.listObjects.futureValue.contents().asScala shouldBe empty
@@ -573,6 +570,7 @@ class BulkStorageCommitFromStagingTest
         objsWithDigests: Seq[ObjectKeyAndChecksum],
         mockScanConnections: MockScanConnections,
         config: BulkStorageConfig = appConfig,
+        checksumsPerRequest: Int = HttpRequestLimits.MaxRequestArrayItems,
     ) = {
       new BulkStorageCommitFromStaging[String](
         stagingS3Connection,
@@ -583,13 +581,13 @@ class BulkStorageCommitFromStagingTest
         config,
         mockScanConnections.peerBftConnection,
         loggerFactory,
+        checksumsPerRequest = checksumsPerRequest,
       ).getFlow
     }
   }
 
   private def triggerCopyFlowAndAssertCompletion(
-      flow: Flow[String, String, NotUsed],
-      completionTimeout: FiniteDuration = 3.seconds,
+      flow: Flow[String, String, NotUsed]
   ) = {
     val (pub, sub) = TestSource
       .probe[String]
@@ -600,7 +598,7 @@ class BulkStorageCommitFromStagingTest
     try {
       sub.request(1)
       pub.sendNext("go")
-      sub.expectNext(completionTimeout, "go")
+      sub.expectNext(3.seconds, "go")
       pub.sendComplete()
       sub.expectComplete()
     } catch {

@@ -8,5 +8,6 @@
   },
   "name": "sv",
   "provider": "",
+  "transforms": [],
   "type": "pulumi:providers:auth0"
 }

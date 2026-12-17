@@ -13,5 +13,6 @@
   },
   "name": "mock.global.canton.network.digitalasset.com",
   "provider": "",
+  "transforms": [],
   "type": "gcp:dns/recordSet:RecordSet"
 }

@@ -572,8 +572,12 @@ object BftCallExecutor {
       responses.forEach { (disagreeingResponse, scanUrls) =>
         val extraLabels = disagreementLabels(disagreeingResponse)
         scanUrls.foreach(recordConsensus(_, "disagree", extraLabels))
+        val logLevel = disagreeingResponse match {
+          case _: ExceptionFailureResponse[?] => Level.INFO
+          case _ => disagreementLogLevel
+        }
         LoggerUtil.logAtLevel(
-          disagreementLogLevel,
+          logLevel,
           s"""The following Scan URLs disagreed with consensus:
              |${scanUrls.map(url => s"  $url").mkString("\n")}
              |consensus response: $consensusResponse

@@ -37,5 +37,6 @@
   },
   "name": "loopback-service-entry-sv-da-1",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1alpha3:ServiceEntry"
 }

@@ -108,5 +108,6 @@
   },
   "name": "sv-1-participant",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

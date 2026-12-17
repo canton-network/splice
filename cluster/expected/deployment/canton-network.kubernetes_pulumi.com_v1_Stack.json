@@ -226,5 +226,6 @@
   },
   "name": "canton-network",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

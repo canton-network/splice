@@ -13,5 +13,6 @@
   },
   "name": "mock_update_history_exercises-hourly-append",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataTransferConfig:DataTransferConfig"
 }

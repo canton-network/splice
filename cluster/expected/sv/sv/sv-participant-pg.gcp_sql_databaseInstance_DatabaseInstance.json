@@ -63,5 +63,6 @@
   },
   "name": "sv-participant-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

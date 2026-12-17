@@ -1010,24 +1010,6 @@ function subcmd_cluster_set_all_maintenance_windows() {
     fi
 }
 
-# TODO(DACH-NY/canton-network-internal#417) Move this into `cluster` pulumi project
-subcommand_whitelist[cluster_enable_workload_identity]='Enable workload identity for the cluster.'
-
-function subcmd_cluster_enable_workload_identity() {
-    if gcloud container clusters describe "${GCP_CLUSTER_NAME}" --format="value(workloadIdentityConfig)" | grep -q "workloadPool"; then
-        _info "Workload identity is already enabled for the cluster."
-        return
-    fi
-
-    _info "Enabling workload identity for the cluster."
-    gcloud container clusters update "${GCP_CLUSTER_NAME}" --workload-pool="${CLOUDSDK_CORE_PROJECT}.svc.id.goog"
-
-    _info "Enabling GKE metadata on the cn-apps node pool."
-    gcloud container node-pools update cn-apps-pool \
-        --cluster "cn-${GCP_CLUSTER_BASENAME}net" \
-        --workload-metadata=GKE_METADATA
-}
-
 subcommand_whitelist[cluster_enable_http_load_balancing]='Enable http load balancing for the cluster.'
 
 function subcmd_cluster_enable_http_load_balancing() {

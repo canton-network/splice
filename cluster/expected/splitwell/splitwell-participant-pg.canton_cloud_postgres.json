@@ -53,5 +53,6 @@
   },
   "name": "splitwell-participant-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

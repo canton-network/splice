@@ -13,5 +13,6 @@
   },
   "name": "mock_scan_verdict_transaction_view_store-hourly-append",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataTransferConfig:DataTransferConfig"
 }

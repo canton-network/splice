@@ -41,5 +41,6 @@
   },
   "name": "updateCloudSQLAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

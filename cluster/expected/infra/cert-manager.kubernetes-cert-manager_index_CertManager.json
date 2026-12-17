@@ -108,5 +108,6 @@
   },
   "name": "cert-manager",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes-cert-manager:index:CertManager"
 }
