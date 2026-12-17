@@ -24,7 +24,7 @@ export function installFluentBit(): void {
   new gcp.projects.IAMMember('fluent-bit-log-writer', {
     project: GCP_PROJECT,
     role: 'roles/logging.logWriter',
-    member: pulumi.interpolate`principal://iam.googleapis.com/projects/${project.number}/locations/global/workloadPools/${GCP_PROJECT}.svc.id.goog/subject/ns/${fluentBit.logicalName}/sa/${serviceAccountName}`,
+    member: pulumi.interpolate`principal://iam.googleapis.com/projects/${project.number}/locations/global/workloadIdentityPools/${GCP_PROJECT}.svc.id.goog/subject/ns/${fluentBit.logicalName}/sa/${serviceAccountName}`,
   });
 
   const values = {
