@@ -47,7 +47,6 @@ org.lfdecentralizedtrust.splice.scan.store.QueryAcsSnapshotPaginationTokenTest
 org.lfdecentralizedtrust.splice.scan.store.ScanEventStoreTest
 org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistoryTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkObjectsAvailabilityTest
-org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageProgressMetricsTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageUpdateDecoderTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageWritersGateTest
 org.lfdecentralizedtrust.splice.scan.store.bulk.UpdateHistoryLoadFromBulkStorageTest
