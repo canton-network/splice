@@ -214,7 +214,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           enabled: false,
         },
         kubeDns: {
-          enabled: true,
+          enabled: false,
         },
         kubeProxy: {
           enabled: false,
@@ -310,7 +310,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           },
         },
         coreDns: {
-          enabled: false,
+          enabled: true,
         },
         prometheusOperator: {
           logFormat: 'json',
