@@ -8,8 +8,8 @@
   },
   "devDependencies": {
     "@daml/types": "^3.8.1",
-    "@trivago/prettier-plugin-sort-imports": "6.1.0",
-    "@types/node": "26.6.11",
+    "@trivago/prettier-plugin-sort-imports": "6.1.2",
+    "@types/node": "26.6.12",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "10.2.0",
     "msw": "^3.0.10",
