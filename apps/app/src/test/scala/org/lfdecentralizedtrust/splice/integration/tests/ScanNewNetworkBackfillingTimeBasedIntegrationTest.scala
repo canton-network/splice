@@ -279,6 +279,56 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
           sv2Own.view.filterKeys(sv2OwnWhenLoaded.contains).toMap shouldBe sv2OwnWhenLoaded
         }
       }
+
+      clue(
+        s"sv2 builds its ACS snapshots from genesis out of the loaded update history, at the same record times and with the same contracts as sv1's up to $firstOwnSegmentEnd"
+      ) {
+        eventually(timeUntilSuccess = 2.minutes) {
+          val sv1Times = snapshotTimesUpTo(sv1ScanBackend, firstOwnSegmentEnd)
+          sv1Times.lastOption shouldBe Some(firstOwnSegmentEnd)
+          snapshotTimesUpTo(sv2ScanBackend, firstOwnSegmentEnd) shouldBe sv1Times
+          forAll(sv1Times) { time =>
+            val sv1Acs = acsAt(sv1ScanBackend, time)
+            sv1Acs should not be empty
+            acsAt(sv2ScanBackend, time) shouldBe sv1Acs
+          }
+        }
+      }
+  }
+
+  private def migrationId(scan: ScanAppBackendReference): Long =
+    scan.appState.automation.updateHistory.domainMigrationId
+
+  private def snapshotTimesUpTo(
+      scan: ScanAppBackendReference,
+      upTo: CantonTimestamp,
+  ): Seq[CantonTimestamp] =
+    Seq.unfold(CantonTimestamp.MinValue) { after =>
+      scan
+        .getDateOfFirstSnapshotAfter(after, migrationId(scan))
+        .map(time => CantonTimestamp.assertFromInstant(time.toInstant))
+        .filter(_ <= upTo)
+        .map(time => (time, time))
+    }
+
+  private def acsAt(scan: ScanAppBackendReference, time: CantonTimestamp) = {
+    val fromTheFirstPage: Option[Option[String]] = Some(None)
+    Seq
+      .unfold(fromTheFirstPage) {
+        case None => None
+        case Some(after) =>
+          val page = scan
+            .getAcsSnapshotAtV2(
+              time,
+              migrationId(scan),
+              after = after,
+              pageSize = 1000,
+              damlValueEncoding = Some(ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding),
+            )
+            .getOrElse(fail(s"${scan.name} has no ACS snapshot at $time"))
+          Some((page.createdEvents, page.nextPageToken.map(Option(_))))
+      }
+      .flatten
   }
 
   /** The updates of a Scan up to and including `recordTime`, encoded as bulk

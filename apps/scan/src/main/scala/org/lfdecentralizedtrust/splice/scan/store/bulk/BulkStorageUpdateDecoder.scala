@@ -27,17 +27,20 @@ object BulkStorageUpdateDecoder {
 
   private val encoding = ScanStorageConfig.Encoding.ProtobufJson
 
-  private val objectIndex = (".*" + "updates_" + encoding.key + "_(\\d+)\\.zstd").r
-
   /** The `protobuf_json` update objects among `keys`, in the order they were
     * written. The index in the object key is not zero-padded, so it is compared
     * as a number.
     */
   def protobufJsonObjectsInOrder(keys: Seq[String]): Seq[String] =
+    objectsInOrder("updates", keys)
+
+  private[bulk] def objectsInOrder(prefix: String, keys: Seq[String]): Seq[String] = {
+    val objectIndex = (".*" + prefix + "_" + encoding.key + "_(\\d+)\\.zstd").r
     keys
       .collect { case key @ objectIndex(index) => (BigInt(index), key) }
       .sortBy(_._1)
       .map(_._2)
+  }
 
   /** Decodes the updates in one object, streaming: the object is not held in
     * memory as a whole.
@@ -53,6 +56,14 @@ object BulkStorageUpdateDecoder {
       maxLineBytes: Int,
       readTimeout: FiniteDuration,
   )(implicit mat: Materializer): Source[TreeUpdateWithMigrationId, NotUsed] =
+    decodeLines(objectKey, compressed, maxLineBytes, readTimeout)(decodeLine)
+
+  private[bulk] def decodeLines[T](
+      objectKey: String,
+      compressed: Source[ByteString, ?],
+      maxLineBytes: Int,
+      readTimeout: FiniteDuration,
+  )(decode: (String, Long, String) => T)(implicit mat: Materializer): Source[T, NotUsed] =
     Source
       .lazySource { () =>
         val compressedStream = compressed.runWith(StreamConverters.asInputStream(readTimeout))
@@ -69,7 +80,7 @@ object BulkStorageUpdateDecoder {
       }
       .via(Framing.delimiter(ByteString("\n"), maxLineBytes, allowTruncation = false))
       .zipWithIndex
-      .map { case (line, index) => decodeLine(objectKey, index + 1, line.utf8String) }
+      .map { case (line, index) => decode(objectKey, index + 1, line.utf8String) }
       .mapMaterializedValue(_ => NotUsed)
 
   private def decodeLine(

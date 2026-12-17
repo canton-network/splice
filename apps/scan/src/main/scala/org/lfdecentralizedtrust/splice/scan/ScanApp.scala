@@ -78,6 +78,7 @@ import org.lfdecentralizedtrust.splice.scan.store.{
 }
 import org.lfdecentralizedtrust.splice.PekkoRetryingService
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  AcsSnapshotSeed,
   BulkStorage,
   UpdateHistoryLoadFromBulkStorage,
 }
@@ -317,10 +318,12 @@ class ScanApp(
         hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
         kvProvider,
       )
+      acsSnapshotSeedProgress = new AcsSnapshotSeed.Progress(kvProvider, updateHistory.historyId)
       historyReadiness = new ScanHistoryReadiness(
         updateHistory,
         historyStart,
         updateHistoryLoadProgress,
+        acsSnapshotSeedProgress,
       )
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
@@ -465,6 +468,8 @@ class ScanApp(
         packageVersionSupport,
         historyReadiness,
         kvStore,
+        bulkStorage.map(_.acsSnapshotSeed),
+        acsSnapshotSeedProgress,
       )
       _ = automation.registerHistoryStartTrigger(historyStart)
       _ = bulkStorage
