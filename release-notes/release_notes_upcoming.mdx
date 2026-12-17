@@ -23,6 +23,8 @@
       Scans that hold update history from before Splice 0.10.4 load nothing. Other SVs with bulk storage, apart from
       the founding SV, stop backfilling update history from other SVs.
       A Scan with only one of the two bulk storage buckets configured runs without bulk storage, and logs a warning.
+    - The bulk storage progress metrics (`splice_history_bulk_storage_latest_*`) now show the stored progress soon
+      after a Scan restart, instead of staying at the minimum timestamp until the next segment or snapshot is written.
 
 ## Upcoming for next minor release (template):
 
