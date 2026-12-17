@@ -342,7 +342,12 @@ export async function initDumpConfig({
               result: `base64-decoded-mock`,
             };
           case PulumiFunction.GCP_GET_PROJECT:
-            return { ...args.inputs, name: projectName, projectId: projectName };
+            return {
+              ...args.inputs,
+              name: projectName,
+              projectId: projectName,
+              number: '123456789012',
+            };
           case PulumiFunction.GCP_GET_CLIENT_CONFIG:
             return { ...args.inputs, id: projectName, project: projectName };
           case PulumiFunction.GCP_GET_SUB_NETWORK:

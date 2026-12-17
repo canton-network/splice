@@ -1,10 +1,13 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
+import * as pulumi from '@pulumi/pulumi';
 import {
   appsKubernetesScheduling,
   CLUSTER_NAME,
   exactNamespace,
+  GCP_PROJECT,
   GCP_REGION,
   infraAndAppsKubernetesSchedulingForDaemonSets,
   infraKubernetesScheduling,
@@ -13,9 +16,23 @@ import {
 export function installFluentBit(): void {
   // GCP does not allow configuring the fluent-bit instance it deploys. So we disable GCP's fluent-bit instance for workloads and install our own that
   const fluentBit = exactNamespace('fluent-bit');
+  const serviceAccountName = 'fluent-bit';
+
+  // The node pools run the GKE metadata server (workload identity), so fluent-bit authenticates to Cloud Logging as
+  // its Kubernetes service account instead of the node's service account. Grant that identity the log writer role.
+  const project = gcp.organizations.getProjectOutput({ projectId: GCP_PROJECT });
+  new gcp.projects.IAMMember('fluent-bit-log-writer', {
+    project: GCP_PROJECT,
+    role: 'roles/logging.logWriter',
+    member: pulumi.interpolate`principal://iam.googleapis.com/projects/${project.number}/locations/global/workloadPools/${GCP_PROJECT}.svc.id.goog/subject/ns/${fluentBit.logicalName}/sa/${serviceAccountName}`,
+  });
 
   const values = {
     ...infraAndAppsKubernetesSchedulingForDaemonSets,
+    serviceAccount: {
+      create: true,
+      name: serviceAccountName,
+    },
     config: {
       inputs: [
         // Input config is roughly copied from the default GCP config available from `kubectl get configmap -n kube-system fluentbit-gke-config-v1.4.0 -o yaml`
