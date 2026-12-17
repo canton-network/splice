@@ -293,8 +293,10 @@ class TokenStandardCliIntegrationTest
       }
     }
     val cwd = new java.io.File("token-standard/cli")
-    // npm ci (CI's install) is required for anything to run
-    Process(Seq("npm", "ci"), cwd).!(logProcessor)
+    // npm ci (CI's install) is required for anything to run. It must run in the workspace root:
+    // started in the cli workspace it removes the root's own dependencies, which the generated
+    // OpenAPI clients need.
+    Process(Seq("npm", "ci"), new java.io.File("token-standard")).!(logProcessor)
 
     val exitCode = Process(args, cwd).!(logProcessor)
 

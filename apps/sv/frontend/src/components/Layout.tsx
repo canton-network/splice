@@ -100,14 +100,18 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     end: false,
     badgeCount: actionsPending?.length,
   };
-  // TODO(#8299): add nav links to the read-only operator pages (DSO info, Amulet price) in dApp
-  // mode; the Validators page stays operator-only.
+  const amuletPriceLink: SvNavLinkItem = {
+    name: `${config.spliceInstanceNames.amuletName} Price`,
+    path: '/amulet-price',
+  };
+  // dApp mode starts on Governance and shows the other pages read-only; the Validators page
+  // (onboarding secrets) is for the node operator only.
   const navLinks: SvNavLinkItem[] = dappMode
-    ? [governanceLink]
+    ? [governanceLink, { name: 'Global Synchronizer Information', path: '/dso' }, amuletPriceLink]
     : [
         { name: 'Global Synchronizer Information', path: '/dso', alsoActiveFor: ['/'] },
         governanceLink,
-        { name: `${config.spliceInstanceNames.amuletName} Price`, path: '/amulet-price' },
+        amuletPriceLink,
         { name: 'Validators', path: '/validator-onboarding' },
       ];
 

@@ -23,7 +23,7 @@
         "hour": 8
       },
       "protected": true,
-      "tier": "sequencer-override-tier"
+      "tier": "db-custom-2-7680"
     },
     "defaultUserName": "cnadmin",
     "deletionProtection": true,
@@ -55,5 +55,6 @@
   },
   "name": "sv-da-1-sequencer-6-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

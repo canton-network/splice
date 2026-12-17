@@ -194,7 +194,7 @@ class SV1Initializer(
         reconnectOnSynchronizerConfigurationChange =
           config.parameters.enabledFeatures.reconnectOnSynchronizerConfigurationChange,
         overwriteExistingConnection =
-          false, // The validator will manage sequencer connections after initial setup
+          false, // LocalSequencerConnectionsTrigger manages sequencer connections after initial setup
         retryFor = RetryFor.WaitingOnInitDependency,
       )
       _ = logger.info("Participant connected to domain")

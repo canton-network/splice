@@ -81,11 +81,6 @@
           }
         },
         "participantAddress": "participant",
-        "participantClient": {
-          "adminApi": {
-            "disableAuth": false
-          }
-        },
         "participantIdentitiesDumpPeriodicBackup": {
           "backupInterval": "10m",
           "location": {
@@ -150,5 +145,6 @@
   },
   "name": "splitwell-validator-splitwell",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

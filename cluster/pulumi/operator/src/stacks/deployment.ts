@@ -7,7 +7,7 @@ import { Secret } from '@pulumi/kubernetes/core/v1';
 import { spliceEnvConfig } from '../../../common/src/config/envConfig';
 import { flux } from '../flux';
 import { namespace } from '../namespace';
-import { operator } from '../operator';
+import { operator, operatorCrdUpdate } from '../operator';
 
 export function installDeploymentStack(reference: GitFluxRef, envRefs: EnvRefs): void {
   const credentialsSecret = new Secret('operator-gke-credentials', {
@@ -29,6 +29,6 @@ export function installDeploymentStack(reference: GitFluxRef, envRefs: EnvRefs):
     envRefs,
     credentialsSecret,
     {},
-    [operator, flux]
+    [operator, operatorCrdUpdate, flux]
   );
 }

@@ -42,6 +42,7 @@ import org.lfdecentralizedtrust.splice.util.{
   DomainRecordTimeRange,
   EventId,
   LegacyOffset,
+  PackageQualifiedName,
   ValueJsonCodecProtobuf as ProtobufCodec,
 }
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
@@ -109,7 +110,7 @@ class UpdateHistory private (
     val updateStreamParty: PartyId,
     val backfillingRequired: BackfillingRequirement,
     internedStringStore: InternedStringStore,
-    analyzableTimeWindowDuration: NonNegativeDuration,
+    val analyzableTimeWindowDuration: NonNegativeDuration,
     override protected val loggerFactory: NamedLoggerFactory,
     enableImportUpdateBackfill: Boolean,
     metrics: HistoryMetrics,
@@ -135,6 +136,7 @@ class UpdateHistory private (
   private val state = new AtomicReference[State](State.empty())
 
   def lastIngestedRecordTime: Option[CantonTimestamp] = state.get().lastIngestedRecordTime
+  def analyzableTimeWindowIsUnlimited: Boolean = !analyzableTimeWindowDuration.duration.isFinite
   def startAnalyzableTimeWindow: Option[CantonTimestamp] =
     lastIngestedRecordTime.flatMap { latestRecordTime =>
       Option.when(analyzableTimeWindowDuration.duration.isFinite) {
@@ -1016,12 +1018,38 @@ class UpdateHistory private (
     logger.info(
       s"Deleting updates before $recordTime on domain $synchronizerId from store $storeName with id $historyId"
     )
-    val filterCondition = sql"""
+    deleteUpdatesWhere(sql"""
       domain_id = $synchronizerId and
       migration_id = $migrationId and
       history_id = $historyId and
-      record_time < $recordTime"""
+      record_time < $recordTime""")
+  }
 
+  /** Deletes the updates of all synchronizers that have a record time before
+    * `before.timestamp` and a migration id up to and including
+    * `before.migrationId`. The import updates of later migration ids, which
+    * have the minimal record time, stay. Like [[deleteUpdatesBefore]], only
+    * from the partitioned tables.
+    */
+  def deleteEarlierUpdates(
+      before: TimestampWithMigrationId
+  )(implicit tc: TraceContext): Future[Unit] = {
+    logger.info(
+      s"Deleting updates before ${before.timestamp} of migrations up to ${before.migrationId} from store $storeName with id $historyId"
+    )
+    // Partition pruning on record_time limits it to the partitions before
+    // before.timestamp. In each, an index on (history_id, migration_id, ...)
+    // finds the rows, or, in a partition whose rows of this history all go,
+    // any index on history_id.
+    deleteUpdatesWhere(sql"""
+      history_id = $historyId and
+      migration_id <= ${before.migrationId} and
+      record_time < ${before.timestamp}""")
+  }
+
+  private def deleteUpdatesWhere(
+      filterCondition: SQLActionBuilder
+  )(implicit tc: TraceContext): Future[Unit] = {
     val deleteAction = for {
       numCreates <- (
         sql"delete from update_history_creates where " ++ filterCondition
@@ -1458,6 +1486,117 @@ class UpdateHistory private (
         )
       }
     }
+  }
+
+  /** The updates, other than import updates, that created a contract of the template, with a record time in
+    * `[atOrAfter, before)`, newest first.
+    *
+    * Reads the legacy table through its index on the template, and the partitioned table by scanning
+    * the partitions that contain the record times, so keep the time window small, e.g., one day.
+    */
+  def getUpdatesCreating(
+      template: PackageQualifiedName,
+      atOrAfter: CantonTimestamp,
+      before: CantonTimestamp,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[TreeUpdateWithMigrationId]] = {
+    def query(creates: String) = {
+      val transactions =
+        if (creates.endsWith("_legacy")) "update_history_transactions_legacy"
+        else "update_history_transactions"
+      // creates: updt_hist_crea_hi_tidmn_tiden_pn_rid_legacy for the legacy table, no index for the partitioned one.
+      // Distinct, so that the limit counts updates, not creates: callers take a page with fewer updates than the
+      // limit as the end of the window.
+      sql"""
+        select distinct tx.update_id, c.record_time
+        from #$creates c, #$transactions tx
+        where c.history_id = $historyId
+          and c.template_id_module_name = ${template.qualifiedName.moduleName}
+          and c.template_id_entity_name = ${template.qualifiedName.entityName}
+          and c.package_name = ${template.packageName}
+          and c.record_time >= $atOrAfter
+          and c.record_time < $before
+          and c.record_time > ${CantonTimestamp.MinValue}
+          and c.update_row_id = tx.row_id
+          and tx.record_time = c.record_time
+        order by c.record_time desc
+        limit ${limit.limit}
+        """
+    }
+    for {
+      updateIds <- MonadUtil
+        .sequentialTraverse(
+          historyTablesToQuery("update_history_creates", Some(atOrAfter), Some(before))
+        )(table =>
+          storage.query(
+            query(table).toActionBuilder.as[(String, CantonTimestamp)],
+            "getUpdatesCreating",
+          )
+        )
+        .map(_.flatten.distinct.sortBy { case (_, recordTime) => recordTime }.reverse)
+      updates <- MonadUtil.sequentialTraverse(updateIds.take(limit.limit)) { case (updateId, _) =>
+        getUpdate(updateId).map(
+          _.getOrElse(
+            throw new IllegalStateException(
+              s"Update $updateId that created a ${template} is not in the update history"
+            )
+          )
+        )
+      }
+    } yield updates
+  }
+
+  /** The import updates, rewritten like in [[getImportUpdates]], of the creates of the template,
+    * of all migrations, oldest migration first. The creates of all other templates are not read.
+    * There are as many as there are migrations, if the template is a singleton.
+    *
+    * Import updates are in the legacy table if there is one, which has an index on the template.
+    */
+  def getImportUpdatesCreating(
+      template: PackageQualifiedName
+  )(implicit tc: TraceContext): Future[Seq[TreeUpdateWithMigrationId]] = {
+    val creates =
+      historyTableContainingRecordTime("update_history_creates", CantonTimestamp.MinValue)
+    val transactions =
+      historyTableContainingRecordTime("update_history_transactions", CantonTimestamp.MinValue)
+    val query =
+      sql"""
+        select
+          tx.record_time,
+          tx.participant_offset,
+          tx.domain_id,
+          tx.migration_id,
+          tx.effective_at,
+          tx.workflow_id,
+          tx.command_id,
+          c.event_id,
+          c.contract_id,
+          c.created_at,
+          c.template_id_package_id,
+          c.template_id_module_name,
+          c.template_id_entity_name,
+          c.package_name,
+          c.create_arguments,
+          c.signatories,
+          c.observers,
+          c.contract_key
+        from
+          #$creates c,
+          #$transactions tx
+        where
+          c.history_id = $historyId and
+          c.template_id_module_name = ${template.qualifiedName.moduleName} and
+          c.template_id_entity_name = ${template.qualifiedName.entityName} and
+          c.package_name = ${template.packageName} and
+          c.record_time = ${CantonTimestamp.MinValue} and
+          c.update_row_id = tx.row_id
+        order by c.migration_id asc, c.contract_id asc
+         """
+    storage
+      .query(query.toActionBuilder.as[SelectFromImportUpdates], "getImportUpdatesCreating")
+      .map(
+        _.map(row => TreeUpdateWithMigrationId(decodeImportTransaction(row), row.migrationId))
+      )
   }
 
   def getUpdate(
@@ -2034,7 +2173,7 @@ class UpdateHistory private (
         and record_time > ${CantonTimestamp.MinValue}
       """
     }
-    val tables = updateTables.flatMap(historyTablesToQuery(_))
+    val tables = updateTables.forgetNE.flatMap(historyTablesToQuery(_))
     NonEmpty.from(tables.map(t => sql"(" ++ rangeForTable(t) ++ sql")")) match {
       case None => Future.successful(None)
       case Some(ranges) =>
@@ -2130,7 +2269,7 @@ class UpdateHistory private (
     }
 
     MonadUtil
-      .sequentialTraverse(updateTables.flatMap(historyTablesToQuery(_)))(previousId)
+      .sequentialTraverse(updateTables.forgetNE.flatMap(historyTablesToQuery(_)))(previousId)
       .map(_.flatten.minOption)
   }
 
@@ -2212,8 +2351,12 @@ class UpdateHistory private (
             case Some((updatesComplete, importUpdatesComplete)) =>
               if (updatesComplete && importUpdatesComplete) {
                 BackfillingState.Complete
-              } else if (updatesComplete && !enableImportUpdateBackfill) {
-                // If import update backfilling is disabled, behave as if it was not implemented
+              } else if (
+                updatesComplete && (!enableImportUpdateBackfill || lastLegacyRecordTime.isDefined)
+              ) {
+                // If import update backfilling is disabled, behave as if it was not implemented.
+                // Update history from before the cutover to partitioned tables turns it off;
+                // the import updates this history holds are still served to peers.
                 BackfillingState.Complete
               } else {
                 BackfillingState.InProgress(
@@ -2530,6 +2673,97 @@ class UpdateHistory private (
       setBackfillingImportUpdatesComplete()
   }
 
+  /** The record time and migration of the earliest update stored after
+    * `after`, in any migration up to the current one. Record times grow from
+    * one migration to the next, so that is the earliest stored update of the
+    * first migration that has one.
+    */
+  def getEarliestUpdateAfter(after: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[Option[TimestampWithMigrationId]] = {
+    def earliestInMigration(migrationId: Long): Future[Option[TimestampWithMigrationId]] = {
+      def minForTable(table: String): SQLActionBuilder =
+        sql"""
+          select min(record_time) as min_record_time
+          from #$table
+          where history_id = $historyId
+          and migration_id = $migrationId
+          and record_time > $after
+        """
+      // The min of the per-table mins. Per table, an index-only scan of
+      // updt_hist_*_hi_mi_rt_di with LIMIT 1: a few pages, also when nothing
+      // matches. No table scan.
+      storage
+        .query(
+          (sql"select min(min_record_time) from (" ++ unionAllUpdateTables(minForTable) ++
+            sql") all_mins").toActionBuilder.as[Option[CantonTimestamp]].head,
+          "getEarliestUpdateAfter",
+        )
+        .map(_.map(TimestampWithMigrationId(_, migrationId)))
+    }
+    // One query per migration, as long as none has an update after `after`;
+    // there are only a few migrations.
+    (0L to domainMigrationId).foldLeft(Future.successful(Option.empty[TimestampWithMigrationId])) {
+      (earlier, migrationId) =>
+        earlier.flatMap {
+          case found @ Some(_) => Future.successful(found)
+          case None => earliestInMigration(migrationId)
+        }
+    }
+  }
+
+  /** Which of `updateIds` are stored in the given migration with a record time
+    * between `fromRecordTime` and `toRecordTime` (inclusive).
+    */
+  def getStoredUpdateIds(
+      migrationId: Long,
+      fromRecordTime: CantonTimestamp,
+      toRecordTime: CantonTimestamp,
+      updateIds: NonEmpty[Seq[String]],
+  )(implicit tc: TraceContext): Future[Set[String]] = {
+    def storedInTable(table: String): SQLActionBuilder =
+      sql"""
+        select update_id
+        from #$table
+        where history_id = $historyId
+        and migration_id = $migrationId
+        and record_time >= $fromRecordTime
+        and record_time <= $toRecordTime
+        and update_id = any(${updateIds.toArray[String]})
+      """
+    // Per table, Postgres either scans updt_hist_*_hi_mi_rt_di over the
+    // record time range and filters on update_id, or looks up each id in
+    // an index on update_id, whichever it estimates cheaper. Never a table
+    // scan: the cost is bounded by the number of ids or by the rows in the
+    // range, which callers keep to one batch.
+    storage
+      .query(
+        unionAllUpdateTables(storedInTable).as[String],
+        "getStoredUpdateIds",
+      )
+      .map(_.toSet)
+  }
+
+  /** Creates the update history partitions covering record times from
+    * `fromRecordTime` to `toRecordTime`, for writers that insert before the
+    * record times of live ingestion.
+    */
+  def ensurePartitionsFor(
+      fromRecordTime: CantonTimestamp,
+      toRecordTime: CantonTimestamp,
+  )(implicit tc: TraceContext): Future[Unit] = {
+    val daysRange = Iterator
+      .iterate(dayOf(fromRecordTime))(_.plusDays(1))
+      .takeWhile(!_.isAfter(dayOf(toRecordTime)))
+      .toSeq
+    for {
+      existing <- listDatesWithAllPartitions()
+      missing = daysRange.filterNot(existing)
+      _ <- MonadUtil.sequentialTraverse(missing)(createPartitions)
+      _ <- if (missing.nonEmpty) analyzePartitionedTables() else Future.unit
+    } yield ()
+  }
+
   lazy val destinationHistory: HistoryBackfilling.DestinationHistory[
     UpdateHistoryResponse
   ] & ImportUpdatesBackfilling.DestinationImportUpdates[UpdateHistoryResponse] =
@@ -2538,6 +2772,12 @@ class UpdateHistory private (
 
 object UpdateHistory {
 
+  /** @param loadedFromBulkStorage this Scan loads the update history before its
+    *   history start from bulk storage instead of backfilling it, import
+    *   updates included. That load does not run with update history from
+    *   before the cutover to partitioned tables, so it only turns import
+    *   update backfilling off without one.
+    */
   def create(
       storage: DbStorage,
       domainMigrationId: Long,
@@ -2553,6 +2793,7 @@ object UpdateHistory {
       metrics: HistoryMetrics,
       clock: Clock,
       partitionRunwayDays: Int = 7,
+      loadedFromBulkStorage: Boolean = false,
   )(implicit
       initTraceContext: TraceContext,
       ec: ExecutionContext,
@@ -2605,7 +2846,7 @@ object UpdateHistory {
       internedStringStore,
       analyzableTimeWindowDuration,
       loggerFactory,
-      enableImportUpdateBackfill,
+      enableImportUpdateBackfill && !(loadedFromBulkStorage && lastLegacyRecordTime.isEmpty),
       metrics,
       clock,
       partitionRunwayDays,
@@ -2671,7 +2912,8 @@ object UpdateHistory {
     } yield result
   }
 
-  private val updateTables = Seq(
+  private val updateTables: NonEmpty[Seq[String]] = NonEmpty(
+    Seq,
     "update_history_transactions",
     "update_history_assignments",
     "update_history_unassignments",
@@ -2725,6 +2967,13 @@ object UpdateHistory {
 
   def unionAll(queries: NonEmpty[Seq[SQLActionBuilderChain]]): SQLActionBuilderChain =
     queries.reduceLeft(_ ++ sql" union all " ++ _)
+
+  /** `forTable` of each update table (transactions, assignments,
+    * unassignments), each in parentheses, combined with `union all`. Only the
+    * partitioned tables, not the legacy ones.
+    */
+  private def unionAllUpdateTables(forTable: String => SQLActionBuilder): SQLActionBuilder =
+    unionAll(updateTables.map(table => sql"(" ++ forTable(table) ++ sql")")).toActionBuilder
 
   // `atOrAfter` or `before` are never expanded into boolean
   // subexpressions by consumers of this type that generate SQL; you

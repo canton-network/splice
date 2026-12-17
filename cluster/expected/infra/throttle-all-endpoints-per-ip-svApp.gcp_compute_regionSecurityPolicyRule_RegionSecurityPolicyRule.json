@@ -24,5 +24,6 @@
   },
   "name": "throttle-all-endpoints-per-ip-svApp",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicyRule:RegionSecurityPolicyRule"
 }

@@ -37,7 +37,7 @@ import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.CloseVoteRequestTrigger
-import org.lfdecentralizedtrust.splice.util.{Codec, VoteRequestResultsV1TestUtil, TriggerTestUtil}
+import org.lfdecentralizedtrust.splice.util.{Codec, VoteResultsV1TestUtil, TriggerTestUtil}
 
 import com.digitalasset.canton.console.CommandFailure
 
@@ -50,13 +50,23 @@ import scala.jdk.OptionConverters.*
 class SvStateManagementIntegrationTest
     extends SvIntegrationTestBase
     with TriggerTestUtil
-    with VoteRequestResultsV1TestUtil {
+    with VoteResultsV1TestUtil {
 
   private def checkVoteResultsFromVotesStore()(implicit env: SpliceTestConsoleEnvironment): Unit =
     clue("The votes store serves the same vote results as the txlog") {
-      // SV2's scan backfills the vote results from SV1's scan before serving them.
-      eventually(timeUntilSuccess = 1.minute) {
-        checkVoteRequestResultsV1(Seq(sv1ScanBackend, sv2ScanBackend)) should not be empty
+      val scans = Seq(sv1ScanBackend, sv2ScanBackend)
+      clue("Wait for the votes stores, as the v1 vote results endpoint is unavailable until then") {
+        eventually(timeUntilSuccess = 1.minute) {
+          scans.foreach { scan =>
+            withClue(s"${scan.name} votes store backfilling and transcoding are complete") {
+              scan.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+              scan.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
+            }
+          }
+        }
+      }
+      eventually() {
+        checkVoteResultsV1(scans) should not be empty
       }
     }
 

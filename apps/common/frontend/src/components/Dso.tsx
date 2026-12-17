@@ -93,7 +93,9 @@ const GeneralInformationView: React.FC<{ dsoInfo: DsoInfo; svInfo: Partial<SvInf
   ];
   return (
     <Box>
-      {getInfoTable('Super Validator Information', svInfos)}
+      {/* No viewer SV, e.g. in the SV UI's dApp mode before an SV is chosen. */}
+      {(svInfo.svUser !== undefined || svInfo.svPartyId !== undefined) &&
+        getInfoTable('Super Validator Information', svInfos)}
       {getInfoTable('Active Super Validators', membersInfos)}
       {getInfoTable('Decentralized Synchronizer Operations', dsoInfos)}
     </Box>

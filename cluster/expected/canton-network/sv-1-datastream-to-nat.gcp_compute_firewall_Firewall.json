@@ -23,5 +23,6 @@
   },
   "name": "sv-1-datastream-to-nat",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/firewall:Firewall"
 }

@@ -119,6 +119,7 @@
           "name": "splice-node-migration-8"
         }
       },
+      "maxUpdateFailures": 20,
       "retryMaxBackoffDurationSeconds": 900,
       "retryOnUpdateConflict": true,
       "serviceAccountName": "sv-canton.sv-migration-8-sa",
@@ -237,5 +238,6 @@
   },
   "name": "sv-canton.sv-migration-8",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

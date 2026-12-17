@@ -27,5 +27,6 @@
   },
   "name": "grafana-dashboards-splice-stores",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

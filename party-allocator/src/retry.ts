@@ -103,7 +103,6 @@ export async function retry<T>(
 ): Promise<T> {
   let attempt = 1;
   let delayMs = Math.min(initialDelayMs, maxRetryDelayMs);
-  // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
       return await task();

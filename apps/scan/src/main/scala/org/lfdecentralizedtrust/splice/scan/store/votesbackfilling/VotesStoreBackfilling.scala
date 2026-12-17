@@ -16,6 +16,17 @@ import org.apache.pekko.stream.scaladsl.{Sink, Source}
 import org.lfdecentralizedtrust.splice.{PekkoRetryableService, PekkoRetryingService}
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
+import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory
+import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory.{
+  BackfillingSource,
+  FromGenesis,
+  FromLocalHistory,
+  FromPeers,
+  HistoryStart,
+  SourceChoice,
+  Use,
+  WaitFor,
+}
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
   UndecodablePeerVoteResult,
   VotesBackfillCursor,
@@ -29,12 +40,14 @@ import scala.util.{Failure, Success}
   *
   * - A Scan whose txlog is fully backfilled is migrated by the Flyway migration `V084__votes_store_from_txlog.sql`,
   *   which copies the vote results of the txlog and marks backfilling as complete.
-  * - A Scan whose update history starts with the founding transaction of the network, at most
-  *   `maxLocalHistory` before the votes store started ingesting, has all missing vote results in its own
-  *   update history, and copies them from there. This is the Scan of the founding SV on a new network,
-  *   which has no peers to ask. The bound keeps the amount of update history to read small: on a
-  *   long-running network, reading it all would take very long.
-  * - All other Scans read from peer Scans, until the peers say that there is nothing older.
+  * - The Scan of the founding SV on a new network has no peers to ask, but has all missing vote results in
+  *   its own update history, and copies them from there. It only does so if its update history starts with
+  *   the founding transaction of the network, at most `maxLocalHistory` before the votes store started
+  *   ingesting. The bound keeps the amount of update history to read small: on a long-running network,
+  *   reading it all would take very long.
+  * - All other Scans read from peer Scans, until the peers say that there is nothing older. They never
+  *   read their own update history, whatever is in there: it starts later than the network, or it is
+  *   copied from elsewhere and may still have gaps (see [[FoundingSvHistory.choose]]).
   *
   * One Pekko stream, walking backwards in time one page at a time; modeled on
   * [[org.lfdecentralizedtrust.splice.scan.store.bulk.backfilling.BulkStorageBackfilling]].
@@ -42,6 +55,7 @@ import scala.util.{Failure, Success}
 class VotesStoreBackfilling(
     pollingInterval: NonNegativeFiniteDuration,
     pageSize: Int,
+    isFoundingSv: Boolean,
     maxLocalHistory: NonNegativeFiniteDuration,
     local: LocalVotesSource,
     peers: PeerVotesSource,
@@ -104,43 +118,25 @@ class VotesStoreBackfilling(
         }
     }
 
-  /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet.
-    *
-    * The local update history is only used if it has everything between the start of the network and
-    * `firstIngested`: it starts with the founding transaction, and has ingested up to `firstIngested`.
-    */
+  /** Where to read the vote results before `firstIngested` from, or `None` if that cannot be decided yet. */
   private def chooseSource(
       firstIngested: CantonTimestamp
-  )(implicit tc: TraceContext): Future[Option[BackfillingSource]] =
-    local.historyStart().map {
-      case LocalVotesSource.NotIngested =>
-        logger.debug("The update history has not ingested anything yet, waiting")
-        None
-      case LocalVotesSource.NotFromGenesis =>
-        Some(FromPeers)
-      case start: LocalVotesSource.FromGenesis =>
-        val localHistory =
-          java.time.Duration.between(start.foundingRecordTime.toInstant, firstIngested.toInstant)
-        if (localHistory.compareTo(maxLocalHistory.asJava) > 0) {
-          logger.info(
-            s"The update history starts with the founding transaction at ${start.foundingRecordTime}, " +
-              s"but that is more than $maxLocalHistory before the vote store started ingesting at $firstIngested: " +
-              "backfilling from peers instead of reading that much update history"
-          )
-          Some(FromPeers)
-        } else if (start.ingestedUpTo.exists(_ >= firstIngested)) {
-          Some(FromLocalHistory(start))
-        } else {
-          logger.debug(
-            s"The update history has not ingested up to $firstIngested yet (${start.ingestedUpTo}), waiting"
-          )
+  )(implicit tc: TraceContext): Future[Option[VotesSource]] =
+    local.historyStart().map { start =>
+      VotesStoreBackfilling
+        .chooseSource(isFoundingSv, start, firstIngested, maxLocalHistory) match {
+        case WaitFor(reason) =>
+          logger.debug(s"$reason, waiting")
           None
-        }
+        case Use(source, reason) =>
+          logger.info(s"Backfilling the vote store $source: $reason")
+          Some(source)
+      }
     }
 
   private def localStep(
       cursor: VotesBackfillCursor,
-      start: LocalVotesSource.FromGenesis,
+      start: FromGenesis,
   )(implicit tc: TraceContext): Future[Emitted[State]] = {
     // A cursor that peer backfilling left in the middle of a transaction: read that transaction again,
     // inserting the vote results that are there already does not do anything.
@@ -206,7 +202,7 @@ class VotesStoreBackfilling(
 
   private def retryLater(
       cursor: VotesBackfillCursor,
-      source: BackfillingSource,
+      source: VotesSource,
       step: Step,
       ex: Throwable,
   )(implicit tc: TraceContext): Future[Emitted[State]] = {
@@ -262,18 +258,26 @@ class VotesStoreBackfilling(
 object VotesStoreBackfilling {
   val description = "VotesStoreBackfilling"
 
-  private sealed trait BackfillingSource extends Product with Serializable
-  private case object FromPeers extends BackfillingSource {
-    override def toString: String = "from peers"
-  }
-  private final case class FromLocalHistory(start: LocalVotesSource.FromGenesis)
-      extends BackfillingSource {
-    override def toString: String = "from the update history"
-  }
+  private type VotesSource = BackfillingSource[FromGenesis]
+
+  /** Chooses where to read the vote results before `firstIngested` from, see [[FoundingSvHistory.choose]]. */
+  private[votesbackfilling] def chooseSource(
+      isFoundingSv: Boolean,
+      localHistoryStart: HistoryStart,
+      firstIngested: CantonTimestamp,
+      maxLocalHistory: NonNegativeFiniteDuration,
+  ): SourceChoice[FromGenesis] =
+    FoundingSvHistory.choose(
+      isFoundingSv,
+      localHistoryStart,
+      firstIngested,
+      maxLocalHistory,
+      store = "the vote store",
+    )
 
   private sealed trait State extends Product with Serializable
   private case object NotStarted extends State
-  private final case class Backfilling(cursor: VotesBackfillCursor, source: BackfillingSource)
+  private final case class Backfilling(cursor: VotesBackfillCursor, source: VotesSource)
       extends State
 
   private final case class Emitted[+S](step: Step, nextState: Option[S])

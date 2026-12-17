@@ -109,5 +109,6 @@
   },
   "name": "multi-participant-4-2",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:Service"
 }

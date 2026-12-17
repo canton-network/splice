@@ -126,12 +126,6 @@ export async function installSplitwell(
       apiRequestLogLevel: splitwellConfig.logging?.apiRequestLogLevel,
       logAsyncFlush: splitwellConfig.logging?.async,
       pvc: persistentHeapDumpsPvc(),
-      participantClient: {
-        adminApi: {
-          // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-          disableAuth: splitwellConfig?.participant?.disableParticipantAdminApiAuth ?? false,
-        },
-      },
     },
     activeVersion,
     { dependsOn: extraDependsOn }
@@ -194,9 +188,6 @@ export async function installSplitwell(
     logLevel: splitwellConfig.logging?.level,
     logAsync: splitwellConfig.logging?.async,
     version: activeVersion,
-    participant: {
-      disableParticipantAdminApiAuth: splitwellConfig?.participant?.disableParticipantAdminApiAuth,
-    },
   });
 }
 

@@ -14,7 +14,6 @@ import com.digitalasset.canton.networking.Endpoint
 import com.digitalasset.canton.participant.admin.data.LsuForceFlag
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId.Synchronizer
 import com.digitalasset.canton.topology.transaction.GrpcConnection
-import com.digitalasset.canton.version.ProtocolVersion
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.console.*
 import org.lfdecentralizedtrust.splice.environment.{
@@ -95,8 +94,8 @@ class RollForwardLsuDRIntegrationTest
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
       .simpleTopology4Svs(this.getClass.getSimpleName)
+      .withProtocolVersion(lsuInitialProtocolVersion)
       .unsafeWithSequencerAvailabilityDelay(NonNegativeFiniteDuration.ofSeconds(5))
-      .withSvBftSequencerConnectionDisabled()
       .addConfigTransforms(
         (_, config) => {
           ConfigTransforms
@@ -146,7 +145,7 @@ class RollForwardLsuDRIntegrationTest
                         .RollForwardLsu(
                           c.value.name,
                           NonNegativeInt.tryCreate(2),
-                          ProtocolVersion.v38,
+                          lsuSuccessorProtocolVersion,
                           exportTimes = Some(
                             SvOnboardingConfig.RollForwardLsuTimestampConfig(
                               topologyExportTime = LsuRollForwardTimestamp.TimestampFromFile(
@@ -477,7 +476,9 @@ class RollForwardLsuDRIntegrationTest
 
         clue("stop apps manually to prevent errors from the synchronizer being force stopped") {
           stopAllAsync(
-            ((allSvLocalBackends: Seq[AppBackendReference]) ++ allScanLocalBackends)*
+            (Seq[AppBackendReference](
+              aliceValidatorBackend
+            ) ++ allSvLocalBackends ++ allScanLocalBackends)*
           ).futureValue
           allSvLocalBackends.par.foreach(
             _.participantClient.synchronizers.disconnect_all()

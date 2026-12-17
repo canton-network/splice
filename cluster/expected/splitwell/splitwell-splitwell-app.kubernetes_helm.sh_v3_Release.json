@@ -47,11 +47,6 @@
       "migration": {
         "id": 9
       },
-      "participantClient": {
-        "adminApi": {
-          "disableAuth": false
-        }
-      },
       "participantHost": "participant",
       "persistence": {
         "databaseName": "app_splitwell",
@@ -73,5 +68,6 @@
   },
   "name": "splitwell-splitwell-app",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

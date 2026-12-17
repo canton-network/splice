@@ -68,6 +68,18 @@ function _cluster_reset() {
     # so until we have an upstream fix we need this workaround.
     _remove_pulumi_finalizers
 
+    # The sv-runbook installs Helm releases into the namespace owned by the sv stack, so it must be
+    # taken down completely before the general down, which takes down the sv stack in parallel with
+    # everything else (deleting the namespace while the releases are being uninstalled makes both fail).
+    # Skipped when the sv namespace doesn't exist, as then there is nothing to race on.
+    if kubectl get namespace sv >/dev/null 2>&1; then
+        _info "Uninstalling Pulumi sv-runbook stacks"
+
+        _pulumi_automation_run_down sv-runbook
+    else
+        _info "Namespace sv not found, skipping separate sv-runbook down"
+    fi
+
     _info "Uninstalling Pulumi canton-network and runbook stacks"
 
     _pulumi_automation_run_down

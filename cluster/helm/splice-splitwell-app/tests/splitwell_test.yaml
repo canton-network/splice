@@ -94,6 +94,14 @@ tests:
           clientId: "vault:kv/data/splitwell/auth-client-id"
           clientSecret: "vault:kv/data/splitwell/auth-client-secret"
           scope: "vault:kv/data/splitwell/auth-scope"
+      participantClient:
+        adminApi:
+          auth:
+            secretOverrides:
+              url: "vault:kv/data/splitwell/admin-api-auth-url"
+              clientId: "vault:kv/data/splitwell/admin-api-auth-client-id"
+              clientSecret: "vault:kv/data/splitwell/admin-api-auth-client-secret"
+              audience: "vault:kv/data/splitwell/admin-api-auth-aud"
     documentSelector:
       path: kind
       value: Deployment

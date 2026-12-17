@@ -7,21 +7,18 @@ import App from '../../App';
 import { SvConfigProvider } from '../../utils';
 import { renderDappApp } from '../helpers';
 
-// '/validator-onboarding' and '/governance/proposals/create' are covered in dapp-mode.test.tsx.
+// '/validator-onboarding' is covered in dapp-mode.test.tsx, '/governance/proposals/create' in
+// dapp-create-proposal.test.tsx, the read-only '/dso' and '/amulet-price' pages in
+// dapp-read-only-pages.test.tsx.
 describe('SV UI routing in dApp mode', () => {
-  test.each([
-    '/',
-    '/dso',
-    '/amulet-price',
-    '/delegate-election',
-    '/votes',
-    '/governance',
-    '/no-such-page',
-  ])('redirects %s to the governance proposals page', async path => {
-    renderDappApp(path);
-    expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/governance/proposals');
-  });
+  test.each(['/', '/delegate-election', '/votes', '/governance', '/no-such-page'])(
+    'redirects %s to the governance proposals page',
+    async path => {
+      renderDappApp(path);
+      expect(await screen.findByTestId('governance-page-header-title')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/governance/proposals');
+    }
+  );
 });
 
 // The route tree is shared with dApp mode; check that the dApp-only redirects do not leak into operator mode.

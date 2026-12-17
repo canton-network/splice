@@ -47,7 +47,7 @@ import { useEffect, useState } from 'react';
 import { ProposalSummary } from '../governance/ProposalSummary';
 import { ProposalSubmissionError } from '../form-components/ProposalSubmissionError';
 import { useProposalMutation } from '../../hooks/useProposalMutation';
-import { useSvAdminClient } from '../../contexts/SvAdminServiceContext';
+import { useGovernanceReadClient } from '../../contexts/GovernanceReadClientContext';
 import { useFeaturedAppRightPicker } from '../../hooks/useFeaturedAppRightPicker';
 import { GrantWarnings } from './GrantWarnings';
 
@@ -87,12 +87,12 @@ export interface GrantRevokeFeaturedAppFormProps {
 
 export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProps> = props => {
   const { selectedAction } = props;
-  const svAdminClient = useSvAdminClient();
+  const readClient = useGovernanceReadClient();
   const dsoInfosQuery = useDsoInfos();
   const initialExpiration = getInitialExpiration(dsoInfosQuery.data);
   const initialEffectiveDate = dayjs(initialExpiration).add(1, 'day');
   const [showConfirmation, setShowConfirmation] = useState(false);
-  const picker = useFeaturedAppRightPicker(svAdminClient);
+  const picker = useFeaturedAppRightPicker(readClient);
   const mutation = useProposalMutation();
 
   // TODO(#1819): use either search params or props and not both.
@@ -112,7 +112,7 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
     if (validatePartyId(value)) return undefined;
 
     try {
-      await svAdminClient.getPartyToParticipant(value);
+      await readClient.checkPartyIsHosted(value);
       return undefined;
     } catch {
       return 'Provider party not found on ledger';

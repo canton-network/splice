@@ -586,17 +586,22 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
         .map(_.payload.round.number)
 
     clue("CalculateRewards and ProcessRewards triggers consume contracts for rounds < 11") {
-      eventually(40.seconds) {
-        val remainingCalculate = sv1Backend.appState.dsoStore
+      eventually(2.minutes) {
+        val remainingCalculateRounds = sv1Backend.appState.dsoStore
           .listCalculateRewardsV2()
           .futureValue
-          .filter(c => c.payload.round.number < 11L)
-        remainingCalculate shouldBe empty withClue
-          "CalculateRewardsV2 contracts for rounds < 11 should be consumed"
-        val remainingProcess = listProcessRewardsV2Rounds()
-          .filter(r => r < 11L)
-        remainingProcess shouldBe empty withClue
-          "ProcessRewardsV2 contracts for rounds < 11 should be consumed"
+          .map(_.payload.round.number)
+          .filter(_ < 11L)
+          .distinct
+          .sorted
+        remainingCalculateRounds shouldBe empty withClue
+          "rounds with CalculateRewardsV2 contracts left"
+        val remainingProcessRounds = listProcessRewardsV2Rounds()
+          .filter(_ < 11L)
+          .distinct
+          .sorted
+        remainingProcessRounds shouldBe empty withClue
+          "rounds with ProcessRewardsV2 contracts left"
       }
     }
   }
@@ -830,8 +835,13 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
       s"Cancel $party's featured app right",
       retryCommandSubmission(client.cancelFeaturedAppRight()),
     )(
-      "Wait for right cancellation to be ingested",
-      _ => sv1ScanBackend.lookupFeaturedAppRight(party) shouldBe None,
+      "Wait for right cancellation to be ingested by sv1's Scan and SV app",
+      _ => {
+        sv1ScanBackend.lookupFeaturedAppRight(party) shouldBe None
+        sv1Backend.appState.dsoStore
+          .listFeaturedAppRightsForParties(Seq(party))
+          .futureValue shouldBe empty
+      },
     )
     grantFeaturedAppRightWithKind(party, newKind)
   }

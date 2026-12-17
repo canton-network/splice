@@ -119,6 +119,7 @@
           "name": "splice-node-migration-7"
         }
       },
+      "maxUpdateFailures": 20,
       "retryMaxBackoffDurationSeconds": 900,
       "retryOnUpdateConflict": true,
       "serviceAccountName": "sv-canton.sv-da-1-migration-7-sa",
@@ -237,5 +238,6 @@
   },
   "name": "sv-canton.sv-da-1-migration-7",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

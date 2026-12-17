@@ -14,6 +14,10 @@ object TokenStandardMetadata {
   val trafficPurchaseReceiver =
     "splice_traffic-manager::1220000000000000000000000000000000000000000000000000000000000000abcd"
 
+  // Mirrors "specialAccountOwnerStubV1" in splice.TokenStandard.Utils.Internal.Conversions.daml.
+  val specialAccountOwnerStubV1 =
+    "cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd"
+
   // Mirrors "trafficPurchaseMemoPrefix" in splice.DecentralizedSynchronizer.daml.
   val trafficPurchaseMemoPrefix = "splice/memo:"
 

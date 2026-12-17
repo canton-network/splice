@@ -49,5 +49,6 @@
   },
   "name": "splice-node-migration-9",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:source.toolkit.fluxcd.io/v1:GitRepository"
 }

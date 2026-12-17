@@ -849,23 +849,23 @@ abstract class ScanAppReference(
       )
     }
 
-  @Help.Summary("List vote results from the votes store (experimental)")
-  def listVoteRequestResultsV1(
+  @Help.Summary("List vote results from the votes store")
+  def listVoteResultsV1(
       filters: VoteResultsFilters,
       pageSize: Int,
       pageToken: Option[String] = None,
   ): (Seq[HttpScanAppClient.VoteResultV1], Option[String]) =
     consoleEnvironment.run {
       httpCommand(
-        HttpScanAppClient.ListVoteRequestResultsV1(filters, pageSize, pageToken)
+        HttpScanAppClient.ListVoteResultsV1(filters, pageSize, pageToken)
       )
     }
 
-  @Help.Summary("Count vote results in the votes store (experimental)")
-  def countVoteRequestResultsV1(filters: VoteResultsFilters): Long =
+  @Help.Summary("Count vote results in the votes store")
+  def countVoteResultsV1(filters: VoteResultsFilters): Long =
     consoleEnvironment.run {
       httpCommand(
-        HttpScanAppClient.CountVoteRequestResultsV1(filters)
+        HttpScanAppClient.CountVoteResultsV1(filters)
       )
     }
 

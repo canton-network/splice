@@ -235,7 +235,6 @@ export async function installSvApps(
   const validatorApp = await installValidator(
     appsPostgres,
     xns,
-    DecentralizedSynchronizerUpgradeConfig,
     config,
     backupConfigSecret,
     canton,

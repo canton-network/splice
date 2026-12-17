@@ -17,4 +17,7 @@ object TokenStandardAccount {
     )
   }
 
+  def accountOwnerForV1(account: holdingv2.Account): String =
+    account.owner.toScala.getOrElse(TokenStandardMetadata.specialAccountOwnerStubV1)
+
 }

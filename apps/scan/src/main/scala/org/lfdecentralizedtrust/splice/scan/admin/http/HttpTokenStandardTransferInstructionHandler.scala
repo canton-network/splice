@@ -196,7 +196,7 @@ class HttpTokenStandardTransferInstructionHandler(
         )
         dsoRules <- store.getDsoRules()
         optDedicatedSynchronizer <- lookupTrafficPurchaseRegistration(
-          TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.receiver),
+          TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver),
           transferInstr.transfer.meta,
         )
         result <- buildTransferFactory(
@@ -204,7 +204,7 @@ class HttpTokenStandardTransferInstructionHandler(
             TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.sender)
           ),
           PartyId.tryFromProtoPrimitive(
-            TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.receiver)
+            TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver)
           ),
           body.excludeDebugFields.getOrElse(false),
         )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules) => {

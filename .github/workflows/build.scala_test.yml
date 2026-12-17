@@ -128,6 +128,9 @@ jobs:
         image: ${{ inputs.postgres_image }} # zizmor: ignore[unpinned-images]
         env:
           POSTGRES_PASSWORD: postgres
+          # /__w is the runner's work directory (cluster/pulumi/gha/src/runners.ts), i.e., not shared with other runners.
+          # Without this the boot disk is used, which is shared with all other runners and can lead to write stalls when too many runners are using it.
+          PGDATA: /__w/pgdata
           POSTGRES_INITDB_ARGS: ${{ inputs.postgres_init_args }} --data-checksums
 
     steps:

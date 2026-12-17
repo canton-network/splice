@@ -40,8 +40,9 @@ export const SwitchOverTimesField = withForm({
     effectiveDate: undefined as string | undefined,
     title: '',
     currentEntries: [] as SwitchOverEntry[],
+    readOnly: false,
   },
-  render: ({ form, effectiveDate, title, currentEntries }) => {
+  render: ({ form, effectiveDate, title, currentEntries, readOnly }) => {
     const allowNonFutureDated = form.state.values.switchOverTimes.allowNonFutureDated;
     const rowFloor = allowNonFutureDated ? null : dayjs(effectiveDate).add(1, 'day');
     const defaultNewTime = () => dayjs(effectiveDate).add(1, 'day').format(dateTimeFormatISO);
@@ -91,7 +92,7 @@ export const SwitchOverTimesField = withForm({
                       <field.TextField
                         id={`switchover-key-${i}`}
                         title="Key"
-                        muiTextFieldProps={{ placeholder: 'e.g. amulet-v2' }}
+                        muiTextFieldProps={{ placeholder: 'e.g. amulet-v2', disabled: readOnly }}
                       />
                     )}
                   </form.AppField>
@@ -107,6 +108,7 @@ export const SwitchOverTimesField = withForm({
                         id={`switchover-time-${i}`}
                         title="Switch-over time"
                         minDate={rowFloor}
+                        disabled={readOnly}
                       />
                     )}
                   </form.AppField>
@@ -114,6 +116,7 @@ export const SwitchOverTimesField = withForm({
                   <IconButton
                     aria-label="remove switch-over"
                     data-testid={`switchover-remove-${i}`}
+                    disabled={readOnly}
                     onClick={() => arrayField.removeValue(i)}
                   >
                     <DeleteOutlined />
@@ -124,6 +127,7 @@ export const SwitchOverTimesField = withForm({
               <Button
                 variant="outlined"
                 data-testid="switchover-add"
+                disabled={readOnly}
                 onClick={() => arrayField.pushValue({ key: '', time: defaultNewTime() })}
               >
                 Add switch-over
@@ -163,6 +167,7 @@ export const SwitchOverTimesField = withForm({
                   checked={!!field.state.value}
                   onChange={e => field.handleChange(e.target.checked)}
                   data-testid="switchover-allow-non-future"
+                  disabled={readOnly}
                 />
               }
               label="Allow non-future-dated switch-over times"

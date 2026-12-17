@@ -22,5 +22,6 @@
   },
   "name": "gke-node-pool",
   "provider": "",
+  "transforms": [],
   "type": "gcp:container/nodePool:NodePool"
 }

@@ -9,7 +9,7 @@ import {
   DsoInfo,
   parseBigNumber,
 } from '@canton-network/splice-common-frontend';
-import { useMutation, UseQueryResult, UseMutationResult } from '@tanstack/react-query';
+import { useIsMutating, useMutation, UseQueryResult } from '@tanstack/react-query';
 import BigNumber from 'bignumber.js';
 import React, { useCallback, useState } from 'react';
 
@@ -39,6 +39,8 @@ interface DesiredAmuletPriceProps {
   canEditVote: boolean;
 }
 
+const updateDesiredAmuletPriceMutationKey = ['updateDesiredAmuletPrice'];
+
 const maybeBigNumber = (maybeNumeric: Optional<Numeric>) => {
   return maybeNumeric !== null ? new BigNumber(maybeNumeric) : undefined;
 };
@@ -47,20 +49,10 @@ const DesiredAmuletPrice: React.FC<DesiredAmuletPriceProps> = ({ canEditVote }) 
   const config = useSvConfig();
   const amuletPriceVotesQuery = useAmuletPriceVotes();
   const dsoInfosQuery = useDsoInfos();
-  const { updateDesiredAmuletPrice } = useSvAdminClient();
-
+  // Kept here, not in the edit section: the section is unmounted while a poll has failed, and a
+  // price that is being typed must survive that.
   const [isReadyToEdit, setIsReadyToEdit] = useState<boolean>(false);
   const [curPriceText, setCurPriceText] = useState<string>('0');
-  const isInvalidPrice = parseBigNumber(curPriceText).lte(0.0);
-
-  const updateDesiredAmuletPriceMutation = useMutation({
-    mutationFn: () => {
-      return updateDesiredAmuletPrice(parseBigNumber(curPriceText));
-    },
-    onSettled: async () => {
-      setIsReadyToEdit(false);
-    },
-  });
 
   const getMemberName = useCallback(
     (partyId: string) => {
@@ -97,16 +89,14 @@ const DesiredAmuletPrice: React.FC<DesiredAmuletPriceProps> = ({ canEditVote }) 
           amuletName={amuletName}
           isReadyToEdit={isReadyToEdit}
           curPriceText={curPriceText}
-          isInvalidPrice={isInvalidPrice}
           setIsReadyToEdit={setIsReadyToEdit}
           setCurPriceText={setCurPriceText}
           dsoInfosQuery={dsoInfosQuery}
-          updateDesiredAmuletPriceMutation={updateDesiredAmuletPriceMutation}
         />
       )}
 
       <Typography variant="h4" sx={{ mt: 6 }}>
-        Desired {amuletName} Prices of Other Super Validators
+        Desired {amuletName} Prices of {canEditVote ? 'Other ' : ''}Super Validators
       </Typography>
       <TableContainer>
         <Table style={{ tableLayout: 'fixed' }} className="sv-amulet-price-table">
@@ -142,11 +132,9 @@ interface EditDesiredPriceSectionProps {
   amuletName: string;
   isReadyToEdit: boolean;
   curPriceText: string;
-  isInvalidPrice: boolean;
   setIsReadyToEdit: (isReadyToEdit: boolean) => void;
   setCurPriceText: (curPriceText: string) => void;
   dsoInfosQuery: UseQueryResult<DsoInfo, unknown>;
-  updateDesiredAmuletPriceMutation: UseMutationResult<void, unknown, void, unknown>;
 }
 
 const EditDesiredPriceSection: React.FC<EditDesiredPriceSectionProps> = ({
@@ -154,13 +142,29 @@ const EditDesiredPriceSection: React.FC<EditDesiredPriceSectionProps> = ({
   amuletName,
   isReadyToEdit,
   curPriceText,
-  isInvalidPrice,
   setIsReadyToEdit,
   setCurPriceText,
   dsoInfosQuery,
-  updateDesiredAmuletPriceMutation,
 }) => {
   const amuletPriceVotesQuery = useAmuletPriceVotes();
+  // Operator mode only: the desired price is set through the SV app.
+  const { updateDesiredAmuletPrice } = useSvAdminClient();
+
+  const isInvalidPrice = parseBigNumber(curPriceText).lte(0.0);
+
+  const updateDesiredAmuletPriceMutation = useMutation({
+    mutationKey: updateDesiredAmuletPriceMutationKey,
+    mutationFn: () => {
+      return updateDesiredAmuletPrice(parseBigNumber(curPriceText));
+    },
+    onSettled: async () => {
+      setIsReadyToEdit(false);
+    },
+  });
+  // Read from the mutation cache, not from the mutation above: this section is unmounted while a
+  // poll has failed, and an update that is still in flight must keep the form hidden after the
+  // remount, or it could be submitted a second time.
+  const isUpdating = useIsMutating({ mutationKey: updateDesiredAmuletPriceMutationKey }) > 0;
 
   if (amuletPriceVotesQuery.isPending || dsoInfosQuery.isPending) {
     return <Loading />;
@@ -180,7 +184,7 @@ const EditDesiredPriceSection: React.FC<EditDesiredPriceSectionProps> = ({
         {`Your Desired ${amuletName} Price`}
       </Typography>
       {isReadyToEdit ? (
-        updateDesiredAmuletPriceMutation.isPending ? (
+        isUpdating ? (
           <Loading />
         ) : (
           <Stack direction="row">

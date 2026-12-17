@@ -66,8 +66,19 @@ export function installSvApp(
     config.ingressName
   );
 
+  const initialProtocolVersion = svsConfig?.synchronizer?.initialProtocolVersion;
+  const initialProtocolVersionEnvVars =
+    config.onboarding.type == 'found-dso' && initialProtocolVersion !== undefined
+      ? [
+          {
+            name: 'ADDITIONAL_CONFIG_INITIAL_PROTOCOL_VERSION',
+            value: `canton.sv-apps.sv.onboarding.initial-protocol-version = "${initialProtocolVersion}"`,
+          },
+        ]
+      : [];
   const svValues = {
     ...commonSvAppValues,
+    additionalEnvVars: commonSvAppValues.additionalEnvVars.concat(initialProtocolVersionEnvVars),
     ...spliceInstanceNames,
     onboardingType: config.onboarding.type,
     onboardingName: config.onboardingName,
@@ -135,12 +146,6 @@ export function installSvApp(
     resources: config.svApp?.resources,
     periodicTopologySnapshotConfig: config.periodicTopologySnapshotConfig,
     persistentDataPvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: config.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   } as ChartValues;
 
   if (config.onboarding.type == 'join-with-key') {

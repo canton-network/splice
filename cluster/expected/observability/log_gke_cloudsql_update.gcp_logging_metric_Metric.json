@@ -8,5 +8,6 @@
   },
   "name": "log_gke_cloudsql_update",
   "provider": "",
+  "transforms": [],
   "type": "gcp:logging/metric:Metric"
 }

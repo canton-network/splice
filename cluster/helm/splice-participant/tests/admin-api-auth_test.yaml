@@ -1,0 +1,208 @@
+# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+suite: "admin API auth"
+templates:
+  - participant.yaml
+set:
+  # Things we need just to pass the schema, adminApi.auth is set by the tests that need it
+  nodeIdentifier: participant-1
+  persistence:
+    host: mock-pg-host
+    schema: participant
+  auth:
+    jwksUrl: "https://mock.com/.well-known/jwks.json"
+    targetAudience: "mock_audience"
+tests:
+  - it: "requires adminApi.auth by default"
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/adminApi': missing property 'auth'"
+
+  - it: "configures admin API auth by default"
+    set:
+      adminApi:
+        auth:
+          jwksUrl: "https://mock.com/.well-known/admin-api-jwks.json"
+          targetAudience: "mock_admin_api_audience"
+          user: "mock-user@clients"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH')]
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL')]
+          value:
+            name: SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL
+            value: "https://mock.com/.well-known/admin-api-jwks.json"
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE')]
+          value:
+            name: SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE
+            value: mock_admin_api_audience
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_USER')]
+          value:
+            name: SPLICE_PARTICIPANT_ADMIN_API_USER
+            value: mock-user@clients
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_ADMIN_API_USERS')]
+          value:
+            name: ADDITIONAL_CONFIG_ADMIN_API_USERS
+            value: ""
+
+  - it: "grants additional users access to the admin API"
+    set:
+      adminApi:
+        auth:
+          jwksUrl: "https://mock.com/.well-known/admin-api-jwks.json"
+          targetAudience: "mock_admin_api_audience"
+          user: "mock-user@clients"
+          additionalUsers: [ "mock-user-1", "mock-user-2" ]
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH')]
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_ADMIN_API_USERS')].value
+          pattern: '(?m)^_admin_api_users \+= \{\n  user-id = "mock-user-1"\n  allowed-services = \$\{_default_admin_api_user_allowed_services\}\n\}'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_ADMIN_API_USERS')].value
+          pattern: '(?m)^_admin_api_users \+= \{\n  user-id = "mock-user-2"\n  allowed-services = \$\{_default_admin_api_user_allowed_services\}\n\}'
+
+  - it: "supports disabling admin API auth"
+    set:
+      adminApi:
+        disableAuth: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH')]
+          value:
+            name: ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH
+            value: canton.participants.participant.admin-api.auth-services=[]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_USER')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_ADMIN_API_USERS')]
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='AUTH_JWKS_URL')]
+          value:
+            name: AUTH_JWKS_URL
+            value: "https://mock.com/.well-known/jwks.json"
+
+  - it: "disables admin API auth when auth is disabled"
+    set:
+      disableAuth: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH')]
+          value:
+            name: ADDITIONAL_CONFIG_DISABLE_ADMIN_API_AUTH
+            value: canton.participants.participant.admin-api.auth-services=[]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_JWKS_URL')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_TARGET_AUDIENCE')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='SPLICE_PARTICIPANT_ADMIN_API_USER')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_ADMIN_API_USERS')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='AUTH_JWKS_URL')]
+
+  - it: "does not grant the topology key monitor access by default"
+    set:
+      adminApi:
+        auth:
+          jwksUrl: "https://mock.com/.well-known/admin-api-jwks.json"
+          targetAudience: "mock_admin_api_audience"
+          user: "mock-user@clients"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].volumeMounts[?(@.name=='topology-key-monitor-access')]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name=='topology-key-monitor-access')]
+
+  - it: "grants the topology key monitor access to the admin API"
+    set:
+      adminApi:
+        auth:
+          jwksUrl: "https://mock.com/.well-known/admin-api-jwks.json"
+          targetAudience: "mock_admin_api_audience"
+          user: "mock-user@clients"
+      enableTopologyKeyMonitorAccess: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS')].value
+          pattern: '(?m)^canton\.participants\.participant\.admin-api\.auth-services \+= \{$'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS')].value
+          pattern: '(?m)^  certificate = "/app/topology-key-monitor-access/publicKey"$'
+      - matchRegex:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS')].value
+          pattern: '(?m)^    user-id = "topology-key-monitor"$'
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='participant')].volumeMounts[?(@.name=='topology-key-monitor-access')]
+          value:
+            name: topology-key-monitor-access
+            mountPath: /app/topology-key-monitor-access
+            readOnly: true
+      - equal:
+          path: spec.template.spec.volumes[?(@.name=='topology-key-monitor-access')]
+          value:
+            name: topology-key-monitor-access
+            configMap:
+              name: topology-key-monitor-admin-api-token-public-key
+
+  - it: "does not grant the topology key monitor access when admin API auth is disabled"
+    set:
+      adminApi:
+        disableAuth: true
+      enableTopologyKeyMonitorAccess: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].volumeMounts[?(@.name=='topology-key-monitor-access')]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name=='topology-key-monitor-access')]
+
+  - it: "does not grant the topology key monitor access when auth is disabled"
+    set:
+      disableAuth: true
+      enableTopologyKeyMonitorAccess: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].env[?(@.name=='ADDITIONAL_CONFIG_TOPOLOGY_KEY_MONITOR_ACCESS')]
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='participant')].volumeMounts[?(@.name=='topology-key-monitor-access')]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name=='topology-key-monitor-access')]

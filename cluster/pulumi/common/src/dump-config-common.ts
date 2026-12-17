@@ -4,25 +4,33 @@ import * as pulumi from '@pulumi/pulumi';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setMocks } from '@pulumi/pulumi/runtime/mocks';
+import { specialSecretSig, specialSigKey } from '@pulumi/pulumi/runtime/rpc';
 import { AsyncLocalStorage } from 'async_hooks';
 
 import {
   Auth0ClientSecret,
   Auth0ClusterConfig,
   Auth0Config,
+  Auth0NamespaceAudiences,
   Auth0NamespaceConfig,
   NamespacedAuth0Configs,
 } from './auth0/auth0types';
 import { isMainNet } from './config';
 import { ClusterBasename } from './config/gcpConfig';
 
-// Importing DEFAULT_AUDIENCE from auth0/audiences.ts creates a nightmare of things getting initialized too early, so we just redefine it here
-const DEFAULT_AUDIENCE = 'https://canton.network.global';
+// These are dummy values for infra stack outputs that are only used in scripts and should not be used in Pulumi IaC.
+export const dummyAudiences: Auth0NamespaceAudiences = {
+  ledgerApi: 'do_not_use_in_pulumi',
+  participantAdminApi: 'do_not_use_in_pulumi',
+  validatorApi: 'do_not_use_in_pulumi',
+  svAppApi: 'do_not_use_in_pulumi',
+};
 
 export enum PulumiFunction {
   // tokens for functions being called during the test run,
   // these are of the form "package:module:function"
   GCP_GET_PROJECT = 'gcp:organizations/getProject:getProject',
+  GCP_GET_CLIENT_CONFIG = 'gcp:organizations/getClientConfig:getClientConfig',
   GCP_GET_SUB_NETWORK = 'gcp:compute/getSubnetwork:getSubnetwork',
   GCP_GET_SECRET_VERSION = 'gcp:secretmanager/getSecretVersion:getSecretVersion',
   GCP_GET_CLUSTER = 'gcp:container/getCluster:getCluster',
@@ -38,12 +46,7 @@ export class SecretsFixtureMap extends Map<string, Auth0ClientSecret> {
 }
 
 const sv1Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv1-sv-client-id',
     validator: 'sv1-validator-client-id',
@@ -56,12 +59,7 @@ const sv1Auth0Config: Auth0NamespaceConfig = {
 };
 
 const svDa1Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv-da-1-sv-client-id',
     validator: 'sv-da-1-validator-client-id',
@@ -74,12 +72,7 @@ const svDa1Auth0Config: Auth0NamespaceConfig = {
 };
 
 const sv2Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv2-sv-client-id',
     validator: 'sv2-validator-client-id',
@@ -92,12 +85,7 @@ const sv2Auth0Config: Auth0NamespaceConfig = {
 };
 
 const sv3Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv3-sv-client-id',
     validator: 'sv3-validator-client-id',
@@ -110,12 +98,7 @@ const sv3Auth0Config: Auth0NamespaceConfig = {
 };
 
 const sv4Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    svAppApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     svApp: 'sv4-sv-client-id',
     validator: 'sv4-validator-client-id',
@@ -128,11 +111,7 @@ const sv4Auth0Config: Auth0NamespaceConfig = {
 };
 
 const validator1Auth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     validator: 'validator1-client-id',
   },
@@ -145,11 +124,7 @@ const validator1Auth0Config: Auth0NamespaceConfig = {
 };
 
 const splitwellAuth0Config: Auth0NamespaceConfig = {
-  audiences: {
-    ledgerApi: DEFAULT_AUDIENCE,
-    participantAdminApi: DEFAULT_AUDIENCE,
-    validatorApi: DEFAULT_AUDIENCE,
-  },
+  audiences: dummyAudiences,
   backendClientIds: {
     validator: 'splitwell-validator-client-id',
     splitwell: 'splitwell-client-id',
@@ -177,17 +152,11 @@ export const cantonNetworkAuth0Config: Auth0Config = {
     : 'canton-network-dev.us.auth0.com',
   auth0MgtClientId: 'auth0MgtClientId',
   auth0MgtClientSecret: 'auth0MgtClientSecret',
-  fixedTokenCacheName: 'fixedTokenCacheName',
 };
 
 const svRunbookNamespacedConfigs: NamespacedAuth0Configs = {
   sv: {
-    audiences: {
-      ledgerApi: 'https://ledger_api.example.com', // The Ledger API in the sv-test tenant
-      participantAdminApi: 'https://participant_admin_api.example.com',
-      svAppApi: 'https://sv.example.com/api', // The SV App API in the sv-test tenant
-      validatorApi: 'https://validator.example.com/api', // The Validator App API in the sv-test tenant
-    },
+    audiences: dummyAudiences,
     backendClientIds: {
       svApp: 'sv-client-id',
       validator: 'validator-client-id',
@@ -205,7 +174,6 @@ export const svRunbookAuth0Config = {
   auth0Domain: 'canton-network-sv-test.us.auth0.com',
   auth0MgtClientId: 'auth0MgtClientId',
   auth0MgtClientSecret: 'auth0MgtClientSecret',
-  fixedTokenCacheName: 'fixedTokenCacheName',
 };
 
 // Name of the stack (e.g. sv or validator) whose resources are currently being created.
@@ -214,6 +182,33 @@ const dumpConfigStack = new AsyncLocalStorage<string>();
 
 export function withDumpConfigStack<T>(stack: string, f: () => T): T {
   return dumpConfigStack.run(stack, f);
+}
+
+// Since @pulumi/pulumi 3.2xx, mocks receive a secret whose value is unknown during preview (e.g. the
+// result of an output invoke that depends on another resource) as a bare `{ [sig]: secret }` object
+// instead of omitting it. Returning it as resource state fails deserialization, and older SDKs dropped
+// such values, so drop them here as well to keep the dumped resources unchanged.
+function dropUnknownSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(dropUnknownSecrets);
+  } else if (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    // Only descend into plain objects: resources and outputs must keep their prototype.
+    const record = value as Record<string, unknown>;
+    if (record[specialSigKey] === specialSecretSig && record.value === undefined) {
+      return undefined;
+    }
+    return Object.fromEntries(
+      Object.entries(record)
+        .map(([key, v]) => [key, dropUnknownSecrets(v)])
+        .filter(([, v]) => v !== undefined)
+    );
+  } else {
+    return value;
+  }
 }
 
 function sortKeys(value: unknown): unknown {
@@ -312,10 +307,14 @@ export async function initDumpConfig({
 
   await setMocks(
     {
-      newResource: function (args: pulumi.runtime.MockResourceArgs): {
+      newResource: function (mockArgs: pulumi.runtime.MockResourceArgs): {
         id: string;
         state: any;
       } {
+        const args = {
+          ...mockArgs,
+          inputs: dropUnknownSecrets(mockArgs.inputs) as Record<string, any>,
+        };
         writeResource(args);
 
         switch (args.type) {
@@ -344,6 +343,8 @@ export async function initDumpConfig({
             };
           case PulumiFunction.GCP_GET_PROJECT:
             return { ...args.inputs, name: projectName, projectId: projectName };
+          case PulumiFunction.GCP_GET_CLIENT_CONFIG:
+            return { ...args.inputs, id: projectName, project: projectName };
           case PulumiFunction.GCP_GET_SUB_NETWORK:
             if (args.inputs.name === `cn-${stackName}net-subnet`) {
               return { ...args.inputs, id: 'subnet-id' };

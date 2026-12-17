@@ -23,5 +23,6 @@
   },
   "name": "multi-validator-postgres-3-helmless-svc",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:Service"
 }

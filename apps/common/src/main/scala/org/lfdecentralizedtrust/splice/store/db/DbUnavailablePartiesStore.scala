@@ -4,7 +4,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
-import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
@@ -49,9 +48,11 @@ class DbUnavailablePartiesStore(
 
   override def addParties(
       parties: Seq[PartyId]
-  )(implicit tc: TraceContext): Future[Set[PartyId]] = {
+  )(implicit tc: TraceContext): Future[UnavailablePartiesStore.Added] = {
     val partiesToIgnore = parties.toSet -- protectedParties
-    addPartiesAt(partiesToIgnore.toSeq, clock.now.toMicros).map(_ => partiesToIgnore)
+    addPartiesAt(partiesToIgnore.toSeq, clock.now.toMicros).map(
+      UnavailablePartiesStore.Added(partiesToIgnore, _)
+    )
   }
 
   override def listParties()(implicit tc: TraceContext): Future[Seq[PartyId]] =
@@ -66,11 +67,16 @@ class DbUnavailablePartiesStore(
       partyArrayFields: Seq[String] = Seq.empty,
   ): SQLActionBuilder = {
     val nowMicros = clock.now.toMicros
+    // The active parties are wrapped in a subquery with OFFSET 0. OFFSET 0 is an optimizer fence: it stops
+    // Postgres from flattening the subquery into the anti-join, so the active parties are hashed once instead
+    // of being probed by primary key once per candidate row.
     val scalarClauses = partyFields.map(f => sql""" and not exists (
-          select 1 from dso_unavailable_parties u
-          where u.store_id = $storeId
-            and u.updated_at + u.ignore_duration > $nowMicros
-            and u.party = #$f)""")
+          select 1 from (
+            select party from dso_unavailable_parties
+            where store_id = $storeId
+              and updated_at + ignore_duration > $nowMicros
+            offset 0) u
+          where u.party = #$f)""")
     val arrayClauses = partyArrayFields.map(f => sql""" and not exists (
           select 1 from dso_unavailable_parties u
           where u.store_id = $storeId
@@ -88,8 +94,8 @@ class DbUnavailablePartiesStore(
     */
   private[splice] def addPartiesAt(parties: Seq[PartyId], nowMicros: Long)(implicit
       tc: TraceContext
-  ): Future[Unit] =
-    if (parties.isEmpty) Future.unit
+  ): Future[Int] =
+    if (parties.isEmpty) Future.successful(0)
     else {
       val partyArray = parties.distinct.toArray
       logger.debug(s"Marking ${partyArray.length} parties as unavailable at $nowMicros")
@@ -108,7 +114,6 @@ class DbUnavailablePartiesStore(
              """.asUpdate,
           "addParties",
         )
-        .map(_.discard)
     }
 
   /** Brings the table in line with the configuration, to be run once at startup:

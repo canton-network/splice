@@ -289,6 +289,32 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     )(metricsContext)
   }
 
+  object AcsSnapshotSeed {
+    private val acsSnapshotSeedPrefix: MetricName = prefix :+ "acs-snapshot-seed"
+
+    val objects: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = acsSnapshotSeedPrefix :+ "objects",
+          summary =
+            "The number of bulk storage objects of the ACS snapshot the ACS snapshots are seeded from",
+          Traffic,
+        ),
+        initial = 0,
+      )(metricsContext)
+
+    val objectsInserted: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = acsSnapshotSeedPrefix :+ "objects-inserted",
+          summary =
+            "The number of bulk storage objects of the ACS snapshot the ACS snapshots are seeded from whose contracts have been inserted",
+          Traffic,
+        ),
+        initial = 0,
+      )(metricsContext)
+  }
+
   object CorruptAcsSnapshots {
     private val corruptAcsSnapshotsPrefix: MetricName = prefix :+ "corrupt-acs-snapshots"
 
@@ -445,6 +471,28 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
         initial = CantonTimestamp.MinValue,
       )(metricsContext)
 
+    val updateHistoryLoadedUpTo: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = bulkStoragePrefix :+ "update-history-loaded-up-to",
+          summary =
+            "The end timestamp of the latest segment whose updates have been loaded from bulk storage into the update history",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val updateHistoryLoadedUpdates: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = bulkStoragePrefix :+ "update-history-loaded-updates",
+          summary =
+            "The number of updates loaded from bulk storage into the update history since the last application restart",
+          Traffic,
+        )
+      )(metricsContext)
+
     val objectsCount: Counter =
       metricsFactory.counter(
         MetricInfo(
@@ -532,6 +580,8 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     AcsSnapshotsBackfilling.latestRecordTimeUpdate.close()
     AcsSnapshotsBackfilling.waitingForLock.close()
     AcsSnapshotsBackfilling.snapshotSize.close()
+    AcsSnapshotSeed.objects.close()
+    AcsSnapshotSeed.objectsInserted.close()
   }
 }
 

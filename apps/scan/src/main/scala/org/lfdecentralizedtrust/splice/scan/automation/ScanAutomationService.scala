@@ -32,8 +32,12 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanStore,
 }
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
-import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageReader
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbScanVerdictStore}
+import org.lfdecentralizedtrust.splice.scan.store.bulk.{AcsSnapshotSeed, BulkStorageReader}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbScanAppRewardsStore,
+  DbScanVerdictStore,
+  DbVotesStore,
+}
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, ScanHistoryStart}
 import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 import com.digitalasset.canton.logging.NamedLoggerFactory
@@ -64,6 +68,8 @@ class ScanAutomationService(
     packageVersionSupport: PackageVersionSupport,
     historyReadiness: HistoryReadiness,
     kvStore: KeyValueStore,
+    acsSnapshotSeed: Option[AcsSnapshotSeed],
+    acsSnapshotSeedProgress: AcsSnapshotSeed.Progress,
 )(implicit
     ec: ExecutionContextExecutor,
     mat: Materializer,
@@ -101,6 +107,15 @@ class ScanAutomationService(
   def registerHistoryStartTrigger(historyStart: ScanHistoryStart): Unit =
     registerTrigger(new ScanHistoryStartTrigger(historyStart, triggerContext))
 
+  def registerVotesStoreTranscodeTrigger(votesStore: DbVotesStore): Unit =
+    registerTrigger(
+      new VotesStoreTranscodeTrigger(
+        votesStore,
+        VotesStoreTranscodeTrigger.DefaultBatchSize,
+        triggerContext,
+      )
+    )
+
   def registerPruneRewardAccountingTrigger(
       rewardsReferenceStore: ScanRewardsReferenceStore,
       verdictStore: DbScanVerdictStore,
@@ -117,7 +132,15 @@ class ScanAutomationService(
     )
 
   def registerPruneUpdateHistoryTrigger(bulkStorage: BulkStorageReader): Unit =
-    registerTrigger(new PruneUpdateHistoryTrigger(updateHistory, bulkStorage, triggerContext))
+    registerTrigger(
+      new PruneUpdateHistoryTrigger(
+        updateHistory,
+        bulkStorage,
+        historyReadiness,
+        snapshotStore,
+        triggerContext,
+      )
+    )
 
   registerUpdateHistoryIngestion(updateHistory)
   registerTrigger(
@@ -167,6 +190,17 @@ class ScanAutomationService(
       config.perAcsSnapshotTablesEnabled,
       historyReadiness,
       triggerContext,
+    )
+  )
+  acsSnapshotSeed.foreach(seed =>
+    registerTrigger(
+      new AcsSnapshotSeedTrigger(
+        snapshotStore,
+        seed,
+        acsSnapshotSeedProgress,
+        historyReadiness,
+        triggerContext,
+      )
     )
   )
   if (config.perAcsSnapshotTablesEnabled) {

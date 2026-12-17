@@ -15,6 +15,7 @@ import org.lfdecentralizedtrust.splice.environment.{
   SpliceLedgerConnection,
 }
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.util.AssignedContract
 
@@ -124,5 +125,6 @@ object SvTaskBasedTrigger {
       delegatelessAutomationExpiredRewardCouponNumBatches: Int,
       packageVersionSupport: PackageVersionSupport,
       vettingLookupService: PackageVettingLookupService,
+      unavailablePartiesMetrics: UnavailablePartiesMetrics,
   )
 }

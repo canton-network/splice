@@ -421,6 +421,14 @@ tests:
           clientId: "vault:kv/data/sv/auth-client-id"
           clientSecret: "vault:kv/data/sv/auth-client-secret"
           scope: "vault:kv/data/sv/auth-scope"
+      participantClient:
+        adminApi:
+          auth:
+            secretOverrides:
+              url: "vault:kv/data/sv/admin-api-auth-url"
+              clientId: "vault:kv/data/sv/admin-api-auth-client-id"
+              clientSecret: "vault:kv/data/sv/admin-api-auth-client-secret"
+              audience: "vault:kv/data/sv/admin-api-auth-aud"
       joinWithKeyOnboarding:
         sponsorApiUrl: "https://sponsor.mock.com"
         sponsorScanUrl: "https://sponsor-scan.mock.com"

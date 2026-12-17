@@ -223,16 +223,14 @@ export const Governance: React.FC = () => {
       <PageHeader
         title="Governance"
         actionElement={
-          votesHooks.isReadOnly ? undefined : (
-            <Button
-              id="initiate-proposal-button"
-              variant="pill"
-              component={RouterLink}
-              to={`/governance/proposals/create`}
-            >
-              Initiate Proposal
-            </Button>
-          )
+          <Button
+            id="initiate-proposal-button"
+            variant="pill"
+            component={RouterLink}
+            to={`/governance/proposals/create`}
+          >
+            Initiate Proposal
+          </Button>
         }
         data-testid="governance-page-header"
       />

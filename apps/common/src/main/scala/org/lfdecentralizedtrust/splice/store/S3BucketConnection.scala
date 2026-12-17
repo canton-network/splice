@@ -60,21 +60,22 @@ class S3BucketConnection(
   /*
     Iterates through all pages of an S3 listObjectsV2 request, applying the provided function to
     extract the relevant names from each page (e.g. object keys, or folder prefixes), and returns the
-    top `limit` names sorted alphabetically. The function is used for both listing objects and listing folders.
+    top `limit` names sorted alphabetically, or fails if a `HardLimit` is exceeded. The function is used for both listing objects and listing folders.
     It is safe to use on long lists, memory-wise, as it always keeps in memory only the top `limit` names seen so far.
    */
   private def firstNamesFromS3List(
       listRequest: ListObjectsV2Request,
       namesFromPage: ListObjectsV2Response => Iterable[String],
       limit: Limit,
-  )(implicit tc: TraceContext, as: ActorSystem): Future[Seq[String]] = {
+  )(implicit as: ActorSystem): Future[Seq[String]] = {
     Source
       .fromPublisher(
         s3Client.listObjectsV2Paginator(listRequest)
       )
       .fold(Seq.empty[String])((acc, page) => {
         val content = namesFromPage(page)
-        applyLimit(
+        // TODO(#8882): stop after the requested maxKeys names, then applyLimitOrFail once
+        applyLimitOrFail(
           "listObjects",
           limit,
           (acc ++ content).sorted,
@@ -88,12 +89,13 @@ class S3BucketConnection(
       prefix: String,
       keyFilter: String => Boolean,
       limit: Limit,
-  )(implicit tc: TraceContext, as: ActorSystem): Future[Seq[String]] =
+  )(implicit as: ActorSystem): Future[Seq[String]] =
     firstNamesFromS3List(
       ListObjectsV2Request
         .builder()
         .bucket(bucketName)
         .prefix(prefix)
+        // TODO(#8882): .maxKeys(limit)
         .maxKeys(limit.limit)
         .build(),
       _.contents().asScala.map(_.key()).filter(keyFilter),
@@ -103,12 +105,13 @@ class S3BucketConnection(
   def listFolders(
       folderFilter: String => Boolean,
       limit: Limit,
-  )(implicit tc: TraceContext, as: ActorSystem): Future[Seq[String]] =
+  )(implicit as: ActorSystem): Future[Seq[String]] =
     firstNamesFromS3List(
       ListObjectsV2Request
         .builder()
         .bucket(bucketName)
         .delimiter("/")
+        // TODO(#8882): .maxKeys(limit)
         .maxKeys(limit.limit)
         .build(),
       _.commonPrefixes().asScala.map(_.prefix()).filter(folderFilter),

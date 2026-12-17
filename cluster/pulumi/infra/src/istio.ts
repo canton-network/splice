@@ -78,6 +78,8 @@ function configureIstiod(
     autoscaleMax: 30,
     ...infraKubernetesScheduling,
     global: {
+      // TODO(#9027) should be safe to remove this again on istio 1.31 or higher
+      hub: 'docker.io/istio',
       istioNamespace: ingressNs.metadata.name,
       logAsJson: true,
       proxy: {

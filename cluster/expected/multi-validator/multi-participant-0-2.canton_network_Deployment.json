@@ -4,5 +4,6 @@
   "inputs": {},
   "name": "multi-participant-0-2",
   "provider": "",
+  "transforms": [],
   "type": "canton:network:Deployment"
 }

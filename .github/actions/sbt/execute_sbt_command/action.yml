@@ -27,6 +27,14 @@ inputs:
     description: "Timeout for the SBT command"
     required: false
     default: "40m"
+  cmd_retry_count:
+    description: "The number of times to retry the SBT command, for dependency download errors. Do not use this to retry on test failures: flakes must be fixed instead."
+    required: false
+    default: "0"
+  cmd_retry_wait:
+    description: "The number of seconds to wait between retries"
+    required: false
+    default: "5"
   additional_nix_args:
     description: "Additional arguments to pass to the Nix command"
     required: false
@@ -46,13 +54,15 @@ runs:
       uses: ./.github/actions/nix/run
       with:
         additional_nix_args: "--keep GITHUB_ACTION_PATH ${{ inputs.additional_nix_args }}"
+        cmd_retry_count: ${{ inputs.cmd_retry_count }}
+        cmd_retry_wait: ${{ inputs.cmd_retry_wait }}
         cmd: |
             # This might help resolve https://github.com/DACH-NY/canton-network-node/issues/8146
             export PROTOCBRIDGE_NO_CLEANUP="1"
             # just set tmpdir to a place where we can write and execute, to fix protoc execution issue: https://github.com/DACH-NY/cn-test-failures/issues/5129
             mkdir -p "${HOME}/tmp"
             ABS_TMP_DIR="${HOME}/tmp"
-            export SBT_OPTS="${SBT_OPTS} -Djava.io.tmpdir=${ABS_TMP_DIR}"
+            export SBT_OPTS="${SBT_OPTS} -Djava.io.tmpdir=${ABS_TMP_DIR} -XX:+PerfDisableSharedMem"
 
             run_sbt() {
               export ${{ inputs.extra_env_vars }}

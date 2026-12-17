@@ -3,18 +3,25 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.unavailableparties
 
+import com.daml.metrics.api.testing.{InMemoryMetricsFactory, MetricValues}
 import com.digitalasset.canton.HasExecutionContext
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.error.MediatorError
+import com.digitalasset.canton.error.TransactionRoutingError.ConfigurationErrors.InvalidPrescribedSynchronizerId
+import com.digitalasset.canton.logging.NoLogging
+import com.digitalasset.canton.participant.protocol.submission.UsableSynchronizers
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
-import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.topology.{PartyId, PhysicalSynchronizerId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.daml.lf.data.Ref.PackageVersion
 import com.google.rpc.{Code, ErrorInfo, Status}
 import io.grpc.StatusRuntimeException
 import io.grpc.protobuf.StatusProto
 import org.lfdecentralizedtrust.splice.store.{StoreTestBase, UnavailablePartiesStore}
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.store.db.{
   DbUnavailablePartiesStore,
   SplicePostgresTest,
@@ -28,7 +35,8 @@ import scala.concurrent.duration.*
 class UnavailablePartiesDetectorTest
     extends StoreTestBase
     with HasExecutionContext
-    with SplicePostgresTest {
+    with SplicePostgresTest
+    with MetricValues {
 
   import UnavailablePartiesDetectorTest.Contract
 
@@ -109,13 +117,36 @@ class UnavailablePartiesDetectorTest
         .build()
     )
 
+  /** The routing error Canton raises when parties have no active participant on the prescribed synchronizer. */
+  private def withoutActiveParticipant(parties: PartyId*): StatusRuntimeException = {
+    val synchronizerId = SynchronizerId.tryFromString("sync::1220deadbeef")
+    val physicalSynchronizerId = PhysicalSynchronizerId(
+      synchronizerId,
+      NonNegativeInt.zero,
+      ProtocolVersion.latest,
+    )
+    InvalidPrescribedSynchronizerId
+      .Generic(
+        synchronizerId,
+        UsableSynchronizers
+          .MissingActiveParticipant(physicalSynchronizerId, parties.map(_.toLf).toSet)
+          .toString,
+      )
+      .toGrpcError(NoLogging)
+  }
+
   private def splitting(
       store: UnavailablePartiesStore,
       versions: Map[PartyId, Option[PackageVersion]],
+      additionalErrorIds: Set[String] = Set.empty,
+      metrics: UnavailablePartiesMetrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory),
   ) =
     new UnavailablePartiesDetector(
       p => _ => Future.successful(versions.getOrElse(p, Some(v2))),
       store,
+      additionalErrorIds,
+      metrics,
+      "TestTrigger",
       loggerFactory,
     )
 
@@ -125,11 +156,13 @@ class UnavailablePartiesDetectorTest
       failingContracts: Set[String],
       store: Future[DbUnavailablePartiesStore] = mkStore(),
       failure: => StatusRuntimeException = submissionFailure(),
+      additionalErrorIds: Set[String] = Set.empty,
+      metrics: UnavailablePartiesMetrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory),
   ): Future[
     (UnavailablePartiesDetector.Result, Seq[Seq[String]], DbUnavailablePartiesStore)
   ] = store.flatMap { store =>
     val submissions = new AtomicReference[Seq[Seq[String]]](Seq.empty)
-    splitting(store, versions)
+    splitting(store, versions, additionalErrorIds, metrics)
       .processBatch[Contract](
         contracts,
         _.parties,
@@ -142,6 +175,13 @@ class UnavailablePartiesDetectorTest
       )
       .map(result => (result, submissions.get(), store))
   }
+
+  private def exclusions(metrics: UnavailablePartiesMetrics, reason: String): Long =
+    metrics.partyExclusions.valuesWithContext.collect {
+      case (context, count)
+          if context.labels.get(UnavailablePartiesMetrics.ReasonLabel) == Some(reason) =>
+        count
+    }.sum
 
   "UnavailablePartiesDetector" should {
 
@@ -182,6 +222,54 @@ class UnavailablePartiesDetectorTest
           Seq("c1"),
           Seq("c2", "c4"),
         )
+      }
+    }
+
+    "record batch splits and vetting exclusions in the metrics" in {
+      val metrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory)
+      val contracts = Seq(
+        Contract("c1", Set(alice, dso)),
+        Contract("c2", Set(bob, dso)),
+        Contract("c3", Set(bob, charlie, dso)),
+        Contract("c4", Set(alice, dso)),
+      )
+      val versions =
+        Map(alice -> Some(v2), bob -> Some(v2), charlie -> Some(v1), dso -> Some(v2))
+      run(contracts, versions, Set("c3"), metrics = metrics).map { _ =>
+        metrics.batchSplits.valuesWithContext.values.sum shouldBe 2
+        exclusions(metrics, UnavailablePartiesMetrics.VettingError) shouldBe 1
+        exclusions(metrics, UnavailablePartiesMetrics.Unresponsiveness) shouldBe 0
+      }
+    }
+
+    "not count parties that are already ignored again as exclusions" in {
+      val metrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory)
+      val contracts = Seq(Contract("c1", Set(alice, dso)))
+      val versions = Map(alice -> Some(v1), dso -> Some(v2))
+      // alice is ignored already, so failing again within the ignore window changes nothing
+      run(
+        contracts,
+        versions,
+        Set("c1"),
+        mkStore(initialParties = Set(alice)),
+        metrics = metrics,
+      ).map { _ =>
+        exclusions(metrics, UnavailablePartiesMetrics.VettingError) shouldBe 0
+      }
+    }
+
+    "record unresponsive exclusions in the metrics" in {
+      val metrics = new UnavailablePartiesMetrics(new InMemoryMetricsFactory)
+      val contracts = Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(charlie, dso)))
+      run(
+        contracts,
+        Map.empty,
+        Set("c2"),
+        failure = unresponsiveParties(charlie),
+        metrics = metrics,
+      ).map { _ =>
+        metrics.batchSplits.valuesWithContext.values.sum shouldBe 0
+        exclusions(metrics, UnavailablePartiesMetrics.Unresponsiveness) shouldBe 1
       }
     }
 
@@ -278,6 +366,30 @@ class UnavailablePartiesDetectorTest
       }
     }
 
+    "ignore the parties without an active participant on the prescribed synchronizer without splitting" in {
+      mkStore().flatMap { store =>
+        val missing = (1 to 5).map(i => party(s"missing$i")).toSet
+        val contracts = Contract("c1", Set(alice, dso)) +:
+          missing.toSeq.map(p => Contract(s"c-${p.uid.identifier}", Set(p, dso)))
+        splitting(store, Map.empty)
+          .processBatch[Contract](
+            contracts,
+            _.parties,
+            batch =>
+              if (batch.exists(_.parties.exists(missing)))
+                Future.failed(withoutActiveParticipant(missing.toSeq*))
+              else Future.unit,
+          )
+          .map { result =>
+            result.splits shouldBe 0
+            result.ignoredParties shouldBe missing
+            result.failedTasks shouldBe missing.size
+            result.submittedTasks shouldBe 1
+            store.listParties().futureValue.toSet shouldBe missing
+          }
+      }
+    }
+
     UnavailablePartiesDetector.VettingFailure.vettingErrorIds.foreach { errorId =>
       s"split and ignore the lowest-version party on $errorId" in {
         val contracts =
@@ -292,6 +404,37 @@ class UnavailablePartiesDetectorTest
           result.submittedTasks shouldBe 1
           store.listParties().futureValue.toSet shouldBe Set(alice)
         }
+      }
+    }
+
+    "split and ignore the lowest-version party on a configured additional error id" in {
+      val errorId = "INVALID_PRESCRIBED_SYNCHRONIZER_ID"
+      val contracts =
+        Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
+      run(
+        contracts,
+        Map(alice -> Some(v1)),
+        Set("c1"),
+        failure = submissionFailure(reason = errorId),
+        additionalErrorIds = Set(errorId),
+      ).map { case (result, _, store) =>
+        result.splits shouldBe 1
+        store.listParties().futureValue.toSet shouldBe Set(alice)
+      }
+    }
+
+    "not ignore anyone on an error id that is not configured as additional" in {
+      val contracts =
+        Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
+      run(
+        contracts,
+        Map(alice -> Some(v1)),
+        Set("c1"),
+        failure = submissionFailure(reason = "INVALID_PRESCRIBED_SYNCHRONIZER_ID"),
+      ).map { case (result, _, store) =>
+        result.failedTasks shouldBe 1
+        result.ignoredParties shouldBe empty
+        store.listParties().futureValue shouldBe empty
       }
     }
 

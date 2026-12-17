@@ -57,6 +57,7 @@ class ExpiredAnsSubscriptionTrigger(
     completeWithVettedAmuletVersion(
       getStakeholders(task.work.state.payload).toSet,
       Seq(task.work.state.contractId.contractId),
+      ignoreVettingFailures = true,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
 
   private def completeExpiryTaskAsDsoDelegate(

@@ -10,7 +10,10 @@ import { Contract, PollingStrategy } from '@canton-network/splice-common-fronten
 import { type UseQueryResult, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
-import { useGovernanceReadClient } from '../contexts/GovernanceReadClientContext';
+import {
+  useGovernanceReadClient,
+  VoteResultsPageToken,
+} from '../contexts/GovernanceReadClientContext';
 import { useConfigPollInterval } from '../utils';
 import { shouldContinueVoteHistorySearch } from '../utils/proposalSearch';
 import { retryOnRateLimit, retryQuery } from '@canton-network/splice-common-frontend';
@@ -116,7 +119,7 @@ function usePaginatedVoteRequestResultsBucket(
         nextPageToken: response.next_page_token,
       };
     },
-    initialPageParam: null as number | null,
+    initialPageParam: null as VoteResultsPageToken | null,
     getNextPageParam: lastPage => lastPage?.nextPageToken ?? null,
     enabled,
     refetchInterval: PollingStrategy.NONE,

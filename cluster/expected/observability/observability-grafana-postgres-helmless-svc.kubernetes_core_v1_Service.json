@@ -23,5 +23,6 @@
   },
   "name": "observability-grafana-postgres-helmless-svc",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:Service"
 }

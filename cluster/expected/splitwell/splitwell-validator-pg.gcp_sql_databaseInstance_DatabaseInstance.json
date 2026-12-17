@@ -63,5 +63,6 @@
   },
   "name": "splitwell-validator-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

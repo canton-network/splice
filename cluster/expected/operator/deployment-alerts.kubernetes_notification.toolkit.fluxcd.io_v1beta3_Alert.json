@@ -30,5 +30,6 @@
   },
   "name": "deployment-alerts",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:notification.toolkit.fluxcd.io/v1beta3:Alert"
 }

@@ -41,6 +41,7 @@ runs:
         nix_path="$(cat /tmp/nix_path)"
         echo "sourcing nix profile"
         export USER=$(whoami)
+        export CI="${CI:-true}"
         . ~/.nix-profile/etc/profile.d/nix.sh
 
 

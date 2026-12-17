@@ -29,7 +29,7 @@ import {
   commandScriptPath,
 } from '@canton-network/splice-pulumi-common/src/utils';
 
-import { legacyMaxStalenessErrorTag } from './bigQueryAlerts';
+import { appendRoutineId, legacyMaxStalenessErrorTag } from './bigQueryAlerts';
 import { type FlywayMigrationToWaitFor } from './bigQueryFlywayMigration';
 import {
   type AppendMode,
@@ -889,7 +889,7 @@ CALL ${checkRoutineName}(${prodSchemaRoutineArgs(namespace, tableName, tableConf
         });
       });
 
-    const routineId = `sp_append_${tableName}`;
+    const routineId = appendRoutineId(tableName);
 
     const appendRoutine = new gcp.bigquery.Routine(
       `${tableName}-append-routine`,

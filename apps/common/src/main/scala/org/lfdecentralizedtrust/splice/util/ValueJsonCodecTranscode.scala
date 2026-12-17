@@ -168,12 +168,28 @@ object ValueJsonCodecTranscode {
   def serializeChoiceResult(
       event: ExercisedEvent
   ): Either[String, String] =
+    serializeChoiceResult(
+      event.getTemplateId,
+      event.getInterfaceId.toScala,
+      event.getChoice,
+      event.getExerciseResult,
+    )
+
+  /** Like [[serializeChoiceResult(event:*]], for a result that is not taken from an event,
+    * e.g., one decoded with [[deserializeChoiceResult]].
+    */
+  def serializeChoiceResult(
+      templateId: Identifier,
+      interfaceId: Option[Identifier],
+      choice: String,
+      result: JavaApi.Value,
+  ): Either[String, String] =
     for {
-      id <- schemaIdentifier(event.getInterfaceId.toScala.getOrElse(event.getTemplateId))
+      id <- schemaIdentifier(interfaceId.getOrElse(templateId))
       converter <- jsonDict
-        .getChoiceResult(id, schema.ChoiceName(event.getChoice))
-        .toRight(s"Unknown choice ${event.getChoice} of $id")
-      json <- toJson(converter, event.getExerciseResult)
+        .getChoiceResult(id, schema.ChoiceName(choice))
+        .toRight(s"Unknown choice $choice of $id")
+      json <- toJson(converter, result)
     } yield json
 
   def deserializeChoiceResult(

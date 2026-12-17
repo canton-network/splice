@@ -48,8 +48,7 @@
       ],
       "missingSynchronizerGracePeriodSeconds": 600,
       "participant": {
-        "address": "participant",
-        "disableAdminApiAuth": false
+        "address": "participant"
       },
       "pollIntervalSeconds": 1,
       "serviceAccountName": "sv",
@@ -66,5 +65,6 @@
   },
   "name": "sv-1-topology-key-monitor",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

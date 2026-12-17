@@ -24,10 +24,10 @@ class InMemoryUnavailablePartiesStore(
 
   override def addParties(newParties: Seq[PartyId])(implicit
       tc: TraceContext
-  ): Future[Set[PartyId]] = {
+  ): Future[UnavailablePartiesStore.Added] = {
     val partiesToIgnore = newParties.toSet -- protectedParties
-    partiesToIgnore.foreach(parties.add)
-    Future.successful(partiesToIgnore)
+    val added = partiesToIgnore.count(parties.add)
+    Future.successful(UnavailablePartiesStore.Added(partiesToIgnore, added))
   }
 
   override def removeParties(toRemove: Seq[PartyId])(implicit

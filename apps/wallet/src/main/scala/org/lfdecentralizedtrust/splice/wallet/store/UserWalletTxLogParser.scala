@@ -725,6 +725,31 @@ class UserWalletTxLogParser(
               )
             )
 
+          case DirectTokenStandardTransfer(node)
+              if node.argument.value.transfer.receiver == TokenStandardMetadata.specialAccountOwnerStubV1 =>
+            now(
+              State.fromTokenStandardBurn(
+                tree,
+                exercised,
+                sender = node.argument.value.transfer.sender,
+                resultMeta = node.result.value.meta,
+              )
+            )
+
+          case DirectTokenStandardTransferV2(node)
+              if TokenStandardAccount.accountOwnerForV1(
+                node.argument.value.transfer.receiver
+              ) == TokenStandardMetadata.specialAccountOwnerStubV1 =>
+            val admin = node.argument.value.transfer.instrumentId.admin
+            now(
+              State.fromTokenStandardBurn(
+                tree,
+                exercised,
+                sender = node.argument.value.transfer.sender.owner.toScala.getOrElse(admin),
+                resultMeta = node.result.value.meta,
+              )
+            )
+
           case DirectTokenStandardTransfer(node) =>
             // TODO(tech-debt): deduplicate with the V2 version
             defer {
@@ -2162,9 +2187,10 @@ object UserWalletTxLogParser {
       val netSenderInput = summary.inputAmuletAmount - summary.holdingFees
       val senderBalanceChange = BigDecimal(summary.senderChangeAmount) - netSenderInput
 
-      trafficPurchaseEntry(
+      burnEntry(
         tx,
         event,
+        TransferTransactionSubtype.ExtraTrafficPurchase,
         sender,
         senderBalanceChange,
         summary.holdingFees,
@@ -2181,26 +2207,64 @@ object UserWalletTxLogParser {
         sender: String,
         transferMeta: splice.api.token.metadatav1.Metadata,
         resultMeta: splice.api.token.metadatav1.Metadata,
+    ): State =
+      fromTokenStandardBurnTransfer(
+        tx,
+        event,
+        TransferTransactionSubtype.ExtraTrafficPurchase,
+        sender,
+        reasonFromMeta(transferMeta),
+        resultMeta,
+      )
+
+    // Burns take the reason from the result, which replaces an empty transfer reason by the burn memo.
+    def fromTokenStandardBurn(
+        tx: Transaction,
+        event: ExercisedEvent,
+        sender: String,
+        resultMeta: splice.api.token.metadatav1.Metadata,
+    ): State =
+      fromTokenStandardBurnTransfer(
+        tx,
+        event,
+        TransferTransactionSubtype.Transfer,
+        sender,
+        reasonFromMeta(resultMeta),
+        resultMeta,
+      )
+
+    private def reasonFromMeta(meta: splice.api.token.metadatav1.Metadata): String =
+      meta.values.asScala.getOrElse(TokenStandardMetadata.reasonMetaKey, "")
+
+    private def fromTokenStandardBurnTransfer(
+        tx: Transaction,
+        event: ExercisedEvent,
+        subtype: TransferTransactionSubtype,
+        sender: String,
+        description: String,
+        resultMeta: splice.api.token.metadatav1.Metadata,
     ): State = {
       val burned = resultMeta.values.asScala
         .get(TokenStandardMetadata.burnedMetaKey)
         .fold(BigDecimal(0))(BigDecimal(_))
-      trafficPurchaseEntry(
+      burnEntry(
         tx,
         event,
+        subtype,
         sender,
         -burned,
         BigDecimal(0),
         BigDecimal(0),
         BigDecimal(0),
         None,
-        transferMeta.values.asScala.getOrElse(TokenStandardMetadata.reasonMetaKey, ""),
+        description,
       )
     }
 
-    private def trafficPurchaseEntry(
+    private def burnEntry(
         tx: Transaction,
         event: ExercisedEvent,
+        subtype: TransferTransactionSubtype,
         sender: String,
         senderAmount: BigDecimal,
         holdingFees: BigDecimal,
@@ -2211,7 +2275,7 @@ object UserWalletTxLogParser {
     ): State = {
       val newEntry = TransferTxLogEntry(
         eventId = EventId.prefixedFromUpdateIdAndNodeId(tx.getUpdateId, event.getNodeId),
-        subtype = Some(TransferTransactionSubtype.ExtraTrafficPurchase.toProto),
+        subtype = Some(subtype.toProto),
         date = Some(tx.getEffectiveAt),
         sender = Some(PartyAndAmount(sender, senderAmount)),
         receivers = Seq.empty,

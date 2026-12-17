@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.sv.onboarding
 
 import cats.implicits.{catsSyntaxApplicativeError, toTraverseOps}
+import com.digitalasset.canton.admin.api.client.data.NodeStatus
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
@@ -11,6 +12,7 @@ import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.util.ShowUtil.*
+import io.grpc.Status
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.{
   MediatorConfig,
   PhysicalSynchronizerNodeConfig,
@@ -217,13 +219,11 @@ class SynchronizerNodeReconciler(
     }
 
     val legacyEntryFuture =
-      synchronizerNodes.legacy.traverse { legacyNode =>
-        buildNodeConfig(legacyNode)
-      }
+      synchronizerNodes.legacy.traverse(legacyNode => buildLegacyNodeConfig(legacyNode))
 
     val additionalLegacyEntriesFuture =
       MonadUtil.sequentialTraverse(synchronizerNodes.additionalLegacy.toList) { legacyNode =>
-        buildNodeConfig(legacyNode)
+        buildLegacyNodeConfig(legacyNode)
       }
 
     val successorEntryFuture =
@@ -275,6 +275,26 @@ class SynchronizerNodeReconciler(
       Some(entries.toMap)
     }
   }
+
+  private def buildLegacyNodeConfig(
+      node: LocalSynchronizerNode
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[(lang.Long, PhysicalSynchronizerNodeConfig)] =
+    node.sequencerAdminConnection.getStatusWithoutRetries.flatMap {
+      case NodeStatus.NotInitialized(_, _, _) =>
+        Future.failed(
+          Status.INVALID_ARGUMENT
+            .withDescription(
+              s"The legacy synchronizer node with sequencer ${node.sequencerExternalPublicUrl} is configured, but its sequencer was never initialized. " +
+                "An SV onboarded after the synchronizer upgrade must not configure legacy synchronizer nodes: " +
+                "remove it from local-synchronizer-nodes.legacy or local-synchronizer-nodes.additional-legacy in the SV app configuration."
+            )
+            .asRuntimeException()
+        )
+      case NodeStatus.Success(_) | NodeStatus.Failure(_) => buildNodeConfig(node)
+    }
 
   private def buildNodeConfig(
       node: LocalSynchronizerNode,

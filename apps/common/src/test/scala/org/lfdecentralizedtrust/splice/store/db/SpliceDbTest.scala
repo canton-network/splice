@@ -136,7 +136,11 @@ trait SpliceDbTest extends DbTest with BeforeAndAfterAll { this: Suite =>
                 acs_incremental_snapshot_data_backfill,
                 acs_incremental_snapshot,
                 dso_unavailable_parties,
+                party_to_participant_store,
+                party_to_participant_party_counts,
+                party_to_participant_participant_counts,
                 votes_store_results,
+                dso_rules_store,
                 interned_strings
             RESTART IDENTITY CASCADE""".asUpdate
           _ <- debugPrintPgActivity()

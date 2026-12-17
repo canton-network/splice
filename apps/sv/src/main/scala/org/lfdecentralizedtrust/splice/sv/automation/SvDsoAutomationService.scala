@@ -9,7 +9,7 @@ import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.admin.api.client.data.SequencerConnectionPoolDelaysAccess.*
 import com.digitalasset.canton.admin.api.client.data.SubmissionRequestAmplificationAccess.*
 import com.digitalasset.canton.admin.api.client.data.SubscriptionLivenessLimitsAccess.*
-import com.digitalasset.canton.config.ClientConfig
+import com.digitalasset.canton.config.{ClientConfig, SynchronizerTimeTrackerConfig}
 import com.digitalasset.canton.lifecycle.{
   AsyncCloseable,
   AsyncOrSyncCloseable,
@@ -17,7 +17,7 @@ import com.digitalasset.canton.lifecycle.{
   SyncCloseable,
 }
 import com.digitalasset.canton.logging.NamedLoggerFactory
-import com.digitalasset.canton.time.{Clock, WallClock}
+import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.Mutex
@@ -50,6 +50,7 @@ import org.lfdecentralizedtrust.splice.scan.config.ScanAppClientConfig
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.{DomainTimeSynchronization, UnavailablePartiesStore}
 import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.SvDsoAutomationService.{
   LocalSequencerClientConfig,
   LocalSequencerClientContext,
@@ -264,6 +265,9 @@ class SvDsoAutomationService(
 
   // notice the absence of UpdateHistory: the history for the dso party is duplicate with Scan
 
+  private val unavailablePartiesMetrics =
+    new UnavailablePartiesMetrics(triggerContext.metricsFactory)
+
   private[splice] val dsoDelegateBasedAutomation =
     new DsoDelegateBasedAutomationService(
       clock,
@@ -277,6 +281,7 @@ class SvDsoAutomationService(
         config.delegatelessAutomationExpiredRewardCouponNumBatches,
         packageVersionSupport,
         packageVettingService,
+        unavailablePartiesMetrics,
       ),
       () => getOrCreateOwnScanConnection(),
       () => getOrCreatePeerScanConnection(),
@@ -288,9 +293,7 @@ class SvDsoAutomationService(
   // required for triggers that must run in sim time as well
   private val wallClockTriggerContext = triggerContext
     .focus(_.clock)
-    .replace(
-      new WallClock(triggerContext.timeouts, triggerContext.loggerFactory)
-    )
+    .replace(triggerContext.pollingClock)
 
   private val onboardingTriggerContext = wallClockTriggerContext
     .focus(_.config.pollingInterval)
@@ -438,7 +441,6 @@ class SvDsoAutomationService(
             config.domainMigrationDumpPath.getOrElse(
               throw new IllegalArgumentException("Domain migration dump path must be set for LSU")
             ),
-            config.bftSequencerConnection,
           )
         )
         registerTrigger(
@@ -660,23 +662,25 @@ class SvDsoAutomationService(
         )
       )
 
-  if (!config.bftSequencerConnection) {
-    registerTrigger(
-      new LocalSequencerConnectionsTrigger(
-        triggerContext,
-        participantAdminConnection,
-        config.domains.global.alias,
-        dsoStore,
-        synchronizerNodeService,
-        config.participantClient.sequencerRequestAmplification.toInternal,
-        config.participantClient.sequencerConnectionPoolDelays.toInternal,
-        config.participantClient.subscriptionLivenessLimits.toInternal,
-        reconnectOnSynchronizerConfigurationChange =
-          enabledFeatures.reconnectOnSynchronizerConfigurationChange,
-        useInternalSequencerApi = config.useInternalSequencerApi,
-      )
+  registerTrigger(
+    new LocalSequencerConnectionsTrigger(
+      triggerContext,
+      participantAdminConnection,
+      config.domains.global.alias,
+      dsoStore,
+      synchronizerNodeService,
+      config.participantClient.sequencerRequestAmplification.toInternal,
+      config.participantClient.sequencerConnectionPoolDelays.toInternal,
+      config.participantClient.subscriptionLivenessLimits.toInternal,
+      SynchronizerTimeTrackerConfig(
+        minObservationDuration = config.timeTrackerMinObservationDuration,
+        observationLatency = config.timeTrackerObservationLatency,
+      ),
+      reconnectOnSynchronizerConfigurationChange =
+        enabledFeatures.reconnectOnSynchronizerConfigurationChange,
+      useInternalSequencerApi = config.useInternalSequencerApi,
     )
-  }
+  )
 
   // fine to run the trigger only for the current sync as after a LSU we don't have anything to prune yet
   localSequencerClientContext.foreach { sequencerContext =>
@@ -690,15 +694,12 @@ class SvDsoAutomationService(
         new SequencerPruningTrigger(
           contextWithSpecificPolling,
           dsoStore,
-          config.scan,
-          upgradesConfig,
           sequencerContext.sequencerAdminConnection,
           sequencerContext.mediatorAdminConnection,
           clock,
           pruningConfig.retentionPeriod,
           pruningConfig.pruningSafetyCheckPercentage,
           participantAdminConnection,
-          dsoStore.domainMigrationId,
           grpcClientMetrics,
         )
       )

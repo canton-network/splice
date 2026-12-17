@@ -118,7 +118,8 @@ trait ProcessTestUtil { this: BaseTest =>
       extraEnv*
     )
   }
-  val defaultJavaToolOptions = "-Xms4g -Xmx8g"
+  val defaultJavaToolOptions: String =
+    if (sys.env.contains("CI")) "-Xms4g -Xmx8g -XX:+PerfDisableSharedMem" else "-Xms4g -Xmx8g"
   private def startCantonInternal(
       args: Seq[String],
       logSuffix: String,

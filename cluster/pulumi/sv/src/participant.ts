@@ -16,6 +16,7 @@ import {
   installSpliceHelmChart,
   loadYamlFromFile,
   persistentHeapDumpsPvc,
+  renderPurgeObsoleteTopologyCantonConfig,
   SPLICE_ROOT,
   spliceConfig,
   SpliceCustomResourceOptions,
@@ -106,6 +107,11 @@ function installParticipantChart(
     ? getParticipantKmsHelmResources(xns, participant.kms)
     : { kmsValues: {}, kmsDependencies: [] };
 
+  const purgeObsoleteTopology = renderPurgeObsoleteTopologyCantonConfig(
+    participant?.purgeObsoleteTopology ?? { enabled: false },
+    'participant'
+  );
+
   const values: ChartValues = {
     ...defaultValues,
     persistence: {
@@ -118,8 +124,6 @@ function installParticipantChart(
     },
     adminApi: {
       ...defaultValues.adminApi,
-      // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-      disableAuth: participant?.disableParticipantAdminApiAuth ?? false,
       auth: {
         ...defaultValues.adminApi?.auth,
         additionalUsers: [`${getClientId(auth0, 'sv', xns.logicalName)}@clients`],
@@ -129,6 +133,9 @@ function installParticipantChart(
     additionalEnvVars: [
       ...(kmsValues.additionalEnvVars ?? []),
       ...(participant?.additionalEnvVars ?? []),
+      ...(purgeObsoleteTopology !== undefined
+        ? [{ name: 'ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY', value: purgeObsoleteTopology }]
+        : []),
     ],
     logLevel: logging?.cantonLogLevel,
     logLevelStdout: logging?.cantonStdoutLogLevel,
@@ -169,7 +176,7 @@ function loadDefaultParticipantValues(
         'participantAdminApi',
         xns.logicalName
       ),
-      VALIDATOR_CLIENT_ID: getClientId(auth0, 'validator', xns.logicalName),
+      VALIDATOR_CLIENT_SUB: `${getClientId(auth0, 'validator', xns.logicalName)}@clients`,
     }
   );
 }

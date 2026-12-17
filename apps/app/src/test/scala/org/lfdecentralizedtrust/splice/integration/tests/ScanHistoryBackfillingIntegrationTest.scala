@@ -32,7 +32,7 @@ import org.lfdecentralizedtrust.splice.store.{
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.AdvanceOpenMiningRoundTrigger
 import org.lfdecentralizedtrust.splice.util.{
   EventId,
-  VoteRequestResultsV1TestUtil,
+  VoteResultsV1TestUtil,
   TriggerTestUtil,
   UpdateHistoryTestUtil,
   WalletTestUtil,
@@ -61,7 +61,7 @@ class ScanHistoryBackfillingIntegrationTest
     with HasActorSystem
     with HasExecutionContext
     with TriggerTestUtil
-    with VoteRequestResultsV1TestUtil {
+    with VoteResultsV1TestUtil {
 
   override protected def runEventHistorySanityCheck: Boolean = false
 
@@ -199,6 +199,9 @@ class ScanHistoryBackfillingIntegrationTest
       },
     )
 
+    // Created before SV2 is onboarded, so before SV2 scan starts ingesting
+    val dsoRulesBeforeSv2 = sv1Backend.getDsoInfo().dsoRules
+
     clue(s"Starting Splice nodes: SV2") {
       startAllSync(
         sv2Backend,
@@ -216,6 +219,20 @@ class ScanHistoryBackfillingIntegrationTest
           scan <- synchronizerNode.scan.toScala
         } yield scan
         scans should have size 2 // sv1&2's scans
+      }
+    }
+
+    clue("SV1 scan stores the current DsoRules in its DsoRules store") {
+      // The current DsoRules was created after SV1 scan started ingesting: the executed vote and
+      // the onboarding of SV2 both replaced the DsoRules.
+      eventually() {
+        val dsoRules = sv1Backend.getDsoInfo().dsoRules
+        val stored = sv1ScanBackend.appState.dsoRulesStore
+          .lookupByContractId(dsoRules.contractId.contractId)
+          .futureValue
+          .value
+        stored.error shouldBe None
+        DsoRules.fromJson(stored.payload) shouldBe dsoRules.payload
       }
     }
 
@@ -300,10 +317,14 @@ class ScanHistoryBackfillingIntegrationTest
     ) {
       // The vote results of the two scans are compared once they are complete: when exactly SV2 fetches the
       // vote from SV1 is up to timing, the cases in between are covered by VotesStoreBackfillingTest.
-      // SV2 waits for its own ingestion, then for SV1 to finish its local walk, and retries every polling interval.
+      // SV2 waits for its own ingestion, then for SV1 to finish its local walk and VotesStoreTranscodeTrigger,
+      // and retries every polling interval.
       eventually(timeUntilSuccess = 1.minute) {
         sv1ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
         sv2ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
+        // The v1 endpoint also waits for VotesStoreTranscodeTrigger, which has nothing to convert here
+        sv1ScanBackend.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
+        sv2ScanBackend.appState.votesStore.isTranscodingComplete().futureValue shouldBe true
       }
       listVotesStoreResults(sv1ScanBackend) should have size (1)
       sv2ScanBackend.appState.automation.updateHistory
@@ -316,9 +337,9 @@ class ScanHistoryBackfillingIntegrationTest
       listVotesStoreResults(sv2ScanBackend) shouldBe listVotesStoreResults(sv1ScanBackend)
       // The v1 endpoint serves the votes as soon as the votes store is backfilled, even though SV2 has
       // backfilled neither its update history nor its txlog yet (unlike v0, which serves the incomplete txlog)
-      val sv1VoteResults = listAllVoteRequestResultsV1(sv1ScanBackend, VoteResultsFilters())
+      val sv1VoteResults = listAllVoteResultsV1(sv1ScanBackend, VoteResultsFilters())
       sv1VoteResults.map(_.voteResult) shouldBe listVotesStoreResults(sv1ScanBackend)
-      listAllVoteRequestResultsV1(sv2ScanBackend, VoteResultsFilters()) shouldBe sv1VoteResults
+      listAllVoteResultsV1(sv2ScanBackend, VoteResultsFilters()) shouldBe sv1VoteResults
     }
 
     clue(s"First few items in SV1s history do not exist in SV2s history") {
@@ -462,6 +483,23 @@ class ScanHistoryBackfillingIntegrationTest
     clue("SV2 records genesis as its history start once its backfill is complete") {
       eventually() {
         sv2ScanBackend.appState.historyStart.get.futureValue shouldBe Some(HistoryStart.Genesis)
+      }
+    }
+
+    clue(
+      "SV1 and SV2 backfill the DsoRules from before they started ingesting from their update history"
+    ) {
+      eventually(timeUntilSuccess = 1.minute) {
+        sv1ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
+        sv2ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
+      }
+      forEvery(Seq(sv1ScanBackend, sv2ScanBackend)) { scan =>
+        val stored = scan.appState.dsoRulesStore
+          .lookupByContractId(dsoRulesBeforeSv2.contractId.contractId)
+          .futureValue
+          .value
+        stored.error shouldBe None
+        DsoRules.fromJson(stored.payload) shouldBe dsoRulesBeforeSv2.payload
       }
     }
 
@@ -621,7 +659,7 @@ class ScanHistoryBackfillingIntegrationTest
     }
 
     clue("The votes store serves the same vote results as the txlog on both scans") {
-      checkVoteRequestResultsV1(Seq(sv1ScanBackend, sv2ScanBackend)) should have size (1)
+      checkVoteResultsV1(Seq(sv1ScanBackend, sv2ScanBackend)) should have size (1)
     }
 
   }

@@ -12,9 +12,9 @@ import {
 import { voteResultsAmuletRules, voteResultsDsoRules } from '../constants';
 
 /**
- * Handlers for `POST /v0/admin/sv/voteresults` and `POST /v0/admin/sv/voteresults/count`,
- * which the SV app and Scan serve under the same paths. Shared so both mocks filter,
- * paginate and count the same vote results.
+ * Handlers for the SV app's `POST /v0/admin/sv/voteresults` and
+ * `POST /v0/admin/sv/voteresults/count`. The Scan mock serves the same vote results from
+ * `vote-results-v1.ts`.
  */
 export const voteResultsHandlers = (baseUrl: string): HttpHandler[] => [
   http.post<PathParams, ListVoteResultsRequest>(

@@ -9,5 +9,6 @@
   },
   "name": "cn-gke-l7-gateway-mock-ssl-policy",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSslPolicy:RegionSslPolicy"
 }
