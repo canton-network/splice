@@ -25,6 +25,7 @@ export function fromSingleSvConfigBasic(nodeName: string): StaticSvConfigBasic {
   };
 }
 
+// TODO(#9235): we can think about moving all of the values here to config.yaml
 export const standardSvConfigsBasic: StaticSvConfigBasic[] = isMainNet
   ? [
       {
