@@ -62,7 +62,7 @@ export async function installCantonComponents(
   const physicalSynchronizerConfig = svConfig.physicalSynchronizers[migrationId];
   // Legacy synchronizers only serve reads of historical data, so run their DBs on a cheap instance
   const cloudSqlConfigFor = (cloudSqlConfig: CloudSqlConfig): CloudSqlConfig =>
-    migrationConfig.isLegacy(migrationId)
+    migrationConfig.isLegacy(migrationId) || !migrationConfig.isStillRunning(migrationId)
       ? { ...cloudSqlConfig, tier: 'db-custom-2-7680', enterprisePlus: false }
       : cloudSqlConfig;
   const version = isActiveMigration
