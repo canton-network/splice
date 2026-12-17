@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright © Splice contributors
+# Copyright © wrong header
 
 """Shared, configuration-isolated Python checks for Splice and its consumers."""
 

@@ -1,4 +1,4 @@
-// Copyright © Splice contributors
+// Copyright (c) wrong header
 
 package org.lfdecentralizedtrust.splice.history
 
