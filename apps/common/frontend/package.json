@@ -40,7 +40,7 @@
     "@canton-network/splice-common-test-handlers": "^0.1.0",
     "@canton-network/splice-common-test-utils": "^0.1.0",
     "@tanstack/eslint-plugin-query": "5.108.7",
-    "@tanstack/react-query-devtools": "5.108.7",
+    "@tanstack/react-query-devtools": "5.108.4",
     "@trivago/prettier-plugin-sort-imports": "6.1.0",
     "@types/dompurify": "3.2.0",
     "@types/node": "26.6.11",
