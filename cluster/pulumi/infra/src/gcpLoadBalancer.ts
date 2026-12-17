@@ -69,7 +69,7 @@ const httpsListenerName = 'listen-https';
 // not an idle timeout, so the default of 30s tears down every long-lived gRPC stream
 // (e.g. the sequencer public API subscriptions) mid-flight. Those show up as
 // `proxyStatus: error="connection_terminated"` in the load balancer logs.
-const BACKEND_TIMEOUT_SECONDS = 3600;
+const BACKEND_TIMEOUT_SECONDS = 7200;
 
 // Stop sending new requests to a removed backend endpoint and let the in-flight ones
 // finish instead of cutting them. Must stay consistent with the preStop drain on the
