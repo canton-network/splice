@@ -66,6 +66,7 @@ final case class UpdateHistoryLoadConfig(
     pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     batchSize: Int = ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     maxLineBytes: Int = 64 * 1024 * 1024,
+    acsSnapshotSeedBatchSize: PositiveInt = PositiveInt.tryCreate(500),
 ) {
   require(pollingInterval.underlying.toMillis > 0, "pollingInterval must be positive")
   require(batchSize > 0, "batchSize must be positive")
