@@ -39,6 +39,7 @@ import org.scalatest.wordspec.AsyncWordSpec
 import java.time.Instant
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import scala.concurrent.Future
+import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
 class DsoRulesStoreBackfillingTest
@@ -438,6 +439,20 @@ class DsoRulesStoreBackfillingTest
         local.calls.get() shouldBe empty
         local.importCalls.get() shouldBe 0
       }
+    }
+
+    "keep the service stream open after completion, so the retrying service does not restart it" in {
+      val store = new FakeStore(Some(ts(100)))
+      val local = new ScriptedLocal(Seq(bulkLoaded))()
+      service(store, local, new ScriptedPeers(Success(Seq.empty)))
+        .serviceSource()
+        .completionTimeout(300.millis)
+        .runWith(Sink.ignore)
+        .failed
+        .map { failure =>
+          failure shouldBe a[java.util.concurrent.TimeoutException]
+          store.completions.get() shouldBe 1
+        }
     }
   }
 
