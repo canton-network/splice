@@ -1536,6 +1536,18 @@ submitMustFailWithAuthorizationError missingParty options cmds = do
     Left err -> fail $ "Expected an AuthorizationError, but got: " <> show err
     Right _ -> fail "Expected an AuthorizationError, but the submission succeeded"
 
+-- | Check that a submission fails because the given contract is not active. Callers must pass a contract that the
+-- submitter is a stakeholder of: the ledger reports a contract that the submitter cannot see in the same way.
+submitMustFailWithContractNotFound : ContractId t -> SubmitOptions -> Commands a -> Script ()
+submitMustFailWithContractNotFound contractId options cmds = do
+  result <- trySubmit options cmds
+  case result of
+    -- the error names the contracts that were not found by the text of their contract ids
+    Left (ContractNotFound {unknownContractIds})
+      | (unknownContractIds.hd :: unknownContractIds.tl) == [show contractId] -> pure ()
+    Left err -> fail $ "Expected a ContractNotFound error for " <> show contractId <> ", but got: " <> show err
+    Right _ -> fail "Expected a ContractNotFound error, but the submission succeeded"
+
 -- | A vote request action for the tests that do not depend on what the SVs vote on.
 grantFeaturedAppRightAction : Party -> ActionRequiringConfirmation
 grantFeaturedAppRightAction provider = ARC_DsoRules with
@@ -2312,3 +2324,302 @@ testVoteDelegationSharedVoteCooldown = do
     voterPartyCastsVote operatorRequested.voteRequest False
   passTime cooldown
   void $ submitWithDisclosures' voterParty disclosures $ voterPartyCastsVote operatorRequested.voteRequest False
+
+-- | An offboarded SV's delegation stays active until the SV archives it, but DsoRules rejects what the voter party
+-- submits through it, and no longer counts the vote that the voter party cast for the SV before the offboarding.
+testVoteDelegationOffboardedSv : Script ()
+testVoteDelegationOffboardedSv = do
+  (app, dso, (sv1, sv2, sv3, sv4)) <- initMainNet
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+
+  delegationCid <- submit sv4 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv4
+    voterParty
+
+  let requestVote = DsoRules_RequestVote with
+        requester = sv4
+        voterParty = Some voterParty
+        action = grantFeaturedAppRightAction provider
+        reason = Reason with url = ""; body = "delegated request"
+        targetEffectiveAt = None
+        voteRequestTimeout = Some (days 5)
+  -- the vote that castVote records for an operator that votes in favour at the given time
+  let acceptanceBy sv castAt = Vote with
+        sv
+        accept = True
+        reason = Reason with url = ""; body = ""
+        optCastAt = Some castAt
+        optVoterParty = None
+
+  -- while sv4 is an SV, its voter party requests a vote, which records sv4's vote in favour; sv1 votes in favour too
+  requestedAt <- getTime
+  requested <- submitWithDisclosures' voterParty dsoRulesDisclosure $
+    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote
+  requestCid <- castVote app sv1 requested.voteRequest True
+
+  -- the SVs offboard sv4; of the three SVs that remain, two decide a vote request
+  initiateAndAcceptVote app [sv1, sv2, sv3, sv4] $
+    ARC_DsoRules with
+      dsoAction = SRARC_OffboardSv DsoRules_OffboardSv with
+        sv = sv4
+  [(dsoRulesCid, dsoRules)] <- query @DsoRules dso
+  Map.keys dsoRules.offboardedSvs === [sv4]
+  (summarizeDso dsoRules).requiredNumVotes === 2
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  -- the offboarding leaves the delegation active, as the DSO party is not a stakeholder of it
+  delegation <- queryContractId voterParty delegationCid
+  delegation === Some (Delegation.VoteDelegation with dso; sv = sv4; voterParty)
+
+  -- but DsoRules rejects the vote requests and votes that the voter party submits through it
+  submitWithDisclosuresMustFail'' (expectMessageContains "Requester is not an SV") voterParty dsoRulesDisclosure $
+    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote
+  passTime (minutes 1) -- past the vote cooldown of sv4, so that only the offboarding stands in the way
+  voteRequestDisclosure <- queryDisclosure' dso requestCid
+  submitWithDisclosuresMustFail'' (expectMessageContains "Voter is not an SV")
+    voterParty (dsoRulesDisclosure <> voteRequestDisclosure) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+      dsoRulesCid
+      castVote = DsoRules_CastVote with
+        requestCid
+        voterParty = Some voterParty
+        vote = Vote with
+          sv = sv4
+          accept = False
+          reason = Reason with url = ""; body = "delegated cast"
+          optCastAt = None
+          optVoterParty = None
+
+  -- sv4's vote stays on the request but no longer counts: with the votes in favour of sv1 and sv4, the request has
+  -- as many as a decision requires, but it is not decided
+  submitMustFail'' (expectMessageContains "no definite outcome for voting request without effectivity")
+    (actAs sv1 <> readAs dso) $
+    closeVoteRequestCmd dsoRulesCid sv1 requestCid
+
+  -- sv2's vote in favour is the second one that counts: it decides the request, which sv1 closes shortly after
+  sv2VotedAt <- getTime
+  requestCid <- castVote app sv2 requestCid True
+  passTime (seconds 30)
+  closedAt <- getTime
+  result <- submit (actAs sv1 <> readAs dso) $ closeVoteRequestCmd dsoRulesCid sv1 requestCid
+  result === DsoRules_CloseVoteRequestResult with
+    request = VoteRequest with
+      dso
+      requester = "sv4"
+      action = requestVote.action
+      reason = requestVote.reason
+      voteBefore = requestedAt `addRelTime` days 5
+      votes = Map.fromList
+        [ ("sv1", acceptanceBy sv1 requestedAt)
+        , ("sv2", acceptanceBy sv2 sv2VotedAt)
+        , ("sv4", requesterVote sv4 requestedAt (Some voterParty))
+        ]
+      trackingCid = Some requested.voteRequest
+      targetEffectiveAt = None
+      optRequesterVoterParty = Some voterParty
+    completedAt = closedAt
+    offboardedVoters = ["sv4"]
+    abstainingSvs = ["sv3"]
+    outcome = VRO_Accepted with effectiveAt = closedAt
+
+  -- sv4 can still archive the delegation after its offboarding
+  submit sv4 $ archiveCmd delegationCid
+  delegations <- query @Delegation.VoteDelegation voterParty
+  delegations === []
+
+-- | The SV can archive its delegation at any time, the voter party cannot. Afterwards the voter party can no longer
+-- act for the SV, but what it did through the delegation stays recorded.
+testVoteDelegationArchivedBySv : Script ()
+testVoteDelegationArchivedBySv = do
+  (_app, dso, (sv1, _sv2, _sv3, _sv4)) <- initMainNet
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+
+  delegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv1
+    voterParty
+
+  let requestVote = DsoRules_RequestVote with
+        requester = sv1
+        voterParty = Some voterParty
+        action = grantFeaturedAppRightAction provider
+        reason = Reason with url = ""; body = "delegated request"
+        targetEffectiveAt = None
+        voteRequestTimeout = Some (days 5)
+
+  requestedAt <- getTime
+  requested <- submitWithDisclosures' voterParty dsoRulesDisclosure $
+    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote
+
+  -- the voter party, an observer of the delegation, cannot archive it; sv1, its signatory, can
+  submitMustFailWithAuthorizationError sv1 (actAs voterParty) $ archiveCmd delegationCid
+  submit sv1 $ archiveCmd delegationCid
+  delegations <- query @Delegation.VoteDelegation voterParty
+  delegations === []
+
+  -- so the voter party can no longer request votes or cast votes for sv1: what it submits fails for lack of the
+  -- delegation, although it discloses the other contracts as before
+  voteRequestDisclosure <- queryDisclosure' dso requested.voteRequest
+  submitMustFailWithContractNotFound delegationCid (actAs voterParty <> discloseMany' dsoRulesDisclosure) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote
+  submitMustFailWithContractNotFound delegationCid
+    (actAs voterParty <> discloseMany' (dsoRulesDisclosure <> voteRequestDisclosure)) $
+    exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+      dsoRulesCid
+      castVote = DsoRules_CastVote with
+        requestCid = requested.voteRequest
+        voterParty = Some voterParty
+        vote = Vote with
+          sv = sv1
+          accept = False
+          reason = Reason with url = ""; body = "delegated cast"
+          optCastAt = None
+          optVoterParty = None
+
+  -- the vote request and sv1's vote in favour stay as the voter party made them
+  Some voteRequest <- queryContractId dso requested.voteRequest
+  voteRequest === VoteRequest with
+    dso
+    requester = "sv1"
+    action = requestVote.action
+    reason = requestVote.reason
+    voteBefore = requestedAt `addRelTime` days 5
+    votes = Map.fromList [("sv1", requesterVote sv1 requestedAt (Some voterParty))]
+    trackingCid = None
+    targetEffectiveAt = None
+    optRequesterVoterParty = Some voterParty
+
+-- | A voter party can hold the delegations of several SVs. It acts for each SV through that SV's delegation, with one
+-- vote and one vote cooldown per SV, and an SV that archives its delegation leaves the others in place.
+testVoteDelegationOneVoterPartyForTwoSvs : Script ()
+testVoteDelegationOneVoterPartyForTwoSvs = do
+  (_app, dso, (sv1, sv2, _sv3, _sv4)) <- initMainNet
+  [(dsoRulesCid, dsoRules)] <- query @DsoRules dso
+  dsoRulesDisclosure <- queryDisclosure' dso dsoRulesCid
+
+  provider <- allocateParty "provider"
+  voterParty <- allocateParty "voterParty"
+
+  -- sv1 and sv2 delegate voting to the same voter party, which sees both delegations
+  sv1DelegationCid <- submit sv1 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv1
+    voterParty
+  sv2DelegationCid <- submit sv2 $ createCmd Delegation.VoteDelegation with
+    dso
+    sv = sv2
+    voterParty
+  delegations <- query @Delegation.VoteDelegation voterParty
+  sortOn (._2.sv) delegations ===
+    [ (sv1DelegationCid, Delegation.VoteDelegation with dso; sv = sv1; voterParty)
+    , (sv2DelegationCid, Delegation.VoteDelegation with dso; sv = sv2; voterParty)
+    ]
+
+  -- the steps below are timed against the default cooldown
+  let cooldown = getVoteCooldownTime dsoRules.config
+  cooldown === minutes 1
+
+  let action = grantFeaturedAppRightAction provider
+  let reason = Reason with url = ""; body = "delegated request"
+  let mkRequestVote requester = DsoRules_RequestVote with
+        requester
+        voterParty = Some voterParty
+        action
+        reason
+        targetEffectiveAt = None
+        voteRequestTimeout = Some (days 5)
+  let mkVote sv accept = Vote with
+        sv
+        accept
+        reason = Reason with url = ""; body = "delegated cast"
+        optCastAt = None
+        optVoterParty = None
+  let castVoteThrough delegationCid requestCid vote =
+        exerciseCmd delegationCid Delegation.VoteDelegation_CastVote with
+          dsoRulesCid
+          castVote = DsoRules_CastVote with
+            requestCid
+            voterParty = Some voterParty
+            vote
+  -- the contracts the voter party submits with, as the governance dApp reads them from Scan
+  let disclosuresFor requestCid = do
+        voteRequestDisclosure <- queryDisclosure' dso requestCid
+        pure (dsoRulesDisclosure <> voteRequestDisclosure)
+
+  -- acting for sv1, the voter party requests a vote, which records sv1's vote in favour
+  requestedAt <- getTime
+  requested <- submitWithDisclosures' voterParty dsoRulesDisclosure $
+    exerciseCmd sv1DelegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote = mkRequestVote sv1
+
+  -- 40 seconds later, acting for sv2, it votes in favour as well: its vote for sv1 started no cooldown for sv2
+  passTime (seconds 40)
+  sv2VotedAt <- getTime
+  disclosures <- disclosuresFor requested.voteRequest
+  sv2Voted <- submitWithDisclosures' voterParty disclosures $
+    castVoteThrough sv2DelegationCid requested.voteRequest (mkVote sv2 True)
+
+  -- Another 20 seconds later, the cooldown has passed since sv1's vote, but not since sv2's: the voter party cannot
+  -- change sv2's vote yet, but it can change sv1's. The cooldown runs per SV, not per voter party.
+  passTime (seconds 20)
+  disclosures <- disclosuresFor sv2Voted.voteRequest
+  submitWithDisclosuresMustFail'' (expectVoteCooldownNotPassed sv2 cooldown sv2VotedAt) voterParty disclosures $
+    castVoteThrough sv2DelegationCid sv2Voted.voteRequest (mkVote sv2 False)
+  sv1VotedAt <- getTime
+  sv1Voted <- submitWithDisclosures' voterParty disclosures $
+    castVoteThrough sv1DelegationCid sv2Voted.voteRequest (mkVote sv1 False)
+
+  -- the request holds one vote per SV, each recorded with the time of its cast and the voter party
+  Some voteRequest <- queryContractId dso sv1Voted.voteRequest
+  voteRequest === VoteRequest with
+    dso
+    requester = "sv1"
+    action
+    reason
+    voteBefore = requestedAt `addRelTime` days 5
+    votes = Map.fromList
+      [ ("sv1", (mkVote sv1 False) with optCastAt = Some sv1VotedAt; optVoterParty = Some voterParty)
+      , ("sv2", (mkVote sv2 True) with optCastAt = Some sv2VotedAt; optVoterParty = Some voterParty)
+      ]
+    trackingCid = Some requested.voteRequest
+    targetEffectiveAt = None
+    optRequesterVoterParty = Some voterParty
+
+  -- sv1 archives its delegation, which leaves sv2's in place: the voter party can still act for sv2
+  submit sv1 $ archiveCmd sv1DelegationCid
+  delegations <- query @Delegation.VoteDelegation voterParty
+  delegations === [(sv2DelegationCid, Delegation.VoteDelegation with dso; sv = sv2; voterParty)]
+  requestedForSv2At <- getTime
+  requestedForSv2 <- submitWithDisclosures' voterParty dsoRulesDisclosure $
+    exerciseCmd sv2DelegationCid Delegation.VoteDelegation_RequestVote with
+      dsoRulesCid
+      requestVote = mkRequestVote sv2
+  Some voteRequestForSv2 <- queryContractId dso requestedForSv2.voteRequest
+  voteRequestForSv2 === VoteRequest with
+    dso
+    requester = "sv2"
+    action
+    reason
+    voteBefore = requestedForSv2At `addRelTime` days 5
+    votes = Map.fromList [("sv2", requesterVote sv2 requestedForSv2At (Some voterParty))]
+    trackingCid = None
+    targetEffectiveAt = None
+    optRequesterVoterParty = Some voterParty
