@@ -4,17 +4,18 @@ import * as pulumi from '@pulumi/pulumi';
 import { GcpProject } from '@canton-network/splice-pulumi-common/src/config/gcpConfig';
 
 import { ghaConfig } from './config';
-import { installController } from './controller';
+import { installController, updateControllerCrds } from './controller';
 import { installDockerRegistryMirror } from './dockerMirror';
 import { installGithubRepo } from './github';
 import { manageMainnetHistoryDumpsUser } from './mainnetHistoryDumpsUser';
 import { installRunnerScaleSets } from './runners';
 
 installDockerRegistryMirror();
+const controllerCrdUpdate = updateControllerCrds();
 for (const repo of ghaConfig.githubRepos) {
   void pulumi.log.info(`Configuring GHA runner for repository: ${repo}`);
   const runnersNamespaceName = `gha-runners-${repo}`;
-  const controller = installController(repo, runnersNamespaceName);
+  const controller = installController(repo, runnersNamespaceName, controllerCrdUpdate);
   installRunnerScaleSets(controller, runnersNamespaceName, repo);
   installGithubRepo(repo);
 }
