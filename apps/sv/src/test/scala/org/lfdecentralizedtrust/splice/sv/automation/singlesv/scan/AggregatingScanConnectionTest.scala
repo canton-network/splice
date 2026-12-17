@@ -42,9 +42,8 @@ class AggregatingScanConnectionTest extends AnyWordSpec with BaseTest with HasEx
       }
       val neverAnswered = Promise[String]().future
 
-      val result = connection.fromAllScans(includeSelf = true)((_: SingleScanConnection) =>
-        neverAnswered
-      )
+      val result =
+        connection.fromAllScans(includeSelf = true)((_: SingleScanConnection) => neverAnswered)
       retryProvider.close()
 
       inside(result.failed.futureValue) { case e: StatusRuntimeException =>
