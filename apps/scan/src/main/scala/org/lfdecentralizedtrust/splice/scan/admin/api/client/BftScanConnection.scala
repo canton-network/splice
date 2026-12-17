@@ -536,6 +536,7 @@ class BftScanConnection(
         getData = _.getDsoRulesBefore(before, count),
         endpoint = "getDsoRulesBefore",
         callConfig = BftCallConfig.default(scanList.scanConnections),
+        consensusFailureLogLevel = Level.INFO,
         notEnoughScansLogLevel = Level.DEBUG,
       )
       .flatMap(_.toFuture)
