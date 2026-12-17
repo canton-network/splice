@@ -14,19 +14,19 @@
     ]
   },
   "dependencies": {
-    "@daml/types": "^3.7.4",
+    "@daml/types": "^3.8.1",
     "@js-temporal/polyfill": "^0.5.1",
     "@canton-network/splice-common-frontend-utils": "0.1.0",
     "@dmsnell/diff-match-patch": "^1.1.0",
     "@canton-network/splice-common-typeface-termina": "1.0.0",
-    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-query": "5.108.7",
     "date-fns": "4.4.0",
     "decimal.js-light": "2.5.1",
     "dompurify": "^3.5.1",
-    "html-react-parser": "6.1.10",
-    "jose": "^6.2.19",
+    "html-react-parser": "6.1.11",
+    "jose": "^6.3.1",
     "jsondiffpatch": "^0.7.7",
-    "msw": "^3.0.8",
+    "msw": "^3.0.10",
     "react-intersection-observer": "^11.0.1",
     "oidc-client-ts": "3.5.0",
     "react-oidc-context": "3.3.1",
@@ -54,7 +54,7 @@
     "prettier": "3.10.2",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
   "exports": {
