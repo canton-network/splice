@@ -30,8 +30,11 @@ const WalletButton = <T,>(props: Props<T>, walletPage: string) => {
         window.location.assign(`${walletPath}/${walletPage}/${cid}/?redirect=${redirectTo}`);
       })
       .catch(err => {
-        console.error('Failed to create payment request', err);
-        setError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        // The message is part of the logged string, as an Error passed as a separate argument
+        // is not guaranteed to be serialised with its message.
+        console.error(`Failed to create payment request: ${message}`);
+        setError(message);
         setClicked(false);
       });
   };

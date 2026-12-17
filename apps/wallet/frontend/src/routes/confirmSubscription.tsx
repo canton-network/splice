@@ -12,7 +12,7 @@ import { Contract } from '@canton-network/splice-common-frontend-utils';
 import BigNumber from 'bignumber.js';
 import { useParams, useSearchParams } from 'react-router';
 
-import { Box, Button, Container, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Container, Stack, Typography } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
 
 import {
@@ -141,25 +141,38 @@ const ConfirmSubscriptionButton: React.FC<{ cid: ContractId<damlSubscriptionRequ
     onError: error => {
       console.error('Failed to accept subscription request', error);
     },
+    // Accepting is not idempotent: a retry after an attempt that did go through would fail on the
+    // archived request.
+    retry: false,
   });
 
   return (
-    <DisableConditionally
-      conditions={[
-        {
-          disabled: acceptMutation.isPending || acceptMutation.isSuccess,
-          reason: 'Loading...',
-        },
-      ]}
-    >
-      <Button
-        variant="pill"
-        size="large"
-        onClick={() => acceptMutation.mutate()}
-        className="sub-request-accept-button"
+    <Stack spacing={2} sx={{ alignItems: 'center' }}>
+      {acceptMutation.isError && (
+        <Alert severity="error" className="sub-request-accept-error">
+          Failed to accept subscription request:{' '}
+          {acceptMutation.error instanceof Error
+            ? acceptMutation.error.message
+            : JSON.stringify(acceptMutation.error)}
+        </Alert>
+      )}
+      <DisableConditionally
+        conditions={[
+          {
+            disabled: acceptMutation.isPending || acceptMutation.isSuccess,
+            reason: 'Loading...',
+          },
+        ]}
       >
-        Confirm Subscription
-      </Button>
-    </DisableConditionally>
+        <Button
+          variant="pill"
+          size="large"
+          onClick={() => acceptMutation.mutate()}
+          className="sub-request-accept-button"
+        >
+          Confirm Subscription
+        </Button>
+      </DisableConditionally>
+    </Stack>
   );
 };
