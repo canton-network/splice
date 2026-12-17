@@ -77,6 +77,7 @@ import org.lfdecentralizedtrust.splice.scan.store.{
 }
 import org.lfdecentralizedtrust.splice.PekkoRetryingService
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  AcsSnapshotSeed,
   BulkStorage,
   UpdateHistoryLoadFromBulkStorage,
 }
@@ -316,10 +317,12 @@ class ScanApp(
         hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
         kvProvider,
       )
+      acsSnapshotSeedProgress = new AcsSnapshotSeed.Progress(kvProvider, updateHistory.historyId)
       historyReadiness = new ScanHistoryReadiness(
         updateHistory,
         historyStart,
         updateHistoryLoadProgress,
+        acsSnapshotSeedProgress,
       )
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
@@ -395,6 +398,10 @@ class ScanApp(
         retryProvider,
         loggerFactory,
       )
+      _ = if (config.bulkStorage.hasOnlyOneBucket)
+        logger.warn(
+          "Bulk storage is off: only one of the staging and the committed bucket is configured, it needs both"
+        )
       bulkStorage <- (config.bulkStorage.staging, config.bulkStorage.committed).tupled.traverse(_ =>
         appInitStep("Initialize bulk storage") {
           BulkStorage(
@@ -460,6 +467,8 @@ class ScanApp(
         packageVersionSupport,
         historyReadiness,
         kvStore,
+        bulkStorage.map(_.acsSnapshotSeed),
+        acsSnapshotSeedProgress,
       )
       _ = automation.registerHistoryStartTrigger(historyStart)
       _ = bulkStorage

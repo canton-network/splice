@@ -17,10 +17,14 @@
           "key": "components.gke.io/gke-managed-components",
           "value": "true"
         }
-      ]
+      ],
+      "workloadMetadataConfig": {
+        "mode": "GKE_METADATA"
+      }
     }
   },
   "name": "gke-node-pool",
   "provider": "",
+  "transforms": [],
   "type": "gcp:container/nodePool:NodePool"
 }

@@ -10,5 +10,6 @@
   },
   "name": "user-sv-1-participant-pg-cnadmin",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

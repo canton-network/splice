@@ -15,5 +15,6 @@
   },
   "name": "waf-protocolattack",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicyRule:RegionSecurityPolicyRule"
 }

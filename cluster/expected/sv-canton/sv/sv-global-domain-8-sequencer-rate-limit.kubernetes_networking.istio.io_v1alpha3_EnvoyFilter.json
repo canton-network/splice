@@ -225,5 +225,6 @@
   },
   "name": "sv-global-domain-8-sequencer-rate-limit",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.istio.io/v1alpha3:EnvoyFilter"
 }

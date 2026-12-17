@@ -29,5 +29,6 @@
   },
   "name": "grafana-dashboards-synchronizer",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

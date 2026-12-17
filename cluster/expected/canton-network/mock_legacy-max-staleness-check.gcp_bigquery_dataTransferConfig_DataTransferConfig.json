@@ -13,5 +13,6 @@
   },
   "name": "mock_legacy-max-staleness-check",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataTransferConfig:DataTransferConfig"
 }

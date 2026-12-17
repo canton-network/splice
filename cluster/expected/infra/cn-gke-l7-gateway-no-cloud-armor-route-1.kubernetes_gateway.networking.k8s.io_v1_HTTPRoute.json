@@ -41,5 +41,6 @@
   },
   "name": "cn-gke-l7-gateway-no-cloud-armor-route-1",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:gateway.networking.k8s.io/v1:HTTPRoute"
 }

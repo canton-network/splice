@@ -27,5 +27,6 @@
   },
   "name": "access-logging",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:telemetry.istio.io/v1alpha1:Telemetry"
 }

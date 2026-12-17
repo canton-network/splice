@@ -304,5 +304,6 @@
   },
   "name": "multi-validator-4",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:apps/v1:Deployment"
 }

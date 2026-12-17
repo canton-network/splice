@@ -30,5 +30,6 @@
   },
   "name": "splice-sv-da-1-scan-app-rate-limit",
   "provider": "",
+  "transforms": [],
   "type": "splice:RateLimit"
 }

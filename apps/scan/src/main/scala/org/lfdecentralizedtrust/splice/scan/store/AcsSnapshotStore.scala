@@ -818,6 +818,117 @@ class AcsSnapshotStore(
       .map(_ => ())
   }
 
+  def initializeIncrementalSnapshotForSeed(
+      table: IncrementalAcsSnapshotTable,
+      recordTime: CantonTimestamp,
+      migrationId: Long,
+  )(implicit tc: TraceContext): Future[IncrementalAcsSnapshot] = {
+    def matches(snapshot: IncrementalAcsSnapshot) =
+      snapshot.recordTime == recordTime &&
+        snapshot.targetRecordTime == recordTime &&
+        snapshot.migrationId == migrationId
+    val insert = sqlu"""
+        insert into acs_incremental_snapshot (
+          history_id,
+          table_name,
+          record_time,
+          migration_id,
+          target_record_time
+        )
+        values (
+          ${historyId},
+          ${table.tableName},
+          ${recordTime},
+          ${migrationId},
+          ${recordTime}
+        )
+      """
+    val statement = for {
+      existing <- getIncrementalSnapshotAction(table)
+      _ <- existing match {
+        case None => insert
+        case Some(snapshot) if matches(snapshot) => DBIOAction.successful(0)
+        case Some(snapshot) =>
+          DBIOAction.failed(
+            new IllegalStateException(
+              s"Cannot seed the ACS snapshots at $recordTime in migration $migrationId: the incremental snapshot $snapshot already exists"
+            )
+          )
+      }
+      snapshot <- getIncrementalSnapshotAction(table)
+    } yield snapshot.getOrElse(
+      throw new IllegalStateException(
+        s"No incremental snapshot found for the seed at $recordTime, which was just inserted"
+      )
+    )
+    storage.queryAndUpdate(statement.transactionally, "initializeIncrementalSnapshotForSeed")
+  }
+
+  def insertSeedContracts(
+      snapshot: IncrementalAcsSnapshot,
+      contracts: Seq[AcsSnapshotStore.SeedContract],
+  )(implicit tc: TraceContext): Future[Int] = {
+    val table = IncrementalAcsSnapshotTable.NextV2 // older snapshot code is unsupported
+    assert(snapshot.tableName == table.tableName)
+    assert(snapshot.historyId == historyId)
+    if (contracts.isEmpty) Future.successful(0)
+    else {
+      val values = sqlCommaSeparated(contracts.map { c =>
+        sql"""(
+          ${c.createArguments}::jsonb,
+          ${lengthLimited(c.eventId)},
+          ${c.recordTime},
+          ${lengthLimited(c.templateId.getPackageId)},
+          ${lengthLimited(c.packageName)},
+          ${lengthLimited(c.templateId.getModuleName)},
+          ${lengthLimited(c.templateId.getEntityName)},
+          ${c.signatories.map(lengthLimited)},
+          ${c.observers.map(lengthLimited)},
+          ${lengthLimited(c.contractId)},
+          ${c.createdAt}
+        )"""
+      })
+      val statement = (sql"""
+        insert into #${table.tableName} (
+          """ ++ table.copyFromUpdateHistoryTargetColumns ++ sql""",
+          snapshot_id
+        )
+        select
+          v.create_arguments,
+          v.event_id,
+          v.record_time,
+          v.template_id_package_id,
+          v.package_name,
+          v.template_id_module_name,
+          v.template_id_entity_name,
+          null, -- contract_key
+          v.signatories,
+          v.observers,
+          v.contract_id,
+          v.created_at,
+          """ ++ IncrementalAcsSnapshotTable.QueryParts.unlockedAmuletBalance(
+        dsoParty
+      ) ++ sql"," ++ IncrementalAcsSnapshotTable.QueryParts.lockedAmuletBalance(dsoParty) ++ sql""",
+          ${snapshot.snapshotId}
+        from (values """ ++ values ++ sql""") as v(
+          create_arguments,
+          event_id,
+          record_time,
+          template_id_package_id,
+          package_name,
+          template_id_module_name,
+          template_id_entity_name,
+          signatories,
+          observers,
+          contract_id,
+          created_at
+        )
+        on conflict do nothing
+      """).toActionBuilder.asUpdate
+      storage.update(statement, "insertSeedContracts")
+    }
+  }
+
   /** Copies an incremental snapshot to historical storage.
     *
     * @param table The table name of the incremental snapshot.
@@ -1314,6 +1425,18 @@ object AcsSnapshotStore {
       param("targetRecordTime", _.targetRecordTime),
     )
   }
+
+  final case class SeedContract(
+      contractId: String,
+      eventId: String,
+      recordTime: CantonTimestamp,
+      templateId: Identifier,
+      packageName: String,
+      createArguments: String,
+      createdAt: CantonTimestamp,
+      signatories: Seq[String],
+      observers: Seq[String],
+  )
 
   object IncrementalAcsSnapshot {
     implicit val incrementalSnapshotGetResult: GetResult[IncrementalAcsSnapshot] = GetResult(r =>

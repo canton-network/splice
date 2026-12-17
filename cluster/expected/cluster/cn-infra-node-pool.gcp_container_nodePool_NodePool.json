@@ -21,10 +21,14 @@
           "key": "cn_infra",
           "value": "true"
         }
-      ]
+      ],
+      "workloadMetadataConfig": {
+        "mode": "GKE_METADATA"
+      }
     }
   },
   "name": "cn-infra-node-pool",
   "provider": "",
+  "transforms": [],
   "type": "gcp:container/nodePool:NodePool"
 }

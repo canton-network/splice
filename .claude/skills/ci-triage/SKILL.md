@@ -1,6 +1,6 @@
 ---
 name: ci-triage
-description: 'Triage one DACH-NY/cn-test-failures issue (auto-filed for a failed GitHub Actions or CircleCI job) into a reproducible evidence packet - resolve the issue to its exact CI job, fetch the job log and artifacts, isolate the flagged lines or failing assertion, check known flake families and recent issues for duplicates, find the root cause with commands and verbatim log output, record it in the triage dataset (DACH-NY/cn-test-failures), and suggest one action on the issue (comment, close as duplicate, Status) for the user to review. Use for "triage cn-test-failures #N", "is this a dup", "root cause of shard failure", checkErrors WARN/ERROR failures, integration test flakes. For the whole inbox use ci-triage-inbox; to write the fix use ci-triage-fix.'
+description: 'Triage one DACH-NY/cn-test-failures issue (auto-filed for a failed GitHub Actions job) into a reproducible evidence packet - resolve the issue to its exact CI job, fetch the job log and artifacts, isolate the flagged lines or failing assertion, check known flake families and recent issues for duplicates, find the root cause with commands and verbatim log output, record it in the triage dataset (DACH-NY/cn-test-failures), and suggest one action on the issue (comment, close as duplicate, Status) for the user to review. Use for "triage cn-test-failures #N", "is this a dup", "root cause of shard failure", checkErrors WARN/ERROR failures, integration test flakes. For the whole inbox use ci-triage-inbox; to write the fix use ci-triage-fix.'
 argument-hint: '[ref] [repo=DACH-NY/cn-test-failures] [branch=app-dev/ci-triage] [dir=cn-test-failures] [access=ro|rw]'
 ---
 
@@ -104,7 +104,7 @@ to `log/ci-triage-export/<ref>/`.
    - `*** FAILED ***` = assertion or command failure: take the failing clue and stack head.
    - no report, job cancelled or exit without summary = evidence loss (JVM exit, timeout); say so.
    canton-network-internal Actions: recipes 1 and 3 through the method chosen for that capability; without one, the
-   logs the user saved in `log/ci-triage-export/<ref>/`. CircleCI: always the user's download there (recipe 14).
+   logs the user saved in `log/ci-triage-export/<ref>/`.
    If the needed logs are not reachable either way, name the exact job and step to download and stop.
 3. Duplicate check BEFORE deep analysis: compare the flagged line and the shard's suite list against
    `<D>/known-families.md`, `<D>/evidence/INDEX.tsv` and recent issues (title, body, comments; recipe 11

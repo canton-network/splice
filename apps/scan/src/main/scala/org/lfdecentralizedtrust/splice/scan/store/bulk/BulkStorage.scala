@@ -262,6 +262,19 @@ class BulkStorage(
       historyMetrics.BulkStorage.updateHistoryLoadedUpTo,
       loggerFactory,
     )
+
+  val acsSnapshotSeed = new AcsSnapshotSeed(
+    storageConfig,
+    updateHistory,
+    historyReadiness,
+    backfillingProgress,
+    reader,
+    committedConnection,
+    appConfig.updateHistoryLoad.maxLineBytes,
+    appConfig.updateHistoryLoad.acsSnapshotSeedBatchSize,
+    loggerFactory,
+  )
+
   private val updateHistoryLoadOffBecause =
     UpdateHistoryLoadFromBulkStorage.offBecause(
       hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined

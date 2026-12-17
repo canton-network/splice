@@ -49,7 +49,7 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
   }
 
   "isUpdateHistoryLoaded" should {
-    "be true from genesis, or once the load is complete" in {
+    "be true once the load is complete" in {
       forEvery(
         Table(
           ("case", "start", "updateHistoryLoadComplete", "expected"),
@@ -60,9 +60,15 @@ class HistoryReadinessTest extends AsyncWordSpec with BaseTest with HasExecution
             false,
           ),
           (
-            "be true when the history starts at genesis, without a load",
+            "wait for the load when the history starts at genesis",
             Some(HistoryStart.Genesis),
             false,
+            false,
+          ),
+          (
+            "be true once the load is complete when the history starts at genesis",
+            Some(HistoryStart.Genesis),
+            true,
             true,
           ),
           (

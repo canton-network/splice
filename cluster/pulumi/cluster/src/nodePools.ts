@@ -12,7 +12,9 @@ import {
 
 import { gkeClusterConfig, GkeNodePoolConfig } from './config';
 
-export async function installNodePools(): Promise<void> {
+// The node pools depend on the cluster resource, so that workload identity is enabled on the cluster before the
+// GKE metadata server (workload metadata mode GKE_METADATA) on the node pools, which GKE rejects otherwise.
+export async function installNodePools(gkeCluster: gcp.container.Cluster): Promise<void> {
   const clusterName = `cn-${config.requireEnv('GCP_CLUSTER_BASENAME')}net`;
   const cluster = config.optionalEnv('CLOUDSDK_COMPUTE_ZONE')
     ? `projects/${GCP_PROJECT}/locations/${config.requireEnv('CLOUDSDK_COMPUTE_ZONE')}/clusters/${clusterName}`
@@ -22,11 +24,11 @@ export async function installNodePools(): Promise<void> {
   });
   const nodePoolComputeZone = config.optionalEnv('CLOUDSDK_NODEPOOL_COMPUTE_ZONE');
 
-  const appPools = installAppsNodePools(cluster, zones.names, [
+  const appPools = installAppsNodePools(cluster, gkeCluster, zones.names, [
     gkeClusterConfig.nodePools.apps,
     ...gkeClusterConfig.nodePools.additionalApps,
   ]);
-  const infraPools = installInfraNodePools(cluster, zones.names, nodePoolComputeZone, [
+  const infraPools = installInfraNodePools(cluster, gkeCluster, zones.names, nodePoolComputeZone, [
     gkeClusterConfig.nodePools.infra,
     ...gkeClusterConfig.nodePools.additionalInfra,
   ]);
@@ -45,6 +47,8 @@ export async function installNodePools(): Promise<void> {
           },
         ],
         loggingVariant: 'DEFAULT',
+        // Run the GKE metadata server, which workload identity requires
+        workloadMetadataConfig: { mode: 'GKE_METADATA' },
       },
       nodeLocations: nodePoolComputeZone ? [nodePoolComputeZone] : undefined,
       initialNodeCount: 1,
@@ -55,6 +59,7 @@ export async function installNodePools(): Promise<void> {
     },
     {
       replaceOnChanges: ['nodeConfig.machineType'],
+      dependsOn: [gkeCluster],
     }
   );
 
@@ -76,6 +81,7 @@ interface NodePoolWithConfig {
 
 function installAppsNodePools(
   cluster: string,
+  gkeCluster: gcp.container.Cluster,
   allZones: string[],
   configs: Array<GkeNodePoolConfig>
 ): Array<NodePoolWithConfig> {
@@ -127,6 +133,8 @@ function installAppsNodePools(
           },
           ...labelsAndTaints,
           loggingVariant: 'DEFAULT',
+          // Run the GKE metadata server, which workload identity requires
+          workloadMetadataConfig: { mode: 'GKE_METADATA' },
         },
         nodeLocations:
           config.zones === '*'
@@ -137,6 +145,7 @@ function installAppsNodePools(
       },
       {
         replaceOnChanges: ['nodeConfig.machineType'],
+        dependsOn: [gkeCluster],
       }
     );
     return { pool, config };
@@ -145,6 +154,7 @@ function installAppsNodePools(
 
 function installInfraNodePools(
   cluster: string,
+  gkeCluster: gcp.container.Cluster,
   allZones: string[],
   defaultZone: string | undefined,
   configs: Array<GkeNodePoolConfig>
@@ -193,6 +203,8 @@ function installInfraNodePools(
           machineType: config.nodeType,
           ...labelsAndTaints,
           loggingVariant: 'DEFAULT',
+          // Run the GKE metadata server, which workload identity requires
+          workloadMetadataConfig: { mode: 'GKE_METADATA' },
         },
         nodeLocations:
           config.zones === '*'
@@ -203,6 +215,7 @@ function installInfraNodePools(
       },
       {
         replaceOnChanges: ['nodeConfig.machineType'],
+        dependsOn: [gkeCluster],
       }
     );
     return { pool, config };

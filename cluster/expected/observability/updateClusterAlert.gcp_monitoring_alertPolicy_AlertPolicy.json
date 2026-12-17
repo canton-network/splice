@@ -44,5 +44,6 @@
   },
   "name": "updateClusterAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

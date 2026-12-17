@@ -226,5 +226,6 @@
   },
   "name": "validator1",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

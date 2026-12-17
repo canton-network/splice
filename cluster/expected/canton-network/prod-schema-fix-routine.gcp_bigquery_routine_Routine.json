@@ -24,5 +24,6 @@
   },
   "name": "prod-schema-fix-routine",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/routine:Routine"
 }

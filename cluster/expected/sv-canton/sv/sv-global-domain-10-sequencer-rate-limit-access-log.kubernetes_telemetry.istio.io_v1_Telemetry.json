@@ -30,5 +30,6 @@
   },
   "name": "sv-global-domain-10-sequencer-rate-limit-access-log",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:telemetry.istio.io/v1:Telemetry"
 }

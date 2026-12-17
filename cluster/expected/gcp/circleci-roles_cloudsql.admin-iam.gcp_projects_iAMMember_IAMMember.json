@@ -6,5 +6,6 @@
   },
   "name": "circleci-roles/cloudsql.admin-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }

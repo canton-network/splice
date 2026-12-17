@@ -53,5 +53,6 @@
   },
   "name": "validator1-validator-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

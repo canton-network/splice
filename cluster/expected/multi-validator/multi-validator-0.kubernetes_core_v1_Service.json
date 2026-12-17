@@ -69,5 +69,6 @@
   },
   "name": "multi-validator-0",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:Service"
 }
