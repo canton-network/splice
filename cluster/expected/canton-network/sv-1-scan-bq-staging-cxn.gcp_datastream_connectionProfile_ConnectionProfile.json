@@ -12,5 +12,6 @@
   },
   "name": "sv-1-scan-bq-staging-cxn",
   "provider": "",
+  "transforms": [],
   "type": "gcp:datastream/connectionProfile:ConnectionProfile"
 }

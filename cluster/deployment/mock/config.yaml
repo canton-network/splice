@@ -39,6 +39,7 @@ multiValidator: !include(../../configs/shared/multi-validator.yaml;../../configs
 sv:
   synchronizer:
     skipInitialization: true
+    initialProtocolVersion: 37
   scan:
     externalRateLimits:
       globalPerIpLimits:
@@ -197,6 +198,18 @@ monitoring:
           - times:
               - startTime: '22:00'
                 endTime: '23:30'
+deployment:
+  projectsToDeploy:
+    - canton-network
+    - infra
+    - multi-validator
+    - observability
+    - splitwell
+    - sv
+    - sv-canton
+    - sv-runbook
+    - validator-runbook
+    - validator1
 operatorDeployment:
   reference:
     gitReference: refs/heads/main

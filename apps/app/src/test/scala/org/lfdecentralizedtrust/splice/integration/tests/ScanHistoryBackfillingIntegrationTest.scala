@@ -199,6 +199,9 @@ class ScanHistoryBackfillingIntegrationTest
       },
     )
 
+    // Created before SV2 is onboarded, so before SV2 scan starts ingesting
+    val dsoRulesBeforeSv2 = sv1Backend.getDsoInfo().dsoRules
+
     clue(s"Starting Splice nodes: SV2") {
       startAllSync(
         sv2Backend,
@@ -314,7 +317,8 @@ class ScanHistoryBackfillingIntegrationTest
     ) {
       // The vote results of the two scans are compared once they are complete: when exactly SV2 fetches the
       // vote from SV1 is up to timing, the cases in between are covered by VotesStoreBackfillingTest.
-      // SV2 waits for its own ingestion, then for SV1 to finish its local walk, and retries every polling interval.
+      // SV2 waits for its own ingestion, then for SV1 to finish its local walk and VotesStoreTranscodeTrigger,
+      // and retries every polling interval.
       eventually(timeUntilSuccess = 1.minute) {
         sv1ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
         sv2ScanBackend.appState.votesStore.isBackfillingComplete().futureValue shouldBe true
@@ -479,6 +483,23 @@ class ScanHistoryBackfillingIntegrationTest
     clue("SV2 records genesis as its history start once its backfill is complete") {
       eventually() {
         sv2ScanBackend.appState.historyStart.get.futureValue shouldBe Some(HistoryStart.Genesis)
+      }
+    }
+
+    clue(
+      "SV1 and SV2 backfill the DsoRules from before they started ingesting from their update history"
+    ) {
+      eventually(timeUntilSuccess = 1.minute) {
+        sv1ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
+        sv2ScanBackend.appState.dsoRulesStore.isBackfillingComplete().futureValue shouldBe true
+      }
+      forEvery(Seq(sv1ScanBackend, sv2ScanBackend)) { scan =>
+        val stored = scan.appState.dsoRulesStore
+          .lookupByContractId(dsoRulesBeforeSv2.contractId.contractId)
+          .futureValue
+          .value
+        stored.error shouldBe None
+        DsoRules.fromJson(stored.payload) shouldBe dsoRulesBeforeSv2.payload
       }
     }
 

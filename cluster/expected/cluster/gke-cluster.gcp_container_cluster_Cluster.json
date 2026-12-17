@@ -8,5 +8,6 @@
   },
   "name": "gke-cluster",
   "provider": "",
+  "transforms": [],
   "type": "gcp:container/cluster:Cluster"
 }

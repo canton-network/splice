@@ -8,5 +8,6 @@
   },
   "name": "mock-sv-bulk-staging",
   "provider": "",
+  "transforms": [],
   "type": "gcp:storage/bucket:Bucket"
 }

@@ -68,7 +68,7 @@ export const operator = new k8s.helm.v3.Release(
 );
 
 const path = commandScriptPath('cluster/pulumi/operator/pulumi-operator-crd-update.sh');
-new local.Command(
+export const operatorCrdUpdate = new local.Command(
   `update-pulumi-operator-crd-${operatorCrdVersion}`,
   {
     create: `bash ${path} ${operatorCrdVersion}`,

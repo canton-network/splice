@@ -7,5 +7,6 @@
   },
   "name": "cn-test-stack-out",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/address:Address"
 }

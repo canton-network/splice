@@ -54,5 +54,6 @@
   },
   "name": "sv-da-1-participant-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

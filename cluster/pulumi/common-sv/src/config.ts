@@ -100,6 +100,8 @@ export const SvConfigSchema = z.object({
           skipInitialization: z.boolean().default(false),
           // This can be used on clusters like CILR where we usually would expect to skip initialization but the sv runbook gets reset periodically.
           forceSvRunbookInitialization: z.boolean().default(false),
+          // Protocol version of the synchronizer bootstrapped by the founding SV; unset uses the SV app's default.
+          initialProtocolVersion: z.number().int().positive().optional(),
           sequencer: z
             .object({
               externalRateLimits: RateLimitSchema,

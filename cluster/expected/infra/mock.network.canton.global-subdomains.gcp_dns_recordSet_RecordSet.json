@@ -13,5 +13,6 @@
   },
   "name": "mock.network.canton.global-subdomains",
   "provider": "",
+  "transforms": [],
   "type": "gcp:dns/recordSet:RecordSet"
 }

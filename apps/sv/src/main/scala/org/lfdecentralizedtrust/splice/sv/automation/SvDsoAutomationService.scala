@@ -17,7 +17,7 @@ import com.digitalasset.canton.lifecycle.{
   SyncCloseable,
 }
 import com.digitalasset.canton.logging.NamedLoggerFactory
-import com.digitalasset.canton.time.{Clock, WallClock}
+import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.Mutex
@@ -293,9 +293,7 @@ class SvDsoAutomationService(
   // required for triggers that must run in sim time as well
   private val wallClockTriggerContext = triggerContext
     .focus(_.clock)
-    .replace(
-      new WallClock(triggerContext.timeouts, triggerContext.loggerFactory)
-    )
+    .replace(triggerContext.pollingClock)
 
   private val onboardingTriggerContext = wallClockTriggerContext
     .focus(_.config.pollingInterval)

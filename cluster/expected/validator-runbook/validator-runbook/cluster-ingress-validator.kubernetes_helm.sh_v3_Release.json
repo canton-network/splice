@@ -56,5 +56,6 @@
   },
   "name": "cluster-ingress-validator",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

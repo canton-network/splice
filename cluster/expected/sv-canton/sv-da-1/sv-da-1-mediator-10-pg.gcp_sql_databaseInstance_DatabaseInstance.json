@@ -64,5 +64,6 @@
   },
   "name": "sv-da-1-mediator-10-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

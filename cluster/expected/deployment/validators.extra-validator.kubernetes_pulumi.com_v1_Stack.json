@@ -232,5 +232,6 @@
   },
   "name": "validators.extra-validator",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

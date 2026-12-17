@@ -21,5 +21,6 @@
   },
   "name": "grafana-dashboards-gha",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:ConfigMap"
 }

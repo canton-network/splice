@@ -36,8 +36,12 @@ final case class MediatorVerdictIngestionConfig(
     batchSize: Int = 50
 )
 
+/** Copying the bulk storage objects before this Scan's history start from
+  * other SVs. On by default; it only runs with bulk storage, and copies
+  * nothing on a Scan whose history starts at genesis.
+  */
 final case class BulkStorageBackfillingConfig(
-    enabled: Boolean = false,
+    enabled: Boolean = true,
     pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     noPeerWillHoldRetryInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(10),
@@ -46,7 +50,10 @@ final case class BulkStorageBackfillingConfig(
 )
 
 /** Loading update history from this Scan's own bulk storage into the database,
-  * for the times before its history start.
+  * for the times before its history start. On by default; it only runs with
+  * bulk storage ([[BulkStorageConfig.loadsUpdateHistory]]), needs
+  * [[BulkStorageBackfillingConfig]], and loads nothing on a Scan whose history
+  * starts at genesis.
   *
   * @param pollingInterval how long to wait when the next segment is not
   *   committed in bulk storage yet
@@ -55,10 +62,11 @@ final case class BulkStorageBackfillingConfig(
   *   storage
   */
 final case class UpdateHistoryLoadConfig(
-    enabled: Boolean = false,
+    enabled: Boolean = true,
     pollingInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
     batchSize: Int = ScanAppBackendConfig.DefaultUpdateHistoryBackfillBatchSize,
     maxLineBytes: Int = 64 * 1024 * 1024,
+    acsSnapshotSeedBatchSize: PositiveInt = PositiveInt.tryCreate(500),
 ) {
   require(pollingInterval.underlying.toMillis > 0, "pollingInterval must be positive")
   require(batchSize > 0, "batchSize must be positive")
@@ -111,6 +119,9 @@ final case class BulkStorageConfig(
 
   /** Whether this Scan has bulk storage: both buckets are configured. */
   private[this] def isConfigured: Boolean = staging.isDefined && committed.isDefined
+
+  /** Bulk storage needs both buckets: with only one it stays off. */
+  def hasOnlyOneBucket: Boolean = staging.isDefined != committed.isDefined
 
   /** Whether this Scan loads its update history from bulk storage, which
     * needs bulk storage. A Scan without it backfills its update history from
@@ -168,6 +179,17 @@ case class ScanAppBackendConfig(
     // if that starts with the founding transaction of the network and is at most this much history to read.
     votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
+    dsoRulesStoreBackfillingEnabled: Boolean = true,
+    dsoRulesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofSeconds(10),
+    dsoRulesStoreBackfillingPageSize: Int = 100,
+    // Like votesStoreBackfillingMaxLocalHistory, for the scan of the founding SV until its update history
+    // backfilling is marked complete, which happens once the founding transaction is found in the update history.
+    dsoRulesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofDays(30),
+    // How much of the partitioned update history to read at once to look for DsoRules, as it has no index on
+    // the template.
+    dsoRulesStoreBackfillingWindow: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofDays(1),
     cache: ScanCacheConfig = ScanCacheConfig(),
     acsStoreDescriptorUserVersion: Option[Long] = None,
     txLogStoreDescriptorUserVersion: Option[Long] = None,

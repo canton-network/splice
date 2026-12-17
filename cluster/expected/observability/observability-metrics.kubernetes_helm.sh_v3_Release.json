@@ -146,7 +146,7 @@
         "digitalasset.com/scope": "ci"
       },
       "coreDns": {
-        "enabled": false
+        "enabled": true
       },
       "database": {},
       "defaultRules": {
@@ -489,7 +489,7 @@
         "enabled": false
       },
       "kubeDns": {
-        "enabled": true
+        "enabled": false
       },
       "kubeEtcd": {
         "enabled": false
@@ -622,5 +622,6 @@
   },
   "name": "observability-metrics",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

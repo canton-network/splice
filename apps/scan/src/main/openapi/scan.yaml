@@ -3807,7 +3807,8 @@ components:
         Whether this Scan holds all vote results before the requested record time.
         "available": it does.
         "ingesting": not yet. Its vote results are fully backfilled, but its own ingestion has not
-        reached the requested record time yet; it will answer "available" once it has.
+        reached the requested record time yet, or it has not yet converted all its vote results to
+        the current format; it will answer "available" once it has.
         "backfilling": its own vote results are not fully backfilled yet, so it does not know
         whether earlier vote results exist, and must not be used as a source for backfilling.
       enum:
@@ -3854,7 +3855,7 @@ components:
           type: string
         choice_result:
           description: |
-            The JSON-encoded `DsoRules_CloseVoteRequestResult`, as stored by the Scan that serves it.
+            The JSON-encoded `DsoRules_CloseVoteRequestResult`, encoded with the `ledger_api_json` encoding described in `DamlValueEncoding`.
           type: object
 
     VoteResultsFiltersV1:

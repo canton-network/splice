@@ -186,7 +186,7 @@ contents only with the raw media type: the JSON form carries a `download_url` wi
 must not end up in logs or packets. Jobs, logs and artifacts of canton-network-internal runs: recipes 1 and 3. With
 `ghx` after the router's sandbox setup, `git clone https://github.com/DACH-NY/canton-network-internal.git` goes
 through the router too (into `log/`, never into the dataset). Whatever no method reaches: ask the user to save it to
-`log/ci-triage-export/<ref>/` on the host (recipe 14 for CircleCI and GCP).
+`log/ci-triage-export/<ref>/` on the host (recipe 14 for GCP).
 
 ## 12. Change an issue's Status on the host
 
@@ -212,18 +212,18 @@ type, service name) and ask the user to correct them; record confirmed values he
 | cluster test invoker (`CLUSTER_TEST_INVOKER_URL`): Cloud Function `invoke-circleci-workflow` (functions_framework, Python 3.12) | da-cn-ci | `resource.type=("cloud_run_revision" OR "cloud_function")`, `(severity>=ERROR OR httpRequest.status>=500)` | yes, 2026-11-03 (11152) |
 | Postgres of a splice GHA test job (service container `postgres` on a self-hosted k8s runner; runner name from `gh api /repos/canton-network/splice/actions/jobs/<job id> --jq .runner_name`) | da-cn-splice (cluster cn-splicenet, namespace gha-runners-splice) | `resource.type="k8s_container"`, `resource.labels.pod_name="<runner name>-workflow"`, `resource.labels.container_name="postgres"`, optionally `textPayload:("could not serialize" OR "Reason code" OR "STATEMENT")`; default logging has ERROR, DETAIL, STATEMENT with `%m [%p]` prefix, bind values not logged | yes, 2026-11-04 (11160) |
 
-## 14. CircleCI and GCP logs saved on the host
+## 14. GCP logs and deployment runs saved on the host
 
 Neither is reachable from the sandbox. When the evidence for a ref needs them, ask the user to run one of these from
-the host repo root; they write under `log/ci-triage-export/<ref>/`, read in the sandbox as
-`/run/sandbox/source/log/ci-triage-export/<ref>/`. Quote from these files in packets only what the finding needs.
+the host repo root; they write under `log/ci-triage-export/`, read in the sandbox as
+`/run/sandbox/source/log/ci-triage-export/`. Quote from these files in packets only what the finding needs.
 ```
-direnv exec . .claude/skills/ci-triage/scripts/export_circleci.py <ref> <job url or number>... [--all-steps] [--artifacts [--artifact-filter <regex>]]   # CIRCLECI_TOKEN
-direnv exec . .claude/skills/ci-triage/scripts/deployment_runs.py [--days N] [--workflow <regex>] [--excerpts]   # CIRCLECI_TOKEN; to log/ci-triage-export/circleci-runs-<date>.jsonl
+direnv exec . .claude/skills/ci-triage/scripts/deployment_runs.py [--days N] [--workflow <regex>] [--excerpts] [--open]   # gh login; to log/ci-triage-export/deployment-runs-<date>.{html,jsonl}
 direnv exec . .claude/skills/ci-triage/scripts/export_gcp_logs.py <ref> --project <p> [--cluster <c>] --start <UTC> --end <UTC> --query <name> '<filter>' [--query ...]   # gcloud auth login
 ```
-`export_circleci.py` saves the failed steps' output (`--all-steps`: every step) and with `--artifacts` the job's
-stored test logs. `deployment_runs.py` lists the CircleCI workflow runs, passed ones too, for counting runs against
-failures (Priority); `--excerpts` adds the tail of each failed step, its issue URL and splice commit.
+`deployment_runs.py` lists the GitHub Actions runs of the canton-network-internal deployment
+workflows (`deploy_*`, `ciperiodic_*`; `--workflow` is a regex on the file name), passed ones too, for counting runs
+against failures (Priority), as JSON lines and a swim-lane page; `--excerpts` adds each failed job's failed steps, log
+tail, issue URL and splice commit. These deployments ran on CircleCI until 2026-11.
 `export_gcp_logs.py` saves one JSON file per named query plus a tar of them; prefer recipe 13 (the user looks and
 pastes) when a few lines decide it.

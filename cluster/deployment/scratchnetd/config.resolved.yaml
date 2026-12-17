@@ -66,6 +66,16 @@ cluster:
       maxNodes: 3
       minNodes: 1
       nodeType: 'n4d-standard-8'
+deployment:
+  projectsToDeploy:
+    - 'canton-network'
+    - 'infra'
+    - 'observability'
+    - 'splitwell'
+    - 'sv'
+    - 'sv-canton'
+    - 'validator-runbook'
+    - 'validator1'
 infra:
   enableSweetSecurity: true
   gkeGateway:

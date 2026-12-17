@@ -10,5 +10,6 @@
   },
   "name": "update_history_creates-prod-schema-fix-routine",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/routine:Routine"
 }

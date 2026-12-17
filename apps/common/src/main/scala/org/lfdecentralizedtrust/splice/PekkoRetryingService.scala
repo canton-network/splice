@@ -26,6 +26,7 @@ trait PekkoRetryableService[S] {
 }
 
 class PekkoRetryingService[S](
+    // The source must not complete: a completed stream is restarted as an unexpected close.
     source: Source[S, ?],
     // Note that the killSwitch for termination will be placed between the source and the sink.
     sink: Sink[Any, Future[Done]],

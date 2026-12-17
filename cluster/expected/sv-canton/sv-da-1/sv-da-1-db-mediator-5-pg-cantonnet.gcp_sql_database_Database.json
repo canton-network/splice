@@ -6,5 +6,6 @@
   },
   "name": "sv-da-1-db-mediator-5-pg-cantonnet",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/database:Database"
 }

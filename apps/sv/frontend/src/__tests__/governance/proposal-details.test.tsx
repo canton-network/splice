@@ -86,7 +86,7 @@ describe('proposal details under rate limiting', () => {
     const votingForm = await screen.findByTestId('your-vote-form', {}, RETRY_TIMEOUT);
 
     // Clicking Accept both selects the vote and submits; not awaited so the submitting state is observable.
-    user.click(within(votingForm).getByTestId('your-vote-accept'));
+    void user.click(within(votingForm).getByTestId('your-vote-accept'));
 
     const successMessage = await screen.findByTestId('vote-submission-success', {}, RETRY_TIMEOUT);
     expect(successMessage.textContent).toMatch(/Vote submitted successfully/);

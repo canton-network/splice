@@ -32,5 +32,6 @@
   },
   "name": "sv-1-deny-onboard-prepare-endpoint",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:security.istio.io/v1:AuthorizationPolicy"
 }

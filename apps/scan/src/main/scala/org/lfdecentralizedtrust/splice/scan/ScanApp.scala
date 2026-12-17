@@ -78,10 +78,15 @@ import org.lfdecentralizedtrust.splice.scan.store.{
 }
 import org.lfdecentralizedtrust.splice.PekkoRetryingService
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{
+  AcsSnapshotSeed,
   BulkStorage,
   UpdateHistoryLoadFromBulkStorage,
 }
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.{
+  DsoRulesStoreBackfilling,
+  UpdateHistoryDsoRulesSource,
+}
 import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.{
   BftPeerVotesSource,
   UpdateHistoryVotesSource,
@@ -317,10 +322,12 @@ class ScanApp(
         hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined,
         kvProvider,
       )
+      acsSnapshotSeedProgress = new AcsSnapshotSeed.Progress(kvProvider, updateHistory.historyId)
       historyReadiness = new ScanHistoryReadiness(
         updateHistory,
         historyStart,
         updateHistoryLoadProgress,
+        acsSnapshotSeedProgress,
       )
       historicalVotesStore = DbVotesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
@@ -335,6 +342,26 @@ class ScanApp(
         kvStore,
         loggerFactory,
       )
+      dsoRulesStoreBackfillingService = Option.when(config.dsoRulesStoreBackfillingEnabled) {
+        new DsoRulesStoreBackfilling(
+          config.dsoRulesStoreBackfillingPollingInterval,
+          config.dsoRulesStoreBackfillingPageSize,
+          config.isFirstSv,
+          config.dsoRulesStoreBackfillingMaxLocalHistory,
+          new UpdateHistoryDsoRulesSource(
+            updateHistory,
+            store.key.dsoParty,
+            config.dsoRulesStoreBackfillingWindow.asJava,
+            loggerFactory,
+          ),
+          dsoRulesStore,
+          loggerFactory,
+        ).asPekkoRetryingService(
+          config.automation,
+          new WallClock(retryProvider.timeouts, loggerFactory),
+          retryProvider,
+        )
+      }
       votesPeerSource = Option.when(config.votesStoreBackfillingEnabled) {
         new BftPeerVotesSource(
           new PeerBftScanConnection(
@@ -396,6 +423,10 @@ class ScanApp(
         retryProvider,
         loggerFactory,
       )
+      _ = if (config.bulkStorage.hasOnlyOneBucket)
+        logger.warn(
+          "Bulk storage is off: only one of the staging and the committed bucket is configured, it needs both"
+        )
       bulkStorage <- (config.bulkStorage.staging, config.bulkStorage.committed).tupled.traverse(_ =>
         appInitStep("Initialize bulk storage") {
           BulkStorage(
@@ -461,6 +492,8 @@ class ScanApp(
         packageVersionSupport,
         historyReadiness,
         kvStore,
+        bulkStorage.map(_.acsSnapshotSeed),
+        acsSnapshotSeedProgress,
       )
       _ = automation.registerHistoryStartTrigger(historyStart)
       _ = bulkStorage
@@ -692,6 +725,7 @@ class ScanApp(
         votesStoreBackfillingService,
         votesPeerSource,
         dsoRulesStore,
+        dsoRulesStoreBackfillingService,
         historyStart,
         verdictAutomation,
         scanEventStore,
@@ -794,6 +828,7 @@ object ScanApp {
       votesStoreBackfillingService: Option[PekkoRetryingService[VotesStoreBackfilling.Step]],
       votesPeerSource: Option[BftPeerVotesSource],
       dsoRulesStore: DbDsoRulesStore,
+      dsoRulesStoreBackfillingService: Option[PekkoRetryingService[DsoRulesStoreBackfilling.Step]],
       historyStart: ScanHistoryStart,
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
@@ -815,6 +850,7 @@ object ScanApp {
           cleanups ++
           bulkStorage.toList ++
           votesStoreBackfillingService.toList ++
+          dsoRulesStoreBackfillingService.toList ++
           votesPeerSource.toList ++
           Seq(
             automation,

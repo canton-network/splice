@@ -173,5 +173,20 @@ class BulkStorageUpdateDecoderTest
         key(ScanStorageConfig.Encoding.ProtobufJson, _)
       )
     }
+
+    "order the protobuf_json objects of an ACS snapshot by their numeric index" in {
+      val folder = "2026-01-01T00:00:00Z~2026-01-02T00:00:00Z"
+      def key(encoding: ScanStorageConfig.Encoding, i: Int) =
+        s"$folder/${encoding.storageKey("ACS", i)}"
+      val keys = Seq(10, 2, 0, 1, 11).flatMap(i =>
+        Seq(
+          key(ScanStorageConfig.Encoding.LedgerApiJson, i),
+          key(ScanStorageConfig.Encoding.ProtobufJson, i),
+        )
+      ) :+ s"$folder/${ScanStorageConfig.Encoding.ProtobufJson.storageKey("updates", 0)}"
+      BulkStorageUpdateDecoder.objectsInOrder("ACS", keys) shouldBe Seq(0, 1, 2, 10, 11).map(
+        key(ScanStorageConfig.Encoding.ProtobufJson, _)
+      )
+    }
   }
 }

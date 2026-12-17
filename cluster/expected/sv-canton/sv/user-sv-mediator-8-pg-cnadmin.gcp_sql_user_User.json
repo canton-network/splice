@@ -10,5 +10,6 @@
   },
   "name": "user-sv-mediator-8-pg-cnadmin",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

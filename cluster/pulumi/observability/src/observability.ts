@@ -214,7 +214,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           enabled: false,
         },
         kubeDns: {
-          enabled: true,
+          enabled: false,
         },
         kubeProxy: {
           enabled: false,
@@ -310,7 +310,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           },
         },
         coreDns: {
-          enabled: false,
+          enabled: true,
         },
         prometheusOperator: {
           logFormat: 'json',
@@ -1139,6 +1139,9 @@ function createGrafanaAlerting(namespace: Input<string>) {
               ),
             'sequencer_connection_pool_alerts.yaml': readGrafanaAlertingFile(
               'sequencer_connection_pool_alerts.yaml'
+            ),
+            'unavailable_parties_alerts.yaml': readGrafanaAlertingFile(
+              'unavailable_parties_alerts.yaml'
             ),
             'dso_missed_confirmations_alerts.yaml': substituteDsoMissedConfirmationsAlerts(
               readGrafanaAlertingFile('dso_missed_confirmations_alerts.yaml')

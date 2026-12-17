@@ -2,7 +2,7 @@ package org.lfdecentralizedtrust.splice.config
 
 import com.digitalasset.canton.BaseTest
 import com.digitalasset.canton.config.CantonConfig
-import com.typesafe.config.ConfigFactory
+import com.typesafe.config.{Config, ConfigFactory}
 import org.scalatest.wordspec.AsyncWordSpec
 
 import com.digitalasset.canton.crypto.{SignatureFormat, SigningAlgorithmSpec, SigningKeySpec}
@@ -47,29 +47,6 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
   }
 
   "loading update history from bulk storage" should {
-    "be rejected without bulk storage buckets" in {
-      val overwrite = ConfigFactory.parseString(
-        """
-      |canton.scan-apps.sv1Scan.bulk-storage.update-history-load.enabled = true
-     """.stripMargin
-      )
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(overwrite))
-      SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
-        "update-history-load.enabled needs both the staging and the committed bucket"
-      )
-    }
-
-    def withBuckets(backfilling: Boolean) = ConfigFactory.parseString(
-      s"""
-      |canton.scan-apps.sv1Scan.bulk-storage {
-      |  staging = ${bucket("staging")}
-      |  committed = ${bucket("committed")}
-      |  backfilling.enabled = $backfilling
-      |  update-history-load.enabled = true
-      |}
-     """.stripMargin
-    )
-
     def bucket(name: String) =
       s"""{
       |    endpoint = "http://example.com"
@@ -79,16 +56,73 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
       |    secret-access-key = "secret"
       |  }""".stripMargin
 
-    "be rejected without bulk storage backfilling" in {
-      val buggyConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = false)))
+    def withBulkStorage(settings: String) = ConfigFactory.parseString(
+      s"""
+      |canton.scan-apps.sv1Scan.bulk-storage {
+      |$settings
+      |}
+     """.stripMargin
+    )
+
+    val bothBuckets =
+      s"""staging = ${bucket("staging")}
+      |committed = ${bucket("committed")}""".stripMargin
+
+    def bulkStorageOf(config: Config) =
+      SpliceConfig.loadAndValidate(config).value.scanApps.values.headOption.value.bulkStorage
+
+    "be accepted with its defaults and no bulk storage" in {
+      val bulkStorage = bulkStorageOf(config)
+      bulkStorage.loadsUpdateHistory shouldBe false
+      bulkStorage.hasOnlyOneBucket shouldBe false
+    }
+
+    "be on by default with both buckets" in {
+      val bulkStorage =
+        bulkStorageOf(CantonConfig.mergeConfigs(config, Seq(withBulkStorage(bothBuckets))))
+      bulkStorage.loadsUpdateHistory shouldBe true
+      bulkStorage.hasOnlyOneBucket shouldBe false
+    }
+
+    "be accepted and stay off with only one bucket" in {
+      forAll(Seq("staging", "committed")) { name =>
+        val bulkStorage = bulkStorageOf(
+          CantonConfig.mergeConfigs(config, Seq(withBulkStorage(s"$name = ${bucket(name)}")))
+        )
+        bulkStorage.loadsUpdateHistory shouldBe false
+        bulkStorage.hasOnlyOneBucket shouldBe true
+      }
+    }
+
+    "be rejected when only bulk storage backfilling is turned off" in {
+      val buggyConfig = CantonConfig.mergeConfigs(
+        config,
+        Seq(withBulkStorage(s"$bothBuckets\nbackfilling.enabled = false")),
+      )
       SpliceConfig.loadAndValidate(buggyConfig).left.value.toString should include(
         "update-history-load.enabled needs backfilling.enabled"
       )
     }
 
-    "be accepted with both buckets and bulk storage backfilling" in {
-      val goodConfig = CantonConfig.mergeConfigs(config, Seq(withBuckets(backfilling = true)))
-      SpliceConfig.loadAndValidate(goodConfig) shouldBe a[Right[?, ?]]
+    "be accepted when only bulk storage backfilling is turned off without bulk storage" in {
+      val bulkStorage = bulkStorageOf(
+        CantonConfig.mergeConfigs(config, Seq(withBulkStorage("backfilling.enabled = false")))
+      )
+      bulkStorage.loadsUpdateHistory shouldBe false
+    }
+
+    "be accepted when turned off together with bulk storage backfilling" in {
+      val bulkStorage = bulkStorageOf(
+        CantonConfig.mergeConfigs(
+          config,
+          Seq(
+            withBulkStorage(
+              s"$bothBuckets\nbackfilling.enabled = false\nupdate-history-load.enabled = false"
+            )
+          ),
+        )
+      )
+      bulkStorage.loadsUpdateHistory shouldBe false
     }
   }
 

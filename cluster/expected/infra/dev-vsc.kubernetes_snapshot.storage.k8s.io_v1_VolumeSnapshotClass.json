@@ -12,5 +12,6 @@
   },
   "name": "dev-vsc",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:snapshot.storage.k8s.io/v1:VolumeSnapshotClass"
 }

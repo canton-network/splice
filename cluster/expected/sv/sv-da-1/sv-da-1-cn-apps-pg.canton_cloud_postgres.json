@@ -53,5 +53,6 @@
   },
   "name": "sv-da-1-cn-apps-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

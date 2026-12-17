@@ -6,5 +6,6 @@
   },
   "name": "mock-grafana-roles/logging.viewer-iam",
   "provider": "",
+  "transforms": [],
   "type": "gcp:projects/iAMMember:IAMMember"
 }
