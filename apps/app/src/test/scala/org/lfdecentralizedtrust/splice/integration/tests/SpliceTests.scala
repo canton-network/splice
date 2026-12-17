@@ -327,10 +327,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
     protected val testEntryDescription = "Sample ANS Entry Description"
 
     protected def initDso(
-        includeLocal: Boolean = true
+        includeLocal: Boolean = true,
+        startSvsSequentially: Boolean = false,
     )(implicit env: SpliceTestConsoleEnvironment): Unit = {
       val apps = env.fullDsoApps.local.filter(a => !a.name.endsWith("Local") || includeLocal)
-      EnvironmentDefinition.startNodes(apps)
+      EnvironmentDefinition.startNodes(apps, startSvsSequentially)
       EnvironmentDefinition.waitForInitialization(apps)
     }
 
