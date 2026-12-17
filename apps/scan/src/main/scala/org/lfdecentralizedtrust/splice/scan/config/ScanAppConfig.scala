@@ -182,8 +182,7 @@ case class ScanAppBackendConfig(
     dsoRulesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
     dsoRulesStoreBackfillingPageSize: Int = 100,
-    // Like votesStoreBackfillingMaxLocalHistory, for the scan of the founding SV until its update history
-    // backfilling is marked complete, which happens once the founding transaction is found in the update history.
+    // Like votesStoreBackfillingMaxLocalHistory, but for the DsoRules store.
     dsoRulesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
     // How much of the partitioned update history to read at once to look for DsoRules, as it has no index on

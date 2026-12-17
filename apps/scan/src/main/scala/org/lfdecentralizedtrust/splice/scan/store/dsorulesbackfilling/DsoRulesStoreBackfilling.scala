@@ -44,6 +44,11 @@ import scala.util.{Failure, Success}
   *   hard synchronizer migration. They are inserted like the ingestion does it, so that the stored JSON is the same.
   * - All other Scans read from peer Scans, one page at a time, until the peers say that there is nothing older.
   *
+  * The txlog has no DsoRules, so on a network that existed before this store, the DsoRules created before it are
+  * only in the update history. A Scan whose update history has been backfilled completely, and still starts with
+  * the founding transaction, therefore reads them from there, however far back that goes. Only the updates that
+  * create a DsoRules are read, which keeps this affordable for a one-time backfilling.
+  *
   * The source is chosen by [[DsoRulesStoreBackfilling.chooseSource]]. One Pekko stream, modeled on
   * [[org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesStoreBackfilling]].
   */
