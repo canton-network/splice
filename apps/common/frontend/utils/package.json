@@ -19,7 +19,6 @@
     "@vitejs/plugin-react": "^6.3.1",
     "dompurify": "^3.5.1",
     "globals": "^17.15.0",
-    "html-react-parser": "^6.1.11",
     "jose": "^6.3.1",
     "jsondiffpatch": "^0.7.7",
     "msw": "^3.0.10",
