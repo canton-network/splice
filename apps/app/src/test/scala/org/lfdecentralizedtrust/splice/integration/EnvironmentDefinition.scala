@@ -89,16 +89,16 @@ case class EnvironmentDefinition(
       .copy(setup = _ => ())
   }
 
-  def withStandardSetup: EnvironmentDefinition =
-    this
+  def withStandardSetup: EnvironmentDefinition = {
+    val definition = this
       .withAllocatedUsers()
       .withInitializedNodes()
       .withMultiSyncFeatureFlag()
       .withTrafficTopupsEnabled
       .withInitialPackageVersions
-      .withProtocolVersion(ProtocolVersion.v37)
-      .withProtocolVersionFromEnv
       .withEagerAppActivityMarkerConversion
+    EnvironmentDefinition.protocolVersionUnderTest.fold(definition)(definition.withProtocolVersion)
+  }
 
   def withAllocatedUsers(
       extraIgnoredSvPrefixes: Seq[String] = Seq.empty,
@@ -186,11 +186,6 @@ case class EnvironmentDefinition(
           )
         )(config),
     )
-
-  def withProtocolVersionFromEnv: EnvironmentDefinition = {
-    val protocolVersionO = sys.env.get("PROTOCOL_VERSION").filter(_ != "")
-    protocolVersionO.fold(this)(pv => withProtocolVersion(ProtocolVersion.tryCreate(pv)))
-  }
 
   def withProtocolVersion(protocolVersion: ProtocolVersion): EnvironmentDefinition =
     addConfigTransforms((_, config) =>
@@ -575,6 +570,12 @@ case class EnvironmentDefinition(
 }
 
 object EnvironmentDefinition extends CommonAppInstanceReferences {
+
+  lazy val protocolVersionUnderTest: Option[ProtocolVersion] =
+    sys.env
+      .get("PROTOCOL_VERSION")
+      .filter(_.nonEmpty)
+      .map(ProtocolVersion.tryCreate)
 
   // Prefer this to `4Svs` for better test performance (unless your really need >1 SV of course).
   def simpleTopology1Sv(testName: String): EnvironmentDefinition = {

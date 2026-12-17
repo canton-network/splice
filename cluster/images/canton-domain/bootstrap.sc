@@ -14,7 +14,7 @@ def main() {
     synchronizerParametersConfig
       .toStaticSynchronizerParameters(
         sequencer.config.crypto,
-        ProtocolVersion.v37,
+        ProtocolVersion.v38,
         NonNegativeInt.zero,
       )
       .map(StaticSynchronizerParameters(_))

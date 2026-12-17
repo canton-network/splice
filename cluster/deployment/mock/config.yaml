@@ -39,6 +39,7 @@ multiValidator: !include(../../configs/shared/multi-validator.yaml;../../configs
 sv:
   synchronizer:
     skipInitialization: true
+    initialProtocolVersion: 37
   scan:
     externalRateLimits:
       globalPerIpLimits:
