@@ -263,7 +263,7 @@ class SingleScanConnection private[client] (
   )(implicit
       tc: TraceContext
   ): Future[Contract[DsoRules.ContractId, DsoRules]] = {
-    getDsoInfo().map(_.dsoRules.contract)
+    getDsoInfoV1().map(_.dsoRules.contract)
   }
 
   override def listVoteRequests()(implicit

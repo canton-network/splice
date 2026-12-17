@@ -202,7 +202,7 @@ class BftScanConnection(
       tc: TraceContext
   ): Future[Contract[DsoRules.ContractId, DsoRules]] =
     bftCall(
-      _.getDsoInfo().map(_.dsoRules.contract),
+      _.getDsoInfoV1().map(_.dsoRules.contract),
       "getDsoRules",
     )
 
