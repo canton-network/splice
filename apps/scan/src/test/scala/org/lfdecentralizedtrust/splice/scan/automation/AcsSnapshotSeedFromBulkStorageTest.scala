@@ -234,7 +234,7 @@ class AcsSnapshotSeedFromBulkStorageTest
         Future.successful(Some(joinerHistoryStart))
 
       override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
-        progress.isSeeded()(tc, implicitly[ExecutionContext])
+        progress.seedState()(tc, implicitly[ExecutionContext]).map(_.exists(_.finishedSeeding))
 
       override private[scan] def isUpdateHistoryBeingLoaded(implicit
           tc: TraceContext
@@ -372,17 +372,19 @@ class AcsSnapshotSeedFromBulkStorageTest
             joiner.seedTrigger.performWorkIfAvailable()
           )
           insertedBeforeTheFailure <- joiner.seedProgress.objectsInserted(seedTime)
-          seededAfterTheFailure <- joiner.seedProgress.isSeeded()
+          stateAfterTheFailure <- joiner.seedProgress.seedState()
           _ <- runUntilIdle(() => joiner.seedTrigger.performWorkIfAvailable())
-          seeded <- joiner.seedProgress.isSeeded()
+          state <- joiner.seedProgress.seedState()
           _ <- runUntilIdle(() => joiner.snapshotTrigger.performWorkIfAvailable())
           _ <- runUntilIdle(() => joiner.indexTrigger.performWorkIfAvailable())
           joinerContracts <- contractIdsByTime(joiner.store)
         } yield {
           keys should have size 3
           insertedBeforeTheFailure shouldBe 1
-          seededAfterTheFailure shouldBe false
-          seeded shouldBe true
+          stateAfterTheFailure shouldBe Some(
+            AcsSnapshotSeed.SeedState(seedTime, finishedSeeding = false)
+          )
+          state shouldBe Some(AcsSnapshotSeed.SeedState(seedTime, finishedSeeding = true))
           bucket.reads.get(keys(0)) shouldBe Some(1)
           bucket.reads.get(failingKey) shouldBe Some(2)
           founderContracts(seedTime) should contain(imported(0).contractId.contractId)

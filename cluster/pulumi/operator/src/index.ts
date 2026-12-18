@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { CLUSTER_BASENAME } from '@canton-network/splice-pulumi-common';
 import { gitRepoForRef } from '@canton-network/splice-pulumi-common/src/operator/flux-source';
 import { createEnvRefs } from '@canton-network/splice-pulumi-common/src/operator/stack';

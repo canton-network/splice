@@ -1,3 +1,5 @@
+# Copyright © Splice contributors
+
 ARG runner_version
 ARG image_sha256
 

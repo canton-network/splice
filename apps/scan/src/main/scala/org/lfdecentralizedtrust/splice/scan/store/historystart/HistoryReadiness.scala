@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
@@ -77,7 +76,7 @@ class ScanHistoryReadiness(
     scanHistoryStart.get
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
-    acsSnapshotSeedProgress.isSeeded()
+    acsSnapshotSeedProgress.seedState().map(_.exists(_.finishedSeeding))
 
   override private[scan] def isUpdateHistoryBeingLoaded(implicit
       tc: TraceContext

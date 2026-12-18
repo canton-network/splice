@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.automation
 
@@ -80,7 +79,7 @@ class AcsSnapshotSeedTrigger(
         } yield outcome
       case MarkAsSeeded =>
         seedProgress
-          .markSeeded()
+          .markSeeded(CantonTimestamp.MinValue)
           .map(_ =>
             TaskSuccess(
               "Seeded the ACS snapshots from genesis: they start from the update history loaded from bulk storage"
@@ -88,6 +87,7 @@ class AcsSnapshotSeedTrigger(
           )
       case SeedSnapshots(at, migrationId) =>
         for {
+          _ <- seedProgress.startSeedingProgress(at)
           snapshot <- store.initializeIncrementalSnapshotForSeed(table, at, migrationId)
           outcome <- insertContracts(snapshot, objectsAlreadyInserted = 0)
         } yield outcome
@@ -126,7 +126,7 @@ class AcsSnapshotSeedTrigger(
           }
         }
         .runWith(Sink.fold(0)(_ + _))
-      _ <- seedProgress.markSeeded()
+      _ <- seedProgress.markSeeded(at)
     } yield TaskSuccess(
       s"Seeded the ACS snapshots at $at with $inserted contracts from ${objects.size - objectsAlreadyInserted} of ${objects.size} bulk storage objects"
     )
@@ -150,9 +150,9 @@ class AcsSnapshotSeedTrigger(
     */
   override protected def isStaleTask(task: SeedTask)(implicit tc: TraceContext): Future[Boolean] =
     for {
-      seeded <- seedProgress.isSeeded()
+      state <- seedProgress.seedState()
       current <- store.getIncrementalSnapshot(table)
-    } yield seeded || (task match {
+    } yield state.exists(_.finishedSeeding) || (task match {
       case ResumeSeed(snapshot) => !current.contains(snapshot)
       case MarkAsSeeded | SeedSnapshots(_, _) => current.isDefined
     })

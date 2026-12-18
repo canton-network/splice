@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.sv.automation.confirmation
 
@@ -162,9 +161,6 @@ class SummarizingMiningRoundTrigger(
       traceContext: TraceContext,
   ): Future[RoundRewards] = {
     val round = payload.round.number
-    val issuanceConfig = payload.issuanceConfig
-    val faucetCapIsZero = issuanceConfig.optValidatorFaucetCap.toScala
-      .exists(_.compareTo(java.math.BigDecimal.ZERO) <= 0)
     for {
       // Opt fields on OpenMiningRoundSummary were introduced in amulet 0.1.25 with TBARv1.1;
       // populating them with Some(_) on older packages fails choice execution.
@@ -200,12 +196,11 @@ class SummarizingMiningRoundTrigger(
         round,
         domain,
       )
-      validatorFaucetCoupons <-
-        if (faucetCapIsZero) Future.successful(0L)
-        else store.countValidatorFaucetCouponsOnDomain(round, domain)
-      validatorLivenessActivityRecords <-
-        if (faucetCapIsZero) Future.successful(0L)
-        else store.countValidatorLivenessActivityRecordsOnDomain(round, domain)
+      validatorFaucetCoupons <- store.countValidatorFaucetCouponsOnDomain(round, domain)
+      validatorLivenessActivityRecords <- store.countValidatorLivenessActivityRecordsOnDomain(
+        round,
+        domain,
+      )
       svRewardCouponsWeightSum <- store.sumSvRewardCouponWeightsOnDomain(
         round,
         domain,

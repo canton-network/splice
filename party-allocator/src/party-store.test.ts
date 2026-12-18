@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as crypto from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";

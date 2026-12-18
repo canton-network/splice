@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 """Recent GitHub Actions workflow runs of canton-network-internal: a swim-lane HTML page and JSON lines.
 

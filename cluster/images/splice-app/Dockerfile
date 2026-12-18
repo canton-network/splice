@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # full-1.0.22@sha256:1c59291ad55a00d23c6ddfe76acee036ed0b5e9cfd16e33f57b4a17c664add05
 FROM europe-docker.pkg.dev/da-images/public/docker/da-base-image@sha256:1c59291ad55a00d23c6ddfe76acee036ed0b5e9cfd16e33f57b4a17c664add05

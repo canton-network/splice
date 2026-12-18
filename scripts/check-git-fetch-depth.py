@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # Fails on git fetches that download full history (#7831), i.e. in CI workflows and scripts:
 # - `fetch-depth: 0` in .github
