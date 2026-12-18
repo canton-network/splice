@@ -228,18 +228,12 @@ class BulkStorageBackfilling(
             case PeerListing.NoPeerWillHold =>
               noPeerHolds(lastRequested, ts, s"the snapshot at $ts")
             case PeerListing.Available(None) =>
-              nothingNewer(s"The peers have no committed snapshot at $ts")
+              skipSnapshot(ts)
             case PeerListing.Available(Some(snapshot)) if cursor.exists(_ >= snapshot.recordTime) =>
               nothingNewer(s"The peers have no snapshot after ${snapshot.recordTime}")
             case PeerListing.Available(Some(snapshot))
                 if snapshot.perEncoding.forall(_.objects.isEmpty) =>
-              for {
-                _ <- progress.persistSnapshotsCursor(snapshot.recordTime)
-                step <- continueWith(
-                  Some(snapshot.recordTime),
-                  SnapshotSkipped(snapshot.recordTime),
-                )
-              } yield step
+              skipSnapshot(snapshot.recordTime)
             case PeerListing.Available(Some(snapshot)) =>
               for {
                 _ <- copyFromPeers(snapshot.perEncoding)
@@ -255,6 +249,14 @@ class BulkStorageBackfilling(
           }
       }
     } yield result
+
+  private def skipSnapshot(at: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[Emitted[Option[CantonTimestamp]]] =
+    for {
+      _ <- progress.persistSnapshotsCursor(at)
+      step <- continueWith(Some(at), SnapshotSkipped(at))
+    } yield step
 
   private def segmentsOf(objects: Seq[ObjectKeyAndChecksum]): Try[Seq[UpdatesSegment]] =
     objects

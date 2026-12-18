@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.scan.admin.api.client
 
 import cats.data.OptionT
+import cats.syntax.traverse.*
 import com.daml.metrics.api.MetricsContext
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
   FeaturedAppRight,
@@ -82,7 +83,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   DsoRules_CloseVoteRequestResult,
   VoteRequest,
 }
-import org.apache.pekko.http.scaladsl.model.{HttpHeader, StatusCodes, Uri}
+import org.apache.pekko.http.scaladsl.model.{HttpHeader, Uri}
 import org.lfdecentralizedtrust.splice.admin.api.client.commands.{HttpCommand, HttpCommandException}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv2
@@ -1052,12 +1053,11 @@ class SingleScanConnection private[client] (
       config.adminApi.url,
       HttpScanAppClient.ListBulkAcsSnapshotObjects(atOrBeforeRecordTime, damlValueEncoding),
     )
-      .flatMap(response =>
-        SingleScanConnection.decoded(BulkStorageObjects.snapshotObjects(response)).map(Some(_))
+      .flatMap(
+        _.traverse(response =>
+          SingleScanConnection.decoded(BulkStorageObjects.snapshotObjects(response))
+        )
       )
-      .recover {
-        case e: HttpCommandException if e.status == StatusCodes.NotFound => None
-      }
 
   override def listBulkUpdateHistoryObjects(
       startRecordTime: CantonTimestamp,

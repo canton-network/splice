@@ -3378,7 +3378,7 @@ object HttpScanAppClient {
       damlValueEncoding: Option[definitions.DamlValueEncoding],
   ) extends InternalBaseCommand[
         http.ListBulkAcsSnapshotObjectsResponse,
-        definitions.ListBulkAcsSnapshotObjectsResponse,
+        Option[definitions.ListBulkAcsSnapshotObjectsResponse],
       ] {
     override def submitRequest(
         client: Client,
@@ -3394,12 +3394,12 @@ object HttpScanAppClient {
         decoder: TemplateJsonDecoder
     ): PartialFunction[ListBulkAcsSnapshotObjectsResponse, Either[
       String,
-      definitions.ListBulkAcsSnapshotObjectsResponse,
+      Option[definitions.ListBulkAcsSnapshotObjectsResponse],
     ]] = {
       case http.ListBulkAcsSnapshotObjectsResponse.OK(response) =>
-        Right(response)
-      case http.ListBulkAcsSnapshotObjectsResponse.NotFound(err) =>
-        Left(err.error)
+        Right(Some(response))
+      case http.ListBulkAcsSnapshotObjectsResponse.NotFound(_) =>
+        Right(None)
       case http.ListBulkAcsSnapshotObjectsResponse.NotImplemented(err) =>
         Left(err.error)
 

@@ -391,10 +391,12 @@ class ScanTimeBasedIntegrationTest
         val expectedAcsSnapshotKey =
           s"$lastMidnight~$nextMidnight/${encoding.storageKey("ACS", 0)}"
         val getSnapshotResponse = eventuallySucceeds() {
-          val getSnapshotResponse = sv1ScanBackend.listBulkAcsSnapshotObjects(
-            CantonTimestamp.assertFromInstant(lastMidnight),
-            Some(encoding.damlValueEncoding),
-          )
+          val getSnapshotResponse = sv1ScanBackend
+            .listBulkAcsSnapshotObjects(
+              CantonTimestamp.assertFromInstant(lastMidnight),
+              Some(encoding.damlValueEncoding),
+            )
+            .value
           getSnapshotResponse.recordTime should be(lastMidnight.atOffset(java.time.ZoneOffset.UTC))
           getSnapshotResponse
         }
