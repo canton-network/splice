@@ -2649,7 +2649,7 @@ class HttpScanHandler(
 
   /** Whether this Scan holds all vote results before `before`, see [[backfilledStoreAvailability]]. Its vote
     * results must also all be converted to [[DbVotesStore.ChoiceResultFormat.Transcode]], so that all Scans serve
-    * them in the same format and agree on them.
+    * them in the same format and agree on them. Until they are, it answers `ingesting` instead of `available`.
     */
   private def votesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
@@ -2657,11 +2657,15 @@ class HttpScanHandler(
     for {
       backfilled <- votesStore.isBackfillingComplete()
       transcoded <- votesStore.isTranscodingComplete()
-    } yield backfilledStoreAvailability(backfilled, servable = transcoded, before)(
+    } yield backfilledStoreAvailability(backfilled, before)(
       backfilling = definitions.VotesAvailability.Backfilling,
       ingesting = definitions.VotesAvailability.Ingesting,
       available = definitions.VotesAvailability.Available,
-    )
+    ) match {
+      case definitions.VotesAvailability.Available if !transcoded =>
+        definitions.VotesAvailability.Ingesting
+      case availability => availability
+    }
 
   /** Whether this Scan holds all DsoRules created before `before`, see [[backfilledStoreAvailability]]. */
   private def dsoRulesAvailability(before: CantonTimestamp)(implicit
@@ -2670,7 +2674,7 @@ class HttpScanHandler(
     dsoRulesStore
       .isBackfillingComplete()
       .map(
-        backfilledStoreAvailability(_, servable = true, before)(
+        backfilledStoreAvailability(_, before)(
           backfilling = definitions.DsoRulesAvailability.Backfilling,
           ingesting = definitions.DsoRulesAvailability.Ingesting,
           available = definitions.DsoRulesAvailability.Available,
@@ -2681,19 +2685,14 @@ class HttpScanHandler(
     * separately, before `before`: its own backfilling must be complete (for the rows before its first ingested
     * one), and its ingestion must have reached `before` (for the rows after it). It is the progress of the
     * ACS store that counts, not the progress of the update history.
-    *
-    * @param servable whether all rows are in the form in which they are served to peers
     */
   private def backfilledStoreAvailability[A](
       backfillingComplete: Boolean,
-      servable: Boolean,
       before: CantonTimestamp,
   )(backfilling: A, ingesting: A, available: A): A = {
     val acsStore = store.multiDomainAcsStore
     if (!backfillingComplete) backfilling
-    else if (
-      servable && acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before)
-    )
+    else if (acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before))
       available
     else ingesting
   }
