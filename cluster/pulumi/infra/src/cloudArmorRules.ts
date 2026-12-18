@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as _ from 'lodash';
 import { WafRuleGroup } from '@canton-network/splice-pulumi-common/src/config/cloudArmorConfig';
 import {

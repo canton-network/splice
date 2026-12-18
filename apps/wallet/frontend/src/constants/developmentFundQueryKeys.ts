@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 export const DEVELOPMENT_FUND_QUERY_KEYS = {
   activeCoupons: ['activeDevelopmentFundCoupons'] as const,

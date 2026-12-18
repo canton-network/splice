@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.metrics
 
@@ -46,9 +45,7 @@ final case class GeneratedMetrics(
   def render(): String =
     Seq(
       s"""|..
-          |   Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-          |..
-          |   SPDX-License-Identifier: Apache-2.0
+          |   Copyright © Splice contributors
           |
           |.. _metrics-reference:
           |

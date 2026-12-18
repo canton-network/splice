@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { diff_match_patch as DiffMatchPatch } from '@dmsnell/diff-match-patch';
 import * as jsondiffpatch from 'jsondiffpatch';
 import * as htmlFormatter from 'jsondiffpatch/formatters/html';
