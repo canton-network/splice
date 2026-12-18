@@ -7,6 +7,14 @@
     - The validator app no longer stores any update history.
       A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
 
+  - Deployment
+
+    - The default resources of the participant Helm chart (`splice-participant`) changed:
+      the memory limit is now 16Gi (was 32Gi) and the memory request 10Gi (was 16Gi).
+    - The Docker Compose validator deployment no longer sets CPU limits on the participant and validator containers,
+      so the `PARTICIPANT_CPUS` and `VALIDATOR_CPUS` environment variables are no longer used.
+      The default participant memory limit (`PARTICIPANT_MEMORY`) is now 16G (was 20G).
+
   - SV App
 
     - SV participants are always connected only to their own sequencer now after onboarding,
