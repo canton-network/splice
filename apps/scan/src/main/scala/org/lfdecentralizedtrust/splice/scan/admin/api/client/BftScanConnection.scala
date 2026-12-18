@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.admin.api.client
 
@@ -202,7 +201,7 @@ class BftScanConnection(
       tc: TraceContext
   ): Future[Contract[DsoRules.ContractId, DsoRules]] =
     bftCall(
-      _.getDsoInfo().map(_.dsoRules.contract),
+      _.getDsoInfoV1().map(_.dsoRules.contract),
       "getDsoRules",
     )
 

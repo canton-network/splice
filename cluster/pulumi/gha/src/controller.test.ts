@@ -1,11 +1,11 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
+import * as command from '@pulumi/command';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import { collectResources } from '@canton-network/splice-pulumi-common/src/test';
 import { expect, jest, test } from '@jest/globals';
 
-import { installController } from './controller';
+import { installController, updateControllerCrds } from './controller';
 
 jest.mock('./config', () => ({
   __esModule: true,
@@ -16,6 +16,7 @@ jest.mock('./config', () => ({
 jest.mock('@canton-network/splice-pulumi-common', () => ({
   __esModule: true,
   CACHE_GHCR: 'dummy-ghcr-mirror.com',
+  commandScriptPath: (relativeToSplice: string) => `splice-root/${relativeToSplice}`,
   DockerConfig: jest.requireActual<
     typeof import('@canton-network/splice-pulumi-common/src/dockerConfig')
   >('@canton-network/splice-pulumi-common/src/dockerConfig').DockerConfig,
@@ -27,7 +28,7 @@ function outputValue<T>(output: pulumi.Output<T>): Promise<T> {
   return new Promise(resolve => output.apply(resolve));
 }
 
-test('GHA controller pulls its mirrored image with an image pull secret from its own namespace', async () => {
+test('GHA controller updates its CRDs and pulls its mirrored image with an image pull secret from its own namespace', async () => {
   await pulumi.runtime.setMocks({
     newResource(args) {
       return {
@@ -49,8 +50,19 @@ test('GHA controller pulls its mirrored image with an image pull secret from its
   });
 
   const [controller, resources] = await collectResources(() =>
-    installController('test-repo', 'gha-runners-test-repo')
+    installController('test-repo', 'gha-runners-test-repo', updateControllerCrds())
   );
+
+  // Helm does not upgrade CRDs, so they are applied by a command named after the chart version,
+  // which therefore reruns whenever the version changes.
+  const crdUpdates = resources.filter(command.local.Command.isInstance);
+  expect(crdUpdates).toHaveLength(1);
+  const [crdUpdate] = crdUpdates;
+  expect(await outputValue(crdUpdate.urn)).toMatch(/::update-gha-runner-crd-1\.1$/);
+  expect(await outputValue(crdUpdate.create)).toEqual(
+    'bash splice-root/cluster/pulumi/gha/gha-runner-crd-update.sh 1.1'
+  );
+  expect(await outputValue(controller.version)).toEqual('1.1');
 
   const secrets = resources.filter(r => k8s.core.v1.Secret.isInstance(r)) as k8s.core.v1.Secret[];
   expect(secrets).toHaveLength(1);

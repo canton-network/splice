@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 -- | Utility template for proxying token standard choices so that featured app markers
 -- are created when using extra parties for operating an app.

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { Box, Button } from '@mui/material';
 import { useState } from 'react';
@@ -40,7 +39,7 @@ export const FormControls: React.FC<FormControlsProps> = props => {
 
   const handleConfirmCancel = () => {
     setCancelDialogOpen(false);
-    navigate('/governance/proposals');
+    void navigate('/governance/proposals');
   };
 
   return (

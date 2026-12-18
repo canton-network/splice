@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { ErrorBoundary } from '@canton-network/splice-common-frontend';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
@@ -14,7 +13,7 @@ async function deferRender() {
   }
 }
 
-deferRender().then(() => {
+void deferRender().then(() => {
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>
       <ErrorBoundary>

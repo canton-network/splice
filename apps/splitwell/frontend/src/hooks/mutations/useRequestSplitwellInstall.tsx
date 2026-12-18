@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { Contract } from '@canton-network/splice-common-frontend-utils';
 import { useMutation, UseMutationResult, useQueryClient } from '@tanstack/react-query';
 
@@ -30,7 +29,7 @@ export const useRequestSplitwellInstall = (): UseMutationResult<
       console.error('Failed to setup install contract: ', JSON.stringify(error));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [QuerySplitwellInstallOperationName] });
+      void queryClient.invalidateQueries({ queryKey: [QuerySplitwellInstallOperationName] });
     },
   });
 };

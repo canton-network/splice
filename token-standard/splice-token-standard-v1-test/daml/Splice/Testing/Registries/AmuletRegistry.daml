@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 -- | Daml script functions for initializing and using an amulet registry via the
 -- token standard and the amulet specific functions.

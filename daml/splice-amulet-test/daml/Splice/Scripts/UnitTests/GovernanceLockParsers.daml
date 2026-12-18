@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 -- | Unit tests for the parsers of the governance lock metadata.
 module Splice.Scripts.UnitTests.GovernanceLockParsers where

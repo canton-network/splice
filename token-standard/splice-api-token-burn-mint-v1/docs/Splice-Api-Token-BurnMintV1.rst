@@ -1,3 +1,6 @@
+..
+   Copyright © Splice contributors
+
 .. _module-splice-api-token-burnmintv1-45547:
 
 Splice.Api.Token.BurnMintV1

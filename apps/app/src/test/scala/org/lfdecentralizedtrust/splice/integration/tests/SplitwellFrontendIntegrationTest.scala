@@ -294,12 +294,15 @@ class SplitwellFrontendIntegrationTest
             // Browser console errors reach the test log asynchronously (over a different channel
             // than the DOM), so wait for the error in the UI and also retry the log check.
             eventually() {
-              find(id("error")).value.text should include(errorMsg)
+              find(className("wallet-button-error")).value.text should include(errorMsg)
             }
           },
           logs => forExactly(1, logs)(_.errorMessage should include(errorMsg)),
         )
-        consumeError(errorMsg)
+        eventuallyClickOn(cssSelector(".wallet-button-error button[aria-label='Close']"))
+        eventually() {
+          find(className("wallet-button-error")) shouldBe None
+        }
       }
     }
 

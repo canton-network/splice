@@ -37,3 +37,6 @@ Request failed for server.*Sequencer.* Is the server running?
 
 # The offboarded sv4 mediator loses access to the sequencer
 Closing sequencer subscription due to permission denied.*mediator=sv4StandaloneMediator
+
+# The offboarded sv4 participant connects only to its own sequencer (#8945), so it has none left to submit to
+Failed to submit transaction due to RequestFailed\(No connection available\).*participant=sv4StandaloneParticipant

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { useNavigate } from 'react-router';
 import { useMutation, UseMutationResult } from '@tanstack/react-query';
@@ -60,7 +59,7 @@ export const useProposalMutation: () => UseMutationResult<
 
     onSuccess: () => {
       toast.success('Successfully submitted the proposal');
-      navigate('/governance/proposals');
+      void navigate('/governance/proposals');
     },
 
     onError: error => {

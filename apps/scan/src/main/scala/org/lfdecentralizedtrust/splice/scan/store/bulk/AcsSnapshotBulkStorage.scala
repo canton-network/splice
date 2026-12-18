@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
@@ -72,7 +71,13 @@ class AcsSnapshotBulkStoragePersistentProgress(
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Option[CantonTimestamp]] = {
-    kvProvider.store.readValueAndLogOnDecodingFailure(latestSnapshotKvStoreKey).value
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure(latestSnapshotKvStoreKey)
+      .value
+      .map { ts =>
+        ts.foreach(t => metric.updateValue(current => current.max(t)))
+        ts
+      }
   }
 
   def readFirstSnapshotTimestamp(implicit
@@ -86,6 +91,7 @@ class AcsSnapshotBulkStoragePersistentProgress(
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Unit] = {
+    metric.updateValue(CantonTimestamp.MinValue)
     for {
       _ <- kvProvider.store.deleteKey(latestSnapshotKvStoreKey)
       _ <- kvProvider.store.deleteKey(firstSnapshotKvStoreKey)

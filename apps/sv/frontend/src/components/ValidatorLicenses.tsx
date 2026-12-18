@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { ValidatorLicenses } from '@canton-network/splice-common-frontend';
 import React from 'react';
 import { Box } from '@mui/material';

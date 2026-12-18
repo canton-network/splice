@@ -25,10 +25,7 @@
           "key": "cn_apps",
           "value": "true"
         }
-      ],
-      "workloadMetadataConfig": {
-        "mode": "GKE_METADATA"
-      }
+      ]
     }
   },
   "name": "cn-apps-node-pool-hd",

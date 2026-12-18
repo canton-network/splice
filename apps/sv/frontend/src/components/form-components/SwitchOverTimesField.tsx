@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import dayjs from 'dayjs';
 import { dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
@@ -85,7 +84,7 @@ export const SwitchOverTimesField = withForm({
                     name={`switchOverTimes.entries[${i}].key`}
                     listeners={{
                       // Re-validate the parent array field so the submit gate self-heals.
-                      onChange: () => form.validateField('switchOverTimes.entries', 'change'),
+                      onChange: () => void form.validateField('switchOverTimes.entries', 'change'),
                     }}
                   >
                     {field => (
@@ -100,7 +99,7 @@ export const SwitchOverTimesField = withForm({
                   <form.AppField
                     name={`switchOverTimes.entries[${i}].time`}
                     listeners={{
-                      onChange: () => form.validateField('switchOverTimes.entries', 'change'),
+                      onChange: () => void form.validateField('switchOverTimes.entries', 'change'),
                     }}
                   >
                     {field => (

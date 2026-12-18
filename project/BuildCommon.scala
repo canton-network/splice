@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import BuildUtil.runCommand
 import scalafix.sbt.ScalafixPlugin
@@ -88,7 +87,7 @@ object BuildCommon {
   val pbTsDirectory = SettingKey[File]("output directory for ts protobuf definitions")
 
   lazy val sharedAppSettings: Seq[Def.Setting[_]] =
-    sharedSettings ++ cantonWarts ++ spliceWarts ++ unusedImportsSetting ++ Headers.ApacheDAHeaderSettings ++
+    sharedSettings ++ cantonWarts ++ spliceWarts ++ unusedImportsSetting ++ Headers.ScalaDamlHeaderSettings ++
       Seq(
         Compile / PB.deleteTargetDirectory := false,
         // ^^ do not let protocGenerate delete the entire target directory, otherwise the different apps

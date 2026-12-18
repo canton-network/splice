@@ -177,9 +177,13 @@ class WalletSubscriptionsFrontendIntegrationTest
           },
         )
 
-        clue("Alice accepts the subscription") {
-          eventuallyClickOn(className("sub-request-accept-button"))
-        }
+        actAndCheck(
+          "Alice accepts the subscription",
+          eventuallyClickOn(className("sub-request-accept-button")),
+        )(
+          "The subscription request is accepted before Alice leaves the page",
+          _ => aliceWalletClient.listSubscriptionRequests() shouldBe empty,
+        )
 
         actAndCheck(
           "Alice sees the subscription in the list", {

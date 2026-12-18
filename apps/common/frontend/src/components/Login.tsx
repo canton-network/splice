@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import { useState } from 'react';
 
@@ -111,7 +110,7 @@ const SstLoginPrompt: React.FC<SstLoginPromptProps> = ({ secret, audience, scope
         onChange={evt => setUserId(evt.target.value)}
         onKeyDown={evt => {
           if (evt.key === 'Enter') {
-            loginWithSst(userId, secret, audience, scope);
+            void loginWithSst(userId, secret, audience, scope);
             evt.preventDefault();
           }
         }}
@@ -142,7 +141,7 @@ const SstLoginPrompt: React.FC<SstLoginPromptProps> = ({ secret, audience, scope
           size="large"
           onClick={e => {
             e.preventDefault();
-            loginWithSst(userId, secret, audience, scope);
+            void loginWithSst(userId, secret, audience, scope);
             setUserId('');
           }}
         >

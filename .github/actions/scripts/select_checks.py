@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 from __future__ import annotations
 
@@ -12,7 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-STATIC_GROUPS = ("python", "daml", "gha", "grafana", "base_images", "npm_names")
+STATIC_GROUPS = (
+    "python",
+    "daml",
+    "gha",
+    "grafana",
+    "base_images",
+    "npm_names",
+    "split_tests_bundle",
+)
 FULL_SBT_CMD = "lintStatic"
 ALL_NPM_LINTS = (
     "apps-frontends",
@@ -35,6 +42,9 @@ STATIC_FLAGS = {
     ),
     "base_images": re.compile(r"((^|/)Dockerfile$|^scripts/check-base-images\.sh$)"),
     "npm_names": re.compile(r"((^|/)package\.json$|^scripts/check-npm-package-names\.py$)"),
+    "split_tests_bundle": re.compile(
+        r"^(\.github/actions/tests/split_tests/|scripts/check-split-tests-bundle\.py$)"
+    ),
 }
 SCALAFMT = re.compile(r"(\.(scala|sbt)$|^\.scalafmt\.conf$)")
 SHELL = re.compile(r"(\.sh$|(^|/)\.envrc|^\.pre-commit-config\.yaml$)")

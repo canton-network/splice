@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { useForm } from '@tanstack/react-form';
 import { retryOnRateLimit } from '@canton-network/splice-common-frontend';
@@ -96,7 +95,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
         onSubmit={e => {
           e.preventDefault();
           e.stopPropagation();
-          form.handleSubmit();
+          void form.handleSubmit();
         }}
         style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}
       >
@@ -202,7 +201,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
                     disabled={!isValid}
                     onClick={() => {
                       form.setFieldValue('vote', 'rejected');
-                      form.handleSubmit();
+                      void form.handleSubmit();
                     }}
                     sx={{ backgroundColor: 'transparent' }}
                     data-testid="your-vote-reject"
@@ -214,7 +213,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
                     disabled={!isValid}
                     onClick={() => {
                       form.setFieldValue('vote', 'accepted');
-                      form.handleSubmit();
+                      void form.handleSubmit();
                     }}
                     data-testid="your-vote-accept"
                   >
