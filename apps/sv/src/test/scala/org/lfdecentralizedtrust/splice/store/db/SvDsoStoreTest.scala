@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
+import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
@@ -12,6 +13,7 @@ import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
+import org.lfdecentralizedtrust.splice.automation.MultiDomainExpiredContractTrigger.ListExpiredContracts
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{allocationv2, holdingv2}
@@ -73,12 +75,18 @@ import org.lfdecentralizedtrust.splice.store.{
 }
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore.{IdleAnsSubscription, RoundBatch}
 import org.lfdecentralizedtrust.splice.sv.store.db.DbSvDsoStore
-import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvStore}
+import org.lfdecentralizedtrust.splice.sv.store.{
+  FeaturedAppUnderlockConfig,
+  FeaturedAppUnderlockStatus,
+  SvDsoStore,
+  SvStore,
+}
 import org.lfdecentralizedtrust.splice.sv.util.{FeaturedAppRightValidator, SvUtil}
 import org.lfdecentralizedtrust.splice.util.{
   AssignedContract,
   Contract,
   ResourceTemplateDecoder,
+  SwitchOverTimes,
   TemplateJsonDecoder,
 }
 
@@ -88,6 +96,7 @@ import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
+import scala.jdk.OptionConverters.*
 import scala.util.Random
 
 abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
@@ -235,53 +244,280 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
-      "respects ignored parties" in {
-        val party1 = userParty(1)
-        val party2 = userParty(2)
-        val party1Lock =
-          governanceLock(party1, amount = BigDecimal(10), vestingEndTime = Some(time(2).toInstant))
-        val party2Lock =
-          governanceLock(party2, amount = BigDecimal(20), vestingEndTime = Some(time(2).toInstant))
-        for {
-          store <- mkStore()
-          _ <- MonadUtil.sequentialTraverse(Seq(party1Lock, party2Lock))(
-            dummyDomain.create(_)(store.multiDomainAcsStore)
-          )
-        } yield {
-          def cidsIgnoring(ignored: Option[UnavailablePartiesStore]) = store
-            .listExpiredVestingLocks(ignored)(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
-            .futureValue
-            .map(_.contract.contractId)
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored parties ($storeKind)" in {
+          val party1 = userParty(1)
+          val party2 = userParty(2)
+          val party1Lock =
+            governanceLock(
+              party1,
+              amount = BigDecimal(10),
+              vestingEndTime = Some(time(2).toInstant),
+            )
+          val party2Lock =
+            governanceLock(
+              party2,
+              amount = BigDecimal(20),
+              vestingEndTime = Some(time(2).toInstant),
+            )
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(party1Lock, party2Lock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cids(ignored: Option[UnavailablePartiesStore]) = store
+              .listExpiredVestingLocks(ignored)(time(3), PageLimit.tryCreate(10))(
+                TraceContext.empty
+              )
+              .futureValue
+              .map(_.contract.contractId)
+            def cidsIgnoring(ignored: Set[PartyId]) =
+              cids(Some(mkUnavailablePartiesStore(ignored).futureValue))
 
-          cidsIgnoring(None) should contain theSameElementsAs Seq(
-            party1Lock.contractId,
-            party2Lock.contractId,
+            cids(None) should contain theSameElementsAs Seq(
+              party1Lock.contractId,
+              party2Lock.contractId,
+            )
+            // An empty ignore list must not filter anything out.
+            cidsIgnoring(Set.empty) should contain theSameElementsAs
+              Seq(party1Lock.contractId, party2Lock.contractId)
+            cidsIgnoring(Set(party1)) should contain theSameElementsAs
+              Seq(party2Lock.contractId)
+            cidsIgnoring(Set(party2)) should contain theSameElementsAs
+              Seq(party1Lock.contractId)
+            cidsIgnoring(Set(party1, party2)) should be(empty)
+            // The DSO party is a signatory on every lock but is not the `owner`, so ignoring it
+            // must not filter anything out.
+            cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
+              Seq(party1Lock.contractId, party2Lock.contractId)
+          }
+        }
+
+        s"respects ignored custom vesting controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val customController = userParty(2)
+          // The controller is in the second controller set
+          val controlledLock = governanceLock(
+            owner,
+            amount = BigDecimal(10),
+            vestingEndTime = Some(time(2).toInstant),
+            vestingControllers = Some(Seq(Seq(owner), Seq(customController))),
           )
-          // An empty ignore list must not filter anything out.
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set.empty))
-          ) should contain theSameElementsAs
-            Seq(party1Lock.contractId, party2Lock.contractId)
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(party1)))
-          ) should contain theSameElementsAs
-            Seq(party2Lock.contractId)
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(party2)))
-          ) should contain theSameElementsAs
-            Seq(party1Lock.contractId)
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(party1, party2)))
-          ) should be(empty)
-          // The DSO party is a signatory on every lock but is not the `owner`, so ignoring it
-          // must not filter anything out.
-          cidsIgnoring(
-            Some(new InMemoryUnavailablePartiesStore(Set(dsoParty)))
-          ) should contain theSameElementsAs
-            Seq(party1Lock.contractId, party2Lock.contractId)
+          val otherLock =
+            governanceLock(
+              userParty(3),
+              amount = BigDecimal(20),
+              vestingEndTime = Some(time(2).toInstant),
+            )
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(controlledLock, otherLock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredVestingLocks(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(customController)) should contain theSameElementsAs Seq(
+              otherLock.contractId
+            )
+            // A party that controls no lock must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(controlledLock.contractId, otherLock.contractId)
+          }
+        }
+
+        s"respects an ignored provider only if they observe the lock ($storeKind)" in {
+          val provider = userParty(1)
+          def faLock(owner: PartyId, featuredAppProviderIsObserver: Option[Boolean]) =
+            governanceLock(
+              owner,
+              amount = BigDecimal(10),
+              kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              ),
+              vestingEndTime = Some(time(2).toInstant),
+              featuredAppProviderIsObserver = featuredAppProviderIsObserver,
+            )
+          // Locks created before `featuredAppProviderIsObserver` was added have the provider
+          // as an observer.
+          val legacyLock = faLock(userParty(2), None)
+          val observedLock = faLock(userParty(3), Some(true))
+          val unobservedLock = faLock(userParty(4), Some(false))
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(legacyLock, observedLock, unobservedLock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredVestingLocks(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(provider)) should contain theSameElementsAs Seq(
+              unobservedLock.contractId
+            )
+            // A party that is not involved must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(legacyLock, observedLock, unobservedLock).map(_.contractId)
+          }
         }
       }
 
+    }
+
+    "listFeaturedAppRightsPastUnderlockDeadline" should {
+
+      "return suspended rights past their underlockPermanentAt" in {
+        val suspended =
+          featuredAppRight(userParty(1), underlockPermanentAt = Some(time(2).toInstant))
+        val laterSuspended =
+          featuredAppRight(userParty(2), underlockPermanentAt = Some(time(4).toInstant))
+        val notSuspended = featuredAppRight(userParty(3))
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(suspended, laterSuspended, notSuspended))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+        } yield {
+          def cidsAt(t: CantonTimestamp) = store
+            .listFeaturedAppRightsPastUnderlockDeadline(None)(t, PageLimit.tryCreate(10))(
+              TraceContext.empty
+            )
+            .futureValue
+            .map(_.contract.contractId)
+
+          cidsAt(time(1)) should be(empty)
+          cidsAt(time(2)) should be(empty)
+          cidsAt(time(3)) should contain theSameElementsAs Seq(suspended.contractId)
+          cidsAt(time(5)) should contain theSameElementsAs Seq(
+            suspended.contractId,
+            laterSuspended.contractId,
+          )
+        }
+      }
+
+      "respect ignored parties" in {
+        val party1 = userParty(1)
+        val party2 = userParty(2)
+        val party1Right = featuredAppRight(party1, underlockPermanentAt = Some(time(2).toInstant))
+        val party2Right = featuredAppRight(party2, underlockPermanentAt = Some(time(2).toInstant))
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(party1Right, party2Right))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+        } yield {
+          def cidsIgnoring(ignored: Set[PartyId]) = store
+            .listFeaturedAppRightsPastUnderlockDeadline(
+              Some(new InMemoryUnavailablePartiesStore(ignored))
+            )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+            .futureValue
+            .map(_.contract.contractId)
+
+          cidsIgnoring(Set.empty) should contain theSameElementsAs
+            Seq(party1Right.contractId, party2Right.contractId)
+          cidsIgnoring(Set(party1)) should contain theSameElementsAs Seq(party2Right.contractId)
+          cidsIgnoring(Set(party1, party2)) should be(empty)
+          // The DSO party is a stakeholder of every right but is not the `provider`
+          cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
+            Seq(party1Right.contractId, party2Right.contractId)
+        }
+      }
+
+    }
+
+    def testListExpiredGovernanceLockSubstitutionsOrTransfers[TCid <: ContractId[T], T](
+        makeProposal: (
+            PartyId,
+            PartyId,
+            Instant,
+            splice.governancelock.GovernanceLockSpecification,
+        ) => Contract[TCid, T],
+        listProposals: (
+            SvDsoStore,
+            Option[UnavailablePartiesStore],
+        ) => ListExpiredContracts[TCid, T],
+    ) = {
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored custom controllers ($storeKind)" in {
+          val svKind =
+            new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+          val substitutionController = userParty(7)
+          // Controllers of the full lock that do not control the substitution/transfer
+          val vestingController = userParty(8)
+          val unlockController = userParty(9)
+          val fullLockVestingController = userParty(10)
+          // A full lock is controlled by its substitution controllers
+          val fullLockProposal = makeProposal(
+            userParty(1),
+            userParty(2),
+            time(2).toInstant,
+            fullLockSpecification(
+              svKind,
+              unlockControllers = Some(Seq(Seq(unlockController))),
+              substitutionControllers = Some(Seq(Seq(substitutionController))),
+              vestingControllers = Some(Seq(Seq(fullLockVestingController))),
+            ),
+          )
+          // A vesting lock is controlled by its vesting controllers
+          val vestingLockProposal = makeProposal(
+            userParty(3),
+            userParty(4),
+            time(2).toInstant,
+            vestingLockSpecification(
+              svKind,
+              endTime = time(5).toInstant,
+              vestingControllers = Some(Seq(Seq(vestingController))),
+            ),
+          )
+          val otherProposal = makeProposal(
+            userParty(5),
+            userParty(6),
+            time(2).toInstant,
+            fullLockSpecification(svKind),
+          )
+          for {
+            store <- mkStore()
+            _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+            _ <- MonadUtil.sequentialTraverse(
+              Seq(fullLockProposal, vestingLockProposal, otherProposal)
+            )(dummyDomain.create(_)(store.multiDomainAcsStore))
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) =
+              listProposals(
+                store,
+                Some(new InMemoryUnavailablePartiesStore(ignored)),
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty).futureValue
+                .map(_.contract.contractId)
+
+            cidsIgnoring(Set(substitutionController)) should contain theSameElementsAs
+              Seq(vestingLockProposal.contractId, otherProposal.contractId)
+            cidsIgnoring(Set(vestingController)) should contain theSameElementsAs
+              Seq(fullLockProposal.contractId, otherProposal.contractId)
+            cidsIgnoring(Set(substitutionController, vestingController)) should
+              contain theSameElementsAs Seq(otherProposal.contractId)
+            // The unlock and vesting controllers of a full lock do not observe the
+            // substitution/transfer, so ignoring them must not filter anything out.
+            cidsIgnoring(Set(unlockController, fullLockVestingController)) should
+              contain theSameElementsAs Seq(
+                fullLockProposal.contractId,
+                vestingLockProposal.contractId,
+                otherProposal.contractId,
+              )
+          }
+        }
+      }
     }
 
     "listExpiredGovernanceLockTransfers" should {
@@ -352,6 +588,12 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
+      testListExpiredGovernanceLockSubstitutionsOrTransfers(
+        (sender, receiver, expiresAt, spec) =>
+          governanceLockTransfer(sender, receiver, expiresAt, sourceSpecification = spec),
+        _.listExpiredGovernanceLockTransfers(_),
+      )
+
     }
 
     "listExpiredGovernanceLockSubstitutions" should {
@@ -395,76 +637,304 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
-      "respects ignored parties, for both the proposer and the lock owner" in {
-        val proposer = userParty(1)
-        val lockOwner = userParty(2)
-        val substitution = governanceLockSubstitution(proposer, lockOwner, time(2).toInstant)
-        // A second proposal sharing neither party, so that ignoring `proposer` or
-        // `lockOwner` is shown to filter only the first one.
-        val otherSubstitution =
-          governanceLockSubstitution(userParty(3), userParty(4), time(2).toInstant)
-        for {
-          store <- mkStore()
-          _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
-          _ <- MonadUtil.sequentialTraverse(Seq(substitution, otherSubstitution))(
-            dummyDomain.create(_)(store.multiDomainAcsStore)
-          )
-        } yield {
-          def cidsIgnoring(ignored: Set[PartyId]) = store
-            .listExpiredGovernanceLockSubstitutions(
-              Some(new InMemoryUnavailablePartiesStore(ignored))
-            )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
-            .futureValue
-            .map(_.contract.contractId)
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored parties, for both the proposer and the lock owner ($storeKind)" in {
+          val proposer = userParty(1)
+          val lockOwner = userParty(2)
+          val substitution = governanceLockSubstitution(proposer, lockOwner, time(2).toInstant)
+          // A second proposal sharing neither party, so that ignoring `proposer` or
+          // `lockOwner` is shown to filter only the first one.
+          val otherSubstitution =
+            governanceLockSubstitution(userParty(3), userParty(4), time(2).toInstant)
+          for {
+            store <- mkStore()
+            _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+            _ <- MonadUtil.sequentialTraverse(Seq(substitution, otherSubstitution))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredGovernanceLockSubstitutions(
+                Some(mkUnavailablePartiesStore(ignored).futureValue)
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
 
-          // An empty ignore list must not filter anything out.
-          cidsIgnoring(Set.empty) should contain theSameElementsAs
-            Seq(substitution.contractId, otherSubstitution.contractId)
-          cidsIgnoring(Set(proposer)) should contain theSameElementsAs
-            Seq(otherSubstitution.contractId)
-          cidsIgnoring(Set(lockOwner)) should contain theSameElementsAs
-            Seq(otherSubstitution.contractId)
-          // The DSO party is a signatory on both but is neither the proposer nor
-          // the lock owner, so ignoring it must not filter anything out.
-          cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
-            Seq(substitution.contractId, otherSubstitution.contractId)
+            // An empty ignore list must not filter anything out.
+            cidsIgnoring(Set.empty) should contain theSameElementsAs
+              Seq(substitution.contractId, otherSubstitution.contractId)
+            cidsIgnoring(Set(proposer)) should contain theSameElementsAs
+              Seq(otherSubstitution.contractId)
+            cidsIgnoring(Set(lockOwner)) should contain theSameElementsAs
+              Seq(otherSubstitution.contractId)
+            // The DSO party is a signatory on both but is neither the proposer nor
+            // the lock owner, so ignoring it must not filter anything out.
+            cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
+              Seq(substitution.contractId, otherSubstitution.contractId)
+          }
+        }
+
+        s"respects an ignored featured app provider who observes the target lock ($storeKind)" in {
+          val provider = userParty(1)
+          val faSpecification = fullLockSpecification(
+            new splice.governancelock.governancelockkind.GLK_FeaturedApp(provider.toProtoPrimitive)
+          )
+          // Without `proposers`, the provider observes the target lock.
+          val observedSubstitution = governanceLockSubstitution(
+            userParty(2),
+            userParty(3),
+            time(2).toInstant,
+            targetSpecification = faSpecification,
+          )
+          // With `proposers`, the provider does not observe the target lock.
+          val unobservedSubstitution = governanceLockSubstitution(
+            userParty(4),
+            userParty(5),
+            time(2).toInstant,
+            targetSpecification = faSpecification,
+            proposers = Some(Seq(userParty(4))),
+          )
+          // An SV lock has no provider, so its subject never matches an ignored party.
+          val svSubstitution =
+            governanceLockSubstitution(userParty(4), userParty(5), time(2).toInstant)
+          for {
+            store <- mkStore()
+            _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+            _ <- MonadUtil.sequentialTraverse(
+              Seq(observedSubstitution, unobservedSubstitution, svSubstitution)
+            )(dummyDomain.create(_)(store.multiDomainAcsStore))
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredGovernanceLockSubstitutions(
+                Some(mkUnavailablePartiesStore(ignored).futureValue)
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(provider)) should contain theSameElementsAs
+              Seq(unobservedSubstitution, svSubstitution).map(_.contractId)
+            // A party that is not involved must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(observedSubstitution, unobservedSubstitution, svSubstitution).map(_.contractId)
+          }
         }
       }
 
-      "respects an ignored featured app provider, who observes the target lock" in {
-        val provider = userParty(1)
-        val faSubstitution = governanceLockSubstitution(
-          userParty(2),
-          userParty(3),
+      testListExpiredGovernanceLockSubstitutionsOrTransfers(
+        (proposer, lockOwner, expiresAt, spec) =>
+          governanceLockSubstitution(proposer, lockOwner, expiresAt, targetSpecification = spec),
+        _.listExpiredGovernanceLockSubstitutions(_),
+      )
+
+    }
+
+    "listExpiredUnlockProposals" should {
+
+      "return proposals past their expiresAt, and never those of another DSO" in {
+        val owner = userParty(1)
+        val dsoProposal =
+          unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(2).toInstant)
+        val laterDsoProposal =
+          unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(4).toInstant)
+        // The 'dso' party differs from the one 'mkStore()' uses below, so this
+        // proposal is never ingested and must not show up even past its expiry.
+        val otherDsoProposal = unlockProposal(
+          owner,
+          10,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
           time(2).toInstant,
-          kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
-            provider.toProtoPrimitive
-          ),
+          dso = userParty(4),
         )
-        // An SV lock has no provider, so its subject never matches an ignored party.
-        val svSubstitution =
-          governanceLockSubstitution(userParty(4), userParty(5), time(2).toInstant)
         for {
           store <- mkStore()
-          _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
-          _ <- MonadUtil.sequentialTraverse(Seq(faSubstitution, svSubstitution))(
-            dummyDomain.create(_)(store.multiDomainAcsStore)
-          )
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(dsoProposal, laterDsoProposal, otherDsoProposal)
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
         } yield {
-          def cidsIgnoring(ignored: Set[PartyId]) = store
-            .listExpiredGovernanceLockSubstitutions(
-              Some(new InMemoryUnavailablePartiesStore(ignored))
-            )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+          def cidsAt(t: CantonTimestamp) = store
+            .listExpiredUnlockProposals(None)(t, PageLimit.tryCreate(10))(TraceContext.empty)
             .futureValue
             .map(_.contract.contractId)
 
-          // The provider is neither proposer nor lock owner, so only the subject column
-          // can filter them out.
-          cidsIgnoring(Set(provider)) should contain theSameElementsAs
-            Seq(svSubstitution.contractId)
-          // An SV name never matches an ignored party, so that row survives.
-          cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
-            Seq(faSubstitution.contractId, svSubstitution.contractId)
+          cidsAt(time(1)) should be(empty)
+          // 'contract_expires_at < now' is strict: a proposal is not expired at its own expiresAt.
+          cidsAt(time(2)) should be(empty)
+          cidsAt(time(3)) should contain theSameElementsAs Seq(dsoProposal.contractId)
+          cidsAt(time(5)) should contain theSameElementsAs Seq(
+            dsoProposal.contractId,
+            laterDsoProposal.contractId,
+          )
+        }
+      }
+
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored owners and unlock controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val provider = userParty(2)
+          val unlockController = userParty(3)
+          val substitutionController = userParty(4)
+          val ownerProposal =
+            unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(2).toInstant)
+          val faProposal = unlockProposal(
+            userParty(5),
+            10,
+            Instant.EPOCH,
+            NonEmptyList.one(userParty(5)),
+            time(2).toInstant,
+            fullSpec = fullLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              )
+            ).fullLockSpecificationValue,
+          )
+          val controlledProposal = unlockProposal(
+            userParty(6),
+            10,
+            Instant.EPOCH,
+            NonEmptyList.one(unlockController),
+            time(2).toInstant,
+            fullSpec = fullLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+              unlockControllers = Some(Seq(Seq(userParty(6)), Seq(unlockController))),
+              substitutionControllers = Some(Seq(Seq(substitutionController))),
+            ).fullLockSpecificationValue,
+          )
+          val allProposals = Seq(ownerProposal, faProposal, controlledProposal)
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(allProposals)(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredUnlockProposals(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set.empty) should contain theSameElementsAs allProposals.map(_.contractId)
+            cidsIgnoring(Set(owner)) should contain theSameElementsAs
+              Seq(faProposal.contractId, controlledProposal.contractId)
+            cidsIgnoring(Set(unlockController)) should contain theSameElementsAs
+              Seq(ownerProposal.contractId, faProposal.contractId)
+            cidsIgnoring(
+              Set(provider, substitutionController, dsoParty)
+            ) should contain theSameElementsAs
+              allProposals.map(_.contractId)
+          }
+        }
+      }
+
+    }
+
+    "listExpiredWithdrawVestedFundsProposals" should {
+
+      "return proposals past their expiresAt, and never those of another DSO" in {
+        val owner = userParty(1)
+        val dsoProposal = withdrawVestedFundsProposal(
+          owner,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(2).toInstant,
+        )
+        val laterDsoProposal = withdrawVestedFundsProposal(
+          owner,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(4).toInstant,
+        )
+        // The 'dso' party differs from the one 'mkStore()' uses below, so this
+        // proposal is never ingested and must not show up even past its expiry.
+        val otherDsoProposal = withdrawVestedFundsProposal(
+          owner,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(2).toInstant,
+          dso = userParty(4),
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(dsoProposal, laterDsoProposal, otherDsoProposal)
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        } yield {
+          def cidsAt(t: CantonTimestamp) = store
+            .listExpiredWithdrawVestedFundsProposals(None)(t, PageLimit.tryCreate(10))(
+              TraceContext.empty
+            )
+            .futureValue
+            .map(_.contract.contractId)
+
+          cidsAt(time(1)) should be(empty)
+          // 'contract_expires_at < now' is strict: a proposal is not expired at its own expiresAt.
+          cidsAt(time(2)) should be(empty)
+          cidsAt(time(3)) should contain theSameElementsAs Seq(dsoProposal.contractId)
+          cidsAt(time(5)) should contain theSameElementsAs Seq(
+            dsoProposal.contractId,
+            laterDsoProposal.contractId,
+          )
+        }
+      }
+
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored owners and vesting controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val provider = userParty(2)
+          val vestingController = userParty(3)
+          val ownerProposal = withdrawVestedFundsProposal(
+            owner,
+            Instant.EPOCH,
+            NonEmptyList.one(owner),
+            time(2).toInstant,
+          )
+          val faProposal = withdrawVestedFundsProposal(
+            userParty(5),
+            Instant.EPOCH,
+            NonEmptyList.one(userParty(5)),
+            time(2).toInstant,
+            vestingSpec = vestingLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              ),
+              time(2).toInstant,
+            ).vestingLockSpecificationValue,
+          )
+          val controlledProposal = withdrawVestedFundsProposal(
+            userParty(6),
+            Instant.EPOCH,
+            NonEmptyList.one(vestingController),
+            time(2).toInstant,
+            vestingSpec = vestingLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+              time(2).toInstant,
+              vestingControllers = Some(Seq(Seq(userParty(6)), Seq(vestingController))),
+            ).vestingLockSpecificationValue,
+          )
+          val allProposals = Seq(ownerProposal, faProposal, controlledProposal)
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(allProposals)(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredWithdrawVestedFundsProposals(
+                Some(mkUnavailablePartiesStore(ignored).futureValue)
+              )(time(3), PageLimit.tryCreate(10))(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set.empty) should contain theSameElementsAs allProposals.map(_.contractId)
+            cidsIgnoring(Set(owner)) should contain theSameElementsAs
+              Seq(faProposal.contractId, controlledProposal.contractId)
+            cidsIgnoring(Set(vestingController)) should contain theSameElementsAs
+              Seq(ownerProposal.contractId, faProposal.contractId)
+            cidsIgnoring(Set(provider, dsoParty)) should contain theSameElementsAs
+              allProposals.map(_.contractId)
+          }
         }
       }
 
@@ -486,6 +956,53 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           )
         } yield {
           result.map(_.contractId) should contain theSameElementsAs Seq(dsoLock.contractId)
+        }
+      }
+
+      "ingest FeaturedAppUnderlockInstructions scoped to the DSO party" in {
+        val underlocked = featuredAppUnderlockInstruction(
+          userParty(1),
+          underlocked = true,
+          expiresAt = time(2).toInstant,
+        )
+        val recovered = featuredAppUnderlockInstruction(
+          userParty(2),
+          underlocked = false,
+          expiresAt = time(4).toInstant,
+        )
+        val otherDso = featuredAppUnderlockInstruction(
+          userParty(1),
+          underlocked = true,
+          expiresAt = time(2).toInstant,
+          dso = userParty(4),
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(underlocked, recovered, otherDso))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.multiDomainAcsStore.listContracts(
+            splice.dso.instruction.FeaturedAppUnderlockInstruction.COMPANION
+          )
+        } yield {
+          result.map(_.contractId) should contain theSameElementsAs Seq(
+            underlocked.contractId,
+            recovered.contractId,
+          )
+          // The ingested expiry lets the expiry automation find the
+          // instructions by `contract_expires_at`.
+          val listExpired = store.multiDomainAcsStore.listExpiredFromPayloadExpiry(
+            splice.dso.instruction.FeaturedAppUnderlockInstruction.COMPANION
+          )
+          def expiredAt(t: CantonTimestamp) =
+            listExpired(t, PageLimit.tryCreate(10))(TraceContext.empty).futureValue
+              .map(_.contract.contractId)
+          expiredAt(time(2)) should be(empty)
+          expiredAt(time(3)) should contain theSameElementsAs Seq(underlocked.contractId)
+          expiredAt(time(5)) should contain theSameElementsAs Seq(
+            underlocked.contractId,
+            recovered.contractId,
+          )
         }
       }
 
@@ -617,6 +1134,76 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           )
           result <- store.lookupFeaturedAppRightWithOffset(userParty(1))
         } yield result.value.map(_.contract) shouldBe Some(newerLowCid)
+      }
+    }
+
+    "listFeaturedAppRightsForProvider" should {
+      "return the provider's rights newest first, breaking ties by contract id" in {
+        val t1 = Instant.parse("2024-03-01T10:00:00Z")
+        val t2 = t1.plusSeconds(1)
+        val older = featuredAppRight(userParty(1), validContractId(1)).copy(createdAt = t1)
+        val newerHighCid =
+          featuredAppRight(userParty(1), validContractId(3)).copy(createdAt = t2)
+        val newerLowCid =
+          featuredAppRight(userParty(1), validContractId(2)).copy(createdAt = t2)
+        val otherProvider =
+          featuredAppRight(userParty(2), validContractId(4)).copy(createdAt = t2.plusSeconds(1))
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(newerHighCid, older, newerLowCid, otherProvider))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.listFeaturedAppRightsForProvider(userParty(1), PageLimit.tryCreate(10))
+        } yield result.map(_.contract) shouldBe Seq(newerLowCid, newerHighCid, older)
+      }
+    }
+
+    "listFeaturedAppRightProvidersWithDuplicatesSample" should {
+      "return only providers with more than one right" in {
+        val rights = Seq(
+          featuredAppRight(userParty(1)),
+          featuredAppRight(userParty(2)),
+          featuredAppRight(userParty(2)),
+          featuredAppRight(userParty(3)),
+          featuredAppRight(userParty(3)),
+          featuredAppRight(userParty(3)),
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(rights)(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.listFeaturedAppRightProvidersWithDuplicatesSample(
+            PageLimit.tryCreate(10)
+          )
+        } yield result should contain theSameElementsAs Seq(userParty(2), userParty(3))
+      }
+    }
+
+    "listOutOfSyncProviderObservedFeaturedAppRightsSample" should {
+      "return only rights that don't match the providerShouldObserve param" in {
+        val noneRight = featuredAppRight(userParty(1), providerIsObserver = None)
+        val trueRight = featuredAppRight(userParty(2), providerIsObserver = Some(true))
+        val falseRight = featuredAppRight(userParty(3), providerIsObserver = Some(false))
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(Seq(noneRight, trueRight, falseRight))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          resultShouldObserve <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
+            true,
+            PageLimit.tryCreate(10),
+          )
+          resultShouldNotObserve <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
+            false,
+            PageLimit.tryCreate(10),
+          )
+        } yield {
+          resultShouldObserve.map(_.contractId) should contain theSameElementsAs
+            Seq(falseRight.contractId)
+          resultShouldNotObserve.map(_.contractId) should contain theSameElementsAs
+            Seq(noneRight, trueRight).map(_.contractId)
+        }
       }
     }
 
@@ -2993,6 +3580,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
   def dsoRules(
       svs: java.util.Map[String, SvInfo] = Collections.emptyMap(),
       epoch: Long = 123,
+      svOperationsSwitchOverTimes: Map[String, Instant] = Map.empty,
   ) = {
     val newSynchronizerId = "new-domain-id"
     val template = new DsoRules(
@@ -3019,7 +3607,9 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         Optional.empty(),
         Optional.empty(), // voteCooldownTime`
         Optional.empty(), // nextScheduledLogicalSynchronizerUpgrade`
-        Optional.empty(), // svOperationsSwitchOverTimes
+        if (svOperationsSwitchOverTimes.isEmpty) Optional.empty()
+        else Optional.of(svOperationsSwitchOverTimes.asJava),
+        Optional.empty(), // governanceLockManagementConfig
       ),
       Collections.emptyMap(),
       true,
@@ -3160,10 +3750,13 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
       proposer: PartyId,
       lockOwner: PartyId,
       expiresAt: Instant,
-      kind: splice.governancelock.GovernanceLockKind =
-        new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+      targetSpecification: splice.governancelock.GovernanceLockSpecification =
+        fullLockSpecification(
+          new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+        ),
       dso: PartyId = dsoParty,
       contractId: String = nextCid(),
+      proposers: Option[Seq[PartyId]] = None,
   ): Contract[
     splice.governancelock.substitution.GovernanceLockSubstitution.ContractId,
     splice.governancelock.substitution.GovernanceLockSubstitution,
@@ -3177,9 +3770,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         new splice.governancelock.GovernanceLockKey(
           dso.toProtoPrimitive,
           lockOwner.toProtoPrimitive,
-          new splice.governancelock.governancelockspecification.GLS_FullLock(
-            new splice.governancelock.FullLockSpecification(kind)
-          ),
+          targetSpecification,
         ),
         proposer.toProtoPrimitive,
         BigDecimal(10).bigDecimal,
@@ -3187,6 +3778,33 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         Instant.EPOCH,
         expiresAt,
         Optional.empty(),
+        proposers.map(_.map(_.toProtoPrimitive).asJava).toJava,
+        Optional.empty(),
+        Optional.empty(),
+      ),
+    )
+
+  protected def featuredAppUnderlockInstruction(
+      provider: PartyId,
+      underlocked: Boolean = true,
+      expiresAt: Instant = time(2).toInstant,
+      dso: PartyId = dsoParty,
+      contractId: String = nextCid(),
+  ): Contract[
+    splice.dso.instruction.FeaturedAppUnderlockInstruction.ContractId,
+    splice.dso.instruction.FeaturedAppUnderlockInstruction,
+  ] =
+    contract(
+      identifier =
+        splice.dso.instruction.FeaturedAppUnderlockInstruction.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId = new splice.dso.instruction.FeaturedAppUnderlockInstruction.ContractId(
+        contractId
+      ),
+      payload = new splice.dso.instruction.FeaturedAppUnderlockInstruction(
+        dso.toProtoPrimitive,
+        provider.toProtoPrimitive,
+        underlocked,
+        expiresAt,
       ),
     )
 
@@ -3240,6 +3858,15 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
   protected def mkStore(): Future[SvDsoStore]
 
   protected def mkStore(migrationId: Long): Future[SvDsoStore]
+
+  /** The kinds of unavailable parties store to test the queries with. Each factory returns a
+    * store in which the given parties are unavailable.
+    */
+  protected def unavailablePartiesStores
+      : Seq[(String, Set[PartyId] => Future[UnavailablePartiesStore])] =
+    Seq("in-memory" -> { (parties: Set[PartyId]) =>
+      Future.successful(new InMemoryUnavailablePartiesStore(parties))
+    })
 
   lazy val acsOffset = nextOffset()
   lazy val domain = dummyDomain.toProtoPrimitive
@@ -3302,6 +3929,15 @@ class DbSvDsoStoreTest
       Set.empty,
       loggerFactory,
     )
+
+  override protected def unavailablePartiesStores
+      : Seq[(String, Set[PartyId] => Future[UnavailablePartiesStore])] =
+    super.unavailablePartiesStores :+ ("DB-backed" -> { (parties: Set[PartyId]) =>
+      for {
+        store <- mkUnavailablePartiesStore()
+        _ <- store.addParties(parties.toSeq)
+      } yield store
+    })
 
   "queries with a DB-backed unavailable parties store" should {
 
@@ -3601,64 +4237,610 @@ class DbSvDsoStoreTest
     }
 
     "respects ignored parties" in {
+      def makeLock(
+          owner: PartyId,
+          provider: PartyId,
+          unlockControllers: Option[Seq[Seq[PartyId]]] = None,
+          substitutionControllers: Option[Seq[Seq[PartyId]]] = None,
+          vestingControllers: Option[Seq[Seq[PartyId]]] = None,
+          featuredAppProviderIsObserver: Option[Boolean] = None,
+      ) = governanceLock(
+        owner,
+        amount = BigDecimal(10),
+        kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
+          provider.toProtoPrimitive
+        ),
+        unlockControllers = unlockControllers,
+        substitutionControllers = substitutionControllers,
+        vestingControllers = vestingControllers,
+        featuredAppProviderIsObserver = featuredAppProviderIsObserver,
+      )
+
       val ownerA = userParty(1)
       val ownerB = userParty(2)
-      val providerA = userParty(3)
-      val providerB = userParty(4)
-      val lockA = governanceLock(
+      val ownerC = userParty(3)
+      val providerA = userParty(4)
+      val providerB = userParty(5)
+      val providerC = userParty(6)
+      // Each lock has a custom controller in a different controller field
+      val unlockController = userParty(7)
+      val substitutionController = userParty(8)
+      val vestingController = userParty(9)
+      val lockA = makeLock(
         ownerA,
-        amount = BigDecimal(10),
-        kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
-          providerA.toProtoPrimitive
-        ),
+        providerA,
+        unlockControllers = Some(Seq(Seq(unlockController))),
       )
-      val lockB = governanceLock(
+      val lockANotObserver = makeLock(
+        ownerA,
+        providerA,
+        unlockControllers = Some(Seq(Seq(unlockController))),
+        featuredAppProviderIsObserver = Some(false),
+      )
+      val lockB = makeLock(
         ownerB,
-        amount = BigDecimal(10),
-        kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
-          providerB.toProtoPrimitive
-        ),
+        providerB,
+        // The controller is in the second controller set
+        substitutionControllers = Some(Seq(Seq(ownerB), Seq(substitutionController))),
       )
+      val lockBNotObserver = makeLock(
+        ownerB,
+        providerB,
+        substitutionControllers = Some(Seq(Seq(ownerB), Seq(substitutionController))),
+        featuredAppProviderIsObserver = Some(false),
+      )
+      val lockC = makeLock(
+        ownerC,
+        providerC,
+        vestingControllers = Some(Seq(Seq(vestingController))),
+      )
+      val lockCNotObserver = makeLock(
+        ownerC,
+        providerC,
+        vestingControllers = Some(Seq(Seq(vestingController))),
+        featuredAppProviderIsObserver = Some(false),
+      )
+
+      def listIgnoring(store: SvDsoStore, ignoredParties: PartyId*) =
+        store
+          .listProvisionalGovernanceLocksWithFeaturedAppRightSample(
+            Option.when(ignoredParties.nonEmpty)(
+              new InMemoryUnavailablePartiesStore(ignoredParties.toSet)
+            )
+          )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
+          .map(_.map(_.contract.contractId))
 
       for {
         store <- mkStore()
         _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(lockA)(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(lockB)(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(featuredAppRight(providerA))(store.multiDomainAcsStore)
-        _ <- dummyDomain.create(featuredAppRight(providerB))(store.multiDomainAcsStore)
-        result <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample()(
-          CantonTimestamp.now(),
-          PageLimit.tryCreate(100),
-        )(traceContext)
-        resultNoOwnerA <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(ownerA)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
-        resultNoOwners <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(ownerA, ownerB)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
-        resultNoProviderA <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(providerA)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
-        resultNoProviders <- store.listProvisionalGovernanceLocksWithFeaturedAppRightSample(
-          Some(new InMemoryUnavailablePartiesStore(Set(providerA, providerB)))
-        )(CantonTimestamp.now(), PageLimit.tryCreate(100))(traceContext)
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(lockA, lockANotObserver, lockB, lockBNotObserver, lockC, lockCNotObserver)
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(providerA, providerB, providerC)
+        )(provider => dummyDomain.create(featuredAppRight(provider))(store.multiDomainAcsStore))
+        result <- listIgnoring(store)
+        resultNoOwnerA <- listIgnoring(store, ownerA)
+        resultNoOwners <- listIgnoring(store, ownerA, ownerB, ownerC)
+        resultNoProviderA <- listIgnoring(store, providerA)
+        resultNoProviders <- listIgnoring(store, providerA, providerB, providerC)
+        resultNoUnlockController <- listIgnoring(store, unlockController)
+        resultNoSubstitutionController <- listIgnoring(store, substitutionController)
+        resultNoVestingController <- listIgnoring(store, vestingController)
+        resultNoControllers <- listIgnoring(
+          store,
+          unlockController,
+          substitutionController,
+          vestingController,
+        )
       } yield {
-        result.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          lockA.contractId,
-          lockB.contractId,
-        )
-        resultNoOwnerA.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          lockB.contractId
-        )
+        result should contain theSameElementsAs Seq(
+          lockA,
+          lockANotObserver,
+          lockB,
+          lockBNotObserver,
+          lockC,
+          lockCNotObserver,
+        ).map(_.contractId)
+        resultNoOwnerA should contain theSameElementsAs
+          Seq(lockB, lockBNotObserver, lockC, lockCNotObserver).map(_.contractId)
         resultNoOwners shouldBe empty
-        resultNoProviderA.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          lockB.contractId
-        )
-        resultNoProviders shouldBe empty
+        resultNoProviderA should contain theSameElementsAs
+          Seq(lockANotObserver, lockB, lockBNotObserver, lockC, lockCNotObserver).map(_.contractId)
+        resultNoProviders should contain theSameElementsAs
+          Seq(lockANotObserver, lockBNotObserver, lockCNotObserver).map(_.contractId)
+        resultNoUnlockController should contain theSameElementsAs
+          Seq(lockB, lockBNotObserver, lockC, lockCNotObserver).map(_.contractId)
+        resultNoSubstitutionController should contain theSameElementsAs
+          Seq(lockA, lockANotObserver, lockC, lockCNotObserver).map(_.contractId)
+        resultNoVestingController should contain theSameElementsAs
+          Seq(lockA, lockANotObserver, lockB, lockBNotObserver).map(_.contractId)
+        resultNoControllers shouldBe empty
       }
     }
 
+  }
+
+  "listFeaturedAppUnderlockInstructionSample" should {
+
+    def listPairs(store: SvDsoStore, limit: Int = 100, includeSuspensions: Boolean = true) = store
+      .listFeaturedAppUnderlockInstructionSample(PageLimit.tryCreate(limit), includeSuspensions)(
+        traceContext
+      )
+      .map(_.map(r => r.instruction.contractId -> r.featuredAppRightCid))
+
+    "return only instructions whose provider has a live FeaturedAppRight, paired with that right" in {
+      val featuredProvider = userParty(1)
+      val featuredRight = featuredAppRight(featuredProvider)
+      val underlocked =
+        featuredAppUnderlockInstruction(featuredProvider, underlocked = true)
+      // An instruction reporting a recovery is listed just like one
+      // reporting an underlock.
+      val recovered =
+        featuredAppUnderlockInstruction(featuredProvider, underlocked = false)
+      // An expired instruction is still listed: executing it is allowed.
+      val expired = featuredAppUnderlockInstruction(
+        featuredProvider,
+        expiresAt = time(0).toInstant,
+      )
+      // No FeaturedAppRight is created for this provider, so its
+      // instruction cannot be executed and must not be listed.
+      val unfeaturedInstruction = featuredAppUnderlockInstruction(userParty(2))
+      // The 'dso' party differs from mkStore()'s, so this is never ingested.
+      val otherDsoInstruction =
+        featuredAppUnderlockInstruction(featuredProvider, dso = userParty(4))
+
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+        _ <- dummyDomain.create(featuredRight)(store.multiDomainAcsStore)
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(
+            underlocked,
+            recovered,
+            expired,
+            unfeaturedInstruction,
+            otherDsoInstruction,
+          )
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        result <- listPairs(store)
+      } yield {
+        result should contain theSameElementsAs Seq(
+          underlocked.contractId -> featuredRight.contractId,
+          recovered.contractId -> featuredRight.contractId,
+          expired.contractId -> featuredRight.contractId,
+        )
+      }
+    }
+
+    "return only recovery instructions unless suspensions are included" in {
+      val provider = userParty(1)
+      val right = featuredAppRight(provider)
+      val underlocked = featuredAppUnderlockInstruction(provider, underlocked = true)
+      val recovered = featuredAppUnderlockInstruction(provider, underlocked = false)
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+        _ <- dummyDomain.create(right)(store.multiDomainAcsStore)
+        _ <- MonadUtil.sequentialTraverse(Seq(underlocked, recovered))(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+        withoutSuspensions <- listPairs(store, includeSuspensions = false)
+        withSuspensions <- listPairs(store, includeSuspensions = true)
+      } yield {
+        withoutSuspensions shouldBe Seq(recovered.contractId -> right.contractId)
+        withSuspensions should contain theSameElementsAs Seq(
+          underlocked.contractId -> right.contractId,
+          recovered.contractId -> right.contractId,
+        )
+      }
+    }
+
+    "return a single (instruction, right) pair right when its provider has more than one live Featuredright" in {
+      val provider = userParty(1)
+      val instruction = featuredAppUnderlockInstruction(provider)
+      val rights = Seq(featuredAppRight(provider), featuredAppRight(provider))
+
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+        _ <- dummyDomain.create(instruction)(store.multiDomainAcsStore)
+        _ <- MonadUtil.sequentialTraverse(rights)(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+        result <- listPairs(store)
+      } yield {
+        result.map(_._1) shouldBe Seq(instruction.contractId)
+        rights.map(_.contractId) should contain(result.head._2)
+      }
+    }
+
+    def createFiveInstructions(store: SvDsoStore) = {
+      val provider = userParty(1)
+      val instructions =
+        (1 to 5).map(_ => featuredAppUnderlockInstruction(provider))
+      for {
+        _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+        _ <- dummyDomain.create(featuredAppRight(provider))(
+          store.multiDomainAcsStore
+        )
+        _ <- MonadUtil.sequentialTraverse(instructions)(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+      } yield instructions.map(_.contractId)
+    }
+
+    "return at most limit instructions" in {
+      for {
+        store <- mkStore()
+        all <- createFiveInstructions(store)
+        result <- listPairs(store, limit = 2)
+      } yield {
+        result should have size 2
+        all should contain allElementsOf result.map(_._1)
+      }
+    }
+
+    "sample different instructions across calls" in {
+      for {
+        store <- mkStore()
+        _ <- createFiveInstructions(store)
+        // An ordered query returns the same instruction every time; a
+        // random one does so 20 times in a row with probability 5 * 5^-20.
+        results <- MonadUtil.sequentialTraverse(1 to 20)(_ => listPairs(store, limit = 1))
+      } yield {
+        results.foreach(_ should have size 1)
+        results.flatten.map(_._1).distinct.size should be > 1
+      }
+    }
+  }
+
+  "listExpiredFeaturedAppUnderlockInstructions" should {
+
+    def cidsAt(store: SvDsoStore, now: CantonTimestamp, limit: Int = 10) =
+      store
+        .listExpiredFeaturedAppUnderlockInstructions(
+          now,
+          PageLimit.tryCreate(limit),
+        )(TraceContext.empty)
+        .futureValue
+        .map(_.contract.contractId)
+
+    "return expired instructions, whether or not their provider has a right" in {
+      val unfeatured = featuredAppUnderlockInstruction(userParty(1))
+      val featured = featuredAppUnderlockInstruction(userParty(3))
+      val later = featuredAppUnderlockInstruction(
+        userParty(2),
+        expiresAt = time(4).toInstant,
+      )
+      val otherDso =
+        featuredAppUnderlockInstruction(userParty(1), dso = userParty(4))
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(featuredAppRight(userParty(3)))(
+          store.multiDomainAcsStore
+        )
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(unfeatured, featured, later, otherDso)
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+      } yield {
+        // An instruction is not expired at its own expiresAt.
+        cidsAt(store, time(2)) shouldBe empty
+        cidsAt(store, time(3)) should contain theSameElementsAs Seq(
+          unfeatured.contractId,
+          featured.contractId,
+        )
+        cidsAt(store, time(5)) should contain theSameElementsAs Seq(
+          unfeatured.contractId,
+          featured.contractId,
+          later.contractId,
+        )
+      }
+    }
+
+    "return at most limit instructions" in {
+      val instructions =
+        (1 to 3).map(i => featuredAppUnderlockInstruction(userParty(i)))
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(instructions)(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+      } yield {
+        val result = cidsAt(store, time(3), limit = 2)
+        result should have size 2
+        instructions.map(_.contractId) should contain allElementsOf result
+      }
+    }
+  }
+
+  "listFeaturedAppUnderlockStatusChanges" should {
+
+    // Different thresholds per kind so the tests show which one applies
+    val enforced = FeaturedAppUnderlockConfig(
+      enforcementEnabled = true,
+      basicLockThreshold = BigDecimal(100),
+      assetMovingLockThreshold = BigDecimal(200),
+      assetLockThreshold = BigDecimal(500),
+    )
+    val suspendedAt = Some(time(1).toInstant)
+
+    def faLock(provider: PartyId, amount: BigDecimal, vesting: Boolean = false) =
+      governanceLock(
+        userParty(100),
+        amount = amount,
+        kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+          provider.toProtoPrimitive
+        ),
+        vestingEndTime = Option.when(vesting)(time(1).toInstant),
+      )
+
+    def mkStoreWith(
+        rights: Seq[
+          Contract[splice.amulet.FeaturedAppRight.ContractId, splice.amulet.FeaturedAppRight]
+        ],
+        locks: Seq[
+          Contract[
+            splice.governancelock.GovernanceLock.ContractId,
+            splice.governancelock.GovernanceLock,
+          ]
+        ] = Seq.empty,
+    ) =
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+        _ <- MonadUtil.sequentialTraverse(rights)(dummyDomain.create(_)(store.multiDomainAcsStore))
+        _ <- MonadUtil.sequentialTraverse(locks)(dummyDomain.create(_)(store.multiDomainAcsStore))
+      } yield store
+
+    "report providers whose summed locks are below their app kind's threshold" in {
+      val basicUnder = userParty(1)
+      val basicAt = userParty(2)
+      val defaultKindUnder = userParty(3)
+      val assetMovingUnder = userParty(4)
+      val assetUnder = userParty(5)
+      val assetOver = userParty(6)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(
+            featuredAppRight(basicUnder, appKind = Some(splice.amulet.FeaturedAppKind.FAK_BASIC)),
+            featuredAppRight(basicAt, appKind = Some(splice.amulet.FeaturedAppKind.FAK_BASIC)),
+            featuredAppRight(defaultKindUnder),
+            featuredAppRight(
+              assetMovingUnder,
+              appKind = Some(splice.amulet.FeaturedAppKind.FAK_ASSETMOVING),
+            ),
+            featuredAppRight(assetUnder, appKind = Some(splice.amulet.FeaturedAppKind.FAK_ASSET)),
+            featuredAppRight(assetOver, appKind = Some(splice.amulet.FeaturedAppKind.FAK_ASSET)),
+          ),
+          locks = Seq(
+            // Locks of one provider are summed
+            faLock(basicUnder, BigDecimal(50)),
+            faLock(basicUnder, BigDecimal(49.5)),
+            faLock(basicAt, BigDecimal(60)),
+            faLock(basicAt, BigDecimal(40)),
+            faLock(defaultKindUnder, BigDecimal(99)),
+            // Enough for a basic app, but not for an asset mover
+            faLock(assetMovingUnder, BigDecimal(150)),
+            faLock(assetUnder, BigDecimal(499)),
+            faLock(assetOver, BigDecimal(600)),
+          ),
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced)
+      } yield {
+        result should contain theSameElementsAs Seq(
+          FeaturedAppUnderlockStatus(basicUnder, underlocked = true),
+          FeaturedAppUnderlockStatus(defaultKindUnder, underlocked = true),
+          FeaturedAppUnderlockStatus(assetMovingUnder, underlocked = true),
+          FeaturedAppUnderlockStatus(assetUnder, underlocked = true),
+        )
+      }
+    }
+
+    "treat a provider without locks as underlocked" in {
+      val provider = userParty(1)
+      for {
+        store <- mkStoreWith(rights = Seq(featuredAppRight(provider)))
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced)
+      } yield {
+        result shouldBe Seq(FeaturedAppUnderlockStatus(provider, underlocked = true))
+      }
+    }
+
+    "only count full featured app locks" in {
+      val provider = userParty(1)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(featuredAppRight(provider)),
+          locks = Seq(
+            faLock(provider, BigDecimal(60)),
+            faLock(provider, BigDecimal(1000), vesting = true),
+            governanceLock(
+              userParty(100),
+              amount = BigDecimal(1000),
+              kind = new splice.governancelock.governancelockkind.GLK_ProvisionalFeaturedApp(
+                provider.toProtoPrimitive
+              ),
+            ),
+          ),
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced)
+      } yield {
+        result shouldBe Seq(FeaturedAppUnderlockStatus(provider, underlocked = true))
+      }
+    }
+
+    "report a suspended right whose provider is no longer underlocked" in {
+      val recovered = userParty(1)
+      val stillUnderlocked = userParty(2)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(
+            featuredAppRight(recovered, underlockPermanentAt = suspendedAt),
+            featuredAppRight(stillUnderlocked, underlockPermanentAt = suspendedAt),
+          ),
+          locks = Seq(
+            faLock(recovered, BigDecimal(100)),
+            faLock(stillUnderlocked, BigDecimal(10)),
+          ),
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced)
+      } yield {
+        result shouldBe Seq(FeaturedAppUnderlockStatus(recovered, underlocked = false))
+      }
+    }
+
+    "only lift suspensions while enforcement is disabled" in {
+      val suspendedRecovered = userParty(1)
+      val suspendedUnderlocked = userParty(2)
+      val notSuspendedUnderlocked = userParty(3)
+      val notSuspendedOver = userParty(4)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(
+            featuredAppRight(suspendedRecovered, underlockPermanentAt = suspendedAt),
+            featuredAppRight(suspendedUnderlocked, underlockPermanentAt = suspendedAt),
+            featuredAppRight(notSuspendedUnderlocked),
+            featuredAppRight(notSuspendedOver),
+          ),
+          locks = Seq(
+            faLock(suspendedRecovered, BigDecimal(100)),
+            faLock(suspendedUnderlocked, BigDecimal(10)),
+            faLock(notSuspendedOver, BigDecimal(100)),
+          ),
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(
+          enforced.copy(enforcementEnabled = false)
+        )
+      } yield {
+        // A suspension stays until the provider locks enough, and no new suspension starts
+        result shouldBe Seq(FeaturedAppUnderlockStatus(suspendedRecovered, underlocked = false))
+      }
+    }
+
+    "treat duplicate rights like the right they merge into" in {
+      // Merged right is suspended and an asset, so 300 is underlocked and already recorded
+      val alreadySuspended = userParty(1)
+      // Merged right is suspended and a basic app, so 300 is not underlocked
+      val recovered = userParty(2)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(
+            featuredAppRight(alreadySuspended),
+            featuredAppRight(
+              alreadySuspended,
+              appKind = Some(splice.amulet.FeaturedAppKind.FAK_ASSET),
+              underlockPermanentAt = suspendedAt,
+            ),
+            featuredAppRight(recovered),
+            featuredAppRight(recovered, underlockPermanentAt = suspendedAt),
+          ),
+          locks = Seq(
+            faLock(alreadySuspended, BigDecimal(300)),
+            faLock(recovered, BigDecimal(300)),
+          ),
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced)
+      } yield {
+        result shouldBe Seq(FeaturedAppUnderlockStatus(recovered, underlocked = false))
+      }
+    }
+
+    "use the threshold of the highest app kind, not the highest threshold, for a provider with several rights" in {
+      // The asset mover threshold is below the basic one, so the threshold of the highest
+      // app kind differs from the highest threshold
+      val config = enforced.copy(basicLockThreshold = BigDecimal(300))
+      val basicAndAssetMoving = userParty(1)
+      val basicOnly = userParty(2)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(
+            featuredAppRight(basicAndAssetMoving),
+            featuredAppRight(
+              basicAndAssetMoving,
+              appKind = Some(splice.amulet.FeaturedAppKind.FAK_ASSETMOVING),
+            ),
+            featuredAppRight(basicOnly),
+          ),
+          locks = Seq(
+            faLock(basicAndAssetMoving, BigDecimal(250)),
+            faLock(basicOnly, BigDecimal(250)),
+          ),
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(config)
+      } yield {
+        result shouldBe Seq(FeaturedAppUnderlockStatus(basicOnly, underlocked = true))
+      }
+    }
+
+    "only consider the given provider" in {
+      val provider = userParty(1)
+      val otherProvider = userParty(2)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(featuredAppRight(provider), featuredAppRight(otherProvider))
+        )
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced, Some(provider))
+      } yield {
+        result shouldBe Seq(FeaturedAppUnderlockStatus(provider, underlocked = true))
+      }
+    }
+
+    "skip providers with an instruction awaiting execution" in {
+      val pending = userParty(1)
+      val pendingExpired = userParty(2)
+      val otherDsoPending = userParty(3)
+      val noInstruction = userParty(4)
+      for {
+        store <- mkStoreWith(
+          rights = Seq(pending, pendingExpired, otherDsoPending, noInstruction).map(
+            featuredAppRight(_)
+          )
+        )
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(
+            featuredAppUnderlockInstruction(pending),
+            // Expired instructions can still be executed
+            featuredAppUnderlockInstruction(pendingExpired, expiresAt = time(0).toInstant),
+            // Not ingested, so it does not count as pending
+            featuredAppUnderlockInstruction(otherDsoPending, dso = userParty(99)),
+          )
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        result <- store.listFeaturedAppUnderlockStatusChanges(enforced)
+      } yield {
+        result should contain theSameElementsAs Seq(
+          FeaturedAppUnderlockStatus(otherDsoPending, underlocked = true),
+          FeaturedAppUnderlockStatus(noInstruction, underlocked = true),
+        )
+      }
+    }
+
+    "apply the Daml defaults to an unset config" in {
+      FeaturedAppUnderlockConfig.fromDsoRulesConfig(
+        dsoRules().payload.config,
+        CantonTimestamp.MaxValue,
+      ) shouldBe FeaturedAppUnderlockConfig(
+        enforcementEnabled = false,
+        basicLockThreshold = BigDecimal(5_000_000),
+        assetMovingLockThreshold = BigDecimal(5_000_000),
+        assetLockThreshold = BigDecimal(25_000_000),
+      )
+    }
+
+    "enable enforcement once the switch-over time has passed" in {
+      val asOf = CantonTimestamp.Epoch.plusSeconds(1000)
+      def enabledAt(switchOverTimes: Map[String, Instant]) = {
+        val config = dsoRules(svOperationsSwitchOverTimes = switchOverTimes).payload.config
+        FeaturedAppUnderlockConfig.fromDsoRulesConfig(config, asOf).enforcementEnabled
+      }
+      val key = SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement
+      enabledAt(Map(key -> asOf.minusSeconds(1).toInstant)) shouldBe true
+      enabledAt(Map(key -> asOf.toInstant)) shouldBe true
+      enabledAt(Map(key -> asOf.plusSeconds(1).toInstant)) shouldBe false
+      enabledAt(
+        Map(SwitchOverTimes.HideFeaturedAppRightFromProvider -> asOf.minusSeconds(1).toInstant)
+      ) shouldBe false
+    }
   }
 
   private def featuredAppConfigUpdateInstruction(
@@ -3787,6 +4969,88 @@ class DbSvDsoStoreTest
         )
         doubleRights.map(_.contractId.contractId) should contain(
           byInstruction.toMap.apply(doublyFeaturedInstruction.contractId.contractId)
+        )
+      }
+    }
+  }
+
+  private def revokeFeaturedAppRightInstruction(
+      provider: PartyId,
+      dso: PartyId = dsoParty,
+  ): Contract[
+    splice.dso.instruction.RevokeFeaturedAppRightInstruction.ContractId,
+    splice.dso.instruction.RevokeFeaturedAppRightInstruction,
+  ] =
+    contract(
+      identifier =
+        splice.dso.instruction.RevokeFeaturedAppRightInstruction.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId =
+        new splice.dso.instruction.RevokeFeaturedAppRightInstruction.ContractId(nextCid()),
+      payload = new splice.dso.instruction.RevokeFeaturedAppRightInstruction(
+        dso.toProtoPrimitive,
+        provider.toProtoPrimitive,
+        time(2).toInstant,
+      ),
+    )
+
+  "listExpiredRevokeFeaturedAppRightInstruction" should {
+
+    "return expired instructions of the store's DSO" in {
+      val instruction = revokeFeaturedAppRightInstruction(userParty(1))
+      val otherDsoInstruction = revokeFeaturedAppRightInstruction(userParty(1), dso = userParty(4))
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(Seq(instruction, otherDsoInstruction))(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+      } yield {
+        def cidsAt(t: CantonTimestamp) = store
+          .listExpiredRevokeFeaturedAppRightInstruction(t, PageLimit.tryCreate(10))(
+            TraceContext.empty
+          )
+          .futureValue
+          .map(_.contract.contractId)
+
+        cidsAt(time(2)) should be(empty)
+        cidsAt(time(3)) shouldBe Seq(instruction.contractId)
+      }
+    }
+  }
+
+  "listRevokeFeaturedAppRightInstructionSample" should {
+
+    "return only instructions whose provider has a FeaturedAppRight, paired with that right" in {
+      val featuredProvider = userParty(1)
+      val doublyFeaturedProvider = userParty(3)
+      val featuredRight = featuredAppRight(featuredProvider)
+      val doubleRights = Seq(
+        featuredAppRight(doublyFeaturedProvider),
+        featuredAppRight(doublyFeaturedProvider),
+      )
+      val featuredInstruction = revokeFeaturedAppRightInstruction(featuredProvider)
+      val unfeaturedInstruction = revokeFeaturedAppRightInstruction(userParty(2))
+      val doublyFeaturedInstruction = revokeFeaturedAppRightInstruction(doublyFeaturedProvider)
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(featuredRight) ++ doubleRights
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(featuredInstruction, unfeaturedInstruction, doublyFeaturedInstruction)
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        result <- store.listRevokeFeaturedAppRightInstructionSample(PageLimit.tryCreate(10))(
+          TraceContext.empty
+        )
+      } yield {
+        val rightByInstruction =
+          result.map(r => r.instruction.contractId -> r.featuredAppRightCid).toMap
+        result.map(_.instruction.contractId) should contain theSameElementsAs Seq(
+          featuredInstruction.contractId,
+          doublyFeaturedInstruction.contractId,
+        )
+        rightByInstruction(featuredInstruction.contractId) shouldBe featuredRight.contractId
+        doubleRights.map(_.contractId) should contain(
+          rightByInstruction(doublyFeaturedInstruction.contractId)
         )
       }
     }

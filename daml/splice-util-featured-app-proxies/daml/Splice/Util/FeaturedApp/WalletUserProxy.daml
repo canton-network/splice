@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 -- | Utility template for proxying token standard choices so that featured app markers
 -- are created for a wallet app provider by their users when they are using
@@ -10,6 +9,12 @@
 --
 -- Note: use the `DelegateProxy` if you are building an app that uses multiple parties
 -- for its own operations.
+--
+-- DEPRECATED: use `splice-util-token-standard-wallet` for batch operations instead.
+--
+-- The `WalletUserProxy` fetches the featured app right of the provider, so it only works while the
+-- provider is an observer of that right. The choices fail if the featured app right is
+-- not visible to the provider, i.e., if its `providerIsObserver` field is set to `Some False`.
 --
 module Splice.Util.FeaturedApp.WalletUserProxy where
 

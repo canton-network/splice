@@ -66,6 +66,8 @@ trait ScanRewardsReferenceStore extends AppStore {
 
   /** Returns the providers and opsParties of the FeaturedAppRights active as of the given time.
     *
+    * Suspended FeaturedAppRights (with `underlockPermanentAt` set) are ignored.
+    *
     * If a provider has multiple FeaturedAppRights, their opsParties are combined,
     * the highest activityWeight is used, and the highest appKind is used
     * (FAK_Basic < FAK_AssetMoving < FAK_Asset), to be in favor of the app.

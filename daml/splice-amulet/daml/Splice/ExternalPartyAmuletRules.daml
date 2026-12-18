@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 {-# LANGUAGE MultiWayIf #-}
 module Splice.ExternalPartyAmuletRules where
@@ -32,13 +31,14 @@ import Splice.AmuletAllocation as AmuletAllocationV1
 import Splice.AmuletAllocationV2 as AmuletAllocationV2
 import Splice.AmuletTransferInstruction
 import Splice.AmuletRules
-import Splice.GovernanceLock (assertInPast24Hours, lockManagerParty)
+import Splice.GovernanceLock (lockManagerParty)
 import Splice.GovernanceLock.Request (governanceLock_transferFactoryV1_transferImpl)
 import Splice.DecentralizedSynchronizer (MemberTrafficPurchase(..), parseTrafficPurchaseMemo)
 import Splice.Round (OpenMiningRound(..))
 import Splice.TextLimits qualified as TextLimits
 import Splice.Types
-import Splice.Util
+import Splice.Util hiding (require')
+import Splice.Util.Parser
 
 data ExternalPartyAmuletRules_ExpireAmuletAllocationInput = ExternalPartyAmuletRules_ExpireAmuletAllocationInput
   with
@@ -377,12 +377,9 @@ amulet_transferFactoryV1_transferImpl
   -> [Party]
   -> Api.Token.TransferInstructionV1.TransferFactory_Transfer
   -> Update Api.Token.TransferInstructionV1.TransferInstructionResult
-amulet_transferFactoryV1_transferImpl this actors arg | arg.transfer.receiver == lockManagerParty =
-  governanceLock_transferFactoryV1_transferImpl this.dso actors arg
 amulet_transferFactoryV1_transferImpl this actors arg = do
   let Api.Token.TransferInstructionV1.TransferFactory_Transfer {expectedAdmin, transfer, extraArgs} = arg
   let dso = this.dso
-  checkActors actors [[transfer.sender], [transfer.sender, transfer.receiver]]
 
   -- validate call to factory and retrieve context
   requireExpectedAdminMatch expectedAdmin dso
@@ -398,8 +395,10 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
   require
     ("Expected instrumentId " <> show expectedInstrumentId <> " matches actual instrumentId " <> show transfer.instrumentId)
     (expectedInstrumentId == transfer.instrumentId)
-  -- amount:
-  require "Amount must be positive" (transfer.amount > 0.0)
+  -- amount and inputHoldingCids: note that their detailed validation is done in the transfer itself
+  let validateAmountAndInputHoldingCids = do
+        require "Amount must be positive" (transfer.amount > 0.0)
+        require "At least one holding must be provided" (not $ null transfer.inputHoldingCids)
   -- requestedAt:
   assertInPast24Hours "transfer.requestedAt" transfer.requestedAt
   -- executeBefore: must be in the future, but not too far
@@ -409,17 +408,18 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
   let transferLifetime = transfer.executeBefore `subTime` transfer.requestedAt
   require' ("transferLifetime", transferLifetime) isLessOrEqualR
     ("tokenStandardMaxTTL", getTokenStandardMaxTTL configAmulet)
-  -- inputHoldingCids: note that their detailed validation is done in the transfer itself
-  require "At least one holding must be provided" (not $ null transfer.inputHoldingCids)
   -- meta: no extra account information allowed, as Amulet only supports basic accounts and the CIP-112 burn account
   ensureNoAccountMeta "transfer" "sender" transfer.meta
   unless (transfer.receiver == specialAccountOwnerStubV1) $
     ensureNoAccountMeta "transfer" "receiver" transfer.meta
 
-  if transfer.receiver == trafficPurchaseReceiver then do
-    purchaseMemo <- case parseTrafficPurchaseMemo (reasonFromMeta transfer.meta) of
-      Left err -> fail err
-      Right memo -> pure memo
+  let
+   handleLockManagerParty = governanceLock_transferFactoryV1_transferImpl this.dso actors arg configStateCid configState
+
+   handleTrafficPurchaseReceiver = do
+    checkActors actors [[transfer.sender]]
+    validateAmountAndInputHoldingCids
+    purchaseMemo <- assertParsed parseTrafficPurchaseMemo (reasonFromMeta transfer.meta)
     trafficConfig <- case trafficPurchaseConfigFromConfigState configState of
       None -> fail "The referenced ExternalPartyConfigState carries no traffic purchase configuration"
       Some trafficConfig -> pure trafficConfig
@@ -476,7 +476,8 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
       output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
         receiverHoldingCids = []
       meta = result.meta
-  else if transfer.receiver == specialAccountOwnerStubV1 then do
+
+   handleSpecialAccountOwnerStubV1 = do
     case checkCip112BurnReceiver transfer.meta of
       Left err -> fail err
       Right () -> pure ()
@@ -496,7 +497,10 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
       output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
         receiverHoldingCids = []
       meta
-  else do
+
+   handleOtherReceiver = do
+    checkActors actors [[transfer.sender], [transfer.sender, transfer.receiver]]
+    validateAmountAndInputHoldingCids
     -- meta: the reason must not look like a CIP memo, e.g. the memo of a governance lock
     require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
     -- meta: the reason must not look like a Splice memo, e.g. the memo of a traffic purchase
@@ -566,6 +570,10 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
             receiverHoldingCids = createdAmuletToHolding <$> result.result.createdAmulets
           meta = result.meta
 
+  if | transfer.receiver == lockManagerParty -> handleLockManagerParty
+     | transfer.receiver == trafficPurchaseReceiver -> handleTrafficPurchaseReceiver
+     | transfer.receiver == specialAccountOwnerStubV1 -> handleSpecialAccountOwnerStubV1
+     | otherwise -> handleOtherReceiver
 
 -- Token standard allocation factories
 --------------------------------------

@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 module Splice.Scripts.TestIsDevNet where
 
@@ -20,7 +19,7 @@ testAmuletRules = do
     exerciseCmd amuletRules (AmuletRules_DevNet_Tap alice.primaryParty 5.0 round)
 
   testChoice app [provider1.primaryParty, app.dso] [app.dso] $ \amuletRules ->
-    exerciseCmd amuletRules (AmuletRules_DevNet_FeatureApp provider1.primaryParty None None None)
+    exerciseCmd amuletRules (AmuletRules_DevNet_FeatureApp provider1.primaryParty None None None (Some False))
 
   pure ()
 
