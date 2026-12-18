@@ -10,7 +10,8 @@
     "scan/frontend",
     "splitwell/frontend",
     "sv/frontend",
-    "wallet/frontend"
+    "wallet/frontend",
+    "rights-owner/frontend"
   ],
   "scripts": {
     "postinstall": "node scripts/link-generated-packages.mjs"

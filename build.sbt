@@ -1855,6 +1855,17 @@ lazy val `apps-sv-frontend` = {
     )
 }
 
+lazy val `apps-rights-owner-frontend` = {
+  project
+    .in(file("apps/rights-owner/frontend"))
+    .dependsOn(`apps-common-frontend`)
+    .settings(
+      commonFrontendBundle := (`apps-common-frontend` / bundle).value._2,
+      frontendWorkspace := "@canton-network/splice-rights-owner-frontend",
+      sharedFrontendSettings,
+    )
+}
+
 lazy val `apps-frontends` = {
   project
     .aggregate(
@@ -1864,6 +1875,7 @@ lazy val `apps-frontends` = {
       `apps-sv-frontend`,
       `apps-scan-frontend`,
       `apps-splitwell-frontend`,
+      `apps-rights-owner-frontend`,
     )
     .settings(
       Headers.ApacheDAHeaderSettings

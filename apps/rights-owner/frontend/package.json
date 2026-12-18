@@ -1,0 +1,27 @@
+{
+  "name": "@canton-network/splice-rights-owner-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "check": "prettier --check src && eslint --max-warnings=0 src && tsc --noEmit",
+    "fix": "prettier --write src && eslint --fix src",
+    "start": "vite",
+    "test:sbt": "vitest run",
+    "type:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@canton-network/dapp-sdk": "1.8.0",
+    "@walletconnect/sign-client": "2.26.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-oidc-context": "3.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
+  }
+}
