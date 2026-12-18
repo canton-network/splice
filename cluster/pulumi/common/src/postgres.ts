@@ -253,9 +253,7 @@ export class CloudPostgres
         ? [{ name: `${this.name}-passwd` }, { name: `${namespace.logicalName}-${alias}-passwd` }]
         : undefined,
     }).result;
-    const k8sSecretName = isDefaultUser
-      ? secretName
-      : `pg-${instanceName}-${sanitizedForHelm(userName)}-secrets`;
+    const k8sSecretName = isDefaultUser ? secretName : `pg-${instanceName}-${userName}-secrets`;
     const passwordSecret = installPostgresPasswordSecret(
       namespace,
       password,

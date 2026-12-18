@@ -86,7 +86,7 @@ tests:
           pattern: "APP_DB='cantonnet_validator'"
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'ALTER ROLE :"app_user" WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD'
+          pattern: 'ALTER ROLE :"app_user" WITH LOGIN NOCREATEDB NOCREATEROLE;'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: "REVOKE CONNECT ON DATABASE"

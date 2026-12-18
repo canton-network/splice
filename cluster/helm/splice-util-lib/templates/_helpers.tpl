@@ -364,13 +364,18 @@ Admin pg-init: connect as persistence.adminUser and, idempotently,
      superuser named by mistake never has its password rotated or its privileges stripped,
   3. update the role with LOGIN NOCREATEDB NOCREATEROLE (and NOSUPERUSER NOREPLICATION NOBYPASSRLS
      when the admin is a superuser; a non-superuser admin cannot set those and creates roles without them anyway),
-     set its password from PGPASSWORD, drop Cloud SQL's implicit cloudsqlsuperuser membership,
+     drop Cloud SQL's implicit cloudsqlsuperuser membership,
   4. create the database owned by the role, or transfer ownership of an existing one,
-  5. transfer ownership of every object in the database the admin may transfer (REASSIGN OWNED is not usable
+  5. set the role's password from PGPASSWORD, but only if the role cannot already log in with it: ALTER ROLE
+     ... PASSWORD sends the password in plain text, which ends up in pg_stat_statements (and so in Cloud SQL
+     Query Insights) and in the server log if DDL is logged,
+  6. transfer ownership of every object in the database the admin may transfer (REASSIGN OWNED is not usable
      when the previous owner is the bootstrap superuser). The function/procedure branch maps prokind 'f'/'p'
      only; aggregates (prokind 'a') are not created by Splice migrations and would need ALTER AGGREGATE,
-  6. restrict CONNECT to the role and the admin.
-Verified against postgres:14 with a superuser admin and a CREATEDB/CREATEROLE non-superuser admin.
+  7. copy the GRANTs in the default privileges of the previous owners to the role, so that roles such as a
+     replication user keep getting access to new tables (REVOKEs in default privileges are not copied),
+  8. restrict CONNECT to the role, the admin and the roles that hold a privilege in the database.
+Verified against postgres:18 with a superuser admin and a CREATEDB/CREATEROLE non-superuser admin.
 */}}
 {{- define "splice-util-lib.pg-init-admin-script" -}}
 set -euo pipefail
@@ -387,11 +392,11 @@ until psql_admin --dbname="${BOOTSTRAP_DB}" -c 'select 1' >/dev/null 2>&1; do
   echo "Waiting for postgres at ${PGHOST}:${PGPORT} as ${ADMIN_USER}"; sleep 2
 done
 echo "Provisioning role ${APP_USER}"
-psql_admin --dbname="${BOOTSTRAP_DB}" -v app_password="${APP_PGPASSWORD}" <<'SQL'
+psql_admin --dbname="${BOOTSTRAP_DB}" <<'SQL'
 SELECT format('CREATE ROLE %I', :'app_user') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user')\gexec
 SELECT format('DO $x$ BEGIN RAISE EXCEPTION %L; END $x$', 'refusing to continue: role ' || :'app_user' || ' is a superuser')
   WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user' AND rolsuper)\gexec
-ALTER ROLE :"app_user" WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
+ALTER ROLE :"app_user" WITH LOGIN NOCREATEDB NOCREATEROLE;
 SELECT format('ALTER ROLE %I WITH NOSUPERUSER NOREPLICATION NOBYPASSRLS', :'app_user')
   WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'admin_user' AND rolsuper)\gexec
 SELECT format('REVOKE cloudsqlsuperuser FROM %I', :'app_user')
@@ -404,16 +409,23 @@ echo "Provisioning database ${APP_DB} owned by ${APP_USER}"
 psql_admin --dbname="${BOOTSTRAP_DB}" <<'SQL'
 SELECT format('CREATE DATABASE %I OWNER %I', :'app_db', :'app_user') WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_db')\gexec
 ALTER DATABASE :"app_db" OWNER TO :"app_user";
-REVOKE CONNECT ON DATABASE :"app_db" FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"app_db" TO :"app_user", :"admin_user";
 SQL
+if PGPASSWORD="${APP_PGPASSWORD}" psql -qAt --username="${APP_USER}" --dbname="${APP_DB}" -c 'select 1' >/dev/null 2>&1; then
+  echo "${APP_USER} can log in with the password from persistence.secretName, leaving it unchanged"
+else
+  echo "Setting the password of ${APP_USER}"
+  psql_admin --dbname="${BOOTSTRAP_DB}" -v app_password="${APP_PGPASSWORD}" <<'SQL'
+ALTER ROLE :"app_user" WITH PASSWORD :'app_password';
+SQL
+fi
 echo "Transferring ownership of existing objects in ${APP_DB} to ${APP_USER} (only those ${ADMIN_USER} may transfer)"
 psql_admin --dbname="${APP_DB}" <<'SQL'
 -- ALTER ... OWNER TO takes an AccessExclusiveLock; time out rather than block forever, the init container restart is the retry.
 SET lock_timeout = '30s';
 SELECT format('ALTER SCHEMA %I OWNER TO %I', nspname, :'app_user') FROM pg_namespace
   WHERE nspname NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg_%'
-    AND pg_get_userbyid(nspowner) <> :'app_user' AND pg_has_role(:'admin_user', nspowner, 'USAGE')\gexec
+    AND pg_get_userbyid(nspowner) NOT IN (:'app_user', 'pg_database_owner') AND pg_has_role(:'admin_user', nspowner, 'USAGE')\gexec
 SELECT format('ALTER %s %I.%I OWNER TO %I',
               CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END,
               n.nspname, c.relname, :'app_user')
@@ -433,6 +445,28 @@ SELECT format('ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, :'app_user')
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_%'
     AND t.typtype IN ('e', 'd', 'r') AND pg_get_userbyid(t.typowner) <> :'app_user' AND pg_has_role(:'admin_user', t.typowner, 'USAGE')
     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e')\gexec
+SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I%s GRANT %s ON %s TO %s%s',
+              :'app_user',
+              CASE WHEN d.defaclnamespace = 0 THEN '' ELSE format(' IN SCHEMA %I', n.nspname) END,
+              a.privilege_type,
+              CASE d.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS'
+                                   WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' END,
+              CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END,
+              CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
+  FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+  CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+  WHERE pg_get_userbyid(d.defaclrole) <> :'app_user' AND pg_has_role(:'admin_user', d.defaclrole, 'USAGE')
+    AND a.grantee NOT IN (d.defaclrole, :'app_user'::regrole)\gexec
+-- Roles holding a privilege in the database (e.g. a replication user) keep CONNECT when PUBLIC loses it.
+SELECT DISTINCT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), pg_get_userbyid(a.grantee))
+  FROM (SELECT nspacl AS acl FROM pg_namespace
+          WHERE nspname NOT IN ('pg_catalog', 'information_schema') AND nspname NOT LIKE 'pg_%'
+        UNION ALL SELECT c.relacl FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_%'
+        UNION ALL SELECT defaclacl FROM pg_default_acl) x
+  CROSS JOIN LATERAL aclexplode(x.acl) a
+  WHERE a.grantee <> 0 AND pg_get_userbyid(a.grantee) NOT IN (:'app_user', :'admin_user')\gexec
+SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database())\gexec
 SQL
 echo "Done."
 {{- end -}}
