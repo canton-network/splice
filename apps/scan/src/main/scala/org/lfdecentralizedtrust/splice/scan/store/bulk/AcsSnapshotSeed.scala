@@ -147,11 +147,28 @@ object AcsSnapshotSeed {
 
   final class Progress(kvProvider: ScanKeyValueProvider, historyId: Long) {
 
-    def isSeeded()(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
+    def seedState()(implicit
+        tc: TraceContext,
+        ec: ExecutionContext,
+    ): Future[Option[SeedState]] =
       kvProvider.store
-        .readValueAndLogOnDecodingFailure[Boolean](seededKvStoreKey(historyId))
+        .readValueAndLogOnDecodingFailure[SeedState](seededKvStoreKey(historyId))
         .value
-        .map(_.getOrElse(false))
+
+    def startSeedingProgress(at: CantonTimestamp)(implicit
+        tc: TraceContext,
+        ec: ExecutionContext,
+    ): Future[Unit] =
+      for {
+        _ <- markObjectsInserted(at, 0)
+        _ <- kvProvider.store.setValue(
+          seededKvStoreKey(historyId),
+          SeedState(at, finishedSeeding = false),
+        )
+      } yield ()
+
+    def markSeeded(at: CantonTimestamp)(implicit tc: TraceContext): Future[Unit] =
+      kvProvider.store.setValue(seededKvStoreKey(historyId), SeedState(at, finishedSeeding = true))
 
     def objectsInserted(at: CantonTimestamp)(implicit
         tc: TraceContext,
@@ -166,9 +183,12 @@ object AcsSnapshotSeed {
         tc: TraceContext
     ): Future[Unit] =
       kvProvider.store.setValue(objectsInsertedKvStoreKey(historyId), ObjectsInserted(at, objects))
+  }
 
-    def markSeeded()(implicit tc: TraceContext): Future[Unit] =
-      kvProvider.store.setValue(seededKvStoreKey(historyId), true)
+  final case class SeedState(at: CantonTimestamp, finishedSeeding: Boolean)
+  object SeedState {
+    import KeyValueStore.timestampCodec
+    implicit val codec: Codec[SeedState] = deriveCodec[SeedState]
   }
 
   final case class ObjectsInserted(at: CantonTimestamp, objects: Int)
