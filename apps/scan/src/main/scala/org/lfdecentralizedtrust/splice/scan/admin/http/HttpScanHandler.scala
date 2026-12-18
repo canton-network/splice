@@ -1204,12 +1204,9 @@ class HttpScanHandler(
     withSpan(s"$workflowId.listSvRightsOwnersByParty") { _ => _ =>
       val partyId = PartyId.tryFromProtoPrimitive(party)
       store.listSvRightsOwnersByParty(partyId).map { contracts =>
-        if (contracts.isEmpty)
-          respond.NotFound(definitions.ErrorResponse(s"No SvRightsOwner found for party: $party"))
-        else
-          respond.OK(
-            definitions.ListSvRightsOwnersByPartyResponse(contracts.map(_.toHttp).toVector)
-          )
+        respond.OK(
+          definitions.ListSvRightsOwnersByPartyResponse(contracts.map(_.toHttp).toVector)
+        )
       }
     }
   }

@@ -181,7 +181,7 @@ class HttpScanHandlerBulkStorageTest extends AnyWordSpec with BaseTest {
     ) { case ScanResource.GetBulkObjectsProgressResponseOK(value) => value }
 
   "SV rights owner lookup" should {
-    "return 404 when no contracts match" in {
+    "return 200 with an empty list when no contracts match" in {
       val scanStore = mock[ScanStore]
       val party = PartyId.tryFromProtoPrimitive("owner::dummy")
       when(
@@ -194,8 +194,8 @@ class HttpScanHandlerBulkStorageTest extends AnyWordSpec with BaseTest {
           party.toProtoPrimitive
         )(tc)
         .futureValue
-      response shouldBe ScanResource.ListSvRightsOwnersByPartyResponse.NotFound(
-        definitions.ErrorResponse(s"No SvRightsOwner found for party: ${party.toProtoPrimitive}")
+      response shouldBe ScanResource.ListSvRightsOwnersByPartyResponse.OK(
+        definitions.ListSvRightsOwnersByPartyResponse(Vector.empty)
       )
     }
   }

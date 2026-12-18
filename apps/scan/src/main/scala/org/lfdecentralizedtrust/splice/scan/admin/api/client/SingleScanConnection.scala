@@ -9,6 +9,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
   FeaturedAppRight,
   UnclaimedDevelopmentFundCoupon,
 }
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.svrightsowner.SvRightsOwner
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules,
   TransferPreapproval,
@@ -325,6 +326,11 @@ class SingleScanConnection private[client] (
       HttpScanAppClient.LookupAnsEntryByParty(id),
     )
   }
+
+  def listSvRightsOwnersByParty(party: PartyId)(implicit
+      tc: TraceContext
+  ): Future[Vector[ContractWithState[SvRightsOwner.ContractId, SvRightsOwner]]] =
+    runHttpCmd(config.adminApi.url, HttpScanAppClient.ListSvRightsOwnersByParty(party))
 
   def lookupAnsEntryByName(
       name: String

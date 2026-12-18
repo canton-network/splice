@@ -1019,7 +1019,7 @@ paths:
 
   /v0/sv-rights-owners/by-party/{party}:
     get:
-      tags: [external, scan]
+      tags: [internal, scan]
       x-jvm-package: scan
       operationId: "listSvRightsOwnersByParty"
       description: Return all active SV rights owner contracts for the given rights owner party.
@@ -1031,13 +1031,11 @@ paths:
             type: string
       responses:
         "200":
-          description: Active contracts matching the party.
+          description: Active contracts matching the party. The list is empty when no contracts match.
           content:
             application/json:
               schema:
                 "$ref": "#/components/schemas/ListSvRightsOwnersByPartyResponse"
-        "404":
-          $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/404"
 
   /v0/transfer-preapprovals/by-party/{party}:
     get:
@@ -3432,9 +3430,9 @@ components:
           "$ref": "#/components/schemas/AnsEntry"
     ListSvRightsOwnersByPartyResponse:
       type: object
-      required: ["rights_owners"]
+      required: ["sv_rights_owners"]
       properties:
-        rights_owners:
+        sv_rights_owners:
           type: array
           items:
             "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/ContractWithState"

@@ -91,6 +91,25 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/GetAmuletRulesProxyResponse"
+  /v0/scan-proxy/sv-rights-owners/by-party/{party}:
+    get:
+      tags: [ scan-proxy ]
+      x-jvm-package: scanproxy
+      operationId: "listSvRightsOwnersByParty"
+      description: Return all active SV rights owner contracts for the given rights owner party.
+      parameters:
+        - name: "party"
+          in: "path"
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Active contracts matching the party. The list is empty when no contracts match.
+          content:
+            application/json:
+              schema:
+                "$ref": "../../../../scan/src/main/openapi/scan.yaml#/components/schemas/ListSvRightsOwnersByPartyResponse"
   /v0/scan-proxy/ans-entries/by-party/{party}:
     get:
       tags: [ scan-proxy ]

@@ -16,6 +16,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
   FeaturedAppRight,
   UnclaimedDevelopmentFundCoupon,
 }
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.svrightsowner.SvRightsOwner
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules,
   AppTransferContext,
@@ -621,6 +622,23 @@ object HttpScanAppClient {
         Right(Some(response.entry))
       case http.LookupAnsEntryByPartyResponse.NotFound(_) =>
         Right(None)
+    }
+  }
+
+  case class ListSvRightsOwnersByParty(party: PartyId)
+      extends InternalBaseCommand[
+        http.ListSvRightsOwnersByPartyResponse,
+        Vector[ContractWithState[SvRightsOwner.ContractId, SvRightsOwner]],
+      ] {
+    override def submitRequest(client: ScanClient, headers: List[HttpHeader]) =
+      client.listSvRightsOwnersByParty(party.toProtoPrimitive, headers)
+
+    override def handleOk()(implicit decoder: TemplateJsonDecoder) = {
+      case http.ListSvRightsOwnersByPartyResponse.OK(response) =>
+        response.svRightsOwners
+          .sortBy(_.contract.contractId)
+          .traverse(ContractWithState.fromHttp(SvRightsOwner.COMPANION)(_))
+          .leftMap(_.toString)
     }
   }
 

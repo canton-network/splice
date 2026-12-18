@@ -9,6 +9,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
   FeaturedAppRight,
   UnclaimedDevelopmentFundCoupon,
 }
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.svrightsowner.SvRightsOwner
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules,
   TransferPreapproval,
@@ -262,6 +263,12 @@ class BftScanConnection(
       tc: TraceContext
   ): Future[Option[AnsEntry]] =
     bftCall(_.lookupAnsEntryByParty(id), "lookupAnsEntryByParty")
+
+  def listSvRightsOwnersByParty(party: PartyId)(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[Vector[ContractWithState[SvRightsOwner.ContractId, SvRightsOwner]]] =
+    bftCall(_.listSvRightsOwnersByParty(party), "listSvRightsOwnersByParty")
 
   def lookupAnsEntryByName(name: String)(implicit
       tc: TraceContext
