@@ -3965,6 +3965,10 @@ components:
         - dso_rules
       properties:
         dso_rules:
+          description: |
+            The DsoRules contracts in descending `(record_time, event_number, contract_id)` order, newest first.
+            To get the next page, pass the `record_time`, `event_number` and `contract_id` of the last one as
+            `before_record_time`, `before_event_number` and `before_contract_id`.
           type: array
           items:
             $ref: "#/components/schemas/DsoRulesForBackfilling"
@@ -3990,6 +3994,9 @@ components:
         update_id:
           type: string
         event_number:
+          description: |
+            The position of the event that created the contract among the events of its transaction, as seen by the
+            DSO party.
           type: integer
           format: int32
         contract_id:
