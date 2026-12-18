@@ -45,6 +45,8 @@ packets); this skill turns it into a PR, together with the user.
   the user to review and post.
 - A draft branch may be written before the user agrees, to make the proposal concrete; it is only a proposal and is
   rewritten freely until handed over.
+- A change that was tried and failed, or an idea the user rejects: record it in `<D>/fixes/<ref>.md` (format and
+  commit: `ci-triage-pickup` skill, Write back), so the next person does not repeat it.
 
 ## 3. Write
 
