@@ -14,10 +14,10 @@ pod:
 defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=12 -XX:ActiveProcessorCount=12 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof
 resources:
   limits:
-    memory: 32Gi
+    memory: 16Gi
   requests:
     cpu: "2"
-    memory: 16Gi
+    memory: 10Gi
 
 participantAdminUserNameFrom:
   secretKeyRef:

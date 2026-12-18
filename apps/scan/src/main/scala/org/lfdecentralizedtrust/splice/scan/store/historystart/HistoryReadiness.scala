@@ -76,7 +76,7 @@ class ScanHistoryReadiness(
     scanHistoryStart.get
 
   override def isAcsSnapshotSeeded(implicit tc: TraceContext): Future[Boolean] =
-    acsSnapshotSeedProgress.isSeeded()
+    acsSnapshotSeedProgress.seedState().map(_.exists(_.finishedSeeding))
 
   override private[scan] def isUpdateHistoryBeingLoaded(implicit
       tc: TraceContext
