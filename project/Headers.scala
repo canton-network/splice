@@ -84,7 +84,7 @@ object Headers {
 
   private def fileName(path: String): String = path.substring(path.lastIndexOf('/') + 1)
 
-  // Is `path` below a directory called `dirName` (at any depth)?
+  // Is `path` below a directory called `dirName`, at any depth?
   private def inDir(path: String, dirName: String): Boolean =
     path.split('/').dropRight(1).contains(dirName)
 

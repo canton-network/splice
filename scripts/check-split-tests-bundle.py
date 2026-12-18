@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # The split_tests action runs its committed bundle, dist/index.js, which nobody can review by
 # reading it. This check rebuilds the bundle from src/ and package-lock.json and fails if the
