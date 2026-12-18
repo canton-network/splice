@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 """Given the "Reference commit" from a digital-asset/canton snapshot commit
 message, list the closest Canton release tags in DACH-NY/canton that contain it,

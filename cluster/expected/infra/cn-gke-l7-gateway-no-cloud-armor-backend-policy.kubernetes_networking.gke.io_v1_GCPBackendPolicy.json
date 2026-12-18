@@ -13,7 +13,7 @@
         "connectionDraining": {
           "drainingTimeoutSec": 60
         },
-        "timeoutSec": 3600
+        "timeoutSec": 7200
       },
       "targetRef": {
         "group": "",

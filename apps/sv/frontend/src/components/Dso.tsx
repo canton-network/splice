@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { SvClientProvider, DsoViewPrettyJSON } from '@canton-network/splice-common-frontend';
 import React from 'react';
 import 'react-json-pretty/themes/monikai.css';

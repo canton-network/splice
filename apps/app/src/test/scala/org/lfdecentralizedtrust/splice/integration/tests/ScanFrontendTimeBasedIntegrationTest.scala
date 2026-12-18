@@ -25,8 +25,6 @@ import org.lfdecentralizedtrust.splice.validator.automation.ReceiveFaucetCouponT
 
 import java.time.{Duration, Instant}
 import scala.concurrent.Future
-import org.openqa.selenium.By
-import spray.json.DefaultJsonProtocol.StringJsonFormat
 
 class ScanFrontendTimeBasedIntegrationTest
     extends FrontendIntegrationTest("scan-ui")
@@ -340,20 +338,7 @@ class ScanFrontendTimeBasedIntegrationTest
               closeVoteModalsIfOpen
               reviewButton.underlying.click()
 
-              // TODO(#934): needs to be changed by using parseAmuletConfigValue() once the diff exists for the first change
-              try {
-                val newScheduleItem = webDriver.findElement(By.id("accordion-details"))
-                val json = newScheduleItem.findElement(By.tagName("pre")).getText
-                spray.json
-                  .JsonParser(json)
-                  .asJsObject("transferConfig")
-                  .fields("transferConfig")
-                  .asJsObject
-                  .fields("maxNumInputs")
-                  .convertTo[String] should be(newMaxNumInputs.toString)
-              } catch {
-                case _: NoSuchElementException => false
-              }
+              parseAmuletConfigValue("maxNumInputs") shouldBe newMaxNumInputs.toString
             }
           },
         )

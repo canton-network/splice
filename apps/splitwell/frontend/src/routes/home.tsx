@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { usePrimaryParty } from '@canton-network/splice-common-frontend';
 import { useGetDsoPartyId } from '@canton-network/splice-common-frontend/scan-api';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -81,7 +80,9 @@ const Home: React.FC = () => {
         }
       }
     };
-    requestInstalls();
+    requestInstalls().catch(() => {
+      // Already logged by useRequestSplitwellInstall's onError
+    });
   }, [
     primaryPartyId,
     provider,

@@ -100,7 +100,7 @@ Response message for request.*timed out.*c.d.c.p.p.TransactionProcessor:particip
 Failed to send responses: RequestFailed\(No connection available\).*c.d.c.p.p.TransactionProcessor:participant=
 
 # Transient WARN triggered by a shutdown of the sync connection while the participant is submitting a transaction; the submitter retries.
-Failed to submit transaction due to Error\(RequestFailed\(No connection available\)\).*c.d.c.p.p.TransactionProcessor:participant=
+Failed to submit transaction due to (Error\()?RequestFailed\(No connection available\)\)?.*c.d.c.p.p.TransactionProcessor:participant=
 
 # TODO(#936): remove these ignores if possible
 The operation 'insert block' has failed with an exception
@@ -230,3 +230,8 @@ SEQUENCER_AGGREGATE_SUBMISSION_ALREADY_SENT
 
 # Silence warning for stuck ordering layer in tests. Likely comes from onboarding new SVs while we don't have enough SVs to reach thresholds without the new one.
 Waiting for new membership after epoch completion for.*seconds without receiving it from the output module
+
+# TODO(DACH-NY/cn-test-failures#12105): Workaround, remove once the CI containers no longer run at their CPU limit.
+# The limit starves canton-env-ec, a sequencer submission then takes 5-10 s but completes.
+Sending submission request by Some\((PAR|MED)::.*\) has not completed after \d{4} milliseconds.*GrpcSequencerService
+Supervised futures for the following trace IDs have not completed with alert log level WARN:\\n  [0-9a-f]+\(\d{4} milliseconds\)\\n"

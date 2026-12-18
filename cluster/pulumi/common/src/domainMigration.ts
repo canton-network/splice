@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { z } from 'zod';
 
 import { Config } from './config';
@@ -46,6 +45,10 @@ export class DecentralizedSynchronizerMigrationConfig {
 
   isStillRunning(id: DomainMigrationIndex): boolean {
     return this.runningMigrations().some(info => info.id == id);
+  }
+
+  isLegacy(id: DomainMigrationIndex): boolean {
+    return this.legacy?.id === id || this.additionalLegacy.some(info => info.id === id);
   }
 
   get allMigrations(): MigrationInfo[] {

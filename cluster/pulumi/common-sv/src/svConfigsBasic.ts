@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { DeploySvRunbook, isMainNet } from '@canton-network/splice-pulumi-common';
 import { SweepConfig } from '@canton-network/splice-pulumi-common-validator';
 import { spliceEnvConfig } from '@canton-network/splice-pulumi-common/src/config/envConfig';
@@ -25,6 +24,7 @@ export function fromSingleSvConfigBasic(nodeName: string): StaticSvConfigBasic {
   };
 }
 
+// TODO(#9235): we can think about moving all of the values here to config.yaml
 export const standardSvConfigsBasic: StaticSvConfigBasic[] = isMainNet
   ? [
       {

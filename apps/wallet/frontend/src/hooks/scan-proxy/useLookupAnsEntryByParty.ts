@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { useLookupAnsEntryByPartyFromResponse } from '@canton-network/splice-common-frontend/scan-api';
 import { UseQueryResult } from '@tanstack/react-query';
 import { AnsEntry } from '@canton-network/scan-openapi';

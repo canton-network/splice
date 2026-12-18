@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
@@ -58,6 +57,12 @@ class BulkStorageReader(
       objects
     }
   }
+
+  def getCommittedObjectsForAcsSnapshotAt(
+      timestamp: CantonTimestamp,
+      storageEncodings: NonEmptyList[ScanStorageConfig.Encoding],
+  ): Future[AcsSnapshotObjects] =
+    getAcsSnapshotObjects(timestamp, committedS3Connection, storageConfig, storageEncodings)
 
   def getTimestampOfStagingAcsSnapshotAfter(
       afterTimestamp: CantonTimestamp

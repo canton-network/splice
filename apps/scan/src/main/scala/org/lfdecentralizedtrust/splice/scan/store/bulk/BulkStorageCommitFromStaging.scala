@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
@@ -33,6 +32,7 @@ class BulkStorageCommitFromStaging[T](
     scanConnection: PeerBftScanConnection,
     override val loggerFactory: NamedLoggerFactory,
     onObjectCommitted: Seq[ObjectKeyAndChecksum] => Unit = _ => (),
+    checksumsPerRequest: Int = HttpRequestLimits.MaxRequestArrayItems,
 )(implicit
     tc: TraceContext,
     ec: ExecutionContextExecutor,
@@ -45,7 +45,7 @@ class BulkStorageCommitFromStaging[T](
     if (objects.isEmpty) checkBftForBatch(requiredCatchupTimestamp, objects)
     else
       objects
-        .grouped(HttpRequestLimits.MaxRequestArrayItems)
+        .grouped(checksumsPerRequest)
         .toList
         .forallM(batch => checkBftForBatch(requiredCatchupTimestamp, batch))
 

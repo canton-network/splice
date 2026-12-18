@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
@@ -51,7 +50,13 @@ class UpdateHistoryBulkStoragePersistentProgress(
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Option[UpdatesSegment]] = {
-    kvProvider.store.readValueAndLogOnDecodingFailure(kvStoreKey).value
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure(kvStoreKey)
+      .value
+      .map { segment =>
+        segment.foreach(s => metric.updateValue(current => current.max(s.toTimestamp)))
+        segment
+      }
   }
 
   def persistLatestProcessedSegment(segment: UpdatesSegment)(implicit
@@ -69,6 +74,7 @@ class UpdateHistoryBulkStoragePersistentProgress(
   }
 
   def reset(implicit tc: TraceContext): Future[Unit] = {
+    metric.updateValue(CantonTimestamp.MinValue)
     kvProvider.store.deleteKey(kvStoreKey)
   }
 }

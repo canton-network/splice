@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import React, { memo, useEffect, useRef, useState } from 'react';
 import SearchIcon from '@mui/icons-material/Search';
@@ -140,7 +139,7 @@ export const ProposalSearch: React.FC<ProposalSearchProps> = memo(function Propo
         onSearchChangeRef.current(query);
       });
       syncUrl(trimmed);
-      navigate(`/governance/proposals/${trimmed as ContractId<VoteRequest>}`);
+      void navigate(`/governance/proposals/${trimmed as ContractId<VoteRequest>}`);
     }
   };
 

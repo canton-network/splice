@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import {
   DisableConditionally,
@@ -26,7 +25,7 @@ const Onboarding: React.FC = () => {
       return await registerUser();
     },
     onSuccess: () => {
-      navigate('/transactions');
+      void navigate('/transactions');
     },
     onError: error => {
       console.error(`Failed to onboard user`, error);

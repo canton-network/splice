@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
 import { CLUSTER_BASENAME } from '@canton-network/splice-pulumi-common';
 import { deploymentConf } from '@canton-network/splice-pulumi-common/src/operator/config';

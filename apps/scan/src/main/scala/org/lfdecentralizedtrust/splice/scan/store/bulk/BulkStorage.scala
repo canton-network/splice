@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
@@ -263,6 +262,19 @@ class BulkStorage(
       historyMetrics.BulkStorage.updateHistoryLoadedUpTo,
       loggerFactory,
     )
+
+  val acsSnapshotSeed = new AcsSnapshotSeed(
+    storageConfig,
+    updateHistory,
+    historyReadiness,
+    backfillingProgress,
+    reader,
+    committedConnection,
+    appConfig.updateHistoryLoad.maxLineBytes,
+    appConfig.updateHistoryLoad.acsSnapshotSeedBatchSize,
+    loggerFactory,
+  )
+
   private val updateHistoryLoadOffBecause =
     UpdateHistoryLoadFromBulkStorage.offBecause(
       hasLegacyUpdateHistory = updateHistory.lastLegacyRecordTime.isDefined

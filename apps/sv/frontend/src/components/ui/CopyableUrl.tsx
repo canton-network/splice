@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { ContentCopy } from '@mui/icons-material';
 import { Box, IconButton, Link } from '@mui/material';
@@ -108,7 +107,11 @@ const CopyableUrl: React.FC<CopyableUrlProps> = ({
           color="secondary"
           data-testid={`${testId}-copy-button`}
           sx={{ flexShrink: 0 }}
-          onClick={() => navigator.clipboard.writeText(sanitizedUrl)}
+          onClick={() => {
+            navigator.clipboard
+              .writeText(sanitizedUrl)
+              .catch(err => console.warn('Failed to copy to clipboard', err));
+          }}
         >
           <ContentCopy sx={{ fontSize }} />
         </IconButton>

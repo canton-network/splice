@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.admin.api.client.commands
 
@@ -3361,7 +3360,7 @@ object HttpScanAppClient {
       damlValueEncoding: Option[definitions.DamlValueEncoding],
   ) extends InternalBaseCommand[
         http.ListBulkAcsSnapshotObjectsResponse,
-        definitions.ListBulkAcsSnapshotObjectsResponse,
+        Option[definitions.ListBulkAcsSnapshotObjectsResponse],
       ] {
     override def submitRequest(
         client: Client,
@@ -3377,12 +3376,12 @@ object HttpScanAppClient {
         decoder: TemplateJsonDecoder
     ): PartialFunction[ListBulkAcsSnapshotObjectsResponse, Either[
       String,
-      definitions.ListBulkAcsSnapshotObjectsResponse,
+      Option[definitions.ListBulkAcsSnapshotObjectsResponse],
     ]] = {
       case http.ListBulkAcsSnapshotObjectsResponse.OK(response) =>
-        Right(response)
-      case http.ListBulkAcsSnapshotObjectsResponse.NotFound(err) =>
-        Left(err.error)
+        Right(Some(response))
+      case http.ListBulkAcsSnapshotObjectsResponse.NotFound(_) =>
+        Right(None)
       case http.ListBulkAcsSnapshotObjectsResponse.NotImplemented(err) =>
         Left(err.error)
 

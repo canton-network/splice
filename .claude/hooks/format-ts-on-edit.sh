@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # PostToolUse hook: mirrors the `typescriptfmt` pre-commit hook (scripts/fix-ts.py)
 # but runs immediately after Edit/Write instead of waiting for commit.

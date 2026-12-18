@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import BigNumber from 'bignumber.js';
@@ -38,7 +37,7 @@ export const useUnclaimedDevelopmentFundTotal = (): UseUnclaimedDevelopmentFundT
   });
 
   const invalidate = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: DEVELOPMENT_FUND_QUERY_KEYS.unclaimedTotal });
+    void queryClient.invalidateQueries({ queryKey: DEVELOPMENT_FUND_QUERY_KEYS.unclaimedTotal });
   }, [queryClient]);
 
   return {

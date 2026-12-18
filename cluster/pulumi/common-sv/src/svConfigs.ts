@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { DeploySvRunbook, isDevNet, isMainNet } from '@canton-network/splice-pulumi-common';
 import { SweepConfig } from '@canton-network/splice-pulumi-common-validator';
 import { spliceEnvConfig } from '@canton-network/splice-pulumi-common/src/config/envConfig';
@@ -13,7 +12,6 @@ import {
   svRunbookConfigBasic,
 } from './svConfigsBasic';
 
-// TODO(#1892): we can think about moving all of the values here to config.yaml ; it's a bit risky/expensive to test though
 const fromSingleSvConfig = (nodeName: string): StaticSvConfig => {
   const config = configForSv(nodeName);
 
@@ -28,6 +26,7 @@ const fromSingleSvConfig = (nodeName: string): StaticSvConfig => {
   };
 };
 
+// TODO(#9235): we can think about moving all of the values here to config.yaml
 export const standardSvConfigs: StaticSvConfig[] = (
   isMainNet
     ? [
@@ -122,7 +121,7 @@ export const standardSvConfigs: StaticSvConfig[] = (
       ]
 ).map((e, i) => ({ ...e, ...standardSvConfigsBasic[i] }));
 
-// TODO(#1892): consider supporting overrides of hardcoded svs (in case we're keeping hardcoded svs at all)
+// TODO(#9235): consider supporting overrides of hardcoded svs (in case we're keeping hardcoded svs at all)
 export const extraSvConfigs: StaticSvConfig[] = configuredExtraSvs.map(k => fromSingleSvConfig(k));
 
 export const svConfigs = standardSvConfigs.concat(extraSvConfigs);
