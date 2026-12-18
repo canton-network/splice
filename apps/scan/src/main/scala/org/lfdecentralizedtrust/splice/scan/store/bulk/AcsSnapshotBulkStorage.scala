@@ -72,7 +72,13 @@ class AcsSnapshotBulkStoragePersistentProgress(
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Option[CantonTimestamp]] = {
-    kvProvider.store.readValueAndLogOnDecodingFailure(latestSnapshotKvStoreKey).value
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure(latestSnapshotKvStoreKey)
+      .value
+      .map { ts =>
+        ts.foreach(t => metric.updateValue(current => current.max(t)))
+        ts
+      }
   }
 
   def readFirstSnapshotTimestamp(implicit
@@ -86,6 +92,7 @@ class AcsSnapshotBulkStoragePersistentProgress(
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Unit] = {
+    metric.updateValue(CantonTimestamp.MinValue)
     for {
       _ <- kvProvider.store.deleteKey(latestSnapshotKvStoreKey)
       _ <- kvProvider.store.deleteKey(firstSnapshotKvStoreKey)
