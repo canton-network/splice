@@ -71,7 +71,7 @@ class EventHistorySanityCheckPlugin(
   ): Unit = {
     val (founders, others) = scans.partition(_.config.isFirstSv)
     val founder = founders.loneElement
-    val dsoRules = founder.getDsoInfo().dsoRules.payload
+    val dsoRules = founder.getDsoInfoV1().dsoRules.payload
     val scansInDsoRules = others.filter { otherScan =>
       dsoRules.svs.containsKey(otherScan.getSvInfo().svParty.toProtoPrimitive)
     }
