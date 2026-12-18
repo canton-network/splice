@@ -40,7 +40,7 @@ const WrapperProviders: React.FC<{ children: React.ReactNode }> = ({ children })
 
   return (
     <ThemeProvider theme={theme}>
-      <AuthProvider authConf={auth} redirect={(path: string) => navigate(path)}>
+      <AuthProvider authConf={auth} redirect={(path: string) => void navigate(path)}>
         <QueryClientProvider client={testQueryClient}>
           <UserProvider authConf={auth} testAuthConf={testAuth}>
             <SvClientProvider url={services.sv.url}>
