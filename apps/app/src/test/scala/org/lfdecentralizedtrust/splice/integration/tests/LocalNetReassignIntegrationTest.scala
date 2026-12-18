@@ -53,6 +53,9 @@ class LocalNetReassignIntegrationTest extends IntegrationTestWithIsolatedEnviron
   private val ledgerApiUserId = "ledger-api-user"
 
   private val token = AuthUtil.testToken(AuthUtil.testAudience, ledgerApiUserId, "unsafe")
+  // The default participant Admin API audience in cluster/compose/localnet/env/*-auth-on.env
+  private val adminApiToken =
+    AuthUtil.testToken("https://participant_admin_api.example.com", ledgerApiUserId, "unsafe")
 
   private val dummyHoldingDarPath = Paths
     .get(
@@ -81,7 +84,10 @@ class LocalNetReassignIntegrationTest extends IntegrationTestWithIsolatedEnviron
     new ParticipantClientReference(
       env,
       remoteParticipant.name,
-      remoteParticipant.config.copy(token = Some(Confidential(token))),
+      remoteParticipant.config.copy(
+        token = Some(Confidential(token)),
+        adminApiToken = Some(Confidential(adminApiToken)),
+      ),
     )
   }
 

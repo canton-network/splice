@@ -7,6 +7,10 @@
     - The validator app no longer stores any update history.
       A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
 
+  - LocalNet
+
+    - **Breaking** The participant Admin APIs now require authentication.
+
   - SV App
 
     - SV participants are always connected only to their own sequencer now after onboarding,
