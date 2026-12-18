@@ -435,6 +435,11 @@ class ScanTimeBasedIntegrationTest
         checkAcsSnapshotEncoding(ScanStorageConfig.Encoding.ProtobufJson)
       protobufAcsAtMidnightFromS3.map(_.contractId) shouldBe acsAtMidnightFromS3.map(_.contractId)
 
+      sv1ScanBackend.listBulkAcsSnapshotObjects(
+        CantonTimestamp.Epoch.minusSeconds(24 * 3600),
+        Some(definitions.DamlValueEncoding.LedgerApiJson),
+      ) shouldBe None
+
       // Compare bulk storage data to hot storage data from scan
       // TODO(#4788): for now, bulk storage still uses v0, so we use that here as well
       val acsAtMidnightFromScan = sv1ScanBackend
