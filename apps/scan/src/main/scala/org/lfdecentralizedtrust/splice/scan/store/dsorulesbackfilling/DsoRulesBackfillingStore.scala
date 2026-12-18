@@ -15,6 +15,12 @@ import scala.concurrent.Future
 /** What [[DsoRulesStoreBackfilling]] needs from the DsoRules store. */
 trait DsoRulesBackfillingStore {
 
+  /** Completes once the store is ready to be backfilled. Backfilling must not read any of the
+    * state below before it does: a reset of the store clears that state, and backfilling that
+    * read it first would see the store as complete and stop.
+    */
+  def initialized: Future[Unit]
+
   /** The record time of the first transaction that the ingestion of the DsoRules store has seen.
     * DsoRules created before that time have to be backfilled.
     */

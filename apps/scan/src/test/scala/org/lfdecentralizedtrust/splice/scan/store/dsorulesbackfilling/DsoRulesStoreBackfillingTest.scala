@@ -73,6 +73,7 @@ class DsoRulesStoreBackfillingTest
       firstIngested: Option[CantonTimestamp],
       initialCursor: Option[DsoRulesBackfillCursor] = None,
       initiallyComplete: Boolean = false,
+      override val initialized: Future[Unit] = Future.unit,
   ) extends DsoRulesBackfillingStore {
     val cursorRef = new AtomicReference(initialCursor)
     val completions = new AtomicInteger(if (initiallyComplete) 1 else 0)

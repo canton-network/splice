@@ -74,15 +74,17 @@ class DsoRulesStoreBackfilling(
     mksrc().concat(Source.never)
 
   private[dsorulesbackfilling] def mksrc()(implicit tc: TraceContext): Source[Step, NotUsed] =
-    Source.future(dsoRulesStore.isBackfillingComplete()).flatMapConcat { complete =>
-      if (complete) {
-        logger.info("DsoRules store backfilling is already complete, nothing to do")
-        Source.empty
-      } else {
-        logger.info("Starting DsoRules store backfilling")
-        walk[State](NotStarted)(step)
+    Source
+      .future(dsoRulesStore.initialized.flatMap(_ => dsoRulesStore.isBackfillingComplete()))
+      .flatMapConcat { complete =>
+        if (complete) {
+          logger.info("DsoRules store backfilling is already complete, nothing to do")
+          Source.empty
+        } else {
+          logger.info("Starting DsoRules store backfilling")
+          walk[State](NotStarted)(step)
+        }
       }
-    }
 
   private def step(state: State)(implicit tc: TraceContext): Future[Emitted[State]] =
     state match {

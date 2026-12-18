@@ -14,6 +14,12 @@ import scala.concurrent.Future
 /** What [[VotesStoreBackfilling]] needs from the votes store. */
 trait VotesBackfillingStore {
 
+  /** Completes once the store is ready to be backfilled. Backfilling must not read any of the
+    * state below before it does: a reset of the store clears that state, and backfilling that
+    * read it first would see the store as complete and stop.
+    */
+  def initialized: Future[Unit]
+
   /** The record time of the first transaction that the ingestion of the votes store has seen.
     * Vote results from before that time have to be backfilled.
     */

@@ -7,6 +7,7 @@ import cats.syntax.either.*
 import com.daml.ledger.javaapi.data.{ExercisedEvent, Transaction, Value as JavaValue}
 import com.daml.metrics.api.MetricsContext
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.pretty.Pretty
@@ -44,7 +45,7 @@ import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInt
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile}
 import slick.jdbc.canton.SQLActionBuilder
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, Promise}
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
@@ -63,6 +64,7 @@ class DbVotesStore private (
     val storeId: Int,
     kvStore: DbKeyValueStore,
     conversionMetrics: VotesStoreConversionMetrics,
+    override val initialized: Future[Unit],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
@@ -426,9 +428,10 @@ object DbVotesStore {
       storage: DbStorage,
       kvStore: DbKeyValueStore,
       conversionMetrics: VotesStoreConversionMetrics,
+      initialized: Future[Unit],
       loggerFactory: NamedLoggerFactory,
   )(implicit ec: ExecutionContext, cc: CloseContext): DbVotesStore =
-    new DbVotesStore(storage, storeId, kvStore, conversionMetrics, loggerFactory)
+    new DbVotesStore(storage, storeId, kvStore, conversionMetrics, initialized, loggerFactory)
 
   /** The format of `choice_result`, see V089__votes_store_choice_result_format.sql. */
   sealed abstract class ChoiceResultFormat(val dbValue: Int) extends Product with Serializable
@@ -497,15 +500,37 @@ object DbVotesStore {
     * or skipped.
     */
   class IngestionSink(
+      storage: DbStorage,
       kvStore: DbKeyValueStore,
+      resetToken: Option[String],
       conversionMetrics: VotesStoreConversionMetrics,
       override protected val loggerFactory: NamedLoggerFactory,
-  ) extends AdditionalIngestionSink
+  )(implicit ec: ExecutionContext, cc: CloseContext)
+      extends AdditionalIngestionSink
       with NamedLogging {
 
     @SuppressWarnings(Array("org.wartremover.warts.Var"))
     @volatile
     private var ingestionStateInitialized: Boolean = false
+
+    private val initializedPromise = Promise[Unit]()
+
+    /** Completes once a reset requested through the configuration has been applied, so that
+      * [[org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesStoreBackfilling]]
+      * does not read the state of the store before the reset clears it.
+      */
+    val initialized: Future[Unit] = initializedPromise.future
+
+    override def initialize(
+        txLogStoreId: TxLogStoreId
+    )(implicit tc: TraceContext): Future[Unit] = {
+      // A reset deletes the first ingested record time, which `prepareBatch` only writes while
+      // this is false. Reset it whenever the ingestion starts, which is also when it is written.
+      ingestionStateInitialized = false
+      reset(storage, kvStore, TxLogStoreId.unwrap(txLogStoreId), loggerFactory)
+        .resetIfRequested(resetToken)
+        .map { _ => initializedPromise.trySuccess(()).discard }
+    }
 
     override def prepareBatch(
         txLogStoreId: TxLogStoreId,
@@ -555,6 +580,32 @@ object DbVotesStore {
     s"votes_store_backfill_complete_$storeId"
   def transcodingCompleteKey(storeId: Int): String =
     s"votes_store_transcoding_complete_$storeId"
+  def resetTokenKey(storeId: Int): String =
+    s"votes_store_reset_token_$storeId"
+
+  /** Empties this store, see [[BackfilledStoreReset]]. */
+  private[db] def reset(
+      storage: DbStorage,
+      kvStore: DbKeyValueStore,
+      storeId: Int,
+      loggerFactory: NamedLoggerFactory,
+  )(implicit ec: ExecutionContext, cc: CloseContext): BackfilledStoreReset =
+    new BackfilledStoreReset(
+      storage,
+      kvStore,
+      storeName = "votes store",
+      configKey = "votes-store-reset-token",
+      tokenKey = resetTokenKey(storeId),
+      stateKeys = Seq(
+        firstIngestedRecordTimeKey(storeId),
+        backfillCursorKey(storeId),
+        backfillCompleteKey(storeId),
+        transcodingCompleteKey(storeId),
+      ),
+      // Scoped to this store: several scan apps share one database in tests.
+      deleteRows = sqlu"delete from #$table where store_id = $storeId",
+      loggerFactory,
+    )
 
   /** A row whose result is not in [[ChoiceResultFormat.Transcode]] (yet). */
   final case class UnconvertedResult(

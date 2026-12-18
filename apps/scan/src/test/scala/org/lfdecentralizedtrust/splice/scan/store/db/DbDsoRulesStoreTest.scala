@@ -353,6 +353,68 @@ class DbDsoRulesStoreTest
       }
     }
 
+    "not be reset by a token that does not match, which logs the token of this store" in {
+      for {
+        stores <- mkStores()
+        _ <- ingest(stores, createTx(t1, Seq(dsoRules(1))))
+        _ <- stores.dsoRulesStore.markBackfillingComplete()
+        _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          mkStoresWith(stores.kvStore, resetToken = Some("not-the-token")),
+          entries =>
+            forExactly(1, entries)(
+              _.errorMessage should include("does not reset the DsoRules store of this app")
+            ),
+        )
+        first <- stores.dsoRulesStore.getFirstIngestedRecordTime()
+        complete <- stores.dsoRulesStore.isBackfillingComplete()
+        rows <- listAllRows()
+      } yield {
+        first shouldBe Some(CantonTimestamp.assertFromInstant(t1))
+        complete shouldBe true
+        rows should have size 1
+      }
+    }
+
+    "be emptied by the token of this store, which is then replaced" in {
+      def readToken(stores: Stores): Future[Option[String]] =
+        stores.kvStore
+          .readValueAndLogOnDecodingFailure[String](
+            DbDsoRulesStore.resetTokenKey(stores.dsoRulesStore.storeId)
+          )
+          .value
+
+      for {
+        stores <- mkStores()
+        _ <- ingest(stores, createTx(t1, Seq(dsoRules(1))))
+        _ <- stores.dsoRulesStore.markBackfillingComplete()
+        // An operator learns the token of this store by configuring anything else
+        _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          mkStoresWith(stores.kvStore, resetToken = Some("not-the-token")),
+          _ => succeed,
+        )
+        token <- readToken(stores)
+        reset <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          mkStoresWith(stores.kvStore, resetToken = Some(token.value)),
+          entries =>
+            forExactly(1, entries)(
+              _.warningMessage should include("Reset the DsoRules store of this app")
+            ),
+        )
+        first <- reset.dsoRulesStore.getFirstIngestedRecordTime()
+        cursor <- reset.dsoRulesStore.getBackfillingCursor()
+        complete <- reset.dsoRulesStore.isBackfillingComplete()
+        rows <- listAllRows()
+        newToken <- readToken(reset)
+      } yield {
+        reset.dsoRulesStore.storeId shouldBe stores.dsoRulesStore.storeId
+        first shouldBe empty
+        cursor shouldBe empty
+        complete shouldBe false
+        rows shouldBe empty
+        newToken.value should not be token.value
+      }
+    }
+
     "store a DsoRules whose payload cannot be encoded as a Ledger API value, with the error" in {
       val rules = dsoRules(1)
       // A package that is not bundled with the app, e.g., a newer version of splice-dso-governance
@@ -514,6 +576,7 @@ class DbDsoRulesStoreTest
   private def mkStoresWith(
       kvStore: DbKeyValueStore,
       participantName: String = participantName,
+      resetToken: Option[String] = None,
   ): Future[Stores] = {
     val packageSignatures =
       ResourceTemplateDecoder.loadPackageSignaturesFromResources(
@@ -525,6 +588,8 @@ class DbDsoRulesStoreTest
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
     val participantId = mkParticipantId(participantName)
+    val ingestionSink =
+      new DbDsoRulesStore.IngestionSink(storage, kvStore, resetToken, loggerFactory)
     for {
       scanStore <- DbScanStore.create(
         key = ScanStore.Key(dsoParty),
@@ -539,12 +604,13 @@ class DbDsoRulesStoreTest
         defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
         None,
         None,
-        additionalIngestionSinks = Seq(new DbDsoRulesStore.IngestionSink(kvStore, loggerFactory)),
+        additionalIngestionSinks = Seq(ingestionSink),
       )(parallelExecutionContext, implicitly, implicitly, implicitly)
       dsoRulesStore = DbDsoRulesStore(
         TxLogStoreId.unwrap(scanStore.txLogStoreId),
         storage,
         kvStore,
+        ingestionSink.initialized,
         loggerFactory,
       )
       initializeResult <- scanStore.multiDomainAcsStore.testIngestionSink.initialize(

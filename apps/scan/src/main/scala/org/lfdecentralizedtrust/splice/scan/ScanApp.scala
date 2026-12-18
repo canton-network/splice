@@ -236,6 +236,21 @@ class ScanApp(
           logger,
         )
       kvStore <- ScanKeyValueStore(dsoParty, participantId, storage, loggerFactory)
+      // The sinks are passed to the ACS store, which calls them when its ingestion starts, and
+      // the stores below wait for that, see BackfilledStoreReset.
+      votesIngestionSink = new DbVotesStore.IngestionSink(
+        storage,
+        kvStore,
+        config.votesStoreResetToken,
+        scanAppMetrics.votesStoreConversion,
+        loggerFactory,
+      )
+      dsoRulesIngestionSink = new DbDsoRulesStore.IngestionSink(
+        storage,
+        kvStore,
+        config.dsoRulesStoreResetToken,
+        loggerFactory,
+      )
       store <- ScanStore(
         key = ScanStore.Key(dsoParty = dsoParty),
         storage,
@@ -250,14 +265,7 @@ class ScanApp(
         config.parameters.defaultLimit,
         config.acsStoreDescriptorUserVersion,
         config.txLogStoreDescriptorUserVersion,
-        additionalIngestionSinks = Seq(
-          new DbVotesStore.IngestionSink(
-            kvStore,
-            scanAppMetrics.votesStoreConversion,
-            loggerFactory,
-          ),
-          new DbDsoRulesStore.IngestionSink(kvStore, loggerFactory),
-        ),
+        additionalIngestionSinks = Seq(votesIngestionSink, dsoRulesIngestionSink),
       )
       internedStringStore <- InternedStringStore.createAndWarmupCache(
         storage,
@@ -334,12 +342,14 @@ class ScanApp(
         storage,
         kvStore,
         scanAppMetrics.votesStoreConversion,
+        votesIngestionSink.initialized,
         loggerFactory,
       )
       dsoRulesStore = DbDsoRulesStore(
         TxLogStoreId.unwrap(store.txLogStoreId),
         storage,
         kvStore,
+        dsoRulesIngestionSink.initialized,
         loggerFactory,
       )
       dsoRulesPeerSource = Option.when(config.dsoRulesStoreBackfillingEnabled) {

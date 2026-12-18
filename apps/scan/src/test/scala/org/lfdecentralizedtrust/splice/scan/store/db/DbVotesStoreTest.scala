@@ -732,6 +732,146 @@ class DbVotesStoreTest
       }
     }
 
+    "reset" should {
+      // The reset token of a store, which only exists once a reset has been attempted.
+      def readToken(kvStore: DbKeyValueStore, storeId: Int): Future[Option[String]] =
+        kvStore
+          .readValueAndLogOnDecodingFailure[String](DbVotesStore.resetTokenKey(storeId))
+          .value
+
+      /** Ingests all fixtures, marks the store complete, and attempts a reset with a token that
+        * does not match, which is how an operator learns the token of this store.
+        */
+      def ingestAndLearnToken(kvStore: DbKeyValueStore): Future[(Stores, String)] =
+        for {
+          stores <- mkStoresWith(kvStore)
+          _ <- ingestAll(stores, voteFixtures)
+          _ <- stores.votesStore.markBackfillingComplete()
+          _ <- stores.votesStore.markTranscodingComplete()
+          withWrongToken <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            mkStoresWith(kvStore, resetToken = Some("not-the-token")),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("does not reset the votes store of this app")
+              ),
+          )
+          token <- readToken(kvStore, withWrongToken.votesStore.storeId)
+        } yield (withWrongToken, token.value)
+
+      "not touch the store, and log the token that would reset it" in {
+        for {
+          kvStore <- ScanKeyValueStore(
+            dsoParty,
+            mkParticipantId("DbVotesStoreTest"),
+            storage,
+            loggerFactory,
+          )
+          (stores, token) <- ingestAndLearnToken(kvStore)
+          count <- stores.votesStore.countVoteRequestResults(VoteResultsFilters())
+          firstIngested <- stores.votesStore.getFirstIngestedRecordTime()
+          complete <- stores.votesStore.isBackfillingComplete()
+        } yield {
+          token should not be empty
+          count shouldBe voteFixtures.flatMap(_.votes).size.toLong
+          firstIngested should not be empty
+          complete shouldBe true
+        }
+      }
+
+      "empty the store and replace the token, for the token of the store" in {
+        for {
+          kvStore <- ScanKeyValueStore(
+            dsoParty,
+            mkParticipantId("DbVotesStoreTest"),
+            storage,
+            loggerFactory,
+          )
+          (stores, token) <- ingestAndLearnToken(kvStore)
+          reset <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            mkStoresWith(kvStore, resetToken = Some(token)),
+            entries =>
+              forExactly(1, entries)(
+                _.warningMessage should include("Reset the votes store of this app")
+              ),
+          )
+          count <- reset.votesStore.countVoteRequestResults(VoteResultsFilters())
+          firstIngested <- reset.votesStore.getFirstIngestedRecordTime()
+          cursor <- reset.votesStore.getBackfillingCursor()
+          complete <- reset.votesStore.isBackfillingComplete()
+          transcoded <- reset.votesStore.isTranscodingComplete()
+          newToken <- readToken(kvStore, reset.votesStore.storeId)
+        } yield {
+          // The same store, in the state it would be in on a freshly onboarded SV
+          reset.votesStore.storeId shouldBe stores.votesStore.storeId
+          count shouldBe 0L
+          firstIngested shouldBe empty
+          cursor shouldBe empty
+          complete shouldBe false
+          transcoded shouldBe false
+          // The token of a reset store no longer resets it
+          newToken.value should not be token
+        }
+      }
+
+      "not reset the store again with the same token" in {
+        for {
+          kvStore <- ScanKeyValueStore(
+            dsoParty,
+            mkParticipantId("DbVotesStoreTest"),
+            storage,
+            loggerFactory,
+          )
+          (_, token) <- ingestAndLearnToken(kvStore)
+          _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            mkStoresWith(kvStore, resetToken = Some(token)),
+            _ => succeed,
+          )
+          // The ingestion records where it started again, which a second reset would delete
+          reused <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            mkStoresWith(kvStore, resetToken = Some(token)),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("does not reset the votes store of this app")
+              ),
+          )
+          _ <- ingestAll(reused, voteFixtures)
+          count <- reused.votesStore.countVoteRequestResults(VoteResultsFilters())
+        } yield count shouldBe voteFixtures.flatMap(_.votes).size.toLong
+      }
+
+      "not reset a store with a different store id" in {
+        for {
+          kvStore <- ScanKeyValueStore(
+            dsoParty,
+            mkParticipantId("DbVotesStoreTest"),
+            storage,
+            loggerFactory,
+          )
+          (stores, token) <- ingestAndLearnToken(kvStore)
+          other <- mkStoresWith(kvStore, "update_history_votes_store_test_other")
+          _ <- ingestAll(other, voteFixtures)
+          // The same token, against the other store of the same database
+          _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+            mkStoresWith(
+              kvStore,
+              "update_history_votes_store_test_other",
+              resetToken = Some(token),
+            ),
+            entries =>
+              forExactly(1, entries)(
+                _.errorMessage should include("does not reset the votes store of this app")
+              ),
+          )
+          otherCount <- other.votesStore.countVoteRequestResults(VoteResultsFilters())
+          count <- stores.votesStore.countVoteRequestResults(VoteResultsFilters())
+        } yield {
+          other.votesStore.storeId should not be stores.votesStore.storeId
+          otherCount shouldBe voteFixtures.flatMap(_.votes).size.toLong
+          count shouldBe voteFixtures.flatMap(_.votes).size.toLong
+        }
+      }
+    }
+
     "VotesStoreTranscodeTrigger" should {
       "convert the rows in the JSON of the codegen, and not look for them again once done" in {
         for {
@@ -1987,6 +2127,7 @@ class DbVotesStoreTest
       participantName: String = participantName,
       acsStoreDescriptorUserVersion: Option[Long] = None,
       txLogStoreDescriptorUserVersion: Option[Long] = None,
+      resetToken: Option[String] = None,
   ): Future[Stores] = {
     val packageSignatures =
       ResourceTemplateDecoder.loadPackageSignaturesFromResources(
@@ -2000,6 +2141,8 @@ class DbVotesStoreTest
     val participantId = mkParticipantId(participantName)
     val metricsFactory = new InMemoryMetricsFactory
     val conversionMetrics = new VotesStoreConversionMetrics(metricsFactory)(MetricsContext.Empty)
+    val ingestionSink =
+      new DbVotesStore.IngestionSink(storage, kvStore, resetToken, conversionMetrics, loggerFactory)
     for {
       scanStore <- DbScanStore.create(
         key = ScanStore.Key(dsoParty),
@@ -2014,15 +2157,14 @@ class DbVotesStoreTest
         defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
         acsStoreDescriptorUserVersion,
         txLogStoreDescriptorUserVersion,
-        additionalIngestionSinks = Seq(
-          new DbVotesStore.IngestionSink(kvStore, conversionMetrics, loggerFactory)
-        ),
+        additionalIngestionSinks = Seq(ingestionSink),
       )(parallelExecutionContext, implicitly, implicitly, implicitly)
       votesStore = DbVotesStore(
         TxLogStoreId.unwrap(scanStore.txLogStoreId),
         storage,
         kvStore,
         conversionMetrics,
+        ingestionSink.initialized,
         loggerFactory,
       )
       initializeResult <- scanStore.multiDomainAcsStore.testIngestionSink.initialize(

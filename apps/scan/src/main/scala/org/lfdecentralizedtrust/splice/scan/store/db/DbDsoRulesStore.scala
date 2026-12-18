@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.{CreatedEvent, Transaction}
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.pretty.Pretty
@@ -35,7 +36,7 @@ import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile}
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
 
@@ -53,6 +54,7 @@ class DbDsoRulesStore private (
     storage: DbStorage,
     val storeId: Int,
     kvStore: DbKeyValueStore,
+    override val initialized: Future[Unit],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
@@ -178,9 +180,10 @@ object DbDsoRulesStore {
       storeId: Int,
       storage: DbStorage,
       kvStore: DbKeyValueStore,
+      initialized: Future[Unit],
       loggerFactory: NamedLoggerFactory,
   )(implicit ec: ExecutionContext, cc: CloseContext): DbDsoRulesStore =
-    new DbDsoRulesStore(storage, storeId, kvStore, loggerFactory)
+    new DbDsoRulesStore(storage, storeId, kvStore, initialized, loggerFactory)
 
   val table = "dso_rules_store"
 
@@ -191,6 +194,31 @@ object DbDsoRulesStore {
     s"dso_rules_store_backfill_cursor_$storeId"
   def backfillCompleteKey(storeId: Int): String =
     s"dso_rules_store_backfill_complete_$storeId"
+  def resetTokenKey(storeId: Int): String =
+    s"dso_rules_store_reset_token_$storeId"
+
+  /** Empties this store, see [[BackfilledStoreReset]]. */
+  private[db] def reset(
+      storage: DbStorage,
+      kvStore: DbKeyValueStore,
+      storeId: Int,
+      loggerFactory: NamedLoggerFactory,
+  )(implicit ec: ExecutionContext, cc: CloseContext): BackfilledStoreReset =
+    new BackfilledStoreReset(
+      storage,
+      kvStore,
+      storeName = "DsoRules store",
+      configKey = "dso-rules-store-reset-token",
+      tokenKey = resetTokenKey(storeId),
+      stateKeys = Seq(
+        firstIngestedRecordTimeKey(storeId),
+        backfillCursorKey(storeId),
+        backfillCompleteKey(storeId),
+      ),
+      // Scoped to this store: several scan apps share one database in tests.
+      deleteRows = sqlu"delete from #$table where store_id = $storeId",
+      loggerFactory,
+    )
 
   /** Where [[DsoRulesStoreBackfilling]] should resume: every DsoRules at or after
     * `(recordTime, eventNumber, contractId)` in this order is in the store already, and backfilling
@@ -266,14 +294,33 @@ object DbDsoRulesStore {
     * TxLog store as the store id, like [[DbVotesStore.IngestionSink]].
     */
   class IngestionSink(
+      storage: DbStorage,
       kvStore: DbKeyValueStore,
+      resetToken: Option[String],
       override protected val loggerFactory: NamedLoggerFactory,
-  ) extends AdditionalIngestionSink
+  )(implicit ec: ExecutionContext, cc: CloseContext)
+      extends AdditionalIngestionSink
       with NamedLogging {
 
     @SuppressWarnings(Array("org.wartremover.warts.Var"))
     @volatile
     private var ingestionStateInitialized: Boolean = false
+
+    private val initializedPromise = Promise[Unit]()
+
+    /** See [[DbVotesStore.IngestionSink.initialized]]. */
+    val initialized: Future[Unit] = initializedPromise.future
+
+    override def initialize(
+        txLogStoreId: TxLogStoreId
+    )(implicit tc: TraceContext): Future[Unit] = {
+      // See DbVotesStore.IngestionSink.initialize: a reset deletes the first ingested record
+      // time, which `prepareBatch` only writes while this is false.
+      ingestionStateInitialized = false
+      reset(storage, kvStore, TxLogStoreId.unwrap(txLogStoreId), loggerFactory)
+        .resetIfRequested(resetToken)
+        .map { _ => initializedPromise.trySuccess(()).discard }
+    }
 
     override def prepareBatch(
         txLogStoreId: TxLogStoreId,

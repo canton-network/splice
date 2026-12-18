@@ -964,6 +964,13 @@ final class DbMultiDomainAcsStore[TXE] private[db] (
             initializeIngestionState(TxLogStoreId.unwrap(id)).map(TxLogStoreId.subst)
           case None => Future.successful(StoreNotUsed[TxLogStoreId]())
         }
+        // The state of an additional sink is tied to the TxLog store, so there is nothing to
+        // initialize if there is none.
+        _ <- storeIds.txLogStoreId match {
+          case Some(id) =>
+            MonadUtil.sequentialTraverse_(additionalIngestionSinks)(_.initialize(id))
+          case None => Future.unit
+        }
       } yield {
         def initState(lastIngestedOffset: Option[Long]): Unit = {
           // Note: IngestionSink.initialize() may be called multiple times for the same store instance,
