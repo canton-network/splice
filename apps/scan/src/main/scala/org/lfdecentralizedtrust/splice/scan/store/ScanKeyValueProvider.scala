@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store
 
@@ -9,6 +8,7 @@ import io.circe.generic.semiauto.deriveCodec
 import org.lfdecentralizedtrust.splice.store.KeyValueStore
 import org.lfdecentralizedtrust.splice.store.KeyValueStore.timestampCodec
 import org.lfdecentralizedtrust.splice.scan.store.bulk.UpdatesSegment
+import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore.DsoRulesBackfillCursor
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.VotesBackfillCursor
 
 class ScanKeyValueProvider(val store: KeyValueStore, val loggerFactory: NamedLoggerFactory)
@@ -19,4 +19,7 @@ object ScanKeyValueProvider {
 
   implicit val votesBackfillCursorCodec: Codec[VotesBackfillCursor] =
     deriveCodec[VotesBackfillCursor]
+
+  implicit val dsoRulesBackfillCursorCodec: Codec[DsoRulesBackfillCursor] =
+    deriveCodec[DsoRulesBackfillCursor]
 }

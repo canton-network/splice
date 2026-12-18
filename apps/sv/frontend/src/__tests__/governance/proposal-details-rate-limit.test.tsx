@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { render, screen, within } from '@testing-library/react';
 import userEvent, { UserEvent } from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -31,7 +30,7 @@ const loginAndOpenDetailsPage = async (): Promise<UserEvent> => {
   );
   expect(await screen.findByText('Log In')).toBeInTheDocument();
   await user.type(screen.getByRole('textbox'), 'sv1');
-  user.click(screen.getByRole('button', { name: 'Log In' }));
+  await user.click(screen.getByRole('button', { name: 'Log In' }));
   expect(await screen.findByTestId('navlink-governance', {}, RETRY_TIMEOUT)).toBeInTheDocument();
 
   window.history.pushState({}, '', `/governance/proposals/${contractId}`);
@@ -72,7 +71,7 @@ describe('proposal details under rate limiting', () => {
     const votingForm = await screen.findByTestId('your-vote-form', {}, RETRY_TIMEOUT);
 
     // Clicking Accept both selects the vote and submits; not awaited so the submitting state is observable.
-    user.click(within(votingForm).getByTestId('your-vote-accept'));
+    void user.click(within(votingForm).getByTestId('your-vote-accept'));
 
     const successMessage = await screen.findByTestId('vote-submission-success', {}, RETRY_TIMEOUT);
     expect(successMessage.textContent).toMatch(/Vote successfully updated/);

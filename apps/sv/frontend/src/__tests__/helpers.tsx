@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import {
   AuthProvider,
@@ -40,7 +39,7 @@ const WrapperProviders: React.FC<{ children: React.ReactNode }> = ({ children })
 
   return (
     <ThemeProvider theme={theme}>
-      <AuthProvider authConf={auth} redirect={(path: string) => navigate(path)}>
+      <AuthProvider authConf={auth} redirect={(path: string) => void navigate(path)}>
         <QueryClientProvider client={testQueryClient}>
           <UserProvider authConf={auth} testAuthConf={testAuth}>
             <SvClientProvider url={services.sv.url}>

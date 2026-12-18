@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import * as grafana from '@pulumiverse/grafana';
@@ -214,7 +213,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           enabled: false,
         },
         kubeDns: {
-          enabled: true,
+          enabled: false,
         },
         kubeProxy: {
           enabled: false,
@@ -310,7 +309,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           },
         },
         coreDns: {
-          enabled: false,
+          enabled: true,
         },
         prometheusOperator: {
           logFormat: 'json',

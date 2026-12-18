@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # For each cluster, we maintain a tag called deployment-<cluster_name>
 # that tracks the latest commit deployed to that cluster and a deployment branch

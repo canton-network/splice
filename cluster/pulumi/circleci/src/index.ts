@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
@@ -18,7 +17,8 @@ const circleCiNamespace = new Namespace('circleci-runner', {
   },
 });
 
-// Below logic assumes that the cluster has workload identity enabled, which the `cluster` Pulumi project does.
+// Below logic assumes that the cluster has workload identity enabled.
+// You can enforce this via `cncluster cluster_enable_workload_identity`.
 
 // Create a GCP SA for CCI (CCI SA) and a k8s service account (CCI KSA) that is connected to the GCP SA.
 const cciGcpServiceAccount = new gcp.serviceaccount.Account('cci-deployments-gcp-sa', {

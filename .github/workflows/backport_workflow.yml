@@ -119,17 +119,6 @@ jobs:
             fi
             source .envrc.vars
             git status
-            # TODO(#4366) Remove the npm install steps when the makefile dependencies work properly
-            cd cluster/pulumi
-            echo "Running npm ci in $(pwd)"
-            npm ci
-            cd ../..
-            if [ -d splice ]; then
-              cd splice/cluster/pulumi
-              echo "Running npm ci in $(pwd)"
-              npm ci
-              cd ../../..
-            fi
             make update-expected -j4
             if git status --porcelain | grep -q -E "$EXPECTED_FILE_REGEX|$RESOLVED_CONFIG_FILE_REGEX"; then
               git add -A cluster/expected

@@ -1,17 +1,33 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
+import * as pulumi from '@pulumi/pulumi';
 import {
   CACHE_GHCR,
+  commandScriptPath,
   DockerConfig,
   HELM_MAX_HISTORY_SIZE,
   infraKubernetesScheduling,
 } from '@canton-network/splice-pulumi-common';
+import { local } from '@pulumi/command';
 import { Namespace } from '@pulumi/kubernetes/core/v1';
 
 import { ghaConfig } from './config';
 
-export function installController(repo: string, runnersNamespaceName: string): k8s.helm.v3.Release {
+// Helm installs the CRDs from the chart's crds/ directory only once and never upgrades them, so
+// we apply the CRDs of the configured version ourselves. They are cluster-scoped and shared by
+// the controllers of all repos.
+export function updateControllerCrds(): pulumi.Resource {
+  const path = commandScriptPath('cluster/pulumi/gha/gha-runner-crd-update.sh');
+  return new local.Command(`update-gha-runner-crd-${ghaConfig.runnerScaleSetVersion}`, {
+    create: `bash ${path} ${ghaConfig.runnerScaleSetVersion}`,
+  });
+}
+
+export function installController(
+  repo: string,
+  runnersNamespaceName: string,
+  crdUpdate: pulumi.Resource
+): k8s.helm.v3.Release {
   const controllerNamespaceName = `gha-runner-controller-${repo}`;
   const controllerNamespace = new Namespace(controllerNamespaceName, {
     metadata: {
@@ -46,6 +62,7 @@ export function installController(repo: string, runnersNamespaceName: string): k
         },
       },
     },
-    { dependsOn: [imagePullSecret] }
+    // the CRDs must match the version before the new controller starts
+    { dependsOn: [imagePullSecret, crdUpdate] }
   );
 }

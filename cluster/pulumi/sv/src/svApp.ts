@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   appsKubernetesScheduling,
   ChartValues,
@@ -66,8 +65,19 @@ export function installSvApp(
     config.ingressName
   );
 
+  const initialProtocolVersion = svsConfig?.synchronizer?.initialProtocolVersion;
+  const initialProtocolVersionEnvVars =
+    config.onboarding.type == 'found-dso' && initialProtocolVersion !== undefined
+      ? [
+          {
+            name: 'ADDITIONAL_CONFIG_INITIAL_PROTOCOL_VERSION',
+            value: `canton.sv-apps.sv.onboarding.initial-protocol-version = "${initialProtocolVersion}"`,
+          },
+        ]
+      : [];
   const svValues = {
     ...commonSvAppValues,
+    additionalEnvVars: commonSvAppValues.additionalEnvVars.concat(initialProtocolVersionEnvVars),
     ...spliceInstanceNames,
     onboardingType: config.onboarding.type,
     onboardingName: config.onboardingName,

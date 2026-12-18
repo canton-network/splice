@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.store
 
@@ -289,6 +288,32 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     )(metricsContext)
   }
 
+  object AcsSnapshotSeed {
+    private val acsSnapshotSeedPrefix: MetricName = prefix :+ "acs-snapshot-seed"
+
+    val objects: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = acsSnapshotSeedPrefix :+ "objects",
+          summary =
+            "The number of bulk storage objects of the ACS snapshot the ACS snapshots are seeded from",
+          Traffic,
+        ),
+        initial = 0,
+      )(metricsContext)
+
+    val objectsInserted: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = acsSnapshotSeedPrefix :+ "objects-inserted",
+          summary =
+            "The number of bulk storage objects of the ACS snapshot the ACS snapshots are seeded from whose contracts have been inserted",
+          Traffic,
+        ),
+        initial = 0,
+      )(metricsContext)
+  }
+
   object CorruptAcsSnapshots {
     private val corruptAcsSnapshotsPrefix: MetricName = prefix :+ "corrupt-acs-snapshots"
 
@@ -554,6 +579,8 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     AcsSnapshotsBackfilling.latestRecordTimeUpdate.close()
     AcsSnapshotsBackfilling.waitingForLock.close()
     AcsSnapshotsBackfilling.snapshotSize.close()
+    AcsSnapshotSeed.objects.close()
+    AcsSnapshotSeed.objectsInserted.close()
   }
 }
 

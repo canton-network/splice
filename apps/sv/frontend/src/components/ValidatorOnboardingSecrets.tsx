@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   DateDisplay,
   DisableConditionally,
@@ -179,11 +178,15 @@ const OnboardingRow: React.FC<OnboardingRowProps> = props => {
   const networkInstanceName = useNetworkInstanceName();
 
   const copySecret = useCallback(() => {
-    navigator.clipboard.writeText(props.secret);
+    navigator.clipboard
+      .writeText(props.secret)
+      .catch(err => console.warn('Failed to copy to clipboard', err));
   }, [props]);
 
   const copyOnboardingInfo = useCallback(() => {
-    navigator.clipboard.writeText(onboardingInfo(props, networkInstanceName));
+    navigator.clipboard
+      .writeText(onboardingInfo(props, networkInstanceName))
+      .catch(err => console.warn('Failed to copy to clipboard', err));
   }, [props, networkInstanceName]);
 
   return (

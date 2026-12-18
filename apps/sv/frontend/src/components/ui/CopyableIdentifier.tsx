@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { ContentCopy } from '@mui/icons-material';
 import { Box, Chip, IconButton, Typography } from '@mui/material';
 import { useRef } from 'react';
@@ -142,7 +141,9 @@ const CopyableIdentifier: React.FC<CopyableIdentifierProps> = ({
             onClick={e => {
               e.stopPropagation();
               e.preventDefault();
-              navigator.clipboard.writeText(copyValue ?? value);
+              navigator.clipboard
+                .writeText(copyValue ?? value)
+                .catch(err => console.warn('Failed to copy to clipboard', err));
             }}
           >
             <ContentCopy sx={{ fontSize }} />

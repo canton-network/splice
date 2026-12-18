@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { Box, Button } from '@mui/material';
 import { useForm } from '@tanstack/react-form';
@@ -47,13 +46,13 @@ export const SelectAction: React.FC = () => {
       action: '',
     },
     onSubmit: async ({ value }) => {
-      navigate(`/governance/proposals/create?action=${value.action}`);
+      void navigate(`/governance/proposals/create?action=${value.action}`);
     },
   });
 
   const handleCancel = () => {
     form.reset();
-    navigate('/governance/proposals');
+    void navigate('/governance/proposals');
   };
 
   return (
@@ -73,7 +72,7 @@ export const SelectAction: React.FC = () => {
           onSubmit={e => {
             e.preventDefault();
             e.stopPropagation();
-            form.handleSubmit();
+            void form.handleSubmit();
           }}
         >
           <form.Field

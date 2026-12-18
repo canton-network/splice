@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.sv.config
 
@@ -134,7 +133,7 @@ object SvOnboardingConfig {
       initialSvOperationsSwitchOverTimes: Option[Map[String, CantonTimestamp]] = Some(
         SwitchOverTimes.defaultSvOperationsSwitchOverTimes
       ),
-      initialProtocolVersion: ProtocolVersion = ProtocolVersion.v37,
+      initialProtocolVersion: ProtocolVersion = ProtocolVersion.v38,
       initialGovernanceLockConfig: Option[InitialGovernanceLockConfig] = None,
   ) extends SvOnboardingConfig
 

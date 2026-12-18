@@ -88,7 +88,7 @@ class LsuIntegrationTest
     SynchronizerUpgradeUtil.migrationDumpDir.delete(swallowIOExceptions = true)
   }
 
-  private val successorPv = ProtocolVersion.v38
+  private val successorPv = lsuSuccessorProtocolVersion
 
   // Narrower than the defaults (e.g., we remove EcSecp256k1)
   // but covers all keys used in this test (sv-4 uses MlDsa65)
@@ -112,6 +112,7 @@ class LsuIntegrationTest
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
       .simpleTopology4Svs(this.getClass.getSimpleName)
+      .withProtocolVersion(lsuInitialProtocolVersion)
       .unsafeWithSequencerAvailabilityDelay(NonNegativeFiniteDuration.ofSeconds(5))
       .addConfigTransforms((_, config) => {
         ConfigTransforms
@@ -255,7 +256,7 @@ class LsuIntegrationTest
   }
 
   "cancel a scheduled logical synchronizer upgrade" in { implicit env =>
-    initDso(includeLocal = false)
+    initDso(includeLocal = false, startSvsSequentially = true)
     startAllSync(aliceValidatorBackend, splitwellValidatorBackend)
 
     val topologyFreezeTime = CantonTimestamp.now()
@@ -419,7 +420,7 @@ class LsuIntegrationTest
       )
       // restart to clear any caches
       allNodes.par.foreach(_.stop())
-      initDso(includeLocal = false)
+      initDso(includeLocal = false, startSvsSequentially = true)
       startAllSync(aliceValidatorBackend, splitwellValidatorBackend)
       actAndCheck("Create some transaction history", sv1WalletClient.tap(1337))(
         "Wallet balance is updated",

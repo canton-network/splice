@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import {
   Box,
@@ -384,7 +383,7 @@ const VoteRow: React.FC<VoteRowProps> = React.memo(props => {
 
   return (
     <TableRow
-      onClick={() => navigate(`/governance/proposals/${contractId}`)}
+      onClick={() => void navigate(`/governance/proposals/${contractId}`)}
       sx={{
         display: 'grid',
         gridTemplateColumns: gridTemplate,
