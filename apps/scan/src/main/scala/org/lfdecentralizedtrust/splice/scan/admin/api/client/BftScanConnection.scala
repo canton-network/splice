@@ -35,9 +35,8 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   HoldingsSummaryRequestV1,
   HoldingsSummaryResponse,
   HoldingsSummaryResponseV1,
-  DsoRulesAvailability,
+  BackfilledStoreAvailability,
   MigrationSchedule,
-  VotesAvailability,
 }
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftScanConnection.{
   BftCallConfig,
@@ -509,8 +508,8 @@ class BftScanConnection(
         connectionMetrics,
         retryProvider,
         logger,
-        hasData =
-          _.getVotesAvailability(before.recordTime).map(BftScanConnection.votesAvailability),
+        hasData = _.getVotesAvailability(before.recordTime)
+          .map(BftScanConnection.backfilledStoreAvailability),
         getData = _.getVotesBefore(before, count),
         endpoint = "getVotesBefore",
         callConfig = BftCallConfig.default(scanList.scanConnections),
@@ -531,8 +530,8 @@ class BftScanConnection(
         connectionMetrics,
         retryProvider,
         logger,
-        hasData =
-          _.getDsoRulesAvailability(before.recordTime).map(BftScanConnection.dsoRulesAvailability),
+        hasData = _.getDsoRulesAvailability(before.recordTime)
+          .map(BftScanConnection.backfilledStoreAvailability),
         getData = _.getDsoRulesBefore(before, count),
         endpoint = "getDsoRulesBefore",
         callConfig = BftCallConfig.default(scanList.scanConnections),
@@ -1181,22 +1180,16 @@ class BftScanConnection(
 
 object BftScanConnection {
 
-  /** A peer whose own vote results are still being backfilled counts as "never": it has no
+  /** A peer whose own store is still being backfilled counts as "never": it has no
     * finer-grained progress to report, so there is nothing to usefully wait on with this peer.
     */
-  def votesAvailability(availability: VotesAvailability): DataAvailabilityResponse =
+  def backfilledStoreAvailability(
+      availability: BackfilledStoreAvailability
+  ): DataAvailabilityResponse =
     availability match {
-      case VotesAvailability.members.Available => DataAvailabilityResponse.Available
-      case VotesAvailability.members.Ingesting => DataAvailabilityResponse.NotYet
-      case VotesAvailability.members.Backfilling => DataAvailabilityResponse.Never
-    }
-
-  /** Like [[votesAvailability]]. */
-  def dsoRulesAvailability(availability: DsoRulesAvailability): DataAvailabilityResponse =
-    availability match {
-      case DsoRulesAvailability.members.Available => DataAvailabilityResponse.Available
-      case DsoRulesAvailability.members.Ingesting => DataAvailabilityResponse.NotYet
-      case DsoRulesAvailability.members.Backfilling => DataAvailabilityResponse.Never
+      case BackfilledStoreAvailability.members.Available => DataAvailabilityResponse.Available
+      case BackfilledStoreAvailability.members.Ingesting => DataAvailabilityResponse.NotYet
+      case BackfilledStoreAvailability.members.Backfilling => DataAvailabilityResponse.Never
     }
 
   def dataAvailability(response: GetBulkObjectsProgressResponse): DataAvailabilityResponse =

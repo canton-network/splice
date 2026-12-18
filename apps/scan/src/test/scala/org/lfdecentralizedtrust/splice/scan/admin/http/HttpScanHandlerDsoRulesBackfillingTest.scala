@@ -179,10 +179,10 @@ class HttpScanHandlerDsoRulesBackfillingTest extends AnyWordSpec with BaseTest {
       forAll(
         Table(
           ("backfilled", "ingested", "expected"),
-          (false, false, definitions.DsoRulesAvailability.Backfilling),
-          (false, true, definitions.DsoRulesAvailability.Backfilling),
-          (true, false, definitions.DsoRulesAvailability.Ingesting),
-          (true, true, definitions.DsoRulesAvailability.Available),
+          (false, false, definitions.BackfilledStoreAvailability.Backfilling),
+          (false, true, definitions.BackfilledStoreAvailability.Backfilling),
+          (true, false, definitions.BackfilledStoreAvailability.Ingesting),
+          (true, true, definitions.BackfilledStoreAvailability.Available),
         )
       ) { (backfilled, ingested, expected) =>
         val (h, _) = handler(

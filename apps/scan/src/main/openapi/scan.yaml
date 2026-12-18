@@ -3849,18 +3849,16 @@ components:
         - availability
       properties:
         availability:
-          $ref: "#/components/schemas/VotesAvailability"
+          $ref: "#/components/schemas/BackfilledStoreAvailability"
 
-    VotesAvailability:
+    BackfilledStoreAvailability:
       type: string
       description: |
-        Whether this Scan holds all vote results before the requested record time.
-        "available": it does.
-        "ingesting": not yet. Its vote results are fully backfilled, but its own ingestion has not
-        reached the requested record time yet, or it has not yet converted all its vote results to
-        the current format; it will answer "available" once it has.
-        "backfilling": its own vote results are not fully backfilled yet, so it does not know
-        whether earlier vote results exist, and must not be used as a source for backfilling.
+        Whether this Scan can serve all items of a backfilled store before the requested record time.
+        "available": it can.
+        "ingesting": not yet, but it expects to be able to soon, without the help of other Scans.
+        "backfilling": it does not have all of them, and will not until it has fetched them from
+        other Scans. It must not be used as a source for backfilling.
       enum:
         - "available"
         - "ingesting"
@@ -3943,21 +3941,7 @@ components:
         - availability
       properties:
         availability:
-          $ref: "#/components/schemas/DsoRulesAvailability"
-
-    DsoRulesAvailability:
-      type: string
-      description: |
-        Whether this Scan holds all DsoRules contracts created before the requested record time.
-        "available": it does.
-        "ingesting": not yet. Its DsoRules contracts are fully backfilled, but its own ingestion has not
-        reached the requested record time yet; it will answer "available" once it has.
-        "backfilling": its own DsoRules contracts are not fully backfilled yet, so it does not know
-        whether earlier ones exist, and must not be used as a source for backfilling.
-      enum:
-        - "available"
-        - "ingesting"
-        - "backfilling"
+          $ref: "#/components/schemas/BackfilledStoreAvailability"
 
     GetDsoRulesBeforeResponse:
       type: object

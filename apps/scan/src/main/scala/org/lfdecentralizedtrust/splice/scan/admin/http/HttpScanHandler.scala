@@ -2653,48 +2653,36 @@ class HttpScanHandler(
     */
   private def votesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[definitions.VotesAvailability] =
+  ): Future[definitions.BackfilledStoreAvailability] =
     for {
       backfilled <- votesStore.isBackfillingComplete()
       transcoded <- votesStore.isTranscodingComplete()
-    } yield backfilledStoreAvailability(backfilled, before)(
-      backfilling = definitions.VotesAvailability.Backfilling,
-      ingesting = definitions.VotesAvailability.Ingesting,
-      available = definitions.VotesAvailability.Available,
-    ) match {
-      case definitions.VotesAvailability.Available if !transcoded =>
-        definitions.VotesAvailability.Ingesting
+    } yield backfilledStoreAvailability(backfilled, before) match {
+      case definitions.BackfilledStoreAvailability.Available if !transcoded =>
+        definitions.BackfilledStoreAvailability.Ingesting
       case availability => availability
     }
 
   /** Whether this Scan holds all DsoRules created before `before`, see [[backfilledStoreAvailability]]. */
   private def dsoRulesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[definitions.DsoRulesAvailability] =
-    dsoRulesStore
-      .isBackfillingComplete()
-      .map(
-        backfilledStoreAvailability(_, before)(
-          backfilling = definitions.DsoRulesAvailability.Backfilling,
-          ingesting = definitions.DsoRulesAvailability.Ingesting,
-          available = definitions.DsoRulesAvailability.Available,
-        )
-      )
+  ): Future[definitions.BackfilledStoreAvailability] =
+    dsoRulesStore.isBackfillingComplete().map(backfilledStoreAvailability(_, before))
 
   /** Whether this Scan holds all rows of a store that is ingested together with the ACS store and backfilled
     * separately, before `before`: its own backfilling must be complete (for the rows before its first ingested
     * one), and its ingestion must have reached `before` (for the rows after it). It is the progress of the
     * ACS store that counts, not the progress of the update history.
     */
-  private def backfilledStoreAvailability[A](
+  private def backfilledStoreAvailability(
       backfillingComplete: Boolean,
       before: CantonTimestamp,
-  )(backfilling: A, ingesting: A, available: A): A = {
+  ): definitions.BackfilledStoreAvailability = {
     val acsStore = store.multiDomainAcsStore
-    if (!backfillingComplete) backfilling
+    if (!backfillingComplete) definitions.BackfilledStoreAvailability.Backfilling
     else if (acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before))
-      available
-    else ingesting
+      definitions.BackfilledStoreAvailability.Available
+    else definitions.BackfilledStoreAvailability.Ingesting
   }
 
   override def getVotesBackfillingStatus(
@@ -2724,7 +2712,7 @@ class HttpScanHandler(
       )
       val limit = PageLimit.tryCreate(body.count)
       votesAvailability(before.recordTime).flatMap {
-        case definitions.VotesAvailability.Available =>
+        case definitions.BackfilledStoreAvailability.Available =>
           votesStore
             .listBackfillPage(before, limit)
             .map(rows =>
@@ -2807,7 +2795,7 @@ class HttpScanHandler(
       )
       val limit = PageLimit.tryCreate(body.count)
       dsoRulesAvailability(before.recordTime).flatMap {
-        case definitions.DsoRulesAvailability.Available =>
+        case definitions.BackfilledStoreAvailability.Available =>
           dsoRulesStore
             .listBackfillPage(before, limit)
             .map(rows =>

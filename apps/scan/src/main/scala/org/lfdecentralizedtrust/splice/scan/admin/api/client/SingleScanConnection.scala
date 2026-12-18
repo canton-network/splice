@@ -561,7 +561,7 @@ class SingleScanConnection private[client] (
 
   def getVotesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[definitions.VotesAvailability] =
+  ): Future[definitions.BackfilledStoreAvailability] =
     runHttpCmd(config.adminApi.url, HttpScanAppClient.GetVotesBackfillingStatus(before))
 
   override def getVotesBefore(
@@ -575,7 +575,7 @@ class SingleScanConnection private[client] (
 
   def getDsoRulesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[definitions.DsoRulesAvailability] =
+  ): Future[definitions.BackfilledStoreAvailability] =
     runHttpCmd(config.adminApi.url, HttpScanAppClient.GetDsoRulesBackfillingStatus(before))
 
   override def getDsoRulesBefore(

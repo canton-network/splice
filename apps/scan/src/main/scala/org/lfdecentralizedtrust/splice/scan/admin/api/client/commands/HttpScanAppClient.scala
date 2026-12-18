@@ -1544,7 +1544,7 @@ object HttpScanAppClient {
   case class GetVotesBackfillingStatus(before: CantonTimestamp)
       extends InternalBaseCommand[
         http.GetVotesBackfillingStatusResponse,
-        definitions.VotesAvailability,
+        definitions.BackfilledStoreAvailability,
       ] {
     override def submitRequest(
         client: http.ScanClient,
@@ -1609,7 +1609,7 @@ object HttpScanAppClient {
   case class GetDsoRulesBackfillingStatus(before: CantonTimestamp)
       extends InternalBaseCommand[
         http.GetDsoRulesBackfillingStatusResponse,
-        definitions.DsoRulesAvailability,
+        definitions.BackfilledStoreAvailability,
       ] {
     override def submitRequest(
         client: http.ScanClient,

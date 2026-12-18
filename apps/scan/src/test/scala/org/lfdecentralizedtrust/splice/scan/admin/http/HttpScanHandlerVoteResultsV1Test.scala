@@ -398,11 +398,11 @@ class HttpScanHandlerVoteResultsV1Test extends AnyWordSpec with BaseTest {
       forAll(
         Table(
           ("backfilled", "transcoded", "ingested", "expected"),
-          (false, true, true, definitions.VotesAvailability.Backfilling),
-          (false, false, false, definitions.VotesAvailability.Backfilling),
-          (true, true, false, definitions.VotesAvailability.Ingesting),
-          (true, false, true, definitions.VotesAvailability.Ingesting),
-          (true, true, true, definitions.VotesAvailability.Available),
+          (false, true, true, definitions.BackfilledStoreAvailability.Backfilling),
+          (false, false, false, definitions.BackfilledStoreAvailability.Backfilling),
+          (true, true, false, definitions.BackfilledStoreAvailability.Ingesting),
+          (true, false, true, definitions.BackfilledStoreAvailability.Ingesting),
+          (true, true, true, definitions.BackfilledStoreAvailability.Available),
         )
       ) { (backfilled, transcoded, ingested, expected) =>
         val (h, _) = handler(
