@@ -1,0 +1,9 @@
+{
+  "custom": false,
+  "id": "",
+  "inputs": {},
+  "name": "multi-validator-0",
+  "provider": "",
+  "transforms": [],
+  "type": "canton:network:Deployment"
+}

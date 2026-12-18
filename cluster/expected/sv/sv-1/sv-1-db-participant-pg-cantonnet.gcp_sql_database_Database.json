@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "name": "cantonnet"
+  },
+  "name": "sv-1-db-participant-pg-cantonnet",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:sql/database:Database"
+}

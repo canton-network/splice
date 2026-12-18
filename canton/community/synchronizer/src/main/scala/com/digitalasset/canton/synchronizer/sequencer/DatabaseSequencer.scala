@@ -13,8 +13,14 @@ import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, NonNegativeL
 import com.digitalasset.canton.crypto.SynchronizerCryptoClient
 import com.digitalasset.canton.data.{CantonTimestamp, SynchronizerSuccessor}
 import com.digitalasset.canton.error.CantonBaseError
-import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, LifeCycle}
-import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, TracedLogger}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.lifecycle.{
+  FlagCloseable,
+  FutureUnlessShutdown,
+  HasCloseContext,
+  LifeCycle,
+}
+import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.metrics.MetricsHelper
 import com.digitalasset.canton.resource.{DbExceptionRetryPolicy, Storage}
 import com.digitalasset.canton.scheduler.PruningScheduler
@@ -38,6 +44,7 @@ import com.digitalasset.canton.synchronizer.sequencer.errors.{
 }
 import com.digitalasset.canton.synchronizer.sequencer.store.SequencerStore.SequencerPruningResult
 import com.digitalasset.canton.synchronizer.sequencer.store.{
+  MemberLifeCycleStatus,
   PayloadId,
   SequencerMemberId,
   SequencerMemberValidator,
@@ -64,10 +71,9 @@ import com.digitalasset.canton.topology.transaction.{
 import com.digitalasset.canton.topology.{Member, SequencerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.tracing.TraceContext.withNewTraceContext
-import com.digitalasset.canton.util.FutureUtil.doNotAwait
-import com.digitalasset.canton.util.Thereafter.syntax.*
+import com.digitalasset.canton.util.EitherTUtil
 import com.digitalasset.canton.util.retry.Pause
-import com.digitalasset.canton.util.{EitherTUtil, ErrorUtil}
+import com.digitalasset.canton.util.signalling.EventSignaller
 import com.digitalasset.canton.version.ProtocolVersion
 import com.google.common.annotations.VisibleForTesting
 import io.opentelemetry.api.trace.Tracer
@@ -77,84 +83,21 @@ import org.slf4j.event.Level
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
 
-object DatabaseSequencer {
-
-  /** Creates a single instance of a database sequencer. */
-  def single(
-      config: DatabaseSequencerConfig,
-      initialState: Option[SequencerInitialState],
-      timeouts: ProcessingTimeout,
-      storage: Storage,
-      sequencerStore: SequencerStore,
-      lsuSequencingBounds: Option[LsuSequencingBounds],
-      drSequencingTimeUpperBound: Option[DisasterRecoverySequencingTimeUpperBound],
-      clock: Clock,
-      topologyClientMember: Member,
-      cryptoApi: SynchronizerCryptoClient,
-      metrics: SequencerMetrics,
-      loggerFactory: NamedLoggerFactory,
-  )(implicit
-      ec: ExecutionContext,
-      tracer: Tracer,
-      actorMaterializer: Materializer,
-  ): DatabaseSequencer = {
-
-    val logger = TracedLogger(DatabaseSequencer.getClass, loggerFactory)
-
-    ErrorUtil.requireArgument(
-      !config.highAvailabilityEnabled,
-      "Single database sequencer creation must not have HA enabled",
-    )(ErrorLoggingContext.fromTracedLogger(logger)(TraceContext.empty))
-
-    new DatabaseSequencer(
-      SequencerWriterStoreFactory.singleInstance,
-      sequencerStore,
-      config,
-      initialState,
-      TotalNodeCountValues.SingleSequencerTotalNodeCount,
-      new LocalSequencerStateEventSignaller(
-        timeouts,
-        loggerFactory,
-      ),
-      None,
-      None,
-      timeouts,
-      storage,
-      None,
-      None,
-      clock,
-      topologyClientMember,
-      cryptoApi,
-      metrics,
-      loggerFactory,
-      blockSequencerMode = false,
-      lsuSequencingBounds = lsuSequencingBounds,
-      drSequencingTimeUpperBound = drSequencingTimeUpperBound,
-      rateLimitManagerO = None,
-      disableSubmissionChecksForTesting = false,
-    )
-  }
-}
-
 class DatabaseSequencer(
     writerStorageFactory: SequencerWriterStoreFactory,
     sequencerStore: SequencerStore,
     config: DatabaseSequencerConfig,
-    initialState: Option[SequencerInitialState],
     totalNodeCount: PositiveInt,
-    eventSignaller: EventSignaller,
+    eventSignaller: EventSignaller[SequencerMemberId, Unit],
     keepAliveInterval: Option[NonNegativeFiniteDuration],
-    onlineSequencerCheckConfig: Option[OnlineSequencerCheckConfig],
     override protected val timeouts: ProcessingTimeout,
     storage: Storage,
-    exclusiveStorage: Option[Storage],
     health: Option[SequencerHealthConfig],
     clock: Clock,
     topologyClientMember: Member,
     cryptoApi: SynchronizerCryptoClient,
     metrics: SequencerMetrics,
     loggerFactory: NamedLoggerFactory,
-    blockSequencerMode: Boolean,
     lsuSequencingBounds: Option[LsuSequencingBounds],
     drSequencingTimeUpperBound: Option[DisasterRecoverySequencingTimeUpperBound],
     rateLimitManagerO: Option[SequencerRateLimitManager],
@@ -169,15 +112,11 @@ class DatabaseSequencer(
       lsuSequencingBounds,
       disableSubmissionChecksForTesting,
     )
-    with FlagCloseable {
+    with FlagCloseable
+    with HasCloseContext {
 
   private val psid = cryptoApi.psid
   private val protocolVersion: ProtocolVersion = psid.protocolVersion
-
-  require(
-    blockSequencerMode || config.writer.eventWriteMaxConcurrency == 1,
-    "The database sequencer must be configured with writer.event-write-max-concurrency = 1",
-  )
 
   private val writer = SequencerWriter(
     config.writer,
@@ -192,22 +131,15 @@ class DatabaseSequencer(
     eventSignaller,
     protocolVersion,
     loggerFactory,
-    blockSequencerMode,
     lsuSequencingBounds,
     drSequencingTimeUpperBound,
     metrics,
   )
 
-  private lazy val storageForAdminChanges: Storage = exclusiveStorage.getOrElse(
-    storage // no exclusive storage in non-ha setups
-  )
-
   override val pruningScheduler: Option[PruningScheduler] =
-    pruningSchedulerBuilder.map(_(storageForAdminChanges))
+    pruningSchedulerBuilder.map(_(storage))
 
-  override def adminStatus: SequencerAdminStatus = SequencerAdminStatus(
-    storageForAdminChanges.isActive
-  )
+  override def adminStatus: SequencerAdminStatus = SequencerAdminStatus(storage.isActive)
 
   @VisibleForTesting
   private[canton] val store = writer.generalStore
@@ -220,56 +152,16 @@ class DatabaseSequencer(
   withNewTraceContext("db_sequencer_start") { implicit traceContext =>
     timeouts.unbounded.await(s"Waiting for sequencer writer to fully start")(
       writer
-        .startOrLogError(initialState, resetWatermarkTo)
+        .startOrLogError(resetWatermarkTo)
         .onShutdown(logger.info("Sequencer writer not started due to shutdown"))
     )
 
     pruningScheduler.foreach(ps =>
       // default wait should be enough since scheduler start only involves single database access
-      timeouts.default.await(
+      timeouts.default.awaitUS(
         s"Waiting for pruning scheduler to start",
         logFailing = Level.INFO.some, // in case we're shutting down at start-up
-      )(
-        ps.start()
-      )
-    )
-  }
-
-  // periodically run the call to mark lagging sequencers as offline
-  private def periodicallyMarkLaggingSequencersOffline(
-      checkInterval: NonNegativeFiniteDuration,
-      offlineCutoffDuration: NonNegativeFiniteDuration,
-  ): Unit = {
-    def schedule(): Unit = {
-      val _ = clock.scheduleAfter(_ => markOffline(), checkInterval.unwrap)
-    }
-
-    def markOfflineF()(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] = {
-      val cutoffTime = clock.now.minus(offlineCutoffDuration.unwrap)
-      logger.trace(s"Marking sequencers with watermarks earlier than [$cutoffTime] as offline")
-
-      sequencerStore.markLaggingSequencersOffline(cutoffTime)
-    }
-
-    def markOffline(): Unit = withNewTraceContext("mark_offline") { implicit traceContext =>
-      doNotAwait(
-        synchronizeWithClosing(functionFullName)(markOfflineF().thereafter { _ =>
-          // schedule next marking sequencers as offline regardless of outcome
-          schedule()
-        }).onShutdown {
-          logger.debug("Skipping scheduling next offline sequencer check due to shutdown")
-        },
-        "Marking lagging sequencers as offline failed",
-      )
-    }
-
-    schedule()
-  }
-
-  onlineSequencerCheckConfig.foreach { config =>
-    periodicallyMarkLaggingSequencersOffline(
-      config.onlineCheckInterval.toInternal,
-      config.offlineDuration.toInternal,
+      )(ps.start())
     )
   }
 
@@ -291,14 +183,15 @@ class DatabaseSequencer(
   ): FutureUnlessShutdown[Boolean] =
     sequencerStore.lookupMember(member).map(_.isDefined)
 
-  override def isEnabled(
+  override def isActive(
       member: Member
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Boolean] =
     sequencerStore.lookupMember(member).map {
-      case Some(registeredMember) => registeredMember.enabled
+      case Some(registeredMember) =>
+        registeredMember.status == MemberLifeCycleStatus.Active
       case None =>
         logger.warn(
-          s"Attempted to check if member $member is enabled but they are not registered"
+          s"Attempted to check if member $member is active but they are not registered"
         )
         false
     }
@@ -523,7 +416,6 @@ class DatabaseSequencer(
     LifeCycle.close(
       () => super.onClosed(),
       () => pruningScheduler foreach (LifeCycle.close(_)(logger)),
-      () => exclusiveStorage foreach (LifeCycle.close(_)(logger)),
       writer,
       reader,
       eventSignaller,
@@ -531,7 +423,11 @@ class DatabaseSequencer(
       cryptoApi,
     )(logger)
 
-  override def trafficStatus(members: Seq[Member], selector: TimestampSelector)(implicit
+  override def trafficStatus(
+      members: Seq[Member],
+      selector: TimestampSelector,
+      includeOnboardingMembers: Boolean,
+  )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, TrafficControlError, SequencerTrafficStatus] =
     throw new UnsupportedOperationException(
@@ -593,7 +489,6 @@ class DatabaseSequencer(
       "Traffic control is not supported by the database sequencer"
     )
 
-  // TODO(#26430) Make LSU work with DB sequencer
   override def performLsuSequencingTest(mediatorGroupRecipient: MediatorGroupRecipient)(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, CantonBaseError, Unit] =
@@ -601,7 +496,6 @@ class DatabaseSequencer(
       "LSU sanity check is not supported by the database sequencer"
     )
 
-  // TODO(#26430) Make LSU work with DB sequencer
   override def handleLsuSequencerConnectionSuccessor(
       successor: TopologyTransaction[TopologyChangeOp, LsuSequencerConnectionSuccessor]
   )(implicit

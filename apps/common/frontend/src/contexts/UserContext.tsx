@@ -3,7 +3,7 @@
 import { onAuthExpired } from '@canton-network/splice-common-frontend-utils';
 import { User } from 'oidc-client-ts';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AuthState, useAuth } from 'react-oidc-context';
+import { AuthContext, AuthState } from 'react-oidc-context';
 
 import {
   AuthConfig,
@@ -21,22 +21,16 @@ interface UserState {
   isAuthenticated: boolean;
   oidcAuthState?: AuthState;
 
-  loginWithSst: (id: string, secret: string, audience: string, scope?: string) => void;
+  loginWithSst: (id: string, secret: string, audience: string, scope?: string) => Promise<void>;
   loginWithOidc: () => void;
   logout: () => void;
 }
 
 export const UserContext = React.createContext<UserState | undefined>(undefined);
 
-// useAuth hook throws an error if used without a parent AuthProvider context,
-// which is OK if the app supports only a hs-256-unsafe auth config
-const useAuthSafe = () => {
-  try {
-    return useAuth();
-  } catch {
-    return undefined;
-  }
-};
+// The react-oidc-context useAuth hook complains used without a parent AuthProvider context,
+// which is OK if the app supports only a hs-256-unsafe auth config, so we read the context directly instead.
+const useAuthSafe = () => useContext(AuthContext);
 
 const SESSION_STORAGE_KEY = 'canton.network.wallet.userid';
 
@@ -94,29 +88,32 @@ export const UserProvider: React.FC<{
       const state = { redirectTo: window.location.href.replace(window.location.origin, '') };
       // We store the user id in localStorage. If it really was cleared
       // users should get a chance to login as a different user.
-      auth.signinRedirect({ prompt: 'login', state });
+      void auth.signinRedirect({ prompt: 'login', state });
     }
   };
 
-  const signoutInFlight = useRef(false);
+  const signoutInFlightRef = useRef(false);
 
   const signoutFromIdp = useCallback(() => {
     if (auth === undefined || !auth.isAuthenticated) return;
-    auth.removeUser().finally(() => {
-      window.location.href = window.location.origin;
-    });
+    auth
+      .removeUser()
+      .catch(e => console.warn('Failed to remove user on signout', e))
+      .finally(() => {
+        window.location.href = window.location.origin;
+      });
   }, [auth]);
 
   const signoutOnExpiry = useCallback(() => {
-    if (signoutInFlight.current) return;
-    signoutInFlight.current = true;
+    if (signoutInFlightRef.current) return;
+    signoutInFlightRef.current = true;
     signoutFromIdp();
   }, [signoutFromIdp]);
 
   useEffect(() => onAuthExpired(signoutOnExpiry), [signoutOnExpiry]);
 
   useEffect(() => {
-    async function f(user: User) {
+    function f(user: User) {
       const { access_token } = user;
       const access_token_sub = tryDecodeTokenSub(access_token);
 
@@ -134,13 +131,13 @@ export const UserProvider: React.FC<{
       const storedUserId = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
       const secret = getHs256UnsafeSecret(authConf);
       if (storedUserId) {
-        loginWithSst(storedUserId, secret, authConf.token_audience, authConf.token_scope);
+        void loginWithSst(storedUserId, secret, authConf.token_audience, authConf.token_scope);
       }
     } else if (testAuthConf) {
       const storedUserId = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
       const secret = testAuthConf.secret;
       if (storedUserId) {
-        loginWithSst(storedUserId, secret, authConf.token_audience, authConf.token_scope);
+        void loginWithSst(storedUserId, secret, authConf.token_audience, authConf.token_scope);
       }
     }
   }, [auth, authConf, authMethod, loginWithSst, testAuthConf]);

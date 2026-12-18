@@ -16,6 +16,8 @@ import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequiremen
 import org.lfdecentralizedtrust.splice.store.db.SplicePostgresTest
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import com.daml.metrics.api.noop.NoOpMetricsFactory
+import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 
 import scala.concurrent.Future
 
@@ -34,7 +36,7 @@ class DbAppActivityRecordStoreTest
         (store, historyId) <- newStore()
         verdictRowId <- insertVerdictRow(historyId, CantonTimestamp.now(), "update-1")
 
-        record = AppActivityRecordT(
+        record = AppAndAssetActivityRecordT(
           verdictRowId = verdictRowId,
           roundNumber = roundNumber,
           appProviderParties = Seq("app1::provider", "app2::provider"),
@@ -150,6 +152,7 @@ class DbAppActivityRecordStoreTest
         countAfter shouldBe (countBefore + 1)
       }
     }
+
   }
 
   "insertVerdictsWithAppActivityRecords" should {
@@ -160,7 +163,11 @@ class DbAppActivityRecordStoreTest
         baseTs = CantonTimestamp.now()
 
         verdict1 = mkVerdict(verdictStore, "update-combined-1", baseTs)
-        verdict2 = mkVerdict(verdictStore, "update-combined-2", baseTs.plusSeconds(1L))
+        verdict2 = mkVerdict(
+          verdictStore,
+          "update-combined-2",
+          baseTs.plusSeconds(1L),
+        )
 
         appActivityRecords = Seq(
           baseTs -> mkRecord(0L, 10L, Seq("app1::provider"), Seq(100L)),
@@ -210,7 +217,9 @@ class DbAppActivityRecordStoreTest
 
         // First batch with activity records creates the meta row
         _ <- verdictStore.insertVerdictsWithAppActivityRecords(
-          NonEmptyList.of(mkVerdict(verdictStore, "update-mono-1", baseTs) -> noViews),
+          NonEmptyList.of(
+            mkVerdict(verdictStore, "update-mono-1", baseTs) -> noViews
+          ),
           Seq(baseTs -> mkRecord(0L, 10L, Seq("app1::provider"), Seq(100L))),
           hasTrafficSummaries = true,
           firstActiveRoundO = Some(10L),
@@ -219,7 +228,11 @@ class DbAppActivityRecordStoreTest
         // A later batch without activity records still advances the round
         _ <- verdictStore.insertVerdictsWithAppActivityRecords(
           NonEmptyList.of(
-            mkVerdict(verdictStore, "update-mono-2", baseTs.plusSeconds(1L)) -> noViews
+            mkVerdict(
+              verdictStore,
+              "update-mono-2",
+              baseTs.plusSeconds(1L),
+            ) -> noViews
           ),
           Seq.empty,
           hasTrafficSummaries = true,
@@ -239,7 +252,9 @@ class DbAppActivityRecordStoreTest
         baseTs = CantonTimestamp.now()
 
         _ <- verdictStore.insertVerdictsWithAppActivityRecords(
-          NonEmptyList.of(mkVerdict(verdictStore, "update-no-meta", baseTs) -> noViews),
+          NonEmptyList.of(
+            mkVerdict(verdictStore, "update-no-meta", baseTs) -> noViews
+          ),
           Seq.empty,
           hasTrafficSummaries = true,
           firstActiveRoundO = Some(7L),
@@ -261,7 +276,9 @@ class DbAppActivityRecordStoreTest
         baseTs = CantonTimestamp.now()
 
         _ <- verdictStore.insertVerdictsWithAppActivityRecords(
-          NonEmptyList.of(mkVerdict(verdictStore, "update-no-meta", baseTs) -> noViews),
+          NonEmptyList.of(
+            mkVerdict(verdictStore, "update-no-meta", baseTs) -> noViews
+          ),
           Seq.empty,
           hasTrafficSummaries = false,
           lastArchivedRoundO = Some(7L),
@@ -282,7 +299,9 @@ class DbAppActivityRecordStoreTest
         baseTs = CantonTimestamp.now()
 
         _ <- verdictStore.insertVerdictsWithAppActivityRecords(
-          NonEmptyList.of(mkVerdict(verdictStore, "update-firstsv-2", baseTs) -> noViews),
+          NonEmptyList.of(
+            mkVerdict(verdictStore, "update-firstsv-2", baseTs) -> noViews
+          ),
           Seq.empty,
           hasTrafficSummaries = false,
         )
@@ -293,7 +312,11 @@ class DbAppActivityRecordStoreTest
         // A later batch with traffic summaries creates the meta row.
         _ <- verdictStore.insertVerdictsWithAppActivityRecords(
           NonEmptyList.of(
-            mkVerdict(verdictStore, "update-firstsv-3", baseTs.plusSeconds(1L)) -> noViews
+            mkVerdict(
+              verdictStore,
+              "update-firstsv-3",
+              baseTs.plusSeconds(1L),
+            ) -> noViews
           ),
           Seq.empty,
           hasTrafficSummaries = true,
@@ -342,8 +365,16 @@ class DbAppActivityRecordStoreTest
 
         // Three verdicts, but only the first and third have activity records
         verdict1 = mkVerdict(verdictStore, "update-with-1", baseTs)
-        verdict2 = mkVerdict(verdictStore, "update-without", baseTs.plusSeconds(1L))
-        verdict3 = mkVerdict(verdictStore, "update-with-2", baseTs.plusSeconds(2L))
+        verdict2 = mkVerdict(
+          verdictStore,
+          "update-without",
+          baseTs.plusSeconds(1L),
+        )
+        verdict3 = mkVerdict(
+          verdictStore,
+          "update-with-2",
+          baseTs.plusSeconds(2L),
+        )
 
         appActivityRecords = Seq(
           baseTs -> mkRecord(0L, 10L, Seq("app1::provider"), Seq(100L)),
@@ -418,7 +449,7 @@ class DbAppActivityRecordStoreTest
       val ts1 = CantonTimestamp.now()
       val ts2 = ts1.plusSeconds(1L)
       for {
-        (appStore, verdictStore) <- newStores()
+        (_, verdictStore) <- newStores()
         accepted = mkVerdict(
           verdictStore,
           updateId,
@@ -464,7 +495,7 @@ class DbAppActivityRecordStoreTest
       val ts1 = CantonTimestamp.now()
       val ts2 = ts1.plusSeconds(1L)
       for {
-        (appStore, verdictStore) <- newStores()
+        (_, verdictStore) <- newStores()
         rejected = mkVerdict(
           verdictStore,
           updateId,
@@ -1175,8 +1206,8 @@ class DbAppActivityRecordStoreTest
       roundNumber: Long,
       appProviderParties: Seq[String],
       appActivityWeights: Seq[Long],
-  ): AppActivityRecordT =
-    AppActivityRecordT(
+  ): AppAndAssetActivityRecordT =
+    AppAndAssetActivityRecordT(
       verdictRowId = verdictRowId,
       roundNumber = roundNumber,
       appProviderParties = appProviderParties,
@@ -1213,7 +1244,7 @@ class DbAppActivityRecordStoreTest
       storage.underlying.queryAndUpdate(
         store.ensureMetaDBIO(ingestionStart, lastArchivedRoundO, exitOnDowngrade = false),
         "test.ensureMeta",
-      )(implicitly, implicitly, _ => false)
+      )
     )
 
   private val testDomain = SynchronizerId.tryFromString("test::domain")
@@ -1230,19 +1261,25 @@ class DbAppActivityRecordStoreTest
   ): Future[(DbAppActivityRecordStore, Long)] = {
     val n = storeCounter.getAndIncrement()
     val participantId = mkParticipantId(s"activity-test-$n")
-    val updateHistory = new UpdateHistory(
-      storage,
-      migrationId,
-      s"app_activity_test_$n",
-      participantId,
-      dsoParty,
-      BackfillingRequirement.BackfillingNotRequired,
-      loggerFactory,
-      enableissue12777Workaround = true,
-      enableImportUpdateBackfill = false,
-      HistoryMetrics(NoOpMetricsFactory, migrationId),
-    )
-    updateHistory.ingestionSink.initialize().map { _ =>
+    for {
+      kvStore <- ScanKeyValueStore(dsoParty, participantId, storage, loggerFactory)
+      updateHistory <- UpdateHistory.create(
+        storage,
+        migrationId,
+        s"app_activity_test_$n",
+        StoreMemberId(participantId),
+        dsoParty,
+        BackfillingRequirement.BackfillingNotRequired,
+        internedStringStore(storage),
+        kvStore,
+        analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
+        loggerFactory,
+        enableImportUpdateBackfill = false,
+        HistoryMetrics(NoOpMetricsFactory, migrationId),
+        clock,
+      )
+      _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())
+    } yield {
       val store = new DbAppActivityRecordStore(
         storage,
         updateHistory,
@@ -1262,19 +1299,25 @@ class DbAppActivityRecordStoreTest
       isFirstSv: Boolean = false
   ): Future[(DbAppActivityRecordStore, DbScanVerdictStore)] = {
     val participantId = mkParticipantId("activity-test")
-    val updateHistory = new UpdateHistory(
-      storage,
-      migrationId,
-      "app_activity_combined_test",
-      participantId,
-      dsoParty,
-      BackfillingRequirement.BackfillingNotRequired,
-      loggerFactory,
-      enableissue12777Workaround = true,
-      enableImportUpdateBackfill = false,
-      HistoryMetrics(NoOpMetricsFactory, migrationId),
-    )
-    updateHistory.ingestionSink.initialize().map { _ =>
+    for {
+      kvStore <- ScanKeyValueStore(dsoParty, participantId, storage, loggerFactory)
+      updateHistory <- UpdateHistory.create(
+        storage,
+        migrationId,
+        "app_activity_combined_test",
+        StoreMemberId(participantId),
+        dsoParty,
+        BackfillingRequirement.BackfillingNotRequired,
+        internedStringStore(storage),
+        kvStore,
+        analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
+        loggerFactory,
+        enableImportUpdateBackfill = false,
+        HistoryMetrics(NoOpMetricsFactory, migrationId),
+        clock,
+      )
+      _ <- updateHistory.ingestionSink.initialize(mockLedgerConnection())
+    } yield {
       val appStore = new DbAppActivityRecordStore(
         storage.underlying,
         updateHistory,
@@ -1338,7 +1381,7 @@ class DbAppActivityRecordStoreTest
           ) returning row_id
         """.as[Long].head,
           "test.insertVerdictRow",
-        )(implicitly, implicitly, _ => false)
+        )
     )
   }
 

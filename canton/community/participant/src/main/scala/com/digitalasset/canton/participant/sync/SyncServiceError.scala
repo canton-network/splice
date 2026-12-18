@@ -3,7 +3,6 @@
 
 package com.digitalasset.canton.participant.sync
 
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.base.error.{
   Alarm,
   AlarmErrorCode,
@@ -13,7 +12,6 @@ import com.digitalasset.base.error.{
   Explanation,
   Resolution,
 }
-import com.digitalasset.canton.common.sequencer.grpc.SequencerInfoLoader.LoadSequencerEndpointInformationResult
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.error.CantonErrorGroups.ParticipantErrorGroup.SyncServiceErrorGroup
 import com.digitalasset.canton.error.CantonErrorGroups.ParticipantErrorGroup.TransactionErrorGroup.InjectionErrorGroup
@@ -33,6 +31,7 @@ import com.digitalasset.canton.topology.{ConfiguredPhysicalSynchronizerId, Physi
 import com.digitalasset.canton.util.ReassignmentTag.{Source, Target}
 import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.canton.{LedgerSubmissionId, LfPartyId, SynchronizerAlias}
+import com.digitalasset.nonempty.NonEmpty
 import com.google.rpc.status.Status
 import io.grpc.Status.Code
 import org.slf4j.event.Level
@@ -232,10 +231,10 @@ object SyncServiceError extends SyncServiceErrorGroup {
         "SYNC_SERVICE_BAD_CONNECTIVITY",
         ErrorCategory.InvalidGivenCurrentSystemStateOther,
       ) {
-    final case class Error(errors: Seq[LoadSequencerEndpointInformationResult.NotValid])(implicit
+    final case class Error(error: SynchronizerRegistryError)(implicit
         val loggingContext: ErrorLoggingContext
     ) extends CantonError.Impl(
-          cause = s"The provided sequencer connections are inconsistent: $errors."
+          cause = s"Failed to validate synchronizer connection: $error."
         )
         with SyncServiceError
   }
@@ -328,25 +327,6 @@ object SyncServiceError extends SyncServiceErrorGroup {
       val loggingContext: ErrorLoggingContext
   ) extends SyncServiceError
       with ParentCantonError[PruningServiceError]
-
-  @Explanation(
-    "This error is logged when a connected synchronizer is disconnected because the participant became passive."
-  )
-  @Resolution("Fail over to the active participant replica.")
-  object SyncServiceBecamePassive
-      extends ErrorCode(
-        "SYNC_SERVICE_BECAME_PASSIVE",
-        ErrorCategory.TransientServerFailure,
-      ) {
-
-    override def logLevel: Level = Level.WARN
-
-    final case class Error(synchronizerAlias: SynchronizerAlias)(implicit
-        val loggingContext: ErrorLoggingContext
-    ) extends CantonError.Impl(
-          cause = show"$synchronizerAlias disconnected because participant became passive."
-        )
-  }
 
   @Explanation(
     "This error is emitted when an operation is attempted such as repair that requires the synchronizers to be disconnected and clean."

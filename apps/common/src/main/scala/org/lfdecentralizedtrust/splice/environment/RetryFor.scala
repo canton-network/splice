@@ -13,7 +13,7 @@ import scala.concurrent.duration.*
   * for client calls, where a duplicate cannot resolve within the deduplication window, and
   * left off for automation, which retries and then finds its task stale.
   */
-final case class RetryFor private (
+final case class RetryFor(
     maxRetries: Int,
     initialDelay: FiniteDuration,
     maxDelay: Duration,
@@ -38,7 +38,8 @@ object RetryFor {
     * Retries a bounded number of times.
     */
   val WaitingOnInitDependency: RetryFor = RetryFor(
-    maxRetries = 120,
+    // TODO(#9051): Lower to 120 again once simtime tests no longer initialize the SV nodes one at a time.
+    maxRetries = 150,
     initialDelay = 200.millis,
     maxDelay = 5.seconds,
     resetRetriesAfter = None,

@@ -17,11 +17,13 @@ import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
 import com.digitalasset.canton.mediator.admin.v30.MediatorAdministrationServiceGrpc
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.sequencing.{
+  SequencerConnectionPenaltyConfig,
   SequencerConnection,
   SequencerConnectionPoolDelays,
   SequencerConnectionValidation,
   SequencerConnections,
   SubmissionRequestAmplification,
+  SubscriptionLivenessLimits,
 }
 import com.digitalasset.canton.topology.{MediatorId, NodeIdentity, PhysicalSynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
@@ -77,6 +79,7 @@ class MediatorAdminConnection(
       sequencerConnection: SequencerConnection,
       submissionRequestAmplification: SubmissionRequestAmplification,
       sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
+      subscriptionLivenessLimits: SubscriptionLivenessLimits,
   )(implicit traceContext: TraceContext): Future[Unit] =
     runCmd(
       MediatorAdministrationCommands.Initialize(
@@ -88,6 +91,8 @@ class MediatorAdminConnection(
           sequencerLivenessMargin = NonNegativeInt.zero,
           submissionRequestAmplification,
           sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
+          subscriptionLivenessLimits = subscriptionLivenessLimits,
+          sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
         ),
         SequencerConnectionValidation.ThresholdActive,
       )
@@ -114,6 +119,7 @@ class MediatorAdminConnection(
       sequencerConnection: SequencerConnection,
       submissionRequestAmplification: SubmissionRequestAmplification,
       sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
+      subscriptionLivenessLimits: SubscriptionLivenessLimits,
   )(implicit
       traceContext: TraceContext
   ): Future[Unit] =
@@ -126,6 +132,8 @@ class MediatorAdminConnection(
           sequencerLivenessMargin = NonNegativeInt.zero,
           submissionRequestAmplification,
           sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
+          subscriptionLivenessLimits = subscriptionLivenessLimits,
+          sequencerConnectionPenaltyConfig = SequencerConnectionPenaltyConfig.default,
         ),
         SequencerConnectionValidation.ThresholdActive,
       )

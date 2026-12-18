@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "network": "projects/da-cn-devnet/global/networks/default"
+  },
+  "name": "router-test-stack",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:compute/router:Router"
+}

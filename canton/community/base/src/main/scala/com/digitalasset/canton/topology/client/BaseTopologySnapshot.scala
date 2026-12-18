@@ -4,14 +4,12 @@
 package com.digitalasset.canton.topology.client
 
 import cats.syntax.functorFilter.*
-import com.daml.nonempty.NonEmpty
-import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.SigningKeysWithThreshold
 import com.digitalasset.canton.data.{CantonTimestamp, SynchronizerSuccessor}
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.protocol.{
-  DynamicSynchronizerParameters,
   DynamicSynchronizerParametersWithValidity,
   SequencingParametersWithValidity,
 }
@@ -26,7 +24,6 @@ import com.digitalasset.canton.topology.store.{
 import com.digitalasset.canton.topology.transaction.TopologyChangeOp.Replace
 import com.digitalasset.canton.topology.transaction.TopologyMapping.Code
 import com.digitalasset.canton.topology.transaction.{
-  HostingParticipant,
   LsuAnnouncement,
   MediatorSynchronizerState,
   OwnerToKeyMapping,
@@ -59,7 +56,9 @@ import com.digitalasset.canton.topology.{
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ErrorUtil
 import com.digitalasset.canton.util.ShowUtil.*
+import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.daml.lf.data.Ref.PackageId
+import com.digitalasset.nonempty.NonEmpty
 
 import scala.concurrent.ExecutionContext
 import scala.math.Ordered.orderingToOrdered
@@ -136,7 +135,6 @@ abstract class BaseTopologySnapshot(
       packages: Set[PackageId],
       ledgerTime: CantonTimestamp,
       vettedPackages: Map[PackageId, VettedPackage],
-      checkDependencyVetting: Boolean,
   )(implicit traceContext: TraceContext): UnknownOrUnvettedPackages = {
     def isValid(pkg: PackageId): Boolean =
       vettedPackages.get(pkg).exists(_.validAt(ledgerTime))
@@ -153,8 +151,7 @@ abstract class BaseTopologySnapshot(
       case Right(resolvedPackagesAndDependencies) =>
         UnknownOrUnvettedPackages.unvetted(
           participantId = participant,
-          packageIds = invalidPackages ++ resolvedPackagesAndDependencies
-            .packageIds(withDependencies = checkDependencyVetting)
+          packageIds = invalidPackages ++ resolvedPackagesAndDependencies.mainPackageIds
             .filterNot(isValid),
         )
     }
@@ -212,16 +209,18 @@ abstract class BaseTopologySnapshot(
 
   override private[client] def loadActiveParticipantsOf(
       party: PartyId,
+      view: BaseTopologySnapshot.HostingView,
       participantStates: Seq[ParticipantId] => FutureUnlessShutdown[
         Map[ParticipantId, ParticipantAttributes]
       ],
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[PartyInfo] =
-    loadBatchActiveParticipantsOf(Seq(party), participantStates).map(
+    loadBatchActiveParticipantsOf(Seq(party), view, participantStates).map(
       _.getOrElse(party, PartyInfo.EmptyPartyInfo)
     )
 
   override private[client] def loadBatchActiveParticipantsOf(
       parties: Seq[PartyId],
+      view: BaseTopologySnapshot.HostingView,
       loadParticipantStates: Seq[ParticipantId] => FutureUnlessShutdown[
         Map[ParticipantId, ParticipantAttributes]
       ],
@@ -267,12 +266,7 @@ abstract class BaseTopologySnapshot(
               val partyToParticipantMappings = collectLatestByType[PartyToParticipant](
                 storedTransactions,
                 TopologyMapping.Code.PartyToParticipant,
-              ).map { ptp =>
-                ptp.partyId -> (ptp.threshold, ptp.participants.map {
-                  case HostingParticipant(participantId, partyPermission, onboarding) =>
-                    participantId -> (partyPermission, onboarding)
-                }.toMap)
-              }.toMap
+              )
 
               // admin parties are implicitly defined by the fact that a participant is available on a synchronizer.
               // admin parties have the same UID as their participant
@@ -285,19 +279,14 @@ abstract class BaseTopologySnapshot(
             }
         }
         .getOrElse(
-          FutureUnlessShutdown.pure(
-            Map.empty[
-              PartyId,
-              (PositiveInt, Map[ParticipantId, (ParticipantPermission, Boolean)]),
-            ] -> Seq.empty
-          )
+          FutureUnlessShutdown.pure(Seq.empty[PartyToParticipant] -> Seq.empty[ParticipantId])
         )
-      (partyToParticipantMap, adminPartyParticipants) = partyData
+      (partyToParticipantMappings, adminPartyParticipants) = partyData
 
       // fetch all admin parties
-      participantIds = partyToParticipantMap.values.flatMap { case (_, participants) =>
-        participants.keys
-      }.toSeq ++ adminPartyParticipants
+      participantIds = partyToParticipantMappings.flatMap(
+        _.participantIds
+      ) ++ adminPartyParticipants
 
       participantToAttributesMap <- loadParticipantStates(participantIds)
 
@@ -305,41 +294,15 @@ abstract class BaseTopologySnapshot(
         .mapFilter(participantId =>
           participantToAttributesMap
             .get(participantId)
-            .map(attrs =>
-              // participant admin parties are never consortium parties
-              participantId.adminParty -> PartyInfo
-                .nonConsortiumPartyInfo(Map(participantId -> attrs))
-            )
+            .map(attrs => participantId.adminParty -> PartyInfo.forAdminParty(participantId, attrs))
         )
         .toMap
 
-      // In case the party->participant mapping contains participants missing from map returned
-      // by loadParticipantStates, filter out participants with "empty" permissions and transitively
-      // parties whose participants have all been filtered out this way.
-      // this can only affect participants that have left the synchronizer
       partiesToPartyInfos = {
-        val p2pMappings = partyToParticipantMap.toSeq.mapFilter {
-          case (partyId, (threshold, participantToPermissionsMap)) =>
-            val participantIdToAttribs = participantToPermissionsMap.toSeq.mapFilter {
-              case (participantId, (partyPermission, onboarding)) =>
-                participantToAttributesMap
-                  .get(participantId)
-                  .map { participantAttributes =>
-                    // Use the lower permission between party and the permission granted to the participant by the synchronizer
-                    val reducedPermission =
-                      ParticipantPermission.lowerOf(
-                        partyPermission,
-                        participantAttributes.permission,
-                      )
-                    participantId -> ParticipantAttributes(
-                      reducedPermission,
-                      participantAttributes.loginAfter,
-                      onboarding = onboarding,
-                    )
-                  }
-            }.toMap
-            if (participantIdToAttribs.isEmpty) None
-            else Some(partyId -> PartyInfo(threshold, participantIdToAttribs))
+        val p2pMappings = partyToParticipantMappings.mapFilter { mapping =>
+          PartyInfo
+            .fromMapping(mapping, participantToAttributesMap, view, psid.protocolVersion)
+            .map(mapping.partyId -> _)
         }.toMap
         // In case of conflicting mappings, the admin party takes higher precedence
         // Note that conflicts are prevented in TopologyMappingChecks.
@@ -492,37 +455,43 @@ abstract class BaseTopologySnapshot(
       participantsIdsWithCertificates.toSeq.mapFilter { pid =>
         val supportedFeatures =
           participantsWithCertificates.get(pid).toList.flatMap(_.featureFlags)
-        if (
-          synchronizerParametersState.parameters.onboardingRestriction.isRestricted && !participantSynchronizerPermissions
-            .contains(pid)
-        ) {
-          // 3a. If the synchronizer is restricted, we must have found a ParticipantSynchronizerPermission for the participants, otherwise
-          // the participants shouldn't have been able to onboard to the synchronizer in the first place.
-          // In case we don't find a ParticipantSynchronizerPermission, we don't return the participant with default permissions, but we skip it.
-          logger.warn(
-            s"Unable to find ParticipantSynchronizerPermission for participant $pid on synchronizer ${synchronizerParametersState.synchronizerId} with onboarding restrictions ${synchronizerParametersState.parameters.onboardingRestriction} at $referenceTime"
-          )
-          None
-        } else {
-          val permissions = participantSynchronizerPermissions
-            .getOrElse(
-              pid,
-              ParticipantSynchronizerPermission
-                .default(synchronizerParametersState.synchronizerId, pid),
-            )
-            .setDefaultLimitIfNotSet(
-              DynamicSynchronizerParameters.defaultParticipantSynchronizerLimits
-            )
-          // 3b. Apply default permissions/trust of submission/ordinary if missing participant synchronizer permission and
-          // grab rate limits from dynamic synchronizer parameters if not specified
-          Some(
-            pid -> ParticipantAttributes(
-              permissions.permission,
-              permissions.loginAfter,
+
+        val attributesO = participantSynchronizerPermissions.get(pid) match {
+          case None =>
+            def attributesWithDefault = ParticipantAttributes(
+              ParticipantPermission.Submission,
+              None,
               supportedFeatures,
             )
-          )
+            if (synchronizerParametersState.parameters.onboardingRestriction.isRestricted) {
+              if (psid.protocolVersion >= ProtocolVersion.v38) {
+                // 3a. If the synchronizer became restricted after the participant had been onboarded,
+                // the participant need not have a ParticipantSynchronizerPermission. Therefore, we return the default permissions in that case.
+                Some(attributesWithDefault)
+              } else {
+                // 3a. If the synchronizer is restricted, we must have found a ParticipantSynchronizerPermission for the participants, otherwise
+                // the participants shouldn't have been able to onboard to the synchronizer in the first place.
+                // In case we don't find a ParticipantSynchronizerPermission, we don't return the participant with default permissions, but we skip it.
+                logger.warn(
+                  s"Unable to find ParticipantSynchronizerPermission for participant $pid on synchronizer ${synchronizerParametersState.synchronizerId} with onboarding restrictions ${synchronizerParametersState.parameters.onboardingRestriction} at $referenceTime"
+                )
+                None
+              }
+            } else {
+              // 3b. Apply default permissions/trust of submission/ordinary if missing participant synchronizer permission and
+              // grab rate limits from dynamic synchronizer parameters if not specified
+              Some(attributesWithDefault)
+            }
+          case Some(permission) =>
+            Some(
+              ParticipantAttributes(
+                permission.permission,
+                permission.loginAfter,
+                supportedFeatures,
+              )
+            )
         }
+        attributesO.map(pid -> _)
       }.toMap
     }
 
@@ -657,7 +626,7 @@ abstract class BaseTopologySnapshot(
       filterUid = NonEmpty(Seq, psid.uid),
     ).map(
       _.collectOfMapping[LsuAnnouncement].result
-        .filter(_.mapping.successorSynchronizerId > psid)
+        .filter(_.mapping.successorSynchronizerId > psid.opaque)
         .toList match {
         case Nil => None
         case one :: Nil =>
@@ -692,5 +661,39 @@ abstract class BaseTopologySnapshot(
       )
     }
     result
+  }
+}
+
+object BaseTopologySnapshot {
+
+  /** How the hosts of a party are derived from the hosting states of its mapping entries.
+    *
+    * The mapping also lists participants that do not host the party yet (see
+    * `HostingState.canHost`), so the hosts are not simply the listed participants. In addition,
+    * while any entry is Freezing, the party is frozen. The two views differ only in how they treat
+    * a frozen party.
+    */
+  private[client] sealed trait HostingView extends Product with Serializable
+
+  private[client] object HostingView {
+
+    /** A frozen party has no hosts. Every consumer reads this view except the freeze-ignoring ones.
+      * Request processing thus treats a frozen party like any party without hosts and rejects the
+      * requests in which it is a stakeholder, without a freeze-specific check.
+      */
+    case object Default extends HostingView
+
+    /** A frozen party keeps its Onboarding and Active hosts.
+      *
+      * A freeze emits no Ledger API topology events. Hence, consumers that keep state over time and
+      * correct it only when such an event arrives must not see a frozen party as unhosted: during a
+      * freeze, a change outside the party's control (e.g. a co-stakeholder's hosting change or a
+      * commitment reinitialization) would drop the party's hosts from their state, and no event
+      * would restore them afterwards. These consumers are ACS commitments, which would then
+      * mismatch, and the reassignment stores' offboarding cleanup, which would mark an incomplete
+      * reassignment as complete. Legacy offline party replication also reads this view, so that it
+      * keeps working during a freeze.
+      */
+    case object IgnoringFreeze extends HostingView
   }
 }

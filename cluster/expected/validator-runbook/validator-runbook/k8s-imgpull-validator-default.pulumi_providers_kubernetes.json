@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "enableServerSideApply": "true"
+  },
+  "name": "k8s-imgpull-validator-default",
+  "provider": "",
+  "transforms": [],
+  "type": "pulumi:providers:kubernetes"
+}

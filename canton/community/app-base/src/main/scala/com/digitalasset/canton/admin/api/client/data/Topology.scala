@@ -3,7 +3,7 @@
 
 package com.digitalasset.canton.admin.api.client.data
 
-import cats.syntax.traverse.*
+import com.digitalasset.canton.admin.api.client.AdminApiResponseValidation
 import com.digitalasset.canton.admin.api.client.data.ListPartiesResult.ParticipantSynchronizers
 import com.digitalasset.canton.crypto.*
 import com.digitalasset.canton.data.CantonTimestamp
@@ -12,6 +12,7 @@ import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.topology.admin.v30
 import com.digitalasset.canton.topology.transaction.*
+import com.digitalasset.canton.validation.ProtoValidation
 
 final case class ListPartiesResult(
     partyResult: Party,
@@ -34,36 +35,49 @@ object ListPartiesResult {
       valueP: v30.ListPartiesResponse.Result.ParticipantSynchronizers.SynchronizerPermissions
   ): ParsingResult[SynchronizerPermission] =
     for {
-      synchronizerId <- SynchronizerId.fromProtoPrimitive(valueP.synchronizerId, "synchronizer_id")
+      synchronizerId <- ProtoValidation.validateThen(
+        valueP.synchronizerId,
+        "synchronizer_id",
+        AdminApiResponseValidation.Trusted,
+      )(SynchronizerId.fromProtoPrimitive)
       permission <- ParticipantPermission.fromProtoV30(valueP.permission)
     } yield SynchronizerPermission(synchronizerId, permission)
 
   private def fromProtoV30(
       value: v30.ListPartiesResponse.Result.ParticipantSynchronizers
-  ): ParsingResult[ParticipantSynchronizers] = {
-    val participantIdNew = UniqueIdentifier
-      .fromProtoPrimitive(value.participantUid, "participant_uid")
-      .map(ParticipantId(_))
-
-    // TODO(#16458) Remove this fallback which is used to allow 3.1 console
-    // to talk to 3.0 nodes
-    val participantIdOld = participantIdNew.orElse(
-      ParticipantId.fromProtoPrimitive(value.participantUid, "participant_uid")
-    )
-
+  ): ParsingResult[ParticipantSynchronizers] =
     for {
-      participantId <- participantIdNew.orElse(participantIdOld)
+      participantId <- ProtoValidation.validateThen(
+        value.participantUid,
+        "participant_uid",
+        AdminApiResponseValidation.Trusted,
+      )(ParticipantId.fromProtoPrimitiveUid)
 
-      synchronizers <- value.synchronizers.traverse(fromProtoV30)
+      synchronizers <- ProtoValidation
+        .validateLengthThen(
+          value.synchronizers,
+          "synchronizers",
+          AdminApiResponseValidation.Trusted,
+          AdminApiResponseValidation.NoLengthLimit,
+        )((entry, _) => fromProtoV30(entry))
     } yield ParticipantSynchronizers(participantId, synchronizers)
-  }
 
   def fromProtoV30(
       value: v30.ListPartiesResponse.Result
   ): ParsingResult[ListPartiesResult] =
     for {
-      partyUid <- UniqueIdentifier.fromProtoPrimitive(value.party, "party")
-      participants <- value.participants.traverse(fromProtoV30)
+      partyUid <- ProtoValidation.validateThen(
+        value.party,
+        "party",
+        AdminApiResponseValidation.Trusted,
+      )(UniqueIdentifier.fromProtoPrimitive)
+      participants <- ProtoValidation
+        .validateLengthThen(
+          value.participants,
+          "participants",
+          AdminApiResponseValidation.Trusted,
+          AdminApiResponseValidation.NoLengthLimit,
+        )((entry, _) => fromProtoV30(entry))
     } yield ListPartiesResult(PartyId(partyUid), participants)
 }
 
@@ -84,10 +98,30 @@ object ListKeyOwnersResult {
       value: v30.ListKeyOwnersResponse.Result
   ): ParsingResult[ListKeyOwnersResult] =
     for {
-      synchronizerId <- SynchronizerId.fromProtoPrimitive(value.synchronizerId, "synchronizer_id")
-      owner <- Member.fromProtoPrimitive(value.keyOwner, "keyOwner")
-      signingKeys <- value.signingKeys.traverse(SigningPublicKey.fromProtoV30)
-      encryptionKeys <- value.encryptionKeys.traverse(EncryptionPublicKey.fromProtoV30)
+      synchronizerId <- ProtoValidation.validateThen(
+        value.synchronizerId,
+        "synchronizer_id",
+        AdminApiResponseValidation.Trusted,
+      )(SynchronizerId.fromProtoPrimitive)
+      owner <- ProtoValidation.validateThen(
+        value.keyOwner,
+        "keyOwner",
+        AdminApiResponseValidation.Trusted,
+      )(Member.fromProtoPrimitive)
+      signingKeys <- ProtoValidation
+        .validateLengthThen(
+          value.signingKeysV30,
+          "signing_keys",
+          AdminApiResponseValidation.Trusted,
+          AdminApiResponseValidation.NoLengthLimit,
+        )((entry, _) => SigningPublicKey.fromProtoV30(AdminApiResponseValidation.Trusted, entry))
+      encryptionKeys <- ProtoValidation
+        .validateLengthThen(
+          value.encryptionKeys,
+          "encryption_keys",
+          AdminApiResponseValidation.Trusted,
+          AdminApiResponseValidation.NoLengthLimit,
+        )((entry, _) => EncryptionPublicKey.fromProtoV30(AdminApiResponseValidation.Trusted, entry))
     } yield ListKeyOwnersResult(synchronizerId, owner, signingKeys, encryptionKeys)
 }
 

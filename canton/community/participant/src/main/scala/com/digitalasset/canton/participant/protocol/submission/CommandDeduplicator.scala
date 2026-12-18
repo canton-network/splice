@@ -10,11 +10,13 @@ import com.digitalasset.canton.LedgerSubmissionId
 import com.digitalasset.canton.data.{CantonTimestamp, DeduplicationPeriod, Offset}
 import com.digitalasset.canton.ledger.participant.state.ChangeId
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.protocol.submission.CommandDeduplicator.{
   AlreadyExists,
   DeduplicationFailed,
   DeduplicationPeriodTooEarly,
+  InvalidDeduplicationDuration,
 }
 import com.digitalasset.canton.participant.store.*
 import com.digitalasset.canton.participant.store.CommandDeduplicationStore.OffsetAndPublicationTime
@@ -76,6 +78,8 @@ object CommandDeduplicator {
       requested: DeduplicationPeriod,
       earliestDeduplicationStart: DeduplicationPeriod,
   ) extends DeduplicationFailed
+
+  final case class InvalidDeduplicationDuration(reason: String) extends DeduplicationFailed
 }
 
 class CommandDeduplicatorImpl(
@@ -161,10 +165,11 @@ class CommandDeduplicatorImpl(
               logger.info(s"Deduplication period underflow: $err")
               val longestDeduplicationPeriod =
                 java.time.Duration.between(CantonTimestamp.MinValue.toInstant, baseline)
-              DeduplicationPeriodTooEarly(
-                deduplicationPeriod,
-                DeduplicationPeriod.DeduplicationDuration(longestDeduplicationPeriod),
-              )
+              DeduplicationPeriod.DeduplicationDuration.create(longestDeduplicationPeriod) match {
+                case Left(reason) => InvalidDeduplicationDuration(reason)
+                case Right(longestPeriod) =>
+                  DeduplicationPeriodTooEarly(deduplicationPeriod, longestPeriod)
+              }
           }
         )
         dedupEntryO <- EitherT.right(store.value.lookup(changeIdHash).value)

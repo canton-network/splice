@@ -7,6 +7,7 @@ import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, 
 import com.digitalasset.canton.HasActorSystem
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.daml.metrics.api.noop.NoOpMetricsFactory
+import com.digitalasset.canton.config.NonNegativeDuration
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
@@ -19,6 +20,7 @@ import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection.IM
 import org.lfdecentralizedtrust.splice.store.HistoryBackfilling.DestinationHistory
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement.NeedsBackfilling
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.db.AcsRowData.HasIndexColumns
 import org.lfdecentralizedtrust.splice.store.db.{
   AcsInterfaceViewRowData,
@@ -51,7 +53,7 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
 
         // At this point some ingestion service should call `history.ingestionSink.initialize()`
@@ -73,7 +75,7 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         // At this point some ingestion service should call `store.ingestionSink.initialize()`
         // This test simulates the store ingestion being delayed.
@@ -92,9 +94,9 @@ class TxLogBackfillingStoreTest
       val history =
         mkUpdateHistory(dsoParty, migrationId = migrationId, backfillingRequired = NeedsBackfilling)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history))
 
@@ -115,9 +117,9 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(store, history))
 
@@ -136,9 +138,9 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history))
         _ <- sync1.createMulti(c(2), recordTime = t(2))(Seq(store, history))
@@ -158,9 +160,9 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history))
         _ <- sync2.createMulti(c(2), recordTime = t(2))(Seq(history))
@@ -183,9 +185,9 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history))
         _ <- sync1.ingestMulti(offset =>
@@ -219,14 +221,14 @@ class TxLogBackfillingStoreTest
       val history2 = mkUpdateHistory(dsoParty, migrationId = migrationId2)
       for {
         // Migration 1 (only history)
-        _ <- history1.ingestionSink.initialize()
+        _ <- initHistory(history1)
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history1))
         _ <- sync1.createMulti(c(2), recordTime = t(2))(Seq(history1))
 
         // Migration 2
-        _ <- store2.testIngestionSink.initialize()
+        _ <- store2.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store2)
-        _ <- history2.ingestionSink.initialize()
+        _ <- initHistory(history2)
 
         _ <- sync1.createMulti(
           c(11),
@@ -268,14 +270,14 @@ class TxLogBackfillingStoreTest
       val history2 = mkUpdateHistory(dsoParty, migrationId = migrationId2)
       for {
         // Migration 1 (only history)
-        _ <- history1.ingestionSink.initialize()
+        _ <- initHistory(history1)
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history1))
         _ <- sync1.createMulti(c(2), recordTime = t(2))(Seq(history1))
 
         // Migration 2
-        _ <- store2.testIngestionSink.initialize()
+        _ <- store2.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store2)
-        _ <- history2.ingestionSink.initialize()
+        _ <- initHistory(history2)
 
         _ <- sync1.createMulti(
           c(1),
@@ -321,9 +323,9 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         // TxLogBackfillingTrigger initializing backfilling
         _ <- store.initializeTxLogBackfilling()
@@ -351,14 +353,14 @@ class TxLogBackfillingStoreTest
       val history2 = mkUpdateHistory(dsoParty, migrationId = migrationId2)
       for {
         // Migration 1 (only history)
-        _ <- history1.ingestionSink.initialize()
+        _ <- initHistory(history1)
         _ <- sync1.createMulti(c(1), recordTime = t(1))(Seq(history1))
         _ <- sync1.createMulti(c(2), recordTime = t(2))(Seq(history1))
 
         // Migration 2
-        _ <- store2.testIngestionSink.initialize()
+        _ <- store2.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store2)
-        _ <- history2.ingestionSink.initialize()
+        _ <- initHistory(history2)
 
         _ <- sync1.createMulti(
           c(1),
@@ -405,9 +407,9 @@ class TxLogBackfillingStoreTest
       val store = mkStore(acsId = 1, txLogId = Some(1), migrationId = migrationId)
       val history = mkUpdateHistory(dsoParty, migrationId = migrationId)
       for {
-        _ <- store.testIngestionSink.initialize()
+        _ <- store.testIngestionSink.initialize(mockLedgerConnection())
         _ <- acs(Seq.empty, Seq.empty, Seq.empty)(store)
-        _ <- history.ingestionSink.initialize()
+        _ <- initHistory(history)
 
         // The two `createMulti` calls produce one entry each, the `exercise` calls produce no entries,
         // and we want backfilling to skip over those updates.
@@ -436,6 +438,17 @@ class TxLogBackfillingStoreTest
       } yield succeed
     }
   }
+
+  // Partitions are dropped between test cases (see resetAllAppTables), so create them for every history.
+  private def initHistory(history: UpdateHistory): Future[Unit] =
+    for {
+      _ <- UpdateHistoryTestBase.createUpdateHistoryPartitions(
+        history,
+        CantonTimestamp.Epoch,
+        partitionRunwayDays = 1,
+      )
+      _ <- history.ingestionSink.initialize(mockLedgerConnection())
+    } yield ()
 
   private def assertEntries(store: DbMultiDomainAcsStore[TestTxLogEntry], expected: Seq[Int]) = {
     for {
@@ -554,18 +567,34 @@ class TxLogBackfillingStoreTest
       migrationId: Long,
       backfillingRequired: BackfillingRequirement = BackfillingRequirement.BackfillingNotRequired,
   ): UpdateHistory = {
-    new UpdateHistory(
-      storage,
-      migrationId,
-      "TxLogBackfillingStoreTest",
-      participantId,
-      party,
-      backfillingRequired,
-      loggerFactory,
-      enableissue12777Workaround = true,
-      enableImportUpdateBackfill = true,
-      HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
-    )
+    UpdateHistory
+      .create(
+        storage,
+        migrationId,
+        "TxLogBackfillingStoreTest",
+        StoreMemberId(participantId),
+        party,
+        backfillingRequired,
+        internedStringStore(storage),
+        KeyValueStore(
+          StoreDescriptor(
+            version = 1,
+            name = "TxLogBackfillingStoreTest",
+            party = party,
+            participant = participantId,
+            key = Map(),
+          ),
+          storage,
+          loggerFactory,
+        ).futureValue,
+        analyzableTimeWindowDuration =
+          NonNegativeDuration.tryFromDuration(scala.concurrent.duration.Duration.Inf),
+        loggerFactory,
+        enableImportUpdateBackfill = true,
+        HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
+        clock,
+      )
+      .futureValue
   }
 
   def mkStoreWithAcsRowDataF[R <: AcsRowData](
@@ -582,21 +611,24 @@ class TxLogBackfillingStoreTest
     implicit val templateJsonDecoder: TemplateJsonDecoder =
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
-    new DbMultiDomainAcsStore(
-      storage,
-      acsTableName,
-      txLogTableName,
-      None,
-      storeDescriptor(acsId, participantId),
-      txLogId.map(storeDescriptor(_, participantId)),
-      loggerFactory,
-      filter,
-      testTxLogConfig,
-      migrationId,
-      RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
-      IngestionConfig(),
-      defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
-    )
+    DbMultiDomainAcsStore
+      .create(
+        storage,
+        acsTableName,
+        txLogTableName,
+        None,
+        storeDescriptor(acsId, participantId),
+        txLogId.map(storeDescriptor(_, participantId)),
+        loggerFactory,
+        filter,
+        testTxLogConfig,
+        migrationId,
+        sync1,
+        RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory),
+        IngestionConfig(),
+        defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
+      )
+      .futureValue
   }
 
   override protected def cleanDb(

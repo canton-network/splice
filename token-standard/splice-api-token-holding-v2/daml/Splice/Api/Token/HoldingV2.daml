@@ -17,6 +17,7 @@ data InstrumentId = InstrumentId
       -- ^ The identifier used for the instrument by the instrument admin.
       --
       -- This identifier MUST be unique and unambiguous per instrument admin.
+      -- Registries SHOULD limit its length to 255 characters.
   deriving (Eq, Ord, Show, Serializable)
 
 -- | A data type to represent an on-chain managed account,
@@ -42,6 +43,7 @@ data Account = Account
     id : Text
       -- ^ Account number or similar.
       -- Use the empty string ("") as the default account identifier.
+      -- Registries SHOULD limit its length to 255 characters.
   deriving (Eq, Show, Ord, Serializable)
 
 -- | Details of a lock.

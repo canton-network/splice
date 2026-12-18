@@ -6,7 +6,7 @@ package com.digitalasset.canton.protocol.messages
 import com.digitalasset.canton.ProtoDeserializationError.OtherError
 import com.digitalasset.canton.crypto.{HashOps, Signature}
 import com.digitalasset.canton.data.{UnassignmentCommonData, UnassignmentViewTree, ViewType}
-import com.digitalasset.canton.logging.pretty.Pretty
+import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrintingCompanion}
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.sequencing.protocol.MediatorGroupRecipient
 import com.digitalasset.canton.serialization.ProtoConverter
@@ -60,17 +60,15 @@ final case class UnassignmentMediatorMessage(
       submittingParticipantSignature = Some(submittingParticipantSignature.toProtoV30),
     )
 
-  override def toProtoSomeEnvelopeContentV30: v30.EnvelopeContent.SomeEnvelopeContent =
-    v30.EnvelopeContent.SomeEnvelopeContent.UnassignmentMediatorMessage(toProtoV30)
-
-  override def toProtoSomeEnvelopeContentV31: v31.EnvelopeContent.SomeEnvelopeContent =
-    v31.EnvelopeContent.SomeEnvelopeContent.UnassignmentMediatorMessage(toProtoV30)
+  override def toProtoSomeEnvelopeContentV32: v32.EnvelopeContent.SomeEnvelopeContent =
+    v32.EnvelopeContent.SomeEnvelopeContent.UnassignmentMediatorMessage(toProtoV30)
 
   override def rootHash: RootHash = tree.rootHash
 
   override def viewType: ViewType = ViewType.UnassignmentViewType
 
-  override def pretty: Pretty[UnassignmentMediatorMessage] = prettyOfClass(unnamedParam(_.tree))
+  override def prettyCompanion: PrettyPrintingCompanion[UnassignmentMediatorMessage] =
+    UnassignmentMediatorMessage
 
   @transient override protected lazy val companionObj: UnassignmentMediatorMessage.type =
     UnassignmentMediatorMessage
@@ -79,27 +77,34 @@ final case class UnassignmentMediatorMessage(
 object UnassignmentMediatorMessage
     extends VersioningCompanionContext[
       UnassignmentMediatorMessage,
-      (HashOps, Source[ProtocolVersionValidation]),
-    ] {
+      HashOps,
+    ]
+    with PrettyPrintingCompanion[UnassignmentMediatorMessage] {
+
+  override protected val pretty: Pretty[UnassignmentMediatorMessage] = prettyOfClass(
+    unnamedParam(_.tree)
+  )
 
   val versioningTable: VersioningTable = VersioningTable(
-    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.v34)(
+    ProtoVersion(30) -> VersionedProtoCodec(ProtocolVersion.minimum)(
       v30.UnassignmentMediatorMessage
     )(
-      supportedProtoVersion(_)((context, proto) => fromProtoV30(context)(proto)),
+      supportedProtoVersionPVV(_)(fromProtoV30),
       _.toProtoV30,
     )
   )
 
-  def fromProtoV30(context: (HashOps, Source[ProtocolVersionValidation]))(
-      unassignmentMediatorMessageP: v30.UnassignmentMediatorMessage
+  def fromProtoV30(
+      pvv: ProtocolVersionValidation,
+      hashOps: HashOps,
+      unassignmentMediatorMessageP: v30.UnassignmentMediatorMessage,
   ): ParsingResult[UnassignmentMediatorMessage] = {
     val v30.UnassignmentMediatorMessage(treePO, submittingParticipantSignaturePO) =
       unassignmentMediatorMessageP
     for {
       tree <- ProtoConverter
         .required("UnassignmentMediatorMessage.tree", treePO)
-        .flatMap(UnassignmentViewTree.fromProtoV30(context))
+        .flatMap(UnassignmentViewTree.fromProtoV30((hashOps, Source(pvv))))
       _ <- Either.cond(
         tree.commonData.isFullyUnblinded,
         (),
@@ -115,7 +120,7 @@ object UnassignmentMediatorMessage
           "UnassignmentMediatorMessage.submittingParticipantSignature",
           submittingParticipantSignaturePO,
         )
-        .flatMap(Signature.fromProtoV30)
+        .flatMap(Signature.fromProtoV30(pvv, _))
       rpv <- protocolVersionRepresentativeFor(ProtoVersion(30))
     } yield UnassignmentMediatorMessage(tree, submittingParticipantSignature)(rpv)
   }

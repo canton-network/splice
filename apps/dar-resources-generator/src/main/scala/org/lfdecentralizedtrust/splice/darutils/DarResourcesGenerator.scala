@@ -6,9 +6,8 @@ package org.lfdecentralizedtrust.splice.darutils
 import better.files.File
 import cats.syntax.either.*
 import com.digitalasset.canton.discard.Implicits.DiscardOps
-import com.digitalasset.daml.lf.archive.{Dar, DarDecoder}
-import com.digitalasset.daml.lf.data.Ref.PackageId
-import com.digitalasset.daml.lf.language.Ast.{Package, PackageMetadata}
+import com.digitalasset.daml.lf.archive.{DamlLf, Dar, DarParser, Decode}
+import com.digitalasset.daml.lf.language.Ast.PackageMetadata
 
 import java.io.FileInputStream
 import java.util.zip.ZipInputStream
@@ -16,15 +15,15 @@ import scala.util.Using
 
 object DarResourcesGenerator {
 
-  // TODO(tech-debt): consider moving this to a dedicated config file if it bugs us here
+  // TODO(DACH-NY/canton-network-internal#7639): consider moving this to a dedicated config file if it bugs us here
   private val minimumInitializations: Map[String, String] = Map(
-    "splice-amulet" -> "0.1.19",
-    "splice-amulet-name-service" -> "0.1.20",
-    "splice-dso-governance" -> "0.1.25",
-    "splice-wallet" -> "0.1.20",
-    "splice-wallet-payments" -> "0.1.19",
-    "splitwell" -> "0.1.20",
-    "splice-validator-lifecycle" -> "0.1.5",
+    "splice-amulet" -> "0.1.21",
+    "splice-amulet-name-service" -> "0.1.22",
+    "splice-dso-governance" -> "0.1.27",
+    "splice-wallet" -> "0.1.22",
+    "splice-wallet-payments" -> "0.1.21",
+    "splitwell" -> "0.1.22",
+    "splice-validator-lifecycle" -> "0.1.8",
     "splice-util-batched-markers" -> "1.0.0",
     "splice-api-token-metadata-v1" -> "1.0.0",
     "splice-api-token-holding-v1" -> "1.0.0",
@@ -96,14 +95,26 @@ object DarResourcesGenerator {
       dependencyPackageIds: Set[String],
   )
 
-  private def readDar(file: File): Dar[(PackageId, Package)] =
+  // Only parses the archives without decoding them. The package ids are the archive hashes, and
+  // only the main package gets decoded for its metadata. Decoding every dependency of every DAR
+  // in daml/dars/ takes significantly longer.
+  private def readDar(file: File): Dar[DamlLf.Archive] =
     Using.resource(new ZipInputStream(new FileInputStream(file.toJava))) { zipStream =>
-      DarDecoder
+      DarParser
         .readArchive(file.name, zipStream)
         .valueOr(err =>
-          throw new IllegalArgumentException(s"Failed to decode dar ${file.name}: $err")
+          throw new IllegalArgumentException(s"Failed to read dar ${file.name}: $err")
         )
     }
+
+  private def decodeMetadata(file: File, archive: DamlLf.Archive): PackageMetadata =
+    Decode
+      .decodeArchive(archive)
+      .valueOr(err =>
+        throw new IllegalArgumentException(s"Failed to decode main package of ${file.name}: $err")
+      )
+      ._2
+      .metadata
 
   def readDarEntry(file: File): Option[DarEntry] = {
     // Filenames look like "splice-amulet-0.1.18.dar" — split on the
@@ -119,9 +130,9 @@ object DarResourcesGenerator {
           DarEntry(
             path = file.name,
             packageName = name,
-            packageId = dar.main._1,
-            metadata = dar.main._2.metadata,
-            dependencyPackageIds = dar.dependencies.map(_._1).toSet,
+            packageId = dar.main.getHash,
+            metadata = decodeMetadata(file, dar.main),
+            dependencyPackageIds = dar.dependencies.map(_.getHash).toSet,
           )
         )
       case _ => None
@@ -257,7 +268,7 @@ object DarResourcesGenerator {
 
   private def renderDarResource(suffix: String, dar: DarEntry): Seq[String] =
     Seq(
-      s"val ${camel(dar.packageName)}_${suffix} = DarResource(",
+      s"lazy val ${camel(dar.packageName)}_${suffix} = DarResource(",
       s"   \"${dar.path}\",",
       s"   \"${dar.packageId}\",",
       s"   PackageMetadata(PackageName.assertFromString(\"${dar.metadata.name}\"), PackageVersion.assertFromString(\"${dar.metadata.version}\"), None),",

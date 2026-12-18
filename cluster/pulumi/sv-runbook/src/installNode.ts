@@ -37,30 +37,27 @@ import {
   DecentralizedSynchronizerUpgradeConfig,
   ansDomainPrefix,
   svUserIds,
-  SvCometBftGovernanceKey,
-  svCometBftGovernanceKeySecret,
-  svCometBftGovernanceKeyFromSecret,
   failOnAppVersionMismatch,
   networkWideConfig,
   getAdditionalJvmOptions,
   persistentHeapDumpsPvc,
   installSvAppSecrets,
-  getSvAppApiAudience,
-  getValidatorAppApiAudience,
   externalIpRangesFile,
   clusterNetwork,
   CnChartVersion,
   envoyClientIpHeaderEnvVar,
+  getApiAudience,
+  supportsSvRunbookReset,
 } from '@canton-network/splice-pulumi-common';
 import {
   approvedSvIdentities,
   approvedSvIdentitiesFile,
   CantonBftSynchronizerNode,
   configForSv,
-  DecentralizedSynchronizerNode,
-  getChainIdSuffix,
-  installSvLoopback,
-  sv1Config,
+  installLoopback,
+  installScanBulkStorage,
+  scanBulkStorageDependencies,
+  scanBulkStorageValues,
   svsConfig,
   svRunbookConfig,
   SynchronizerNodes,
@@ -77,7 +74,7 @@ import { SvAppConfig, ValidatorAppConfig } from './config';
 import { installPostgres } from './postgres';
 
 if (!isDevNet) {
-  console.error('Launching in non-devnet mode');
+  void pulumi.log.info('Launching in non-devnet mode');
 }
 
 type BootstrapCliConfig = {
@@ -101,13 +98,13 @@ export async function installNode(
   validatorAppConfig: ValidatorAppConfig,
   resolveValidator1PartyId?: () => Promise<string>
 ): Promise<void> {
-  console.error(
+  await pulumi.log.info(
     activeVersion.type === 'local'
       ? 'Using locally built charts by default'
       : `Using charts from the ghcr by default, version ${activeVersion.version}`
   );
-  console.error(`CLUSTER_BASENAME: ${CLUSTER_BASENAME}`);
-  console.error(`Installing SV node in namespace: ${svNamespaceStr}`);
+  await pulumi.log.info(`CLUSTER_BASENAME: ${CLUSTER_BASENAME}`);
+  await pulumi.log.info(`Installing SV node in namespace: ${svNamespaceStr}`);
 
   const xns = exactNamespace(svNamespaceStr, true);
 
@@ -120,15 +117,11 @@ export async function installNode(
       bootstrappingConfig,
     });
 
-  const loopback = installSvLoopback(xns, decentralizedSynchronizerMigrationConfig.usesCometbft());
+  const loopback = installLoopback(xns);
 
   const imagePullDeps = imagePullSecret(xns);
 
   const svKey = svKeyFromSecret(svAppConfig.svIdKeyGcpSecret);
-
-  const cometBftGovernanceKey = svAppConfig.externalGovernanceKeyGcpSecret
-    ? svCometBftGovernanceKeyFromSecret(svAppConfig.externalGovernanceKeyGcpSecret)
-    : undefined;
 
   await installSvAndValidator(
     {
@@ -146,7 +139,6 @@ export async function installNode(
       validatorWalletUserName: validatorAppConfig.walletUserName,
       disableOnboardingParticipantPromotionDelay:
         svAppConfig.disableOnboardingParticipantPromotionDelay,
-      cometBftGovernanceKey,
     },
     resolveValidator1PartyId
   );
@@ -203,7 +195,6 @@ type SvConfig = {
   onboardingName: string;
   validatorWalletUserName: string;
   disableOnboardingParticipantPromotionDelay: boolean;
-  cometBftGovernanceKey?: CnInput<SvCometBftGovernanceKey>;
 };
 
 function persistenceForPostgres(pg: SplicePostgres | CloudPostgres, values: ChartValues) {
@@ -235,7 +226,6 @@ async function installSvAndValidator(
     onboardingName,
     validatorWalletUserName,
     disableOnboardingParticipantPromotionDelay,
-    cometBftGovernanceKey,
   } = config;
 
   const svConfig = configForSv('sv');
@@ -247,11 +237,6 @@ async function installSvAndValidator(
 
   const canton = new SynchronizerNodes(
     decentralizedSynchronizerMigrationConfig,
-    {
-      self: { ...svRunbookConfig.cometBft, nodeName: onboardingName },
-      sv1: { ...sv1Config.cometBft, nodeName: sv1Config.nodeName },
-      peers: [],
-    },
     svRunbookConfig.ingressName
   );
 
@@ -281,7 +266,6 @@ async function installSvAndValidator(
     decentralizedSynchronizerMigrationConfig,
     {
       ...svConfig,
-      cometBftGovernanceKey,
       skipInitialization:
         svsConfig?.synchronizer?.skipInitialization &&
         !svsConfig?.synchronizer.forceSvRunbookInitialization,
@@ -298,7 +282,6 @@ async function installSvAndValidator(
         },
       ]
     : [];
-  const useCantonBft = decentralizedSynchronizerMigrationConfig.active.sequencer.enableBftSequencer;
   const svValues: ChartValues = {
     ...valuesFromYamlFile,
     ...commonSvAppValues,
@@ -332,7 +315,7 @@ async function installSvAndValidator(
     ...persistenceForPostgres(appsPg, svValues),
     auth: {
       ...svValues.auth,
-      audience: getSvAppApiAudience(auth0Config, xns.logicalName),
+      audience: getApiAudience('svAppApi', xns.logicalName),
     },
   };
 
@@ -360,10 +343,7 @@ async function installSvAndValidator(
         .concat(canton.active.dependencies)
         .concat(svAppSecrets)
         .concat([appsPg])
-        .concat(participantBootstrapDumpSecret ? [participantBootstrapDumpSecret] : [])
-        .concat(
-          cometBftGovernanceKey ? svCometBftGovernanceKeySecret(xns, cometBftGovernanceKey) : []
-        ),
+        .concat(participantBootstrapDumpSecret ? [participantBootstrapDumpSecret] : []),
     }
   );
 
@@ -374,10 +354,10 @@ async function installSvAndValidator(
       SERIAL_ID: decentralizedSynchronizerMigrationConfig.active.id.toString(),
     }
   );
-  const cantonBftConfigFor = (node: DecentralizedSynchronizerNode) => {
+  const cantonBftConfigFor = (node: CantonBftSynchronizerNode) => {
     return {
       cantonBft: {
-        p2pUrl: (node as unknown as CantonBftSynchronizerNode).externalSequencerP2pAddress,
+        p2pUrl: node.externalSequencerP2pAddress,
       },
     };
   };
@@ -386,16 +366,14 @@ async function installSvAndValidator(
     synchronizers: {
       current: {
         ...defaultScanValues.synchronizers.current,
-        ...(useCantonBft ? cantonBftConfigFor(canton.active) : {}),
+        ...cantonBftConfigFor(canton.active),
       },
       ...(canton.upgrade
         ? {
             successor: {
               sequencer: canton.upgrade.namespaceInternalSequencerAddress,
               mediator: canton.upgrade.namespaceInternalMediatorAddress,
-              ...(decentralizedSynchronizerMigrationConfig.upgrade?.sequencer.enableBftSequencer
-                ? cantonBftConfigFor(canton.upgrade)
-                : {}),
+              ...cantonBftConfigFor(canton.upgrade),
             },
           }
         : {}),
@@ -404,14 +382,15 @@ async function installSvAndValidator(
             legacy: {
               sequencer: canton.legacy.namespaceInternalSequencerAddress,
               mediator: canton.legacy.namespaceInternalMediatorAddress,
-              ...(decentralizedSynchronizerMigrationConfig.legacy?.sequencer.enableBftSequencer
-                ? cantonBftConfigFor(canton.legacy)
-                : {}),
+              ...cantonBftConfigFor(canton.legacy),
             },
           }
         : {}),
     },
   };
+  const bulkStorageBuckets = svConfig.scanApp?.bulkStorage
+    ? installScanBulkStorage(xns, svConfig.scanApp.bulkStorage, supportsSvRunbookReset)
+    : undefined;
   const scanValues: ChartValues = {
     ...defaultScanValues,
     ...persistenceForPostgres(appsPg, defaultScanValues),
@@ -422,9 +401,13 @@ async function installSvAndValidator(
     },
     ...synchronizerValues,
     additionalEnvVars: (defaultScanValues.additionalEnvVars || [])
+      .concat(svConfig.scanApp?.additionalEnvVars || [])
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: svConfig.scanApp?.resources,
+    logLevel: svConfig.logging?.appsLogLevel,
+    apiRequestLogLevel: svConfig.logging?.apiRequestLogLevel,
+    ...scanBulkStorageValues(bulkStorageBuckets, svConfig.scanApp?.bulkStorage),
     pvc: persistentHeapDumpsPvc(),
   };
 
@@ -440,16 +423,18 @@ async function installSvAndValidator(
     fixedTokens() ? scanValuesWithFixedTokens : scanValues,
     activeVersion,
     {
-      dependsOn: imagePullDeps.concat(svAppSecrets).concat([appsPg]),
+      dependsOn: [
+        ...imagePullDeps,
+        ...svAppSecrets,
+        appsPg,
+        ...scanBulkStorageDependencies(bulkStorageBuckets),
+      ],
     }
   );
 
   installInfoEndpoint(xns, decentralizedSynchronizerMigrationConfig, scan);
 
-  const commonValidatorAppValues = valuesForSvValidatorApp(
-    decentralizedSynchronizerMigrationConfig,
-    svConfig
-  );
+  const commonValidatorAppValues = valuesForSvValidatorApp(svConfig);
 
   const validatorValues = {
     ...loadYamlFromFile(`${SPLICE_ROOT}/apps/app/src/pack/examples/sv-helm/validator-values.yaml`, {
@@ -488,7 +473,7 @@ async function installSvAndValidator(
     ...persistenceForPostgres(appsPg, validatorValues),
     auth: {
       ...validatorValues.auth,
-      audience: getValidatorAppApiAudience(auth0Config, xns.logicalName),
+      audience: getApiAudience('validatorApi', xns.logicalName),
     },
   };
 
@@ -545,7 +530,6 @@ function installInfoEndpoint(
       MD5_HASH_OF_APPROVED_SV_IDENTITIES: `"${createHash('md5')
         .update(readFileOrEmptyString(approvedSvIdentitiesFile()))
         .digest('hex')}"`,
-      CHAIN_ID_SUFFIX: `"${getChainIdSuffix()}"`,
     }
   );
 

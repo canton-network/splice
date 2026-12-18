@@ -11,18 +11,23 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 DEFAULT_GROUP_NAME = "Upcoming"
 
-DATE_COLUMN_NAME = "Date/Time US EST"
+DATE_COLUMN_NAME = "Date"
+TIME_COLUMN_NAME = "Time US Eastern"
 STATUS_COLUMN_NAME = "Submission Status"
 NETWORK_COLUMN_NAME = "Network"
 ACTIVITY_COLUMN_NAME = "Type of Activity"
 VERSION_COLUMN_NAME = "Minor Versions"
 DEPENDENCY_COLUMN_NAME = "Dependent On"
+DEV_COLUMN_NAME = "Dev"
 
 INITIAL_STATUS = "To Be Confirmed"
+
+# "Time US Eastern" label for events that have a time of day.
+EVENT_TIME_LABEL = "9:00 am"
 
 NETWORK_DEVNET = "DevNet"
 NETWORK_TESTNET = "TestNet"
@@ -31,9 +36,10 @@ NETWORK_MAINNET = "MainNet"
 ACTIVITY_WEEKLY = "Weekly Upgrades"
 ACTIVITY_DAML = "Splice Daml Model Effectivity"
 ACTIVITY_LSU = "Protocol Upgrades (LSU)"
-ACTIVITY_CONFIG = "Configuration Change"
+ACTIVITY_CONFIG = "Other Network Configuration Change"
+ACTIVITY_RELEASE = "Release Cadence"
 
-_BOARD_CACHE: dict[int, dict] = {}
+_BOARD_CACHE: dict[int, dict[str, Any]] = {}
 _ITEMS_CACHE: dict[int, dict[str, list[str]]] = {}
 
 
@@ -44,8 +50,9 @@ class ScheduledEvent:
     network: str
     activity: str
     minor_version: str
-    time_utc: Optional[str] = None
+    timed: bool = False
     depends_on: Optional[str] = None
+    dev: bool = False
 
 
 def parse_args() -> argparse.Namespace:
@@ -53,7 +60,9 @@ def parse_args() -> argparse.Namespace:
         description="Create/update the monthly Splice release schedule in monday.com."
     )
 
-    parser.add_argument("version", help="Minor version, e.g. 0.8")
+    parser.add_argument("version", help="Splice minor version, e.g. 0.8")
+
+    parser.add_argument("canton_version", help="Canton minor version, e.g. 3.5")
 
     parser.add_argument("month", help="Month in YYYY-MM format, e.g. 2026-08")
 
@@ -63,10 +72,29 @@ def parse_args() -> argparse.Namespace:
         help="Validate and show changes without modifying monday.com.",
     )
 
+    parser.add_argument(
+        "--dev-only",
+        action="store_true",
+        help="Only create/update dev events.",
+    )
+
+    parser.add_argument(
+        "--review-final",
+        action="store_true",
+        help=(
+            "Compare the final board (MONDAY_FINAL_BOARD_ID) with the generated schedule: "
+            "create in staging only the events that are missing or deviate there, "
+            "and list the final-board items to delete by hand."
+        ),
+    )
+
     args = parser.parse_args()
 
     if re.fullmatch(r"\d+\.\d+", args.version) is None:
         parser.error("version must be in MAJOR.MINOR form, for example 0.8")
+
+    if re.fullmatch(r"\d+\.\d+", args.canton_version) is None:
+        parser.error("canton_version must be in MAJOR.MINOR form, for example 3.5")
 
     if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.month) is None:
         parser.error("month must be in YYYY-MM format")
@@ -110,9 +138,6 @@ def schedule_date(month: str, weekday: str, week_number: int) -> datetime.date:
     if key not in weekdays:
         raise ValueError(f"Unknown weekday: {weekday}")
 
-    if week_number < 0:
-        raise ValueError("week_number must be >= 0")
-
     return first_monday_in_month(month) + datetime.timedelta(weeks=week_number, days=weekdays[key])
 
 
@@ -125,16 +150,16 @@ def required_env(name: str) -> str:
     return value.strip()
 
 
-def board_id_from_env() -> int:
-    value = required_env("MONDAY_BOARD_ID")
+def board_id_from_env(name: str = "MONDAY_BOARD_ID") -> int:
+    value = required_env(name)
 
     try:
         return int(value)
     except ValueError as exc:
-        raise RuntimeError(f"MONDAY_BOARD_ID must be numeric; got {value!r}") from exc
+        raise RuntimeError(f"{name} must be numeric; got {value!r}") from exc
 
 
-def monday_request(token: str, query: str, variables: dict) -> dict:
+def monday_request(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
     headers = {"Authorization": token, "Content-Type": "application/json",
                "Accept": "application/graphql-response+json, application/json"}
 
@@ -160,7 +185,7 @@ def monday_request(token: str, query: str, variables: dict) -> dict:
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Could not reach Monday API: {exc}") from exc
 
-    parsed = json.loads(body)
+    parsed: dict[str, Any] = json.loads(body)
 
     if parsed.get("errors"):
         raise RuntimeError(
@@ -170,7 +195,25 @@ def monday_request(token: str, query: str, variables: dict) -> dict:
     return parsed
 
 
-def get_board(token: str, board_id: int) -> dict:
+def trigger_website_update() -> None:
+    request = urllib.request.Request(required_env("MONDAY_REFRESH_STAGING_CALENDAR"), method="GET")
+
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            response.read()
+
+    except urllib.error.HTTPError as exc:
+        response_body = exc.read().decode("utf-8", errors="replace")
+
+        raise RuntimeError(
+            f"Website update trigger failed ({exc.code}): {response_body}"
+        ) from exc
+
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach website update endpoint: {exc}") from exc
+
+
+def get_board(token: str, board_id: int) -> dict[str, Any]:
     if board_id in _BOARD_CACHE:
         return _BOARD_CACHE[board_id]
 
@@ -197,7 +240,7 @@ def get_board(token: str, board_id: int) -> dict:
 
     response = monday_request(token, query, {"boardId": [board_id]})
 
-    boards = response.get("data", {}).get("boards", [])
+    boards: list[dict[str, Any]] = response.get("data", {}).get("boards", [])
 
     if not boards:
         raise RuntimeError(f"Board not found or not accessible: {board_id}")
@@ -207,10 +250,10 @@ def get_board(token: str, board_id: int) -> dict:
     return boards[0]
 
 
-def get_column(board: dict, title: str) -> dict:
+def get_column(board: dict[str, Any], title: str) -> dict[str, Any]:
     target = title.strip().casefold()
 
-    matches = [
+    matches: list[dict[str, Any]] = [
         column
         for column in board.get("columns", [])
         if (str(column.get("title", "")).strip().casefold() == target)
@@ -229,7 +272,7 @@ def get_column(board: dict, title: str) -> dict:
     return matches[0]
 
 
-def get_group_id(board: dict, group_name: str) -> str:
+def get_group_id(board: dict[str, Any], group_name: str) -> str:
     target = group_name.strip().casefold()
 
     matches = [
@@ -257,7 +300,7 @@ def get_group_id(board: dict, group_name: str) -> str:
     return str(matches[0]["id"])
 
 
-def column_labels(column: dict) -> set[str]:
+def column_labels(column: dict[str, Any]) -> set[str]:
     settings = column.get("settings") or {}
 
     if isinstance(settings, str):
@@ -298,7 +341,7 @@ def column_labels(column: dict) -> set[str]:
     return labels
 
 
-def ensure_column_type(column: dict, allowed: set[str]) -> None:
+def ensure_column_type(column: dict[str, Any], allowed: set[str]) -> None:
     actual = str(column.get("type", "")).lower()
 
     if actual not in allowed:
@@ -307,7 +350,7 @@ def ensure_column_type(column: dict, allowed: set[str]) -> None:
         )
 
 
-def require_label(column: dict, label: str) -> None:
+def require_label(column: dict[str, Any], label: str) -> None:
     labels = column_labels(column)
 
     if labels and label not in labels:
@@ -316,10 +359,12 @@ def require_label(column: dict, label: str) -> None:
         )
 
 
-def preflight(token: str, board_id: int, group_name: str) -> tuple[dict, str]:
+def preflight(token: str, board_id: int, group_name: str) -> tuple[dict[str, Any], str]:
     board = get_board(token, board_id)
 
     date_col = get_column(board, DATE_COLUMN_NAME)
+
+    time_col = get_column(board, TIME_COLUMN_NAME)
 
     status_col = get_column(board, STATUS_COLUMN_NAME)
 
@@ -331,7 +376,11 @@ def preflight(token: str, board_id: int, group_name: str) -> tuple[dict, str]:
 
     dependency_col = get_column(board, DEPENDENCY_COLUMN_NAME)
 
+    dev_col = get_column(board, DEV_COLUMN_NAME)
+
     ensure_column_type(date_col, {"date"})
+
+    ensure_column_type(time_col, {"dropdown"})
 
     ensure_column_type(status_col, {"status", "color"})
 
@@ -343,7 +392,11 @@ def preflight(token: str, board_id: int, group_name: str) -> tuple[dict, str]:
 
     ensure_column_type(dependency_col, {"dependency"})
 
+    ensure_column_type(dev_col, {"checkbox"})
+
     require_label(status_col, INITIAL_STATUS)
+
+    require_label(time_col, EVENT_TIME_LABEL)
 
     for label in (NETWORK_DEVNET, NETWORK_TESTNET, NETWORK_MAINNET):
         require_label(network_col, label)
@@ -354,7 +407,7 @@ def preflight(token: str, board_id: int, group_name: str) -> tuple[dict, str]:
     return (board, get_group_id(board, group_name))
 
 
-def choice_value(column: dict, label: str):
+def choice_value(column: dict[str, Any], label: str | bool) -> dict[str, Any] | str | bool | None:
     column_type = str(column.get("type", "")).lower()
 
     if column_type in {"status", "color"}:
@@ -366,24 +419,19 @@ def choice_value(column: dict, label: str):
     if column_type in {"text", "long_text"}:
         return label
 
+    if column_type == "checkbox":
+        return {"checked": "true"} if label else None
+
     raise RuntimeError(f"Unsupported choice column type {column_type!r} for {column['title']!r}")
 
 
-def date_value(event_date: datetime.date, time_utc: Optional[str]) -> dict:
-    value = {"date": event_date.isoformat()}
-
-    if time_utc is not None:
-        if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_utc) is None:
-            raise ValueError(f"Invalid UTC time {time_utc!r}; expected HH:MM")
-
-        value["time"] = f"{time_utc}:00"
-
-    return value
+def date_value(event_date: datetime.date) -> dict[str, Any]:
+    return {"date": event_date.isoformat()}
 
 
 def build_column_values(
-    board: dict, event: ScheduledEvent, include_submission_status: bool
-) -> dict:
+    board: dict[str, Any], event: ScheduledEvent, include_submission_status: bool
+) -> dict[str, Any]:
     date_col = get_column(board, DATE_COLUMN_NAME)
 
     network_col = get_column(board, NETWORK_COLUMN_NAME)
@@ -392,12 +440,20 @@ def build_column_values(
 
     version_col = get_column(board, VERSION_COLUMN_NAME)
 
+    dev_col = get_column(board, DEV_COLUMN_NAME)
+
     values = {
-        str(date_col["id"]): date_value(event.date, event.time_utc),
+        str(date_col["id"]): date_value(event.date),
         str(network_col["id"]): choice_value(network_col, event.network),
         str(activity_col["id"]): choice_value(activity_col, event.activity),
         str(version_col["id"]): choice_value(version_col, event.minor_version),
+        str(dev_col["id"]): choice_value(dev_col, event.dev),
     }
+
+    if event.timed:
+        time_col = get_column(board, TIME_COLUMN_NAME)
+
+        values[str(time_col["id"])] = choice_value(time_col, EVENT_TIME_LABEL)
 
     if include_submission_status:
         status_col = get_column(board, STATUS_COLUMN_NAME)
@@ -469,7 +525,7 @@ def load_existing_items(token: str, board_id: int) -> dict[str, list[str]]:
 
 
 def create_item(
-    token: str, board_id: int, group_id: str, board: dict, event: ScheduledEvent
+    token: str, board_id: int, group_id: str, board: dict[str, Any], event: ScheduledEvent
 ) -> str:
     mutation = """
     mutation CreateItem(
@@ -507,7 +563,7 @@ def create_item(
 
 
 def update_item(
-    token: str, board_id: int, board: dict, item_id: str, event: ScheduledEvent
+    token: str, board_id: int, board: dict[str, Any], item_id: str, event: ScheduledEvent
 ) -> None:
     mutation = """
     mutation UpdateItem(
@@ -542,14 +598,14 @@ def update_item(
 def describe_event(event: ScheduledEvent) -> str:
     when = event.date.isoformat()
 
-    if event.time_utc:
-        when += f" {event.time_utc} UTC"
+    if event.timed:
+        when += f" {EVENT_TIME_LABEL} ET"
 
-    return f"{when} | {event.network} | {event.activity} | {event.minor_version}"
+    return f"{when} | {event.network} | {event.activity} | {event.minor_version}" + (" (Dev)" if event.dev else "")
 
 
 def upsert_event(
-    token: str, board_id: int, group_id: str, board: dict, event: ScheduledEvent, dry_run: bool
+    token: str, board_id: int, group_id: str, board: dict[str, Any], event: ScheduledEvent, dry_run: bool
 ) -> Optional[str]:
     items = load_existing_items(token, board_id)
 
@@ -589,7 +645,7 @@ def upsert_event(
 
 
 def set_dependency(
-    token: str, board_id: int, board: dict, item_id: str, dependency_item_id: str
+    token: str, board_id: int, board: dict[str, Any], item_id: str, dependency_item_id: str
 ) -> None:
     dependency_col = get_column(board, DEPENDENCY_COLUMN_NAME)
 
@@ -622,12 +678,310 @@ def set_dependency(
     )
 
 
-def make_schedule(version: str, month: str) -> list[ScheduledEvent]:
+@dataclass(frozen=True)
+class FinalItem:
+    """An item of the final (published) board, reduced to the fields the script sets."""
+
+    item_id: str
+    name: str
+    date: Optional[datetime.date]
+    time: str
+    network: str
+    activity: str
+    minor_versions: frozenset[str]
+    dev: bool
+    depends_on: frozenset[str]
+
+    def describe(self) -> str:
+        when = self.date.isoformat() if self.date else "no date"
+
+        if self.time:
+            when += f" {self.time} ET"
+
+        return f"item {self.item_id}: {self.name!r} ({when})"
+
+
+@dataclass
+class FinalReview:
+    """Result of comparing the final board with the generated schedule.
+
+    `keep` maps titles of events that are correct on the final board to their item there.
+    `recreate` lists the generated events that must be (re)created in staging.
+    `delete` lists final-board items to delete by hand, with the reasons why.
+    """
+
+    keep: dict[str, FinalItem]
+    recreate: list[ScheduledEvent]
+    delete: list[tuple[FinalItem, list[str]]]
+
+
+def parse_json_value(raw: Any) -> Any:
+    if not isinstance(raw, str) or raw == "":
+        return None
+
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def parse_final_item(board: dict[str, Any], item: dict[str, Any]) -> FinalItem:
+    values = {str(value["id"]): value for value in item.get("column_values", [])}
+
+    def column_value(title: str) -> dict[str, Any]:
+        result: dict[str, Any] = values.get(str(get_column(board, title)["id"]), {})
+        return result
+
+    def text(title: str) -> str:
+        return str(column_value(title).get("text") or "").strip()
+
+    def labels(title: str) -> frozenset[str]:
+        return frozenset(label.strip() for label in text(title).split(",") if label.strip())
+
+    date_json = parse_json_value(column_value(DATE_COLUMN_NAME).get("value"))
+    date: Optional[datetime.date] = None
+
+    if isinstance(date_json, dict) and date_json.get("date"):
+        date = datetime.date.fromisoformat(str(date_json["date"]))
+
+    dev_json = parse_json_value(column_value(DEV_COLUMN_NAME).get("value"))
+    dev = isinstance(dev_json, dict) and str(dev_json.get("checked")).lower() == "true"
+
+    dependency = column_value(DEPENDENCY_COLUMN_NAME)
+    linked = dependency.get("linked_item_ids")
+
+    if linked is None:
+        dependency_json = parse_json_value(dependency.get("value"))
+        pulses = dependency_json.get("linkedPulseIds", []) if isinstance(dependency_json, dict) else []
+        linked = [pulse.get("linkedPulseId") for pulse in pulses if isinstance(pulse, dict)]
+
+    return FinalItem(
+        item_id=str(item["id"]),
+        name=str(item["name"]),
+        date=date,
+        time=text(TIME_COLUMN_NAME),
+        network=text(NETWORK_COLUMN_NAME),
+        activity=text(ACTIVITY_COLUMN_NAME),
+        minor_versions=labels(VERSION_COLUMN_NAME),
+        dev=dev,
+        depends_on=frozenset(str(item_id) for item_id in linked if item_id is not None),
+    )
+
+
+def load_final_items(token: str, board_id: int, board: dict[str, Any]) -> list[FinalItem]:
+    column_ids = [
+        str(get_column(board, title)["id"])
+        for title in (
+            DATE_COLUMN_NAME,
+            TIME_COLUMN_NAME,
+            NETWORK_COLUMN_NAME,
+            ACTIVITY_COLUMN_NAME,
+            VERSION_COLUMN_NAME,
+            DEPENDENCY_COLUMN_NAME,
+            DEV_COLUMN_NAME,
+        )
+    ]
+
+    item_fields = """
+          items {
+            id
+            name
+            column_values(ids: $columnIds) {
+              id
+              text
+              value
+              ... on DependencyValue {
+                linked_item_ids
+              }
+            }
+          }
+    """
+
+    query = f"""
+    query FinalItems($boardId: [ID!]!, $columnIds: [String!]) {{
+      boards(ids: $boardId) {{
+        items_page(limit: 500) {{
+          cursor
+          {item_fields}
+        }}
+      }}
+    }}
+    """
+
+    next_query = f"""
+    query MoreFinalItems($cursor: String!, $columnIds: [String!]) {{
+      next_items_page(cursor: $cursor, limit: 500) {{
+        cursor
+        {item_fields}
+      }}
+    }}
+    """
+
+    response = monday_request(token, query, {"boardId": [board_id], "columnIds": column_ids})
+
+    boards = response.get("data", {}).get("boards", [])
+
+    if not boards:
+        raise RuntimeError(f"Board not found: {board_id}")
+
+    page = boards[0].get("items_page") or {}
+
+    raw_items: list[dict[str, Any]] = list(page.get("items", []))
+
+    cursor = page.get("cursor")
+
+    while cursor:
+        response = monday_request(token, next_query, {"cursor": cursor, "columnIds": column_ids})
+
+        page = response.get("data", {}).get("next_items_page") or {}
+
+        raw_items.extend(page.get("items", []))
+
+        cursor = page.get("cursor")
+
+    return [parse_final_item(board, item) for item in raw_items]
+
+
+def field_deviations(event: ScheduledEvent, item: FinalItem) -> list[str]:
+    """Differences in the fields the script sets, except the dependency (see review_final_board)."""
+    expected_time = EVENT_TIME_LABEL if event.timed else ""
+
+    checks: list[tuple[str, str, str]] = [
+        (DATE_COLUMN_NAME, item.date.isoformat() if item.date else "", event.date.isoformat()),
+        (TIME_COLUMN_NAME, item.time, expected_time),
+        (NETWORK_COLUMN_NAME, item.network, event.network),
+        (ACTIVITY_COLUMN_NAME, item.activity, event.activity),
+        (VERSION_COLUMN_NAME, ", ".join(sorted(item.minor_versions)), event.minor_version),
+        (DEV_COLUMN_NAME, "checked" if item.dev else "unchecked", "checked" if event.dev else "unchecked"),
+    ]
+
+    return [
+        f"{column} is {actual or '(empty)'!r}, expected {expected or '(empty)'!r}"
+        for column, actual, expected in checks
+        if actual != expected
+    ]
+
+
+def review_final_board(
+    version: str, events: list[ScheduledEvent], items: list[FinalItem]
+) -> FinalReview:
+    """Compare the final board with the generated events.
+
+    An event is kept if exactly the generated title exists on the final board with matching fields
+    (any further items with that title are duplicates to delete); otherwise it is recreated in staging
+    and all final items with its title are to be deleted. Events linked by a dependency are kept or
+    recreated together, so that the dependency can be set within one board. Final items labeled with
+    `version` and one of the activities the script generates, but without a generated title, are to
+    be deleted as well.
+    """
+    items_by_name: dict[str, list[FinalItem]] = {}
+
+    for item in items:
+        items_by_name.setdefault(item.name, []).append(item)
+
+    events_by_title = {event.title: event for event in events}
+
+    keep: dict[str, FinalItem] = {}
+
+    reasons: dict[str, list[str]] = {}
+
+    for event in events:
+        matches = items_by_name.get(event.title, [])
+
+        for item in matches:
+            deviations = field_deviations(event, item)
+
+            if not deviations and event.title not in keep:
+                keep[event.title] = item
+
+            else:
+                reasons[item.item_id] = deviations or ["duplicate of a correct item with the same name"]
+
+    def replace(title: str, reason: str) -> None:
+        reasons[keep.pop(title).item_id] = [reason]
+
+    changed = True
+
+    while changed:
+        changed = False
+
+        for event in events:
+            if not event.depends_on:
+                continue
+
+            kept = keep.get(event.title)
+
+            dependency = keep.get(event.depends_on)
+
+            if kept and dependency and kept.depends_on != {dependency.item_id}:
+                replace(
+                    event.title,
+                    f"{DEPENDENCY_COLUMN_NAME} does not link exactly item {dependency.item_id}",
+                )
+
+            elif kept and not dependency:
+                replace(event.title, f"its dependency {event.depends_on!r} is recreated in staging")
+
+            elif dependency and not kept:
+                replace(event.depends_on, f"its dependent {event.title!r} is recreated in staging")
+
+            else:
+                continue
+
+            changed = True
+
+    activities = {event.activity for event in events}
+
+    dev_flags = {event.dev for event in events}
+
+    for item in items:
+        if (
+            item.name not in events_by_title
+            and version in item.minor_versions
+            and item.activity in activities
+            and item.dev in dev_flags
+        ):
+            reasons[item.item_id] = [f"not an event the script generates for Splice {version}.x"]
+
+    return FinalReview(
+        keep=keep,
+        recreate=[event for event in events if event.title not in keep],
+        delete=[(item, reasons[item.item_id]) for item in items if item.item_id in reasons],
+    )
+
+
+def review_markdown(final_board: dict[str, Any], review: FinalReview) -> str:
+    lines = [f"## Review of final board {final_board.get('name', '')!r} ({final_board.get('id', '')})", ""]
+
+    lines.append(f"Events correct on the final board: {len(review.keep)}.")
+
+    lines.append("")
+
+    lines.append(f"Events to create or update in staging: {len(review.recreate)}.")
+
+    lines.append("")
+
+    for event in review.recreate:
+        lines.append(f"- {event.title} ({describe_event(event)})")
+
+    lines.append("")
+
+    lines.append(f"Items to delete manually from the final board: {len(review.delete)}.")
+
+    lines.append("")
+
+    for item, item_reasons in review.delete:
+        lines.append(f"- {item.describe()}: " + "; ".join(item_reasons))
+
+    return "\n".join(lines) + "\n"
+
+
+def make_schedule(version: str, canton_version: str, month: str) -> list[ScheduledEvent]:
     events: list[ScheduledEvent] = []
 
     patch_count = mondays_in_month(month)
 
-    specs = [
+    specs: list[dict[str, Any]] = [
         {
             "network": NETWORK_DEVNET,
             "weekly_offset": 0,
@@ -698,8 +1052,8 @@ def make_schedule(version: str, month: str) -> list[ScheduledEvent]:
             [
                 ScheduledEvent(
                     title=str(spec["daml_title"]),
-                    date=schedule_date(month, "tuesday", int(spec["daml_week"])),
-                    time_utc="12:00",
+                    date=schedule_date(month, "monday", int(spec["daml_week"])),
+                    timed=True,
                     network=str(network),
                     activity=(ACTIVITY_DAML),
                     minor_version=(version),
@@ -707,7 +1061,7 @@ def make_schedule(version: str, month: str) -> list[ScheduledEvent]:
                 ScheduledEvent(
                     title=freeze_title,
                     date=schedule_date(month, str(spec["freeze_day"]), int(spec["freeze_week"])),
-                    time_utc="13:00",
+                    timed=True,
                     network=str(network),
                     activity=(ACTIVITY_LSU),
                     minor_version=(version),
@@ -715,7 +1069,7 @@ def make_schedule(version: str, month: str) -> list[ScheduledEvent]:
                 ScheduledEvent(
                     title=lsu_title,
                     date=lsu_date,
-                    time_utc="13:00",
+                    timed=True,
                     network=str(network),
                     activity=(ACTIVITY_LSU),
                     minor_version=(version),
@@ -724,7 +1078,7 @@ def make_schedule(version: str, month: str) -> list[ScheduledEvent]:
                 ScheduledEvent(
                     title=str(spec["config_title"]),
                     date=schedule_date(month, "tuesday", int(spec["config_week"])),
-                    time_utc="12:00",
+                    timed=True,
                     network=str(network),
                     activity=(ACTIVITY_CONFIG),
                     minor_version=(version),
@@ -732,7 +1086,152 @@ def make_schedule(version: str, month: str) -> list[ScheduledEvent]:
             ]
         )
 
+    # Dev events
+    for patch in range(patch_count):
+        splice_cut_date = schedule_date(month, "thursday", patch - 1)
+
+        events.append(
+            ScheduledEvent(
+                title=(f"Cut Splice {version}.{patch}"),
+                date=splice_cut_date,
+                network="",
+                activity=(ACTIVITY_RELEASE),
+                minor_version=(version),
+                dev=True,
+            )
+        )
+
+        # Canton & WG releases are cut the day before the Splice release.
+        events.append(
+            ScheduledEvent(
+                title=(
+                    f"Cut Canton {canton_version}.x & WG releases for Splice {version}.{patch}"
+                ),
+                date=splice_cut_date - datetime.timedelta(days=1),
+                network="",
+                activity=(ACTIVITY_RELEASE),
+                minor_version=(version),
+                dev=True,
+            )
+        )
+
+    events.append(
+        ScheduledEvent(
+            title=(f"Canton version for Splice {version}.0 deployed to CILR"),
+            date=schedule_date(month, "monday", -2),
+            network="",
+            activity=(ACTIVITY_RELEASE),
+            minor_version=(version),
+            dev=True,
+        )
+    )
+
+    events.append(
+        ScheduledEvent(
+            title=(f"CILR Daml votes for Splice {version}.x"),
+            date=schedule_date(month, "thursday", -1),
+            network="",
+            activity=(ACTIVITY_RELEASE),
+            minor_version=(version),
+            dev=True,
+        )
+    )
+
+    events.append(
+        ScheduledEvent(
+            title=(f"CILR LSU for Splice {version}.0"),
+            date=schedule_date(month, "monday", -1),
+            network="",
+            activity=(ACTIVITY_RELEASE),
+            minor_version=(version),
+            dev=True,
+        )
+    )
+
+    events.append(
+        ScheduledEvent(
+            title=(f"Splice Upgrades to new Canton minor release Line for Splice {version}.0"),
+            date=schedule_date(month, "wednesday", -3),
+            network="",
+            activity=(ACTIVITY_RELEASE),
+            minor_version=(version),
+            dev=True,
+        )
+    )
+
+    events.append(
+        ScheduledEvent(
+            title=(f"Cut Canton {canton_version} release line for Splice {version}.0"),
+            date=schedule_date(month, "tuesday", -3),
+            network="",
+            activity=(ACTIVITY_RELEASE),
+            minor_version=(version),
+            dev=True,
+        )
+    )
+
     return events
+
+
+def calendar_markdown(version: str, canton_version: str, month: str, events: list[ScheduledEvent]) -> str:
+    first_monday = first_monday_in_month(month)
+
+    def week_of(event: ScheduledEvent) -> int:
+        return (event.date - first_monday).days // 7
+
+    def label(event: ScheduledEvent) -> str:
+        text = event.title.replace("|", "\\|")
+
+        if event.dev:
+            text = f"Dev: {text}"
+
+        if event.timed:
+            text += f" ({EVENT_TIME_LABEL} ET)"
+
+        return text
+
+    cells: dict[tuple[int, int], list[str]] = {}
+
+    for event in sorted(events, key=lambda e: e.date):
+        cells.setdefault((week_of(event), event.date.weekday()), []).append(label(event))
+
+    weeks = range(min(week for week, _ in cells), max(week for week, _ in cells) + 1)
+
+    weekdays = sorted({weekday for _, weekday in cells})
+
+    lines = [
+        f"## Splice {version}.x (Canton {canton_version}.x) schedule for {month}",
+        "",
+        "Week 0 starts on the first Monday of the month. Times are US Eastern.",
+        "",
+        "| Week | " + " | ".join(calendar.day_abbr[weekday] for weekday in weekdays) + " |",
+        "|---" * (len(weekdays) + 1) + "|",
+    ]
+
+    for week in weeks:
+        monday = first_monday + datetime.timedelta(weeks=week)
+
+        row = [f"{week} ({monday:%b %d})"] + [
+            "<br>".join(cells.get((week, weekday), [])) for weekday in weekdays
+        ]
+
+        lines.append("| " + " | ".join(row) + " |")
+
+    return "\n".join(lines) + "\n"
+
+
+def write_calendar(
+    version: str, canton_version: str, month: str, events: list[ScheduledEvent]
+) -> None:
+    markdown = calendar_markdown(version, canton_version, month, events)
+
+    print(markdown)
+
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as summary:
+            summary.write(markdown)
 
 
 def main() -> None:
@@ -750,6 +1249,8 @@ def main() -> None:
 
     print(f"Splice {args.version}.x")
 
+    print(f"Canton {args.canton_version}.x")
+
     print(f"Monday board: {board_id}")
 
     print(f"Target group: {group_name}")
@@ -759,17 +1260,46 @@ def main() -> None:
     if args.dry_run:
         print("DRY RUN — validating the board and showing changes only.")
 
+    if args.dev_only:
+        print("DEV ONLY — only dev events are created/updated.")
+
+    if args.review_final:
+        print("REVIEW FINAL — only events missing or deviating on the final board are created/updated.")
+
     board, group_id = preflight(token, board_id, group_name)
 
     print(f"Board name: {board.get('name', '')}")
 
     print("Preflight validation: OK")
 
-    events = make_schedule(args.version, args.month)
+    events = make_schedule(args.version, args.canton_version, args.month)
+
+    if args.dev_only:
+        events = [event for event in events if event.dev]
 
     print(f"Schedule events: {len(events)}")
 
     print()
+
+    if args.dry_run:
+        write_calendar(args.version, args.canton_version, args.month, events)
+
+    review_summary: Optional[str] = None
+
+    if args.review_final:
+        final_board_id = board_id_from_env("MONDAY_FINAL_BOARD_ID")
+
+        final_board = get_board(token, final_board_id)
+
+        print(f"Final board: {final_board_id} ({final_board.get('name', '')})")
+
+        review = review_final_board(
+            args.version, events, load_final_items(token, final_board_id, final_board)
+        )
+
+        review_summary = review_markdown(final_board, review)
+
+        events = review.recreate
 
     item_ids_by_title: dict[str, str] = {}
 
@@ -814,6 +1344,25 @@ def main() -> None:
         print(f"LINKED: {event.title} depends on {event.depends_on}")
 
     print()
+
+    if args.dry_run:
+        print("SKIPPED: Website update trigger (dry run)")
+    elif not events:
+        print("SKIPPED: Website update trigger (nothing changed in staging)")
+    else:
+        trigger_website_update()
+        print("TRIGGERED: Website update")
+
+    if review_summary is not None:
+        print()
+
+        print(review_summary)
+
+        summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(review_summary)
 
     print("Done.")
 

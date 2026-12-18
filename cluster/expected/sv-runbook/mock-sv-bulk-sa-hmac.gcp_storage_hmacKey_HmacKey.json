@@ -1,0 +1,9 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {},
+  "name": "mock-sv-bulk-sa-hmac",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:storage/hmacKey:HmacKey"
+}

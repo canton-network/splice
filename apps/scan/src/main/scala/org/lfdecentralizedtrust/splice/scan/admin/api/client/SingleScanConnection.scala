@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.scan.admin.api.client
 
 import cats.data.OptionT
+import cats.syntax.traverse.*
 import com.daml.metrics.api.MetricsContext
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
   FeaturedAppRight,
@@ -14,10 +15,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   TransferPreapproval,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.{
-  ExternalPartyAmuletRules,
-  TransferCommandCounter,
-}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyamuletrules.ExternalPartyAmuletRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.{
   IssuingMiningRound,
   OpenMiningRound,
@@ -32,19 +30,24 @@ import org.lfdecentralizedtrust.splice.environment.{
 }
 import org.lfdecentralizedtrust.splice.http.HttpClient
 import org.lfdecentralizedtrust.splice.http.v0.definitions.{
+  BulkStorageBucket,
+  DamlValueEncoding,
   GetBulkObjectChecksumsResponse,
+  GetBulkObjectsProgressResponse,
   GetRewardAccountingActivityTotalsResponse,
   GetRewardAccountingBatchResponse,
   GetRewardAccountingRootHashResponse,
   HoldingsSummaryRequestV1,
   HoldingsSummaryResponse,
   HoldingsSummaryResponseV1,
-  LookupTransferCommandStatusResponse,
   MigrationSchedule,
 }
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient
 import org.lfdecentralizedtrust.splice.scan.config.ScanAppClientConfig
 import org.lfdecentralizedtrust.splice.store.HistoryBackfilling.SourceMigrationInfo
+import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.BulkStorageObjects
+import org.lfdecentralizedtrust.splice.http.v0.definitions
+import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkObjectKind
 import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.UpdateHistoryResponse
 import org.lfdecentralizedtrust.splice.util.{
@@ -52,6 +55,7 @@ import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
   DsoInfo,
+  DsoInfoV1,
   FactoryChoiceWithDisclosures,
   TemplateJsonDecoder,
 }
@@ -90,6 +94,10 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.allocationi
 import org.lfdecentralizedtrust.splice.http.v0.definitions.HoldingsSummaryRequest.RecordTimeMatch
 import org.lfdecentralizedtrust.splice.metrics.ScanConnectionMetrics
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.BftSequencer
+import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
+  EncodedPeerVoteResult,
+  VotesBackfillCursor,
+}
 
 import scala.util.{Failure, Success}
 
@@ -190,6 +198,13 @@ class SingleScanConnection private[client] (
     runHttpCmd(config.adminApi.url, HttpScanAppClient.GetDsoInfo(List()))
   }
 
+  override def getDsoInfoV1()(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[DsoInfoV1] = {
+    runHttpCmd(config.adminApi.url, HttpScanAppClient.GetDsoInfoV1(List()))
+  }
+
   override def getHoldingsSummaryAt(
       at: CantonTimestamp,
       migrationId: Long,
@@ -249,7 +264,7 @@ class SingleScanConnection private[client] (
   )(implicit
       tc: TraceContext
   ): Future[Contract[DsoRules.ContractId, DsoRules]] = {
-    getDsoInfo().map(_.dsoRules.contract)
+    getDsoInfoV1().map(_.dsoRules.contract)
   }
 
   override def listVoteRequests()(implicit
@@ -499,24 +514,6 @@ class SingleScanConnection private[client] (
       HttpScanAppClient.LookupTransferPreapprovalByParty(receiver),
     )
 
-  override def lookupTransferCommandCounterByParty(receiver: PartyId)(implicit
-      ec: ExecutionContext,
-      tc: TraceContext,
-  ): Future[Option[ContractWithState[TransferCommandCounter.ContractId, TransferCommandCounter]]] =
-    runHttpCmd(
-      config.adminApi.url,
-      HttpScanAppClient.LookupTransferCommandCounterByParty(receiver),
-    )
-
-  override def lookupTransferCommandStatus(sender: PartyId, nonce: Long)(implicit
-      ec: ExecutionContext,
-      tc: TraceContext,
-  ): Future[Option[LookupTransferCommandStatusResponse]] =
-    runHttpCmd(
-      config.adminApi.url,
-      HttpScanAppClient.LookupTransferCommandStatus(sender, nonce),
-    )
-
   override def getMigrationInfo(migrationId: Long)(implicit
       tc: TraceContext
   ): Future[Option[SourceMigrationInfo]] =
@@ -557,6 +554,20 @@ class SingleScanConnection private[client] (
         afterUpdateId,
         count,
       ),
+    )
+
+  def getVotesAvailability(before: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[definitions.VotesAvailability] =
+    runHttpCmd(config.adminApi.url, HttpScanAppClient.GetVotesBackfillingStatus(before))
+
+  override def getVotesBefore(
+      before: VotesBackfillCursor,
+      count: Int,
+  )(implicit tc: TraceContext): Future[Seq[EncodedPeerVoteResult]] =
+    runHttpCmd(
+      config.adminApi.url,
+      HttpScanAppClient.GetVotesBefore(before, count),
     )
 
   override def listVoteRequestResults(
@@ -1021,15 +1032,80 @@ class SingleScanConnection private[client] (
     )
 
   override def getBulkObjectChecksums(
-      objectKeys: Seq[String]
-  )(implicit ec: ExecutionContext, tc: TraceContext): Future[GetBulkObjectChecksumsResponse] =
+      requiredCatchupTimestamp: CantonTimestamp,
+      kind: BulkObjectKind,
+      objectKeys: Seq[String],
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[GetBulkObjectChecksumsResponse] = {
     runHttpCmd(
       config.adminApi.url,
       HttpScanAppClient.GetBulkObjectChecksums(objectKeys),
     )
+  }
+
+  def listBulkAcsSnapshotObjects(
+      atOrBeforeRecordTime: CantonTimestamp,
+      damlValueEncoding: Option[DamlValueEncoding],
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[Option[BulkStorageObjects.SnapshotObjects]] =
+    runHttpCmd(
+      config.adminApi.url,
+      HttpScanAppClient.ListBulkAcsSnapshotObjects(atOrBeforeRecordTime, damlValueEncoding),
+    )
+      .flatMap(
+        _.traverse(response =>
+          SingleScanConnection.decoded(BulkStorageObjects.snapshotObjects(response))
+        )
+      )
+
+  override def listBulkUpdateHistoryObjects(
+      startRecordTime: CantonTimestamp,
+      endRecordTime: CantonTimestamp,
+      pageSize: Int,
+      nextPageToken: Option[String],
+      damlValueEncoding: Option[DamlValueEncoding],
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[BulkStorageObjects.UpdateObjectsPage] =
+    runHttpCmd(
+      config.adminApi.url,
+      HttpScanAppClient.ListBulkUpdateHistoryObjects(
+        startRecordTime,
+        endRecordTime,
+        nextPageToken,
+        pageSize,
+        damlValueEncoding,
+      ),
+    ).flatMap(response =>
+      SingleScanConnection.decoded(BulkStorageObjects.updateObjectsPage(response))
+    )
+
+  // Not intended to be called via BftScanConnection, so not defined in ScanConnection trait.
+  def getBulkObjectsProgress(
+      recordTime: CantonTimestamp,
+      bucket: BulkStorageBucket,
+      kind: BulkObjectKind,
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[GetBulkObjectsProgressResponse] = {
+    runHttpCmd(
+      config.adminApi.url,
+      HttpScanAppClient.GetBulkObjectsProgress(
+        recordTime,
+        bucket,
+        Some(SingleScanConnection.toHttpObjectKind(kind)),
+      ),
+    )
+  }
 }
 
 object SingleScanConnection {
+
+  private def toHttpObjectKind(kind: BulkObjectKind): definitions.BulkObjectKind =
+    kind match {
+      case BulkObjectKind.Updates => definitions.BulkObjectKind.Updates
+      case BulkObjectKind.Snapshots => definitions.BulkObjectKind.Snapshots
+    }
+
+  private def decoded[T](result: Either[String, T]): Future[T] =
+    result.fold(err => Future.failed(new IllegalStateException(err)), Future.successful)
 
   private[client] def httpStatusLabel(error: Throwable): String =
     error match {

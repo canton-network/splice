@@ -1,0 +1,58 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+-- | Instruction contracts recording governance decisions to be applied by any SV against whichever
+-- contract is current at execution time.
+module Splice.DSO.Instruction where
+
+import DA.Assert (assertDeadlineExceeded)
+
+import Splice.Amulet (FeaturedAppRight_UpdateConfig)
+import Splice.Types
+import Splice.Util
+
+data FeaturedAppConfigUpdateInstruction_ExpireResult = FeaturedAppConfigUpdateInstruction_ExpireResult
+  deriving (Serializable)
+
+-- | A governance-approved change to a FeaturedAppRight config.
+template FeaturedAppConfigUpdateInstruction with
+    dso : Party
+    provider : Party -- ^ Provider whose featured app right should be updated.
+    update : FeaturedAppRight_UpdateConfig
+    expiresAt : Time
+  where
+    signatory dso
+
+    choice FeaturedAppConfigUpdateInstruction_Expire : FeaturedAppConfigUpdateInstruction_ExpireResult
+      controller dso
+      do assertDeadlineExceeded "expiresAt" expiresAt
+         return FeaturedAppConfigUpdateInstruction_ExpireResult
+
+instance HasCheckedFetch FeaturedAppConfigUpdateInstruction ForDso where
+  contractGroupId FeaturedAppConfigUpdateInstruction {..} = ForDso with dso
+
+data UnclaimedRewardsBurnInstruction_ExpireResult = UnclaimedRewardsBurnInstruction_ExpireResult {}
+  deriving (Serializable)
+
+-- | A governance-approved burn of `amount` from the `UnclaimedReward` pool, e.g. the minting
+-- allowance of an SV that missed a milestone.
+-- An accetped `SRARC_CreateUnclaimedRewardsBurnInstruction` vote creates it, then it will either be:
+-- - executed by an SV if the pool covers `amount` via `DsoRules_ExecuteUnclaimedRewardsBurnInstruction`, or
+-- - archived by an SV if `expiresAt` has passed without the pool covering `amount`.
+template UnclaimedRewardsBurnInstruction with
+    dso : Party
+    amount : Decimal
+    reason : Text
+    expiresAt : Time -- ^ Deadline for executing the burn
+  where
+    signatory dso
+    ensure amount > 0.0
+
+    -- Archive the instruction without burning, only possible after `expiresAt`.
+    choice UnclaimedRewardsBurnInstruction_Expire : UnclaimedRewardsBurnInstruction_ExpireResult
+      controller dso
+      do assertDeadlineExceeded "expiresAt" expiresAt
+         return UnclaimedRewardsBurnInstruction_ExpireResult
+
+instance HasCheckedFetch UnclaimedRewardsBurnInstruction ForDso where
+  contractGroupId UnclaimedRewardsBurnInstruction {..} = ForDso with dso

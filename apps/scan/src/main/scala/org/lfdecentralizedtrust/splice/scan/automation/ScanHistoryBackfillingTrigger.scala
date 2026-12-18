@@ -98,9 +98,6 @@ class ScanHistoryBackfillingTrigger(
     if (!updateHistory.isReady) {
       logger.debug("UpdateHistory is not yet ready")
       Future.successful(Seq.empty)
-    } else if (importUpdateBackfillingEnabled && !updateHistory.corruptAcsSnapshotsDeleted) {
-      logger.debug("There may be corrupt ACS snapshots that need to be deleted")
-      Future.successful(Seq.empty)
     } else {
       updateHistory.getBackfillingState().map {
         case BackfillingState.Complete =>
@@ -220,6 +217,11 @@ class ScanHistoryBackfillingTrigger(
         )
         result <-
           if (updates.isEmpty) {
+            logger.info(
+              "No updates found while looking for the founding or joining transaction. " +
+                "The likely cause is that this node is still processing the initial ACS import, " +
+                "in which case the backfilling should resume once the ACS is ingested."
+            )
             Future.successful(TaskNoop)
           } else {
             initializeBackfillingFromUpdates(updates)

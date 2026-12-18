@@ -3,11 +3,8 @@
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
-import {
-  allSvsToDeployBasic,
-  coreSvsToDeployBasic,
-} from '@canton-network/splice-pulumi-common-sv/src/svConfigsBasic';
-import { cometBFTExternalPort } from '@canton-network/splice-pulumi-common-sv/src/synchronizer/cometbftConfig';
+import { allSvsToDeployBasic } from '@canton-network/splice-pulumi-common-sv/src/svConfigsBasic';
+import { gkeL7GatewayNumTrustedProxies } from '@canton-network/splice-pulumi-common/src/ratelimit/envoyRateLimiter';
 import { rateLimitResponseHeaders } from '@canton-network/splice-pulumi-common/src/ratelimit/rateLimitHeaders';
 import { mergeWith } from 'lodash';
 import { z } from 'zod';
@@ -22,12 +19,10 @@ import {
   getDnsNames,
   HELM_MAX_HISTORY_SIZE,
   infraKubernetesScheduling,
-  isDevNet,
-  isMainNet,
 } from '../../common';
 import { clusterBasename, flowControlConfigSchema, infraConfig } from './config';
 import { configureIstioGatewayPolicies, installAppWhitelisting } from './whitelisting';
-import { loadInternalWhitelistedIps, loadIPRanges } from './whitelisting/ipRanges';
+import { loadInternalWhitelistedIps } from './whitelisting/ipRanges';
 import { configurePublicInfo } from './whitelisting/publicInfo';
 import { configurePublicTokenRegistry } from './whitelisting/publicTokenRegistry';
 
@@ -38,16 +33,13 @@ interface ConfiguredIstio {
 }
 
 export const istioVersion = {
-  istio: '1.29.2',
+  istio: '1.30.5',
   //   updated from https://grafana.com/orgs/istio/dashboards, must be updated on each istio version
   dashboards: {
-    general: 300,
-    wasm: 258,
+    general: 332, // https://grafana.com/grafana/dashboards/7645-istio-control-plane-dashboard/
+    wasm: 290, // https://grafana.com/grafana/dashboards/13277-istio-wasm-extension-dashboard/
   },
 };
-
-// dsoSize + number of extra SVs added via config.yaml
-const numCoreSvsToDeploy = coreSvsToDeployBasic.length;
 
 function configureIstioBase(
   ns: k8s.core.v1.Namespace,
@@ -61,7 +53,7 @@ function configureIstioBase(
       version: istioVersion.istio,
       namespace: ns.metadata.name,
       repositoryOpts: {
-        repo: 'https://istio-release.storage.googleapis.com/charts',
+        repo: 'https://blob.istio.io/istio-release/charts',
       },
       values: {
         global: {
@@ -86,12 +78,14 @@ function configureIstiod(
     autoscaleMax: 30,
     ...infraKubernetesScheduling,
     global: {
+      // TODO(#9027) should be safe to remove this again on istio 1.31 or higher
+      hub: 'docker.io/istio',
       istioNamespace: ingressNs.metadata.name,
       logAsJson: true,
       proxy: {
-        // disable traffic proxying for the postgres port and CometBFT RPC port
-        excludeInboundPorts: '5432,26657',
-        excludeOutboundPorts: '5432,26657',
+        // disable traffic proxying for the postgres port
+        excludeInboundPorts: '5432',
+        excludeOutboundPorts: '5432',
         resources: {
           limits: {
             memory: '4096Mi',
@@ -202,7 +196,7 @@ function configureIstiod(
       version: istioVersion.istio,
       namespace: ingressNs.metadata.name,
       repositoryOpts: {
-        repo: 'https://istio-release.storage.googleapis.com/charts',
+        repo: 'https://blob.istio.io/istio-release/charts',
       },
       values: mergeWith(
         defaultValues,
@@ -218,6 +212,14 @@ function configureIstiod(
   );
   return istiodRelease;
 }
+
+// The pod must outlive the load balancer's backend draining window plus the time it
+// takes for the NEG endpoint removal to propagate; Google suggests about a minute for
+// the latter. The grace period then has to cover the preStop sleep, envoy's own drain
+// and some buffer: 120 + 60 + 30 = 210.
+const PRE_STOP_DRAIN_SECONDS = 120;
+const TERMINATION_DRAIN_DURATION_SECONDS = 60;
+const TERMINATION_GRACE_PERIOD_SECONDS = 210;
 
 type IngressPort = {
   name: string;
@@ -257,7 +259,8 @@ Changes that do not improve things at all:
 function configureInternalGatewayService(
   ingressNs: k8s.core.v1.Namespace,
   ingress: { ip: pulumi.Output<string>; viaGKEL7: false } | { viaGKEL7: true },
-  istiod: k8s.helm.v3.Release
+  istiod: k8s.helm.v3.Release,
+  extraDependencies: pulumi.Resource[] = []
 ) {
   const cluster = gcp.container.getCluster({
     name: CLUSTER_NAME,
@@ -270,11 +273,9 @@ function configureInternalGatewayService(
   const gcpInternalIPRanges = cluster.then(c =>
     c.nodePools.map(p => p.networkConfigs.map(c => c.podIpv4CidrBlock)).flat()
   );
-  const gatewayIPRanges = infraConfig.istio.enableGeneralIpWhitelist
-    ? pulumi.all([loadIPRanges(), gcpInternalIPRanges]).apply(([a, b]) => a.concat(b))
-    : pulumi
-        .all([loadInternalWhitelistedIps(), gcpInternalIPRanges])
-        .apply(([a, b]) => a.concat(b));
+  const gatewayIPRanges = pulumi
+    .all([loadInternalWhitelistedIps(), gcpInternalIPRanges])
+    .apply(([a, b]) => a.concat(b));
   return configureGatewayService(
     ingressNs,
     gatewayIPRanges,
@@ -304,41 +305,8 @@ function configureInternalGatewayService(
       ingressPort('sw-lg-gw', 6201),
     ],
     istiod,
-    ''
-  );
-}
-
-function configureCometBFTGatewayService(
-  ingressNs: k8s.core.v1.Namespace,
-  ingressIp: pulumi.Output<string>,
-  istiod: k8s.helm.v3.Release
-) {
-  const externalIPRanges = loadIPRanges(true);
-  const numMigrations = DecentralizedSynchronizerUpgradeConfig.highestMigrationId + 1;
-  // For DevNet-like clusters, we always assume at least 4 SVs to reduce churn on the gateway definition,
-  // and support easily deploying without refreshing the infra stack.
-  const numSVs = numCoreSvsToDeploy < 4 && isDevNet ? 4 : numCoreSvsToDeploy;
-
-  const cometBftIngressPorts = Array.from(
-    { length: Math.min(numMigrations, 10) },
-    (_, i) => i
-  ).flatMap(migration => {
-    const res = Array.from({ length: numSVs }, (_, node) => node).map(node =>
-      ingressPort(`cometbft-${migration}-${node + 1}-gw`, cometBFTExternalPort(migration, node + 1))
-    );
-    if (!isMainNet) {
-      // For non-mainnet clusters, include "node 0" for the sv runbook
-      res.unshift(ingressPort(`cometbft-${migration}-0-gw`, cometBFTExternalPort(migration, 0)));
-    }
-    return res;
-  });
-  return configureGatewayService(
-    ingressNs,
-    pulumi.output(['0.0.0.0/0']),
-    { type: 'LoadBalancer', ingressIp, externalIPRangesInLB: externalIPRanges },
-    cometBftIngressPorts,
-    istiod,
-    '-cometbft'
+    '',
+    extraDependencies
   );
 }
 
@@ -360,15 +328,12 @@ function configureGatewayService(
   gatewayVariant: IstioGatewayVariant,
   ingressPorts: IngressPort[],
   istiod: k8s.helm.v3.Release,
-  suffix: string
+  suffix: string,
+  extraDependencies: pulumi.Resource[] = []
 ) {
-  // We limit source IPs in two ways:
-  // - For most traffic, we use istio instead of through loadBalancerSourceRanges as the latter has a size limit.
-  //   These IPs should be provided in externalIPRangesInIstio.
-  //   See https://github.com/DACH-NY/canton-network-internal/issues/626
-  // - For cometbft traffic, which is tcp traffic, we failed to use istio policies, so we route it through a dedicated
-  //   LoadBalancer service that uses loadBalancerSourceRanges. The size limit is not an issue as we need only SV IPs.
-  //   These IPs should be provided in externalIPRangesInLB.
+  // We limit source IPs through istio instead of through loadBalancerSourceRanges as the latter has a size limit.
+  // These IPs should be provided in externalIPRangesInIstio.
+  // See https://github.com/DACH-NY/canton-network-internal/issues/626
   const istioPolicies = configureIstioGatewayPolicies(ingressNs, externalIPRangesInIstio, suffix);
 
   const { serviceValues, deploymentValues, port80Protocol } =
@@ -397,10 +362,36 @@ function configureGatewayService(
           deploymentValues: {
             podAnnotations: {
               'proxy.istio.io/config': JSON.stringify({
-                // the 2 are an IP from the proxy-only subnet and the ingress IP itself
-                gatewayTopology: { numTrustedProxies: 2 },
+                // the 2 are an IP from the proxy-only subnet and the ingress IP itself.
+                gatewayTopology: { numTrustedProxies: gkeL7GatewayNumTrustedProxies },
+                // Once SIGTERM arrives, istio-agent drains envoy and then kills it after
+                // this long; the default of 5s is short enough to cut requests that are
+                // still in flight. Scoped to this pod rather than set in meshConfig, so
+                // that app sidecar shutdown (and therefore rollout speed) is unaffected.
+                terminationDrainDuration: `${TERMINATION_DRAIN_DURATION_SECONDS}s`,
               }),
             },
+            // Behind the GKE L7 Gateway these pods are NEG endpoints. Deleting one (HPA
+            // scale-down, rollout, node drain) removes it from the NEG, but the load
+            // balancer keeps dispatching over its already pooled connections until that
+            // removal propagates, so requests in flight at that moment fail. They surface
+            // as `proxyStatus: error="connection_terminated"` in the load balancer logs,
+            // with no matching app log when the connection is cut before the request is
+            // forwarded.
+            // The pod therefore has to keep serving until the drain has propagated:
+            //   preStop >= backend service draining timeout + propagation latency
+            //   terminationGracePeriod >= preStop + terminationDrainDuration + buffer
+            // Values are Google's recommended starting point, and must stay consistent
+            // with BACKEND_DRAINING_TIMEOUT_SECONDS in gcpLoadBalancer.ts.
+            // https://cloud.google.com/kubernetes-engine/docs/troubleshooting/load-balancing#addressing_500_series_errors_with_negs_during_workload_scaling_in_gke
+            lifecycle: {
+              preStop: {
+                exec: {
+                  command: ['sleep', `${PRE_STOP_DRAIN_SECONDS}`],
+                },
+              },
+            },
+            terminationGracePeriodSeconds: TERMINATION_GRACE_PERIOD_SECONDS,
           },
           // force HTTP/2 (h2c) between GKE L7 Gateway and istio-ingress for
           // gRPC routes
@@ -415,7 +406,7 @@ function configureGatewayService(
       version: istioVersion.istio,
       namespace: ingressNs.metadata.name,
       repositoryOpts: {
-        repo: 'https://istio-release.storage.googleapis.com/charts',
+        repo: 'https://blob.istio.io/istio-release/charts',
       },
       values: {
         resources: {
@@ -429,6 +420,8 @@ function configureGatewayService(
           },
         },
         autoscaling: {
+          // The chart only creates a PodDisruptionBudget when minReplicas > 1.
+          minReplicas: 2,
           maxReplicas: 15,
         },
         podDisruptionBudget: {
@@ -459,7 +452,7 @@ function configureGatewayService(
             const base: pulumi.Resource[] = [ingressNs, istiod];
             return base.concat(policies);
           })
-        : [ingressNs, istiod],
+        : [ingressNs, istiod, ...extraDependencies],
     }
   );
   if (infraConfig.istio.enableIngressAccessLogging) {
@@ -495,7 +488,6 @@ function configureGatewayService(
 function configureGateway(
   ingressNs: ExactNamespace,
   gwSvc: k8s.helm.v3.Release,
-  cometBftSvc: k8s.helm.v3.Release | undefined,
   withSeparateGcpGateway: boolean
 ): k8s.apiextensions.CustomResource[] {
   const hosts = [
@@ -548,56 +540,7 @@ function configureGateway(
     }
   );
 
-  const numMigrations = DecentralizedSynchronizerUpgradeConfig.highestMigrationId + 1;
-  // For DevNet-like clusters, we always assume at least 4 SVs (not including sv-runbook) to reduce churn on the gateway definition,
-  // and support easily deploying without refreshing the infra stack.
-  const numSVs = numCoreSvsToDeploy < 4 && isDevNet ? 4 : numCoreSvsToDeploy;
-
-  const server = (migration: number, node: number) => ({
-    // We cannot really distinguish TCP traffic by hostname, so configuring to "*" to be explicit about that
-    hosts: ['*'],
-    port: {
-      name: `cometbft-${migration}-${node}-gw`,
-      number: cometBFTExternalPort(migration, node),
-      protocol: 'TCP',
-    },
-  });
-
-  const servers = Array.from({ length: Math.min(numMigrations, 10) }, (_, i) => i).flatMap(
-    migration => {
-      const ret = Array.from({ length: numSVs }, (_, node) => node).map(node =>
-        server(migration, node + 1)
-      );
-      if (!isMainNet) {
-        // For non-mainnet clusters, include "node 0" for the sv runbook
-        ret.unshift(server(migration, 0));
-      }
-      return ret;
-    }
-  );
-
-  const appsGw = new k8s.apiextensions.CustomResource(
-    'cn-apps-gateway',
-    {
-      apiVersion: 'networking.istio.io/v1alpha3',
-      kind: 'Gateway',
-      metadata: {
-        name: 'cn-apps-gateway',
-        namespace: ingressNs.ns.metadata.name,
-      },
-      spec: {
-        selector: {
-          app: 'istio-ingress-cometbft',
-          istio: 'ingress-cometbft',
-        },
-        servers,
-      },
-    },
-    {
-      dependsOn: cometBftSvc ? [cometBftSvc] : [],
-    }
-  );
-  return [httpGw, appsGw];
+  return [httpGw];
 }
 
 function configureDocsAndReleases(
@@ -789,11 +732,21 @@ function configureSequencerFlowControl(
     },
     spec: {
       configPatches: [
-        {
-          // downstream client (e.g. participant) -> istio sidecar of upstream (e.g. sequencer)
+        ...[
+          {
+            context: 'SIDECAR_INBOUND',
+            // Shared by public and internal APIs.
+            config: infraConfig.istio.flowControl.internal,
+          },
+          {
+            context: 'GATEWAY',
+            // Cover client/L7 load balancer -> ingress, not just ingress -> upstream.
+            config: infraConfig.istio.flowControl.public,
+          },
+        ].map(({ context, config }) => ({
           applyTo: 'NETWORK_FILTER',
           match: {
-            context: 'SIDECAR_INBOUND',
+            context,
             listener: {
               filterChain: {
                 filter: {
@@ -808,14 +761,16 @@ function configureSequencerFlowControl(
               typed_config: {
                 '@type':
                   'type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager',
-                // This applies to both internal and public so we apply the more conservative internal limit
-                http2_protocol_options: http2ProtocolOptions(
-                  infraConfig.istio.flowControl.internal
-                ),
+                http2_protocol_options: {
+                  ...http2ProtocolOptions(config),
+                  // The L7 load balancer forwards WebSockets as HTTP/2 extended CONNECT.
+                  // Rejecting these headers closes the shared connection, failing unrelated requests.
+                  ...(context === 'GATEWAY' ? { allow_connect: true } : {}),
+                },
               },
             },
           },
-        },
+        })),
         ...infraConfig.istio.flowControl.public.ports.map(p =>
           upstreamPatch(p, infraConfig.istio.flowControl.public)
         ),
@@ -872,8 +827,8 @@ function stripRateLimitHeaders(
 export function configureIstio(
   ingressNs: ExactNamespace,
   ingressIp: pulumi.Output<string>,
-  cometBftIngressIp: pulumi.Output<string>,
-  expectGKEL7Gateway: boolean
+  expectGKEL7Gateway: boolean,
+  extraIngressDependencies: pulumi.Resource[] = []
 ): ConfiguredIstio {
   const nsName = 'istio-system';
   const istioSystemNs = new k8s.core.v1.Namespace(nsName, {
@@ -886,12 +841,10 @@ export function configureIstio(
   const gwSvc = configureInternalGatewayService(
     ingressNs.ns,
     expectGKEL7Gateway ? { viaGKEL7: true } : { viaGKEL7: false, ip: ingressIp },
-    istiod
+    istiod,
+    extraIngressDependencies
   );
-  const cometBftSvc = DecentralizedSynchronizerUpgradeConfig.usesCometbft()
-    ? configureCometBFTGatewayService(ingressNs.ns, cometBftIngressIp, istiod)
-    : undefined;
-  const gateways = configureGateway(ingressNs, gwSvc, cometBftSvc, expectGKEL7Gateway);
+  const gateways = configureGateway(ingressNs, gwSvc, expectGKEL7Gateway);
   const docsAndReleases = configureDocsAndReleases(true, gateways);
   const publicInfo = configurePublicInfo(ingressNs.ns);
 

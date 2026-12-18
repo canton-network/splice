@@ -12,6 +12,7 @@ import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.config.{BatchingConfig, ProcessingTimeout}
 import com.digitalasset.canton.crypto.{SyncCryptoApi, SyncCryptoClient, SynchronizerCryptoClient}
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{
   CloseContext,
   FlagCloseable,
@@ -55,7 +56,7 @@ class SequencerRateLimitManagerImpl(
     batchingConfig: BatchingConfig,
     metrics: SequencerMetrics,
     synchronizerSyncCryptoApi: SynchronizerCryptoClient,
-    protocolVersion: ProtocolVersion,
+    private val protocolVersion: ProtocolVersion,
     trafficConfig: SequencerTrafficConfig,
     sequencerMemberRateLimiterFactory: TrafficConsumedManagerFactory =
       DefaultTrafficConsumedManagerFactory,
@@ -98,13 +99,16 @@ class SequencerRateLimitManagerImpl(
       paramsO: Option[TrafficControlParameters],
   ): Boolean =
     isSenderSubjectToTraffic(submissionRequest.sender) && {
-      val freeConfirmationResponses = paramsO.exists(_.freeConfirmationResponses)
-      val isConfirmationResponse = submissionRequest.isConfirmationResponse
-
-      // If it's not a confirmation response we charge
-      !isConfirmationResponse ||
-      // If it is a confirmation response, we charge if it has been configured in the parameters
-      !freeConfirmationResponses
+      submissionRequest.requestType match {
+        case SubmissionRequestType.ConfirmationResponse =>
+          // we don't charge for confirmation responses if configured
+          val freeConfirmationResponses = paramsO.exists(_.freeConfirmationResponses)
+          !freeConfirmationResponses
+        case SubmissionRequestType.Commitment =>
+          // we don't charge for commitments with pv38 (but we rate limit them)
+          protocolVersion <= ProtocolVersion.v37
+        case _ => true
+      }
     }
 
   // Only participants and mediators are rate limited
@@ -143,7 +147,7 @@ class SequencerRateLimitManagerImpl(
     trafficPurchasedManager
       .getTrafficPurchasedAt(member, timestamp, lastBalanceUpdateTimestamp, warnIfApproximate)
       .leftMap { case TrafficPurchasedManager.TrafficPurchasedAlreadyPruned(member, timestamp) =>
-        logger.warn(
+        logger.info(
           s"Failed to retrieve traffic purchased entry for $member at $timestamp as it was already pruned"
         )
         SequencerRateLimitError.TrafficNotFound(member)
@@ -357,8 +361,8 @@ class SequencerRateLimitManagerImpl(
         batch,
         parameters.readVsWriteScalingFactor,
         groupToMembers,
-        protocolVersion,
         parameters.baseEventCost,
+        protocolVersion,
       )
     } yield ValidCostWithDetails(
       parameters,

@@ -6,9 +6,10 @@ package com.digitalasset.canton.synchronizer.block.data.db
 import cats.data.EitherT
 import cats.syntax.functor.*
 import com.daml.nameof.NameOf.functionFullName
-import com.digitalasset.canton.config.{BatchingConfig, ProcessingTimeout}
+import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.{DbStorage, DbStore}
 import com.digitalasset.canton.synchronizer.block.data.{
@@ -17,6 +18,7 @@ import com.digitalasset.canton.synchronizer.block.data.{
   SequencerBlockStore,
 }
 import com.digitalasset.canton.synchronizer.sequencer.SequencerInitialState
+import com.digitalasset.canton.synchronizer.sequencer.config.SequencerBatchingConfig
 import com.digitalasset.canton.synchronizer.sequencer.errors.SequencerError
 import com.digitalasset.canton.synchronizer.sequencer.errors.SequencerError.BlockNotFound
 import com.digitalasset.canton.synchronizer.sequencer.store.SequencerStore
@@ -31,7 +33,7 @@ class DbSequencerBlockStore(
     protocolVersion: ProtocolVersion,
     override protected val timeouts: ProcessingTimeout,
     override protected val loggerFactory: NamedLoggerFactory,
-    batchingConfig: BatchingConfig,
+    batchingConfig: SequencerBatchingConfig,
     sequencerStore: SequencerStore,
 )(implicit override protected val executionContext: ExecutionContext)
     extends SequencerBlockStore
@@ -146,26 +148,11 @@ class DbSequencerBlockStore(
   override def prune(requestedTimestamp: CantonTimestamp)(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[String] = for {
-    (count, maxHeight) <- storage.query(
-      sql"select count(*), max(height) from seq_block_height where latest_event_ts < $requestedTimestamp "
-        .as[(Long, Long)]
-        .head,
-      functionFullName,
-    )
-    _ <- storage.queryAndUpdate(
-      sqlu"delete from seq_block_height where height < $maxHeight",
+    count <- storage.update(
+      sqlu"delete from seq_block_height where latest_event_ts < $requestedTimestamp",
       functionFullName,
     )
     _ <- stateManagerStore.pruneExpiredInFlightAggregations(requestedTimestamp)
-  } yield {
-    // the first element (with lowest height) in the seq_block_height can either represent an actual existing block
-    // in the database in the case where we've never pruned and also not started this sequencer from a snapshot.
-    // In this case we want to count that as a removed block now.
-    // The other case is when we've started from a snapshot or have pruned before, and the first element of this table
-    // merely represents the initial state from where new timestamps can be computed subsequently.
-    // In that case we don't want to count it as a removed block, since it did not actually represent a block with existing data.
-    val pruningFromBeginning = (maxHeight - count) == -1
-    s"Removed ${if (pruningFromBeginning) count else Math.max(0, count - 1)} blocks"
-  }
+  } yield s"Removed $count blocks"
 
 }

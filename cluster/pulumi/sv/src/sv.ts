@@ -21,8 +21,6 @@ import {
   installSvAppSecrets,
   installValidatorOnboardingSecret,
   isDevNet,
-  svCometBftGovernanceKeyFromSecret,
-  svCometBftGovernanceKeySecret,
   SvIdKey,
   svKeyFromSecret,
   svOnboardingPollingInterval,
@@ -33,7 +31,8 @@ import {
   coreSvsToDeploy,
   initialRound,
   installScanBulkStorage,
-  installSvLoopback,
+  scanBulkStorageDependencies,
+  installLoopback,
   SingleSvConfiguration,
   StaticSvConfig,
   SynchronizerNodes,
@@ -68,7 +67,7 @@ export async function installSvApps(
   extraDependsOn: CnInput<Resource>[] = []
 ): Promise<InstalledSv> {
   const nodeName = staticConfig.nodeName;
-  const [sv1StaticConfig, ...otherSvsStaticConfigs] = coreSvsToDeploy;
+  const [sv1StaticConfig] = coreSvsToDeploy;
   const isFoundingSv = nodeName === sv1StaticConfig.nodeName;
   const disableOnboardingParticipantPromotionDelay = envConfig.envFlag(
     'DISABLE_ONBOARDING_PARTICIPANT_PROMOTION_DELAY',
@@ -81,24 +80,11 @@ export async function installSvApps(
       'nodeName',
       'ingressName',
       'onboardingName',
-      'cometBft',
       'validatorWalletUser',
       'auth0ValidatorAppName',
       'auth0SvAppName',
       'sweep',
     ]),
-    nodeConfigs: {
-      sv1: {
-        ...sv1StaticConfig.cometBft,
-        ...pick(sv1StaticConfig, ['nodeName', 'ingressName']),
-      },
-      peers: otherSvsStaticConfigs
-        .filter(config => config.nodeName !== nodeName)
-        .map(config => ({
-          ...config.cometBft,
-          ...pick(config, ['nodeName', 'ingressName']),
-        })),
-    },
     onboarding: isFoundingSv
       ? {
           type: 'found-dso',
@@ -156,13 +142,6 @@ export async function installSvApps(
     splitPostgresInstances: SplitPostgresInstances,
     disableOnboardingParticipantPromotionDelay,
     onboardingPollingInterval: svOnboardingPollingInterval,
-    cometBftGovernanceKey:
-      dynamicConfig.participant?.kms !== undefined
-        ? svCometBftGovernanceKeyFromSecret(
-            staticConfig.cometBftGovernanceKeySecretName ??
-              `${nodeName.replaceAll('-', '')}-cometbft-governance-key`
-          )
-        : undefined,
     initialRound: initialRound?.toString(),
     version: dynamicConfig.versionOverride ?? activeVersion,
     ...dynamicConfig,
@@ -175,7 +154,7 @@ export async function installSvApps(
       )
     : undefined;
 
-  const loopback = installSvLoopback(xns, DecentralizedSynchronizerUpgradeConfig.usesCometbft());
+  const loopback = installLoopback(xns);
   const imagePullDeps = imagePullSecret(xns);
 
   const auth0Secrets: CnInput<pulumi.Resource>[] = await installSvAppSecrets(
@@ -225,21 +204,7 @@ export async function installSvApps(
     .concat(participantBootstrapDumpSecret ? [participantBootstrapDumpSecret] : [])
     .concat(loopback)
     .concat(imagePullDeps)
-    .concat(
-      config.cometBftGovernanceKey
-        ? svCometBftGovernanceKeySecret(xns, config.cometBftGovernanceKey)
-        : []
-    )
-    .concat(
-      config.bulkStorageBuckets
-        ? [
-            config.bulkStorageBuckets.staging.secret,
-            config.bulkStorageBuckets.staging.bucket,
-            config.bulkStorageBuckets.committed.secret,
-            config.bulkStorageBuckets.committed.bucket,
-          ]
-        : []
-    )
+    .concat(scanBulkStorageDependencies(config.bulkStorageBuckets))
     .concat(extraDependsOn);
 
   const appsPostgres = await installAppsPostgres(xns, config);
@@ -249,14 +214,7 @@ export async function installSvApps(
   const scanDbUser = perAppDbUsers ? appsPostgres.addUser('scan_app') : undefined;
   const validatorDbUser = perAppDbUsers ? appsPostgres.addUser('validator_app') : undefined;
 
-  const canton = new SynchronizerNodes(
-    DecentralizedSynchronizerUpgradeConfig,
-    {
-      ...config.nodeConfigs,
-      self: { ...config.cometBft, nodeName: config.nodeName },
-    },
-    config.ingressName
-  );
+  const canton = new SynchronizerNodes(DecentralizedSynchronizerUpgradeConfig, config.ingressName);
 
   const svApp = installSvApp(
     DecentralizedSynchronizerUpgradeConfig,
@@ -268,16 +226,7 @@ export async function installSvApps(
     svAppDbUser
   );
 
-  const scan = installScan(
-    xns,
-    config,
-    DecentralizedSynchronizerUpgradeConfig,
-    dependsOn,
-    canton,
-    svApp,
-    appsPostgres,
-    scanDbUser
-  );
+  const scan = installScan(xns, config, dependsOn, canton, appsPostgres, scanDbUser);
 
   installInfo(
     xns,
@@ -292,7 +241,6 @@ export async function installSvApps(
   const validatorApp = await installValidator(
     appsPostgres,
     xns,
-    DecentralizedSynchronizerUpgradeConfig,
     config,
     backupConfigSecret,
     canton,

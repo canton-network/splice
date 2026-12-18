@@ -6,6 +6,7 @@ templates:
   - participant.yaml
 set:
   # Things we need just to pass the schema
+  nodeIdentifier: participant-1
   persistence:
     host: mock-pg-host
     schema: participant
@@ -13,6 +14,11 @@ set:
   auth:
     jwksUrl: "https://mock.com/.well-known/jwks.json"
     targetAudience: "mock_audience"
+  adminApi:
+    auth:
+      jwksUrl: "https://mock.com/.well-known/jwks.json"
+      targetAudience: "mock_admin_api_audience"
+      user: "mock-user@clients"
 tests:
   - it: "includes the participant db conflict check in the pg-init container by default"
     documentSelector:

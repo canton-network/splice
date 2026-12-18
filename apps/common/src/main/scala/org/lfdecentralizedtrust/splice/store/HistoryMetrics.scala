@@ -195,7 +195,19 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     override lazy val snapshotSize: Gauge[Int] = metricsFactory.gauge(
       MetricInfo(
         name = acsSnapshotsPrefix :+ "snapshot-size",
-        summary = "Number of rows copied in the latest acs snapshot",
+        summary = "Number of create rows copied in the latest backfilled acs snapshot. " +
+          "For legacy snapshots this increases by ACS size and stakeholders per contract. " +
+          "For new snapshots, this is strictly equal to the ACS size.",
+        Traffic,
+      ),
+      0,
+    )(metricsContext)
+
+    override lazy val snapshotStakeholdersSize: Gauge[Int] = metricsFactory.gauge(
+      MetricInfo(
+        name = acsSnapshotsPrefix :+ "snapshot-stakeholders-size",
+        summary = "Number of stakeholder rows copied in the latest backfilled acs snapshot. " +
+          "This increases by ACS size and stakeholders per contract.",
         Traffic,
       ),
       0,
@@ -258,11 +270,49 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     override lazy val snapshotSize: Gauge[Int] = metricsFactory.gauge(
       MetricInfo(
         name = acsSnapshotsPrefix :+ "snapshot-size",
-        summary = "Number of rows copied in the latest acs snapshot",
+        summary = "Number of create rows copied in the latest acs snapshot. " +
+          "For legacy snapshots this increases by ACS size and stakeholders per contract. " +
+          "For new snapshots, this is strictly equal to the ACS size.",
         Traffic,
       ),
       0,
     )(metricsContext)
+
+    override lazy val snapshotStakeholdersSize: Gauge[Int] = metricsFactory.gauge(
+      MetricInfo(
+        name = acsSnapshotsPrefix :+ "snapshot-stakeholders-size",
+        summary = "Number of stakeholder rows copied in the latest acs snapshot. " +
+          "This increases by ACS size and stakeholders per contract.",
+        Traffic,
+      ),
+      0,
+    )(metricsContext)
+  }
+
+  object AcsSnapshotSeed {
+    private val acsSnapshotSeedPrefix: MetricName = prefix :+ "acs-snapshot-seed"
+
+    val objects: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = acsSnapshotSeedPrefix :+ "objects",
+          summary =
+            "The number of bulk storage objects of the ACS snapshot the ACS snapshots are seeded from",
+          Traffic,
+        ),
+        initial = 0,
+      )(metricsContext)
+
+    val objectsInserted: Gauge[Int] =
+      metricsFactory.gauge(
+        MetricInfo(
+          name = acsSnapshotSeedPrefix :+ "objects-inserted",
+          summary =
+            "The number of bulk storage objects of the ACS snapshot the ACS snapshots are seeded from whose contracts have been inserted",
+          Traffic,
+        ),
+        initial = 0,
+      )(metricsContext)
   }
 
   object CorruptAcsSnapshots {
@@ -347,6 +397,18 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
         initial = CantonTimestamp.MinValue,
       )(metricsContext)
 
+    lazy val partitionRunwayEnd: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = updateHistoryPrefix :+ "partition-runway-end",
+          summary =
+            "The end of the consecutive daily update history partitions. Ingestion fails once the record time reaches it.",
+          Errors,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
     val latency: Timer =
       metricsFactory.timer(
         MetricInfo(
@@ -407,6 +469,28 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
           Traffic,
         ),
         initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val updateHistoryLoadedUpTo: Gauge[CantonTimestamp] =
+      SpliceMetrics.cantonTimestampGauge(
+        metricsFactory,
+        MetricInfo(
+          name = bulkStoragePrefix :+ "update-history-loaded-up-to",
+          summary =
+            "The end timestamp of the latest segment whose updates have been loaded from bulk storage into the update history",
+          Traffic,
+        ),
+        initial = CantonTimestamp.MinValue,
+      )(metricsContext)
+
+    val updateHistoryLoadedUpdates: Counter =
+      metricsFactory.counter(
+        MetricInfo(
+          name = bulkStoragePrefix :+ "update-history-loaded-updates",
+          summary =
+            "The number of updates loaded from bulk storage into the update history since the last application restart",
+          Traffic,
+        )
       )(metricsContext)
 
     val objectsCount: Counter =
@@ -496,6 +580,8 @@ class HistoryMetrics(metricsFactory: LabeledMetricsFactory)(implicit
     AcsSnapshotsBackfilling.latestRecordTimeUpdate.close()
     AcsSnapshotsBackfilling.waitingForLock.close()
     AcsSnapshotsBackfilling.snapshotSize.close()
+    AcsSnapshotSeed.objects.close()
+    AcsSnapshotSeed.objectsInserted.close()
   }
 }
 
@@ -511,5 +597,6 @@ object HistoryMetrics {
     def latencySave: Timer
     def waitingForLock: Gauge[Int]
     def snapshotSize: Gauge[Int]
+    def snapshotStakeholdersSize: Gauge[Int]
   }
 }

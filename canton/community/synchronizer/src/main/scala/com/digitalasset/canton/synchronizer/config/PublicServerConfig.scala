@@ -40,8 +40,8 @@ import scala.concurrent.duration.Duration
   * @param limits
   *   optional stream limit config
   */
-// TODO(i4056): Client authentication over TLS is currently unsupported,
-//  because there is a token based protocol to authenticate clients. This may change in the future.
+// Client authentication over TLS is not supported, because clients authenticate with a token
+// based protocol.
 final case class PublicServerConfig(
     override val address: String = "127.0.0.1",
     override val internalPort: Option[Port] = None,
@@ -53,9 +53,13 @@ final case class PublicServerConfig(
       PublicServerConfig.defaultNonceExpirationInterval,
     maxTokenExpirationInterval: NonNegativeFiniteDuration =
       PublicServerConfig.defaultMaxTokenExpirationInterval,
+    override val flowControlWindow: Option[PositiveInt] = ServerConfig.defaultFlowControlWindow,
+    override val initialFlowControlWindow: Option[PositiveInt] =
+      ServerConfig.defaultInitialFlowControlWindow,
     override val maxConcurrentCallsPerConnection: NonNegativeInt =
       ServerConfig.defaultMaxConcurrentCallsPerConnection,
     maxAuthTokensPerMember: PositiveInt = PublicServerConfig.defaultMaxAuthTokensPerMember,
+    maxSubscriptionsPerMember: PositiveInt = PublicServerConfig.defaultMaxSubscriptionsPerMember,
     useExponentialRandomTokenExpiration: Boolean = false,
     overrideMaxRequestSize: Option[NonNegativeInt] = None,
     override val maxTokenLifetime: NonNegativeDuration = config.NonNegativeDuration(Duration.Inf),
@@ -92,6 +96,7 @@ final case class PublicServerConfig(
 
 object PublicServerConfig {
   private val defaultMaxAuthTokensPerMember: PositiveInt = PositiveInt.tryCreate(25)
+  private val defaultMaxSubscriptionsPerMember: PositiveInt = PositiveInt.tryCreate(5)
   private val defaultNonceExpirationInterval: NonNegativeFiniteDuration =
     NonNegativeFiniteDuration.ofMinutes(1)
   private val defaultMaxTokenExpirationInterval: NonNegativeFiniteDuration =

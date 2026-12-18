@@ -505,7 +505,7 @@ export class V1TransactionParser {
       },
     };
 
-    let result: ParsedKnownExercisedEvent | null = null;
+    let result: ParsedKnownExercisedEvent | null;
     switch (exercisedEvent.exerciseResult.output.tag) {
       case "TransferInstructionResult_Failed":
       case "TransferInstructionResult_Pending":

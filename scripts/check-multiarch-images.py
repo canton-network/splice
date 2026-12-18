@@ -10,8 +10,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
-from dockerfile_parse import DockerfileParser
+from dockerfile_parse import DockerfileParser  # type: ignore[import-untyped]  # no stubs available
 
 # Matches concrete image references that pin a digest, e.g. ubuntu:24.04@sha256:<digest>
 # This intentionally does not match references that use variable digests
@@ -28,10 +29,12 @@ IMAGE_SHA256_MAP = {
 }
 
 # List of file-path regexes. Any digest-pinned image coming from a matching file is skipped by the check
-IGNORED_FILE_PATTERNS = [
-    re.compile(r"^cluster/images/cometbft/Dockerfile$"),
-    re.compile(r"^cluster/images/splice-test-cometbft/Dockerfile$"),
-]
+IGNORED_FILE_PATTERNS: list[re.Pattern[str]] = []
+
+VERSION_VAR_IMAGES = {
+    "POSTGRES_VERSION": "postgres",
+    "NGINX_VERSION": "nginx/nginx-unprivileged",
+}
 
 
 def main() -> int:
@@ -41,7 +44,7 @@ def main() -> int:
     # The set semantics of the dict keys give us deduplication for free.
     refs_by_file: dict[tuple[str, str, str], str] = {}
 
-    # Dockerfiles may use variable digests (e.g. ARG $cometbft_sha), so parse all of them.
+    # Dockerfiles may use variable digests (e.g. ARG $image_sha256), so parse all of them.
     for file in _tracked_dockerfiles():
         path = Path(file)
         if not path.is_file() or _file_is_ignored(file):
@@ -59,12 +62,12 @@ def main() -> int:
 
     failures = 0
     for (image, tag, digest), file in refs_by_file.items():
-        ref = f"{image}:{tag}@sha256:{digest}"
-        print(f"Inspecting {ref} (from {file})")
+        image_ref = f"{image}:{tag}@sha256:{digest}"
+        print(f"Inspecting {image_ref} (from {file})")
         if _inspect(image, digest):
-            print(f"  OK: {ref} is multi-arch")
+            print(f"  OK: {image_ref} is multi-arch")
         else:
-            print(f"ERROR: {ref} (from {file}) is not pinned to a multi-arch digest")
+            print(f"ERROR: {image_ref} (from {file}) is not pinned to a multi-arch digest")
             failures += 1
 
     if failures > 0:
@@ -78,10 +81,6 @@ def main() -> int:
 def _setup_env() -> None:
     """Export lowercase aliases for Dockerfile ARG references"""
     os.environ.setdefault("canton_version", os.environ.get("CANTON_VERSION", ""))
-    os.environ.setdefault(
-        "cometbft_version", os.environ.get("COMETBFT_RELEASE_VERSION", "")
-    )
-    os.environ.setdefault("cometbft_sha", os.environ.get("COMETBFT_IMAGE_SHA256", ""))
 
 
 def _image_sha256_for(file: str) -> str | None:
@@ -91,14 +90,35 @@ def _image_sha256_for(file: str) -> str | None:
     return os.environ.get(key)
 
 
+INSPECT_ATTEMPTS = 20
+INSPECT_RETRY_WAIT_SECONDS = 5
+
+
 def _inspect(image: str, digest: str) -> bool:
     """Return True if the digest resolves to a multi-arch manifest list/index.
 
-    Uses `skopeo inspect --raw`. A multi-arch digest has a `.manifests` array
-    with at least one entry; a single-arch digest has no `.manifests`.
+    Retries `_inspect_once`, because a transient registry failure must not be
+    reported as a wrongly pinned digest.
     """
     # skopeo does not accept both a tag and a digest, so drop the tag.
     ref = f"docker://{image}@sha256:{digest}"
+    for attempt in range(1, INSPECT_ATTEMPTS + 1):
+        if _inspect_once(ref):
+            return True
+        if attempt < INSPECT_ATTEMPTS:
+            print(
+                f"Retrying inspect of {ref} in {INSPECT_RETRY_WAIT_SECONDS}s (attempt {attempt}/{INSPECT_ATTEMPTS} failed)",
+                file=sys.stderr,
+            )
+            time.sleep(INSPECT_RETRY_WAIT_SECONDS)
+    return False
+
+
+def _inspect_once(ref: str) -> bool:
+    """Return True if a single `skopeo inspect --raw` of the reference yields a
+    multi-arch manifest list/index. A multi-arch digest has a `.manifests` array
+    with at least one entry; a single-arch digest has no `.manifests`.
+    """
     try:
         raw = subprocess.run(
             ["skopeo", "inspect", "--raw", "--no-creds", ref],
@@ -117,7 +137,14 @@ def _inspect(image: str, digest: str) -> bool:
         return False
 
     manifests = manifest.get("manifests")
-    return isinstance(manifests, list) and len(manifests) > 0
+    if isinstance(manifests, list) and len(manifests) > 0:
+        return True
+    print(
+        f"ERROR: {ref} resolved to a manifest without a manifests list: "
+        f"mediaType={manifest.get('mediaType')} schemaVersion={manifest.get('schemaVersion')} keys={sorted(manifest.keys())}",
+        file=sys.stderr,
+    )
+    return False
 
 
 def _extract_refs_from_text(text: str) -> set[tuple[str, str, str]]:
@@ -155,8 +182,17 @@ def _refs_from_plain_file(path: Path) -> set[tuple[str, str, str]]:
         for line in f:
             if line.lstrip().startswith("#"):
                 continue
-            refs.update(_extract_refs_from_text(line))
+            refs.update(_extract_refs_from_text(_resolve_version_vars(line)))
     return refs
+
+
+# We have places where we pin an image via `SOFTWARE_VERSION=image:version...`
+# which is not prefixed by the image and breaks the rest of the script, but we still want to validate it.
+def _resolve_version_vars(line: str) -> str:
+    for var, image in VERSION_VAR_IMAGES.items():
+        name = re.escape(var)
+        line = re.sub(rf"\b{name}=(?:\$\{{{name}:-)?", f"{image}:", line)
+    return line
 
 
 def _tracked_dockerfiles() -> list[str]:

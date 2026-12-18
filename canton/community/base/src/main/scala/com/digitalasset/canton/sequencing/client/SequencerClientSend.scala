@@ -3,21 +3,23 @@
 
 package com.digitalasset.canton.sequencing.client
 
-import cats.data.EitherT
+import cats.data.{EitherT, Nested}
 import com.daml.metrics.api.MetricsContext
+import com.digitalasset.canton.crypto.SynchronizerSnapshotSyncCryptoApi
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.protocol.messages.DefaultOpenEnvelope
-import com.digitalasset.canton.sequencing.client.SequencerClient.TrafficCostValidator
-import com.digitalasset.canton.sequencing.client.SequencerClient.TrafficCostValidator.NoTrafficCostValidation
-import com.digitalasset.canton.sequencing.client.SequencerClientSend.SendRequestTimestamps
+import com.digitalasset.canton.sequencing.client.SequencerClientSend.{
+  PreparedSubmission,
+  SendRequestTimestamps,
+}
 import com.digitalasset.canton.sequencing.protocol.{AggregationRule, Batch, MessageId}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.PhysicalSynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.version.ProtocolVersion
 
-import scala.annotation.nowarn
 import scala.concurrent.ExecutionContext
 
 trait SequencerClientSend {
@@ -25,6 +27,18 @@ trait SequencerClientSend {
   final def protocolVersion: ProtocolVersion = psid.protocolVersion
 
   implicit protected def executionContext: ExecutionContext
+
+  /** Builds and checks the request without sending it. See [[sendAsync]] for the parameters. */
+  def prepareSend(
+      batch: Batch[DefaultOpenEnvelope],
+      currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
+      timestamps: SendRequestTimestamps,
+      messageId: MessageId,
+      aggregationRule: Option[AggregationRule],
+  )(implicit
+      traceContext: TraceContext,
+      metricsContext: MetricsContext,
+  ): EitherT[FutureUnlessShutdown, SendAsyncClientError, PreparedSubmission]
 
   /** Sends a request to sequence a deliver event to the sequencer. If we fail to make the request
     * to the sequencer and are certain that it was not received by the sequencer an error is
@@ -71,26 +85,33 @@ trait SequencerClientSend {
     *   [[com.digitalasset.canton.sequencing.protocol.AggregationRule]] to the request for
     *   deduplication, unless one is already present. False disables amplification for this request
     *   independent of the configuration.
+    * @param currentSnapshotApproximation
+    *   The current approximate snapshot. If you already have an approximate snapshot available that
+    *   was used previously (for example, to sign an inner `SignedProtocolMessage` such as a
+    *   `ConfirmationResponse` or `ConfirmationResultMessage`), you should pass it here. Otherwise,
+    *   leave it empty and the sequencer client will retrieve it internally via the crypto client.
     * @param timestamps
     *   Aggregated timestamps needed for sending a request.
-    * @param trafficCostValidator
-    *   Validate the traffic cost of the submission batch against the local traffic state of the
-    *   member, only if traffic control is enabled for the sequencer. If validation fails, the
-    *   submission request is not sent to the sequencer and an error is returned.
     */
   def sendAsync(
       batch: Batch[DefaultOpenEnvelope],
+      currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
       timestamps: SendRequestTimestamps = defaultSendRequestTimestamps,
       messageId: MessageId = generateMessageId,
       aggregationRule: Option[AggregationRule] = None,
       callback: SendCallback = SendCallback.empty,
-      trafficCostValidator: TrafficCostValidator,
       amplify: Boolean = false,
       useConfirmationResponseAmplificationParameters: Boolean = false,
   )(implicit
       traceContext: TraceContext,
       metricsContext: MetricsContext,
-  ): SendAsyncResult
+  ): SendAsyncResult =
+    Nested(
+      prepareSend(batch, currentSnapshotApproximation, timestamps, messageId, aggregationRule)
+        .flatMap(
+          _.sendAsync(callback, amplify, useConfirmationResponseAmplificationParameters).value
+        )
+    )
 
   protected[canton] def clock: Clock
 
@@ -98,11 +119,11 @@ trait SequencerClientSend {
     */
   def send(
       batch: Batch[DefaultOpenEnvelope],
+      currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
       timestamps: SendRequestTimestamps = defaultSendRequestTimestamps,
       messageId: MessageId = generateMessageId,
       aggregationRule: Option[AggregationRule] = None,
       callback: SendCallback = SendCallback.empty,
-      trafficCostValidator: TrafficCostValidator = NoTrafficCostValidation,
       amplify: Boolean = false,
       useConfirmationResponseAmplificationParameters: Boolean = false,
   )(implicit
@@ -110,11 +131,11 @@ trait SequencerClientSend {
       metricsContext: MetricsContext,
   ): EitherT[FutureUnlessShutdown, SendAsyncClientError, Unit] = sendAsync(
     batch = batch,
+    currentSnapshotApproximation = currentSnapshotApproximation,
     timestamps = timestamps,
     messageId = messageId,
     aggregationRule = aggregationRule,
     callback = callback,
-    trafficCostValidator = trafficCostValidator,
     amplify = amplify,
     useConfirmationResponseAmplificationParameters = useConfirmationResponseAmplificationParameters,
   ).value.flatMap(identity)
@@ -122,7 +143,6 @@ trait SequencerClientSend {
   private def defaultSendRequestTimestamps: SendRequestTimestamps = {
     val now = clock.now
     SendRequestTimestamps(
-      topologyTimestamp = None,
       approximateTimestampForSigning = now,
       maxSequencingTime = generateMaxSequencingTime(now),
     )
@@ -144,10 +164,28 @@ trait SequencerClientSend {
 
 object SequencerClientSend {
 
+  /** A submission request that passed the sequencer client checks and is ready to send. */
+  trait PreparedSubmission {
+
+    /** The cost of the submission request, calculated by this node using the current topology
+      * snapshot. None if traffic control parameters are missing or we're in replay mode.
+      */
+    def trafficCost: Option[Long]
+
+    /** Sends the prepared request, just like `SequencerClientSend.sendAsync`.
+      *
+      * Only call this once. Preparation fixes the message ID, so calling it again while the first
+      * send is still tracked fails with `SendAsyncClientError.DuplicateMessageId`.
+      */
+    def sendAsync(
+        callback: SendCallback,
+        amplify: Boolean,
+        useConfirmationResponseAmplificationParameters: Boolean,
+    ): SendAsyncResult
+  }
+
   /** Aggregates all the timestamps needed when sending a request.
     *
-    * @param topologyTimestamp
-    *   An optional timestamp specifying the topology state to reference for this request.
     * @param approximateTimestampForSigning
     *   Defines a timestamp used for signing a request, overriding the timestamp of the selected
     *   topology. For submission requests (e.g., encrypted view messages), the topology is not yet
@@ -157,16 +195,8 @@ object SequencerClientSend {
     * @param maxSequencingTime
     *   The max sequencing time for the request.
     */
-  @nowarn("cat=deprecation")
   final case class SendRequestTimestamps(
-      @deprecated(
-        since = "pv35",
-        message =
-          "Do not specify a topology timestamp for send requests. This field will be removed in a future version.",
-      )
-      topologyTimestamp: Option[CantonTimestamp],
       approximateTimestampForSigning: CantonTimestamp,
       maxSequencingTime: CantonTimestamp,
   )
-
 }

@@ -44,9 +44,6 @@ chargeRatePerRound rate dt = rate.rate * intToDecimal dt.diff
 scaleRatePerRound : Decimal -> RatePerRound -> RatePerRound
 scaleRatePerRound s r = RatePerRound with rate = s * r.rate
 
-positiveRatePerRound : RatePerRound -> Bool
-positiveRatePerRound r = r.rate >= 0.0
-
 -- Fixed and variable rates
 ---------------------------
 

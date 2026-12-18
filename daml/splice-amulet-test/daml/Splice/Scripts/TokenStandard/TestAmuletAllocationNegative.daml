@@ -6,6 +6,7 @@
 module Splice.Scripts.TokenStandard.TestAmuletAllocationNegative where
 
 import DA.Foldable (foldMap)
+import DA.Text qualified as Text
 import DA.Time
 import DA.Map qualified as Map
 import DA.TextMap qualified as TextMap
@@ -13,14 +14,20 @@ import DA.TextMap qualified as TextMap
 import Daml.Script
 
 import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.HoldingV1 qualified as HoldingV1
 import Splice.Api.Token.HoldingV2 qualified as V2
 import Splice.Api.Token.AllocationV2 qualified as V2
 import Splice.Api.Token.AllocationInstructionV1 qualified as V1
 import Splice.Api.Token.AllocationInstructionV2 qualified as V2
+import Splice.Api.Token.TransferInstructionV1 qualified as TransferInstructionV1
 
 import Splice.TokenStandard.Utils qualified as TSU
 
+import Splice.AmuletRules (AmuletRules, AmuletRules_Amulet_ExpireTransferInstructions(..), AmuletRules_ExpireTransferInstructionInput(..))
+import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_ExpireAmuletAllocationsV2(..))
+
 import Splice.Testing.Utils
+import Splice.TextLimits (textTooLongFailure)
 import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
 import Splice.Testing.TokenStandard.MultiRegistry qualified as MultiRegistry
 import Splice.Testing.TokenStandard.RegistryApi qualified as V1
@@ -164,6 +171,23 @@ test_allocateV1_inputHoldingCids_wrongOwner = test_allocateV1_generic $ \TestEnv
         requestedAt = now
         extraArgs = emptyExtraArgs
   pure (choiceArg, expectMessageContains "Contract group identifier mismatch") -- Due to using fetchAndArchive with `ForOwner`
+
+test_allocateV1_inputHoldingCids_nonAmuletHolding : Script ()
+test_allocateV1_inputHoldingCids_nonAmuletHolding = test_allocateV1_generic $ \TestEnv {..} -> do
+  otherHoldingCid <- submit alice $ createCmd OtherHolding with
+    holdingView = HoldingV1.HoldingView with
+      owner = alice
+      instrumentId = HoldingV1.InstrumentId with admin = instrId.admin; id = instrId.id
+      amount = 500.0
+      lock = None
+      meta = emptyMetadata
+  let choiceArg = V1.AllocationFactory_Allocate with
+        expectedAdmin = instrId.admin
+        allocation = allocationV1
+        inputHoldingCids = [toInterfaceContractId otherHoldingCid]
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+  pure (choiceArg, expectMessageContains "Expected an Amulet or LockedAmulet holding")
 
 test_allocateV1_allocation_wrongAdmin : Script ()
 test_allocateV1_allocation_wrongAdmin = test_allocateV1_generic $ \TestEnv {..} -> do
@@ -423,6 +447,48 @@ test_allocateV2_transferLegSides_nonBasicAccount = test_allocateV2_generic $ \Te
         extraArgs = emptyExtraArgs
   pure (choiceArg, expectMessageContains "Expected a basic account for field 'transferLeg.otherside', but got: Account {owner = Some 'alice', provider = None, id = \"extraAccount\"}")
 
+test_allocateV2_transferLegId_maxLength : Script ()
+test_allocateV2_transferLegId_maxLength = do
+  TestEnv {..} <- setupTest
+  let maxLength = 255
+  let allocation = allocationV2 with
+        transferLegSides = [ TSU.senderSide legV2 with transferLegId = Text.implode (replicate maxLength "x") ]
+  _ <- WalletClientV2.allocateV2 registries alice settlementV2 allocation
+  pure ()
+
+test_allocateV2_transferLegId_tooLong : Script ()
+test_allocateV2_transferLegId_tooLong = test_allocateV2_generic $ \TestEnv {..} -> do
+  inputHoldingCids <- WalletClientV2.listHoldingCids alice instrId
+  let tooLongTransferLegId = Text.implode (replicate 256 "x")
+  let choiceArg = V2.AllocationFactory_Allocate with
+        settlement = settlementV2
+        allocation = allocationV2 with
+          transferLegSides = [ TSU.senderSide legV2 with transferLegId = tooLongTransferLegId ]
+        inputHoldingCids
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+        actors = [alice]
+  pure (choiceArg, expectFailureStatus (== textTooLongFailure "transferLegId" 255 256))
+
+test_allocateV2_settlementId_maxLength : Script ()
+test_allocateV2_settlementId_maxLength = do
+  TestEnv {..} <- setupTest
+  let settlement = settlementV2 with id = Text.implode (replicate 255 "x")
+  _ <- WalletClientV2.allocateV2 registries alice settlement allocationV2
+  pure ()
+
+test_allocateV2_settlementId_tooLong : Script ()
+test_allocateV2_settlementId_tooLong = test_allocateV2_generic $ \TestEnv {..} -> do
+  inputHoldingCids <- WalletClientV2.listHoldingCids alice instrId
+  let choiceArg = V2.AllocationFactory_Allocate with
+        settlement = settlementV2 with id = Text.implode (replicate 256 "x")
+        allocation = allocationV2
+        inputHoldingCids
+        requestedAt = now
+        extraArgs = emptyExtraArgs
+        actors = [alice]
+  pure (choiceArg, expectFailureStatus (== textTooLongFailure "settlement.id" 255 256))
+
 test_allocateV2_wrongActor : Script ()
 test_allocateV2_wrongActor = test_allocateV2_generic $ \TestEnv {..} -> do
   let choiceArg = V2.AllocationFactory_Allocate with
@@ -572,7 +638,8 @@ test_settleBatchV2_nonIterated_noNextIterationFunding = test_settleBatchV2_gener
         extraArgs = emptyExtraArgs
         actors = [provider1, provider2]
   pure $ (,) choiceArg $
-    expectMessageContains "no next iteration funding allowed when iterated settlement is disabled"
+    expectMessageContains "'finalizedAllocation.nextIterationFunding' is not equal to 'expected value'" <>
+    expectMessageContains "expected value: None"
 
 test_settleBatchV2_wrongAllocationAdmin: Script ()
 test_settleBatchV2_wrongAllocationAdmin = do
@@ -601,7 +668,38 @@ test_settleBatchV2_wrongAllocationAdmin = do
   -- by the AmuletRegistryV2 scripts due to the different admin
   enrichedChoice <- V2.getSettlementFactory registryV2 choiceArg with allocations = []
   submitMustFail''
-    (expectMessageContains  "'allocation.admin' is not equal to 'expected value'")
+    (expectMessageContains "Contract group identifier mismatch")
+    (foldMap actAs choiceArg.actors <> discloseMany' enrichedChoice.disclosures) $
+      exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg with allocations = choiceArg.allocations
+
+test_settleBatchV2_nonAmuletAllocation : Script ()
+test_settleBatchV2_nonAmuletAllocation = do
+  (TestEnv{..}) <- setupTest
+  WalletClientV2.allocateV2 registries alice settlementV2 allocationV2
+  [(aliceAllocCid, aliceAllocView)] <- WalletClientV2.listAllocationsV2 aliceAccount alice
+  -- Bob's side is an allocation with the same admin and settlement, but implemented by another template.
+  bobAllocCid <- submit bob $ createCmd OtherAllocation with
+    owner = bob
+    observers = [provider1, provider2]
+    allocationView = aliceAllocView with
+      allocation = aliceAllocView.allocation with
+        authorizer = bobAccount
+        transferLegSides = [TSU.receiverSide legV2]
+        nextIterationFunding = None
+        committed = False
+  let choiceArg = V2.SettlementFactory_SettleBatch with
+        settlement = settlementV2
+        transferLegs = [legV2]
+        allocations =
+          [ V2.FinalizedAllocation aliceAllocCid [TSU.senderSide legV2] None
+          , V2.FinalizedAllocation (toInterfaceContractId bobAllocCid) [] None
+          ]
+        extraArgs = emptyExtraArgs
+        actors = [provider1, provider2]
+  -- the AmuletRegistryV2 scripts can only resolve choice contexts for Amulet allocations
+  enrichedChoice <- V2.getSettlementFactory registryV2 choiceArg with allocations = []
+  submitMustFail''
+    (expectMessageContains "Expected an Amulet allocation")
     (foldMap actAs choiceArg.actors <> discloseMany' enrichedChoice.disclosures) $
       exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg with allocations = choiceArg.allocations
 
@@ -619,6 +717,20 @@ test_settleBatchV2_nextIterationFunding_wrongInstrumentId = test_settleBatchV2_g
   pure $ (,) choiceArg $
     expectMessageContains "'nextIterationFunding.instrumentId' is not equal to 'expected value'" <>
     expectMessageContains "BAD_INSTRUMENT_ID"
+
+test_settleBatchV2_nextIterationFunding_negativeAmount : Script ()
+test_settleBatchV2_nextIterationFunding_negativeAmount = test_settleBatchV2_generic $ \SettleTestEnv {..} TestEnv {..} -> do
+  let choiceArg = V2.SettlementFactory_SettleBatch with
+        settlement = settlementV2
+        transferLegs = [legV2]
+        allocations =
+          [ V2.FinalizedAllocation aliceAllocCid [TSU.senderSide legV2] (Some $ TextMap.fromList [(instrId.id, -10.0)])
+          , V2.FinalizedAllocation bobAllocCid [] None
+          ]
+        extraArgs = emptyExtraArgs
+        actors = [provider1, provider2]
+  pure $ (,) choiceArg $
+    expectMessageContains "'finalizedAllocation.nextIterationFunding.amount' is less than 'zero'"
 
 
 -- | Test overflow from the net amount of two legs being larger than the max or min decimal value.
@@ -871,3 +983,113 @@ test_allocationv2_Withdraw_committed_expired_but_deadlineNotReached = do
       actors = [alice]
 
 
+-- Test ExternalPartyAmuletRules_ExpireAmuletAllocationsV2
+----------------------------------------------------------
+
+test_expireAllocationsV2_nonAmuletAllocation : Script ()
+test_expireAllocationsV2_nonAmuletAllocation = do
+  (TestEnv{..}) <- setupTest
+  let dso = instrId.admin
+  WalletClientV2.allocateV2 registries alice settlementV2 allocationV2
+  [(_, aliceAllocView)] <- WalletClientV2.listAllocationsV2 aliceAccount alice
+  -- an expired allocation with the same admin, but implemented by another template
+  otherAllocCid <- submit alice $ createCmd OtherAllocation with
+    owner = alice
+    observers = [dso]
+    allocationView = aliceAllocView with
+      expiresAt = Some (now `addRelTime` hours (-1))
+  [(extAmuletRulesCid, _)] <- query @ExternalPartyAmuletRules dso
+  submitMustFail'' (expectMessageContains "Expected an Amulet allocation") (actAs dso) $
+    exerciseCmd extAmuletRulesCid ExternalPartyAmuletRules_ExpireAmuletAllocationsV2 with
+      cancellations =
+        [ (toInterfaceContractId otherAllocCid, V2.Allocation_Cancel with actors = [dso]; extraArgs = emptyExtraArgs) ]
+      observers = []
+
+
+-- Test AmuletRules_Amulet_ExpireTransferInstructions
+-----------------------------------------------------
+
+test_expireTransferInstructions_notSignedByDso : Script ()
+test_expireTransferInstructions_notSignedByDso = do
+  (TestEnv{..}) <- setupTest
+  let dso = instrId.admin
+  -- an expired transfer instruction with the same admin, but implemented by another template
+  -- that is not signed by the DSO party
+  otherInstrCid <- submit alice $ createCmd OtherTransferInstruction with
+    owner = alice
+    observers = [dso]
+    transferInstructionView = TransferInstructionV1.TransferInstructionView with
+      originalInstructionCid = None
+      transfer = TransferInstructionV1.Transfer with
+        sender = alice
+        receiver = bob
+        amount = 10.0
+        instrumentId = HoldingV1.InstrumentId with admin = dso; id = instrId.id
+        requestedAt = now `addRelTime` hours (-2)
+        executeBefore = now `addRelTime` hours (-1)
+        inputHoldingCids = []
+        meta = emptyMetadata
+      status = TransferInstructionV1.TransferPendingReceiverAcceptance
+      meta = emptyMetadata
+  [(amuletRulesCid, _)] <- query @AmuletRules dso
+  submitMustFail'' (expectMessageContains "The transfer instruction must be signed by the DSO party") (actAs dso) $
+    exerciseCmd amuletRulesCid AmuletRules_Amulet_ExpireTransferInstructions with
+      expectedDso = dso
+      inputs =
+        [ AmuletRules_ExpireTransferInstructionInput with
+            transferInstructionCid = toInterfaceContractId otherInstrCid
+            expireLock = True
+        ]
+      observers = []
+
+
+-- Implementations of token standard interfaces by templates other than Amulet's
+--------------------------------------------------------------------------------
+
+-- | A holding implemented by a template other than Amulet's.
+template OtherHolding
+  with
+    holdingView : HoldingV1.HoldingView
+  where
+    signatory holdingView.owner
+
+    interface instance HoldingV1.Holding for OtherHolding where
+      view = holdingView
+
+-- | An allocation implemented by a template other than Amulet's.
+-- Its choices are not expected to be called.
+template OtherAllocation
+  with
+    owner : Party
+    observers : [Party]
+    allocationView : V2.AllocationView
+  where
+    signatory owner
+    observer observers
+
+    interface instance V2.Allocation for OtherAllocation where
+      view = allocationView
+      allocation_settleImpl _ _ = abort "OtherAllocation: unexpected call to Allocation_Settle"
+      allocation_cancelImpl _ _ = abort "OtherAllocation: unexpected call to Allocation_Cancel"
+      allocation_withdrawImpl _ _ = abort "OtherAllocation: unexpected call to Allocation_Withdraw"
+      allocation_settleExtraObservers _ = []
+      allocation_cancelExtraObservers _ = []
+      allocation_withdrawExtraObservers _ = []
+
+-- | A transfer instruction implemented by a template other than Amulet's.
+-- Its choices are not expected to be called.
+template OtherTransferInstruction
+  with
+    owner : Party
+    observers : [Party]
+    transferInstructionView : TransferInstructionV1.TransferInstructionView
+  where
+    signatory owner
+    observer observers
+
+    interface instance TransferInstructionV1.TransferInstruction for OtherTransferInstruction where
+      view = transferInstructionView
+      transferInstruction_acceptImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Accept"
+      transferInstruction_rejectImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Reject"
+      transferInstruction_withdrawImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Withdraw"
+      transferInstruction_updateImpl _ _ = abort "OtherTransferInstruction: unexpected call to TransferInstruction_Update"

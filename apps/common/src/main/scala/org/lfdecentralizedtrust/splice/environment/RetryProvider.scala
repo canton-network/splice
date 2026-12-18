@@ -64,7 +64,6 @@ final class RetryProvider(
 
   // Keep track of promises directly to avoid the promise accumulating references to stale futures that it should complete.
   // For more details check https://github.com/DACH-NY/canton-network-node/issues/9178
-  // TODO(DACH-NY/canton-network-node#4405) Derive from FlagCloseable isClosing state.
   private val promisesRunningThatAreShutdownAware: java.util.Set[Promise[UnlessShutdown[?]]] =
     Collections.synchronizedSet(
       Collections.newSetFromMap(
@@ -169,6 +168,7 @@ final class RetryProvider(
               // No work done here, as we are only interested in the scheduling notification
               ()
             },
+            "schedule_after_unless_shutdown",
             java.time.Duration.ofNanos(delayNanos),
           )
       )
@@ -722,6 +722,16 @@ object RetryProvider {
               )
               FatalErrorKind
             }
+          case ex: BftCallFailed.NeverAvailable =>
+            logger.info(
+              s"The operation ${operationName.singleQuoted} failed with a non retryable error, $fatalBehavior: $ex"
+            )
+            FatalErrorKind
+          case ex: BftCallFailed =>
+            logger.info(
+              s"The operation ${operationName.singleQuoted} failed with a $transientDescription BFT error: $ex"
+            )
+            TransientErrorKind()
           case ex @ HttpErrorWithHttpCode(code, _) =>
             if (retryableHttpStatusCodes.contains(code)) {
               logger.info(

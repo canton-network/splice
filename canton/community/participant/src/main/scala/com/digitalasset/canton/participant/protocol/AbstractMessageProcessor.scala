@@ -8,9 +8,12 @@ import cats.syntax.either.*
 import cats.syntax.functor.*
 import com.daml.metrics.api.MetricsContext
 import com.daml.nameof.NameOf.functionFullName
+import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
+import com.digitalasset.canton.crypto.signer.SyncCryptoSigner.SigningTimestampOverrides
 import com.digitalasset.canton.crypto.{SynchronizerCryptoClient, SynchronizerSnapshotSyncCryptoApi}
 import com.digitalasset.canton.data.CantonTimestamp
-import com.digitalasset.canton.ledger.participant.state.SequencedEventUpdate
+import com.digitalasset.canton.ledger.participant.state.{SequencedEventUpdate, Update}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, HasCloseContext}
 import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.participant.protocol.conflictdetection.ActivenessSet
@@ -26,15 +29,12 @@ import com.digitalasset.canton.sequencing.client.SequencerClientSend.SendRequest
 import com.digitalasset.canton.sequencing.client.{
   SendAsyncClientError,
   SendCallback,
-  SequencerClient,
   SequencerClientSend,
 }
 import com.digitalasset.canton.sequencing.protocol.{Batch, MessageId, Recipients}
-import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
 import com.digitalasset.canton.util.{ErrorUtil, FutureUnlessShutdownUtil, LoggerUtil}
-import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{RequestCounter, SequencerCounter}
 import org.slf4j.event.Level
 
@@ -45,8 +45,6 @@ abstract class AbstractMessageProcessor(
     ephemeral: SyncEphemeralState,
     crypto: SynchronizerCryptoClient,
     sequencerClient: SequencerClientSend,
-    clock: Clock,
-    protocolVersion: ProtocolVersion,
 )(implicit ec: ExecutionContext)
     extends NamedLogging
     with FlagCloseable
@@ -69,6 +67,43 @@ abstract class AbstractMessageProcessor(
       )
     } yield publishUpdate(eventO)
 
+  /** Terminates a request whose views yield no event. If the request is fresh, it rejects the
+    * in-flight submission sequenced at the request timestamp.
+    *
+    * @param freshOwnTimelyTxF
+    *   The freshness of the request as returned by
+    *   [[com.digitalasset.canton.participant.protocol.SubmissionTracker.register]]
+    * @param trafficCost
+    *   The traffic cost incurred by the sequencing of the request
+    */
+  protected def terminateRequestWithoutEvent(
+      requestCounter: RequestCounter,
+      requestTimestamp: CantonTimestamp,
+      commitTime: CantonTimestamp,
+      freshOwnTimelyTxF: FutureUnlessShutdown[Boolean],
+      trafficCost: NonNegativeLong,
+      publishUpdate: PublishUpdateViaRecordOrderPublisher[SequencedEventUpdate],
+  )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] =
+    for {
+      freshOwnTimelyTx <- freshOwnTimelyTxF
+      rejectionO <-
+        if (!freshOwnTimelyTx || isCleanReplay(requestCounter)) FutureUnlessShutdown.pure(None)
+        else
+          ephemeral.inFlightSubmissionSynchronizerTracker.sequencedRejectionEvent(
+            requestTimestamp,
+            Update.CommandRejected.FinalReason(
+              TransactionProcessor.SubmissionErrors.NoProcessableView
+                .Error(requestTimestamp)
+                .rpcStatus()
+            ),
+            trafficCost,
+          )
+      _ = rejectionO.foreach(rejection =>
+        logger.info(s"Request $requestCounter yields no event: rejecting its submission $rejection")
+      )
+      _ <- terminateRequest(requestCounter, requestTimestamp, commitTime, rejectionO, publishUpdate)
+    } yield ()
+
   /** A clean replay replays a request whose request counter is below the clean head in the request
     * journal. Since the replayed request is clean, its effects are not persisted.
     */
@@ -83,19 +118,46 @@ abstract class AbstractMessageProcessor(
   protected def signResponses(
       ips: SynchronizerSnapshotSyncCryptoApi,
       responses: ConfirmationResponses,
+      now: CantonTimestamp,
+      maxSequencingTime: CantonTimestamp,
   )(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[SignedProtocolMessage[ConfirmationResponses]] =
     SignedProtocolMessage.trySignAndCreate(
       responses,
       ips,
-      None, // `ConfirmationResponses` are always signed with a `fixed` timestamp.
+      Some(
+        SigningTimestampOverrides(
+          approximateTimestamp = now,
+          validityPeriodEnd = Some(maxSequencingTime),
+        )
+      ),
+      ips.psid.protocolVersion,
     )
+
+  protected def maxSequencingTimeForConfirmationResponse(
+      requestId: RequestId,
+      currentSnapshotApproximation: SynchronizerSnapshotSyncCryptoApi,
+  )(implicit traceContext: TraceContext): FutureUnlessShutdown[CantonTimestamp] =
+    // TODO(#36493): Check if we should replace this with findDynamicSynchronizerParameters
+    currentSnapshotApproximation.ipsSnapshot
+      .findDynamicSynchronizerParametersOrDefault(crypto.protocolVersion)
+      .map(synchronizerParameters =>
+        requestId.unwrap.add(synchronizerParameters.confirmationResponseTimeout.unwrap)
+      )
 
   // Assumes that we are not closing (i.e., that this is synchronized with shutdown somewhere higher up the call stack)
   protected def sendResponses(
       requestId: RequestId,
       messages: Seq[(ProtocolMessage, Recipients)],
+      // Both the snapshot and signing timestamp should be the same as those used to sign the inner
+      // `SignedProtocolMessage`. This helps prevent using two different session signing keys for the
+      // inner and outer signatures, and avoids unexpected validation errors during sequencer verification
+      // in `SubmissionRequestValidator.prevalidateEvent`.
+      currentSnapshotApproximation: SynchronizerSnapshotSyncCryptoApi,
+      // refers to the `clock.now` at the time of signing the responses
+      approximateTimestampForSigning: CantonTimestamp,
+      maxSequencingTime: CantonTimestamp,
       // use client.messageId. passed in here such that we can log it before sending
       messageId: Option[MessageId] = None,
   )(implicit
@@ -109,59 +171,45 @@ abstract class AbstractMessageProcessor(
       logger.trace(s"Request $requestId: ProtocolProcessor scheduling the sending of responses")
       def errorBody = s"Request $requestId: Failed to send responses"
 
-      val topologyTimestamp =
-        if (protocolVersion >= ProtocolVersion.v35) None else Some(requestId.unwrap)
-
-      for {
-        synchronizerParameters <- crypto.ips
-          .awaitSnapshot(requestId.unwrap)
-          .flatMap(snapshot =>
-            snapshot.findDynamicSynchronizerParametersOrDefault(psid.protocolVersion)
-          )
-
-        maxSequencingTime = requestId.unwrap.add(
-          synchronizerParameters.confirmationResponseTimeout.unwrap
+      val sendResult = sequencerClient
+        .sendAsync(
+          Batch.of(psid.protocolVersion, messages*),
+          currentSnapshotApproximation = Some(currentSnapshotApproximation),
+          timestamps = SendRequestTimestamps(
+            // We reuse the same `approximateTimestampForSigning` used to sign the inner response message, so that both
+            // signatures are computed as of the same approximate time (and thus consistently pick
+            // the same session signing key, if any).
+            approximateTimestampForSigning = approximateTimestampForSigning,
+            maxSequencingTime = maxSequencingTime,
+          ),
+          messageId = messageId.getOrElse(MessageId.randomMessageId()),
+          callback = SendCallback.log(s"Response message for request [$requestId]", logger),
+          amplify = true,
+          // We want to use a shorter patience for the confirmation responses
+          useConfirmationResponseAmplificationParameters = true,
         )
 
-        sendResult = sequencerClient
-          .sendAsync(
-            Batch.of(psid.protocolVersion, messages*),
-            timestamps = SendRequestTimestamps(
-              topologyTimestamp = topologyTimestamp,
-              // We use `clock.now` to stay consistent with how other submission requests are signed.
-              approximateTimestampForSigning = clock.now,
-              maxSequencingTime = maxSequencingTime,
-            ),
-            messageId = messageId.getOrElse(MessageId.randomMessageId()),
-            callback = SendCallback.log(s"Response message for request [$requestId]", logger),
-            trafficCostValidator = SequencerClient.TrafficCostValidator.NoTrafficCostValidation,
-            amplify = true,
-            // We want to use a shorter patience for the confirmation responses
-            useConfirmationResponseAmplificationParameters = true,
+      /*
+       Swallow Left errors to avoid stopping request processing, as sending response could fail for arbitrary reasons
+       if the sequencer rejects them (e.g. max sequencing time has elapsed).
+
+       Discard the inner future (actual send) and wait only on the outer future.
+       As a result, we don't wait on the send of confirmation responses.
+       */
+      sendResult.value.value.map {
+        case Left(err) =>
+          logger.warn(s"$errorBody: ${err.show}")
+
+        case Right(inner: EitherT[FutureUnlessShutdown, SendAsyncClientError, Unit]) =>
+          FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
+            inner.valueOr { err =>
+              LoggerUtil
+                .logAtLevel(SendAsyncClientError.logLevel(err), s"$errorBody: ${err.show}")
+            },
+            failureMessage = errorBody,
+            level = Level.INFO,
           )
-
-        /*
-        Swallow Left errors to avoid stopping request processing, as sending response could fail for arbitrary reasons
-        if the sequencer rejects them (e.g. max sequencing time has elapsed).
-
-         Discard the inner future (actual send) and wait only on the outer future.
-         As a result, we don't wait on the send of confirmation responses.
-         */
-        _ <- sendResult.value.value.map {
-          case Left(err) =>
-            logger.warn(s"$errorBody: ${err.show}")
-
-          case Right(inner: EitherT[FutureUnlessShutdown, SendAsyncClientError, Unit]) =>
-            FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
-              inner.valueOr { err =>
-                LoggerUtil
-                  .logAtLevel(SendAsyncClientError.logLevel(err), s"$errorBody: ${err.show}")
-              },
-              failureMessage = errorBody,
-              level = Level.INFO,
-            )
-        }
-      } yield ()
+      }
     }
   }
 

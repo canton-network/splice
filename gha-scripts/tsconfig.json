@@ -2,8 +2,8 @@
   "compilerOptions": {
     "target": "ES2024",
     "lib": ["ES2024"],
-    "module": "CommonJS",
-    "moduleResolution": "node",
+    "module": "preserve",
+    "moduleResolution": "bundler",
     "types": ["node"],
     "rootDir": "src",
     "noEmit": true,
@@ -12,7 +12,6 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
-    "ignoreDeprecations": "6.0",
   },
   "include": ["src/**/*.ts"]
 }

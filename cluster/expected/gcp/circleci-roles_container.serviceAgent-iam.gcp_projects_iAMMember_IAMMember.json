@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "role": "roles/container.serviceAgent"
+  },
+  "name": "circleci-roles/container.serviceAgent-iam",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:projects/iAMMember:IAMMember"
+}

@@ -8,24 +8,33 @@ import cats.implicits.toFunctorFilterOps
 import cats.syntax.foldable.*
 import cats.syntax.functor.*
 import com.daml.metrics.api.MetricsContext
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
-import com.digitalasset.canton.crypto.{SyncCryptoError, SynchronizerCryptoClient}
+import com.digitalasset.canton.crypto.signer.SyncCryptoSigner.SigningTimestampOverrides
+import com.digitalasset.canton.crypto.{SynchronizerCryptoClient, SynchronizerSnapshotSyncCryptoApi}
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.error.MediatorError
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{CloseContext, FutureUnlessShutdown, UnlessShutdown}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.protocol.RequestId
 import com.digitalasset.canton.protocol.messages.*
 import com.digitalasset.canton.sequencing.client.SendAsyncClientError.RequestRefused
 import com.digitalasset.canton.sequencing.client.SequencerClientSend.SendRequestTimestamps
-import com.digitalasset.canton.sequencing.client.{SendCallback, SendResult, SequencerClientSend}
+import com.digitalasset.canton.sequencing.client.{
+  SendAsyncClientError,
+  SendCallback,
+  SendResult,
+  SequencerClientSend,
+}
 import com.digitalasset.canton.sequencing.protocol.*
+import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.client.TopologySnapshot
 import com.digitalasset.canton.topology.{MediatorId, ParticipantId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.{EitherTUtil, ErrorUtil, FutureUnlessShutdownUtil, MonadUtil}
 import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{LfPartyId, config}
+import com.digitalasset.nonempty.NonEmpty
 
 import java.time.Duration
 import scala.concurrent.ExecutionContext
@@ -36,6 +45,8 @@ import scala.concurrent.ExecutionContext
   * (one per root hash).
   */
 private[mediator] trait VerdictSender {
+
+  /** Logs and skips results with no active informee participants to receive them. */
   def sendResult(
       requestId: RequestId,
       request: MediatorConfirmationRequest,
@@ -46,8 +57,11 @@ private[mediator] trait VerdictSender {
   def sendResultBatch(
       requestId: RequestId,
       batch: Batch[DefaultOpenEnvelope],
+      currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
+      // refers to the `clock.now` at the time of signing the verdicts
+      approximateTimestampForSigning: CantonTimestamp,
       decisionTime: CantonTimestamp,
-      aggregationRule: Option[AggregationRule],
+      aggregationRule: AggregationRule,
       sendVerdictWithDelay: Option[Duration],
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit]
 
@@ -72,9 +86,10 @@ private[mediator] object VerdictSender {
       crypto: SynchronizerCryptoClient,
       mediatorId: MediatorId,
       parameters: VerdictSenderParameters,
+      clock: Clock,
       loggerFactory: NamedLoggerFactory,
   )(implicit executionContext: ExecutionContext, closeContext: CloseContext): VerdictSender =
-    new DefaultVerdictSender(sequencerSend, crypto, mediatorId, parameters, loggerFactory)
+    new DefaultVerdictSender(sequencerSend, crypto, mediatorId, parameters, clock, loggerFactory)
 }
 
 final case class VerdictSenderParameters(
@@ -91,6 +106,7 @@ private[mediator] class DefaultVerdictSender(
     crypto: SynchronizerCryptoClient,
     mediatorId: MediatorId,
     parameters: VerdictSenderParameters,
+    clock: Clock,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit executionContext: ExecutionContext, closeContext: CloseContext)
     extends VerdictSender
@@ -104,11 +120,12 @@ private[mediator] class DefaultVerdictSender(
       decisionTime: CantonTimestamp,
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] = {
     val resultET = for {
-      snapshot <- EitherT.right(crypto.ips.awaitSnapshot(requestId.unwrap))
+      // Checks for aggregation should be done with the snapshot at the time of the request.
+      snapshot <- EitherT.right(crypto.awaitSnapshot(requestId.unwrap))
       aggregationRule <- EitherT
         .right(
           groupAggregationRule(
-            snapshot,
+            snapshot.ipsSnapshot,
             request.mediator,
             protocolVersion,
           )
@@ -119,10 +136,32 @@ private[mediator] class DefaultVerdictSender(
             )
         )
       sendVerdict <- EitherT
-        .right(shouldSendVerdict(requestId, request.mediator, snapshot))
-      batch <- createResults(requestId, request, verdict)
-      _ <- EitherT.right[SyncCryptoError](
-        sendResultBatch(requestId, batch, decisionTime, aggregationRule, sendVerdict)
+        .right(shouldSendVerdict(requestId, request.mediator, snapshot.ipsSnapshot))
+
+      // we use a snapshot approximation to generate the signature, effectively "guessing" what the sequenced time
+      // is going to be.
+      currentSnapshotApproximation <- EitherT.right(crypto.currentSnapshotApproximation)
+      // Reused for both the inner result message signing and the submission request signing
+      // below, so that both signatures are computed as of the same approximate time.
+      signingTimestamp = clock.now
+      batch <- createResults(
+        requestId,
+        request,
+        verdict,
+        currentSnapshotApproximation,
+        signingTimestamp,
+        decisionTime,
+      )
+      _ <- EitherT.right[String](
+        sendResultBatch(
+          requestId,
+          batch,
+          Some(currentSnapshotApproximation),
+          signingTimestamp,
+          decisionTime,
+          aggregationRule,
+          sendVerdict,
+        )
       )
     } yield ()
 
@@ -136,8 +175,10 @@ private[mediator] class DefaultVerdictSender(
   override def sendResultBatch(
       requestId: RequestId,
       batch: Batch[DefaultOpenEnvelope],
+      currentSnapshotApproximation: Option[SynchronizerSnapshotSyncCryptoApi],
+      approximateTimestampForSigning: CantonTimestamp,
       decisionTime: CantonTimestamp,
-      aggregationRule: Option[AggregationRule],
+      aggregationRule: AggregationRule,
       sendVerdictWithDelay: Option[Duration],
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] = {
     val callback: SendCallback = {
@@ -147,8 +188,7 @@ private[mediator] class DefaultVerdictSender(
         val reason = error.reason
         reason match {
           // The V2 error may appear with PV36
-          case SequencerErrors.AggregateSubmissionAlreadySent(_) |
-              SequencerErrors.AggregateSubmissionAlreadySentV2(_) =>
+          case SequencerErrors.AggregateSubmissionAlreadySent(_) =>
             logger.info(
               s"Result message was already sent for $requestId: $reason"
             )
@@ -162,7 +202,9 @@ private[mediator] class DefaultVerdictSender(
             )
         }
       case UnlessShutdown.Outcome(_: SendResult.Timeout) =>
-        logger.info("Sequencing result message timed out asynchronously.")
+        logger.info(
+          s"Sequencing result message timed out asynchronously for request ${requestId.unwrap}"
+        )
       case UnlessShutdown.AbortedDueToShutdown =>
         logger.debug("Sequencing result processing was aborted due to shutdown")
     }
@@ -180,20 +222,26 @@ private[mediator] class DefaultVerdictSender(
           sequencerSend
             .send(
               batch,
+              currentSnapshotApproximation = currentSnapshotApproximation,
               timestamps = SendRequestTimestamps(
-                topologyTimestamp =
-                  if (protocolVersion <= ProtocolVersion.v34) Some(requestId.unwrap) else None,
-                // We use `clock.now` to stay consistent with how other submission requests are signed.
-                approximateTimestampForSigning = sequencerSend.clock.now,
+                // We reuse the same `approximateTimestampForSigning` used to sign the inner result message, so that both
+                // signatures are computed as of the same approximate time (and thus consistently
+                // pick the same session signing key, if any).
+                approximateTimestampForSigning = approximateTimestampForSigning,
                 maxSequencingTime = decisionTime,
               ),
               callback = callback,
-              aggregationRule = aggregationRule,
+              aggregationRule = Some(aggregationRule),
               amplify = true,
             )
         ) {
           case RequestRefused(refused) if refused.hasMaxSequencingTimeElapsed =>
-            logger.info("Sequencing result message timed out synchronously.")
+            logger.info(
+              s"Sequencing result message timed out synchronously for request ${requestId.unwrap}"
+            )
+            Right(())
+          case SendAsyncClientError.RequestAlreadyExists(err) =>
+            logger.info(s"Verdict aggregation for $requestId already completed $err.")
             Right(())
           case other =>
             Left(other)
@@ -235,9 +283,12 @@ private[mediator] class DefaultVerdictSender(
       requestId: RequestId,
       request: MediatorConfirmationRequest,
       verdict: Verdict,
+      snapshotForSigning: SynchronizerSnapshotSyncCryptoApi,
+      now: CantonTimestamp,
+      decisionTime: CantonTimestamp,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, SyncCryptoError, Batch[DefaultOpenEnvelope]] =
+  ): EitherT[FutureUnlessShutdown, String, Batch[DefaultOpenEnvelope]] =
     for {
       snapshot <- EitherT.right(crypto.awaitSnapshot(requestId.unwrap))
       informeesMap <- EitherT
@@ -247,6 +298,13 @@ private[mediator] class DefaultVerdictSender(
             snapshot.ipsSnapshot,
           )
         )
+      recipientSeq = informeesMap.keys.toSeq.map(MemberRecipient.apply)
+      recipients <- EitherT.fromOption[FutureUnlessShutdown](
+        NonEmpty
+          .from(recipientSeq.map((r: Recipient) => NonEmpty(Set, r).toSet))
+          .map(Recipients.recipientGroups),
+        "No active participants for informees",
+      )
       envelopes <- {
         val result = ConfirmationResultMessage.create(
           crypto.psid,
@@ -254,26 +312,21 @@ private[mediator] class DefaultVerdictSender(
           requestId,
           request.rootHash,
           verdict,
+          protocolVersion,
         )
-        val recipientSeq = informeesMap.keys.toSeq.map(MemberRecipient.apply)
-        val recipients =
-          NonEmpty
-            .from(recipientSeq.map((r: Recipient) => NonEmpty(Set, r).toSet))
-            .map(Recipients.recipientGroups)
-            .getOrElse(
-              // Should never happen as the topology (same snapshot) is checked in
-              // `ConfirmationRequestAndResponseProcessor.validateRequest`
-              ErrorUtil.invalidState("No active participants for informees")
-            )
-
         SignedProtocolMessage
           .signAndCreate(
             result,
-            snapshot,
-            // `ConfirmationResultMessage`s are signed and verified with a `fixed` timestamp,
-            // so no approximate timestamp is needed.
-            None,
+            snapshotForSigning,
+            Some(
+              SigningTimestampOverrides(
+                approximateTimestamp = now,
+                validityPeriodEnd = Some(decisionTime),
+              )
+            ),
+            protocolVersion,
           )
+          .leftMap(_.toString)
           .map(signedResult => List(OpenEnvelope(signedResult, recipients)(protocolVersion)))
       }
 
@@ -316,7 +369,7 @@ private[mediator] class DefaultVerdictSender(
       val index = group.active.indexOf(mediatorId)
       if (index > -1) {
         val position =
-          ((index + requestId.unwrap.toMicros) % (group.active.size)) - group.threshold.value - parameters.livenessMargin.value
+          ((index + requestId.unwrap.toMicros) % group.active.size) - group.threshold.value - parameters.livenessMargin.value
         // if position is negative, then we want to send immediately as we are part of the first threshold + extra nodes
         // otherwise, send with a delay proportional to our position in the group
         if (position > -1) {
@@ -334,7 +387,7 @@ private[mediator] class DefaultVerdictSender(
       protocolVersion: ProtocolVersion,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, String, Option[AggregationRule]] = {
+  ): EitherT[FutureUnlessShutdown, String, AggregationRule] = {
     val index = mediatorGroup.group
     for {
       mediatorGroup <- EitherT(
@@ -347,24 +400,9 @@ private[mediator] class DefaultVerdictSender(
           )
       )
     } yield {
-      val activeNE = NonEmpty
-        .from(mediatorGroup.active)
-        .getOrElse(
-          ErrorUtil.invalidState(
-            "MediatorGroup is expected to have at least 1 active member at this point"
-          )
-        )
-
-      // We need aggregation only if the mediator group is truly decentralized
-      // With PV35 we do always need to set it as we will be checking the group at
-      // time of delivery and not at time of construction.
-      Option.when(mediatorGroup.threshold.unwrap > 1 || protocolVersion > ProtocolVersion.v34)(
-        AggregationRule.activeMediators(
-          activeNE,
-          mediatorGroup.index,
-          mediatorGroup.threshold,
-          protocolVersion,
-        )
+      AggregationRule.activeMediators(
+        mediatorGroup.index,
+        protocolVersion,
       )
     }
   }
@@ -393,77 +431,91 @@ private[mediator] class DefaultVerdictSender(
           NonEmpty.from(recipients.toSeq)
         }
     if (recipientsByViewTypeAndRootHash.nonEmpty) {
-      for {
-        snapshot <- crypto.awaitSnapshot(requestId.unwrap)
-        envs <- MonadUtil.parTraverseWithLimit(parameters.parallelism)(
-          recipientsByViewTypeAndRootHash.toSeq
-        ) { case ((viewType, rootHash), flatRecipients) =>
-          val rejection = ConfirmationResultMessage.create(
-            crypto.psid,
-            viewType,
-            requestId,
-            rootHash,
-            rejectionReason,
-          )
-
-          val recipients = Recipients.recipientGroups(flatRecipients.map(r => NonEmpty(Set, r)))
-
-          SignedProtocolMessage
-            .trySignAndCreate(
-              rejection,
-              snapshot,
-              // `ConfirmationResultMessage`s are signed and verified with a `fixed` timestamp,
-              // so no approximate timestamp is needed.
-              None,
-            )
-            .map(_ -> recipients)
-        }
-        batches = envs.map(Batch.of(protocolVersion, _))
-        mediatorGroupO = // we always use RHMs to figure out the mediator group, to address rejections from a correct mediator that participants that received the RHMs expect
-          rootHashMessages.headOption // one RHM is enough because sequencer checks that all RHMs specify the same mediator recipient
-            .map { rhm =>
-              rhm.recipients.allRecipients
-                .collectFirst { case mediatorGroupRecipient: MediatorGroupRecipient =>
-                  mediatorGroupRecipient
-                }
-                .getOrElse {
-                  ErrorUtil.invalidState(
-                    "Root hash messages without a mediator recipient are not expected here (should not have been delivered by the sequencer)"
+      val mediatorGroupO = // we always use RHMs to figure out the mediator group, to address rejections from a correct mediator that participants that received the RHMs expect
+        rootHashMessages.headOption // one RHM is enough because sequencer checks that all RHMs specify the same mediator recipient
+          .flatMap { rhm =>
+            rhm.recipients.allRecipients
+              .collectFirst { case mediatorGroupRecipient: MediatorGroupRecipient =>
+                mediatorGroupRecipient
+              }
+              .orElse {
+                MediatorError.MalformedMessage
+                  .Reject(
+                    s"Received a root hash message for request $requestId without a mediator group recipient. Not sending a rejection."
                   )
-                }
-            }
-        _ <- MonadUtil.parTraverseWithLimit_(parameters.parallelism)(batches) { batch =>
-          mediatorGroupO.traverse_ {
-            // if no mediator could be detected from RHMs, participants will also detect this and there's not need to send a reject
-            mediatorGroup =>
-              for {
-                aggregationRuleO <- groupAggregationRule(
-                  snapshot.ipsSnapshot,
-                  mediatorGroup,
-                  protocolVersion,
-                )
-                  .valueOr(reason =>
-                    ErrorUtil.invalidState(
-                      s"MediatorReject not sent. Failed to determine group aggregation rule for mediator $mediatorGroup due to: $reason"
-                    )
-                  )
-                sendVerdict <-
-                  shouldSendVerdict(requestId, mediatorGroup, snapshot.ipsSnapshot)
-              } yield {
-                FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
-                  sendResultBatch(
-                    requestId,
-                    batch,
-                    decisionTime,
-                    aggregationRule = aggregationRuleO,
-                    sendVerdict,
-                  ),
-                  s"Failed to send REJECT verdict for request=$requestId",
-                )
+                  .report()
+                None
               }
           }
-        }
-      } yield ()
+      mediatorGroupO.traverse_ {
+        // if no mediator could be detected from RHMs, participants will also detect this and there's not need to send a reject
+        mediatorGroup =>
+          for {
+            snapshot <- crypto.awaitSnapshot(requestId.unwrap)
+            _ <- groupAggregationRule(snapshot.ipsSnapshot, mediatorGroup, protocolVersion).foldF(
+              reason =>
+                FutureUnlessShutdown.pure(
+                  MediatorError.MalformedMessage
+                    .Reject(
+                      s"MediatorReject not sent. Failed to determine group aggregation rule for mediator $mediatorGroup due to: $reason"
+                    )
+                    .report()
+                ),
+              aggregationRule =>
+                for {
+                  // we use a snapshot approximation to generate the signature, effectively "guessing" what the sequenced time is going to be
+                  currentSnapshotApproximation <- crypto.currentSnapshotApproximation
+                  // Reused for both the inner rejection message signing and the submission request signing
+                  // below, so that both signatures are computed as of the same approximate time.
+                  signingTimestamp = clock.now
+                  envs <- MonadUtil.parTraverseWithLimit(parameters.parallelism)(
+                    recipientsByViewTypeAndRootHash.toSeq
+                  ) { case ((viewType, rootHash), flatRecipients) =>
+                    val rejection = ConfirmationResultMessage.create(
+                      crypto.psid,
+                      viewType,
+                      requestId,
+                      rootHash,
+                      rejectionReason,
+                      protocolVersion,
+                    )
+
+                    val recipients =
+                      Recipients.recipientGroups(flatRecipients.map(r => NonEmpty(Set, r)))
+
+                    SignedProtocolMessage
+                      .trySignAndCreate(
+                        rejection,
+                        currentSnapshotApproximation,
+                        Some(
+                          SigningTimestampOverrides(
+                            approximateTimestamp = signingTimestamp,
+                            validityPeriodEnd = Some(decisionTime),
+                          )
+                        ),
+                        protocolVersion,
+                      )
+                      .map(_ -> recipients)
+                  }
+                  batches = envs.map(Batch.of(protocolVersion, _))
+                  sendVerdict <- shouldSendVerdict(requestId, mediatorGroup, snapshot.ipsSnapshot)
+                } yield batches.foreach { batch =>
+                  FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown(
+                    sendResultBatch(
+                      requestId,
+                      batch,
+                      Some(currentSnapshotApproximation),
+                      signingTimestamp,
+                      decisionTime,
+                      aggregationRule = aggregationRule,
+                      sendVerdict,
+                    ),
+                    s"Failed to send REJECT verdict for request=$requestId",
+                  )
+                },
+            )
+          } yield ()
+      }
     } else FutureUnlessShutdown.unit
   }
 }

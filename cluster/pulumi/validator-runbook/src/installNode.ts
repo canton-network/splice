@@ -36,15 +36,17 @@ import {
   ansDomainPrefix,
   failOnAppVersionMismatch,
   networkWideConfig,
-  getValidatorAppApiAudience,
   getNamespaceConfig,
   persistentHeapDumpsPvc,
   standardStorageClassName,
   pvcSuffix,
   CnChartVersion,
+  defaultPostgresImage,
+  getApiAudience,
 } from '@canton-network/splice-pulumi-common';
 import { installLoopback } from '@canton-network/splice-pulumi-common-sv';
 import {
+  checkValidatorKeyDownloadForPeriodicBackups,
   installParticipant,
   installWalletGateway,
 } from '@canton-network/splice-pulumi-common-validator';
@@ -72,15 +74,13 @@ const validatorVersion: CnChartVersion = validatorConfig.version
   : activeVersion;
 
 export async function installNode(auth0Client: Auth0Client): Promise<void> {
-  console.error(
+  await pulumi.log.info(
     validatorVersion.type === 'local'
       ? 'Using locally built charts by default'
       : `Using charts from the ghcr by default, version ${validatorVersion.version}`
   );
 
   const xns = exactNamespace(validatorConfig.namespace, true);
-
-  auth0Client.reuseNamespaceConfig('validator', xns.logicalName);
 
   const { participantBootstrapDumpSecret, backupConfigSecret, backupConfig } =
     await setupBootstrapping({
@@ -184,22 +184,40 @@ async function installValidator(
     parent => installPasswordWithParent(parent, xns, postgresInstanceName, 'postgres-secrets'),
     // No need to support legacy chart
     {
-      deployment: 'docker-image',
-      postgresImage: postgresValuesFromFile.db.postgresImage || 'postgres:18',
+      postgresImage: postgresValuesFromFile.db.postgresImage || defaultPostgresImage,
     },
     postgresValues,
     true,
     supportsValidatorRunbookReset,
     validatorVersion
   );
+  checkValidatorKeyDownloadForPeriodicBackups(validatorName, validatorConfig, backupConfig);
+  if (validatorConfig.migrateParty && !validatorConfig.participant.enableRepairCommands) {
+    throw new Error(
+      `${validatorName}: migrating the validator party requires importing its ACS through the participant's repair service. ` +
+        'Set `participant.enableRepairCommands: true` for this node in config.yaml.'
+    );
+  }
+
+  const nodeIdentifier = validatorConfig.nodeIdentifier || validatorConfig.partyHint;
+  // On a dump restore the participant ends up named newParticipantId, so that is
+  // what the chart should carry, even though nothing reads it in that case.
+  const participantNodeIdentifier =
+    participantBootstrapDumpSecret && validatorConfig.newParticipantId
+      ? validatorConfig.newParticipantId
+      : nodeIdentifier;
+
   const participantAddress = (
     await installParticipant(
       validatorConfig,
       xns,
       auth0Client.getCfg(),
+      participantNodeIdentifier,
+      !participantBootstrapDumpSecret,
       false, // We don't currently support non-auth for validator-runbook
       validatorVersion,
       postgres,
+      [],
       {
         dependsOn: imagePullDeps.concat([postgres]),
       }
@@ -226,7 +244,7 @@ async function installValidator(
       {
         MIGRATION_ID: DecentralizedSynchronizerUpgradeConfig.activeMigrationId.toString(),
         SPONSOR_SV_URL: `https://sv.sv-2.${CLUSTER_HOSTNAME}`,
-        YOUR_VALIDATOR_NODE_NAME: validatorConfig.nodeIdentifier || validatorConfig.partyHint,
+        YOUR_VALIDATOR_NODE_NAME: participantNodeIdentifier,
         TRUSTED_SCAN_URL: `https://scan.sv-2.${CLUSTER_HOSTNAME}`,
       }
     ),
@@ -256,6 +274,15 @@ async function installValidator(
         }
       : undefined,
     participantPruningSchedule: participantPruningConfig,
+    walletSweep: validatorConfig.sweep && {
+      [validatorConfig.sweep.fromParty]: {
+        maxBalanceUSD: validatorConfig.sweep.maxBalance,
+        minBalanceUSD: validatorConfig.sweep.minBalance,
+        receiver: validatorConfig.sweep.toParty,
+        useTransferPreapproval: validatorConfig.sweep.useTransferPreapproval,
+        useTokenStandardTransfer: validatorConfig.sweep.useTokenStandardTransfer,
+      },
+    },
     ...(participantBootstrapDumpSecret ? { nodeIdentifier: newParticipantIdentifier } : {}),
     persistence: {
       ...validatorValuesFromYamlFiles.persistence,
@@ -289,7 +316,7 @@ async function installValidator(
     ...validatorValuesWithOnboardingOverride,
     auth: {
       ...validatorValuesWithOnboardingOverride.auth,
-      audience: getValidatorAppApiAudience(auth0Client.getCfg(), xns.logicalName),
+      audience: getApiAudience('validatorApi', xns.logicalName),
     },
   };
 
@@ -335,6 +362,7 @@ async function installValidator(
       participantAddress,
       postgres,
       validatorConfig.logging.level,
+      false,
       [validatorChart]
     );
   }

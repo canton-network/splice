@@ -1,15 +1,31 @@
 # This file is generated automatically. Do not edit directly.
+auth0:
+  audiences:
+    ledgerApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
+    svAppApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
+    validatorApi:
+      audience: 'https://canton.network.global'
+      type: 'unmanaged'
 cloudArmor:
-  allRulesPreviewOnly: false
-  enabled: true
-  logging:
-    enabled: true
+  allRulesPreviewOnly: true
+  enabled: false
   publicEndpoints:
+    info:
+      hostPrefixRegex: 'info'
+      pathPrefix: '/'
+      restrictToRateLimitedPaths: false
+      throttleAcrossAllEndpointsPerIp:
+        maxRequestsBeforeHttp429: 10000
+        withinIntervalSeconds: 60
     publicScan:
       hostPrefixRegex: 'scan'
       pathPrefix: '/api/scan'
       throttleAcrossAllEndpointsPerIp:
-        maxRequestsBeforeHttp429: 2000
+        maxRequestsBeforeHttp429: 10000
         withinIntervalSeconds: 60
     sequencer:
       hostPrefixRegex: 'sequencer-[0-9]+'
@@ -18,78 +34,29 @@ cloudArmor:
       throttleAcrossAllEndpointsPerIp:
         maxRequestsBeforeHttp429: 20000
         withinIntervalSeconds: 60
+    svApp:
+      hostPrefixRegex: 'sv'
+      pathPrefix: '/api/sv'
+      restrictToRateLimitedPaths: false
+      throttleAcrossAllEndpointsPerIp:
+        maxRequestsBeforeHttp429: 500
+        withinIntervalSeconds: 60
     tokenRegistry:
       hostPrefixRegex: 'scan'
       pathPrefix: '/registry'
       throttleAcrossAllEndpointsPerIp:
-        maxRequestsBeforeHttp429: 1000
+        maxRequestsBeforeHttp429: 10000
         withinIntervalSeconds: 60
   wafRules:
-    groups:
-      - description: 'WAF: remote code execution and local file inclusion'
-        name: 'waf-rce-lfi'
-        signatures:
-          - name: 'rce-v33-stable'
-            optOutRuleIds:
-              - '932110'
-              - '932115'
-              - '932120'
-              - '932140'
-            sensitivity: 1
-          - name: 'lfi-v33-stable'
-            optOutRuleIds:
-              - '930110'
-            sensitivity: 1
-      - description: 'WAF: CVE canary, protocol attacks, Node.js injection and XSS'
-        name: 'waf-cve-protocolattack-nodejs-xss'
-        signatures:
-          - name: 'cve-canary'
-            sensitivity: 1
-          - name: 'protocolattack-v33-stable'
-            optOutRuleIds:
-              - '921110'
-              - '921150'
-              - '921151'
-              - '921170'
-            sensitivity: 1
-          - name: 'nodejs-v33-stable'
-            sensitivity: 1
-          - name: 'xss-v33-stable'
-            optOutRuleIds:
-              - '941100'
-              - '941120'
-              - '941190'
-              - '941200'
-              - '941210'
-              - '941220'
-              - '941230'
-              - '941240'
-              - '941250'
-              - '941260'
-              - '941270'
-              - '941280'
-              - '941290'
-              - '941300'
-            sensitivity: 1
-      - description: 'WAF: SQL injection, session fixation and Java attacks'
-        name: 'waf-sqli-sessionfixation-java'
-        signatures:
-          - name: 'sqli-v33-stable'
-            optOutRuleIds:
-              - '942190'
-              - '942240'
-              - '942270'
-              - '942290'
-              - '942320'
-              - '942350'
-              - '942500'
-            sensitivity: 1
-          - name: 'sessionfixation-v33-stable'
-            sensitivity: 1
-          - name: 'java-v33-stable'
-            sensitivity: 1
+    excludedHostPrefixes:
+      - 'grafana'
 cluster:
   nodePools:
+    additionalInfra:
+      - maxNodes: 3
+        minNodes: 0
+        nodeType: 'c3d-standard-8'
+        zones: '*'
     apps:
       maxNodes: 40
       minNodes: 0
@@ -99,13 +66,22 @@ cluster:
       maxNodes: 3
       minNodes: 1
       nodeType: 'n4d-standard-8'
+deployment:
+  projectsToDeploy:
+    - 'canton-network'
+    - 'infra'
+    - 'observability'
+    - 'splitwell'
+    - 'sv'
+    - 'sv-canton'
+    - 'validator-runbook'
+    - 'validator1'
 infra:
   enableSweetSecurity: true
   gkeGateway:
-    proxyForIstioHttp: true
+    proxyForIstioHttp: false
   istio:
     enableIngressAccessLogging: true
-    enablePublicTokenRegistry: true
     flowControl:
       internal:
         initialConnectionWindowSize: 104857600
@@ -138,15 +114,24 @@ monitoring:
           seconds: 1200
       acsSnapshots:
         saveLatencyThresholdSeconds: 5400
-        updateLatencyThresholdSeconds: 3
+        updateLatencyThresholdSeconds: 10
       cantonBft:
         mempoolMaxSizeThreshold: 100
       cloudArmor:
-        deniedRequestsThreshold: 0
+        deniedRequests:
+          alignmentPeriodSeconds: 300
+          durationSeconds: 0
+          threshold: 300
+        throttleRejections:
+          alignmentPeriodSeconds: 300
+          durationSeconds: 0
+          threshold: 0
+        wafRejections:
+          alignmentPeriodSeconds: 300
+          durationSeconds: 0
+          threshold: 50
       cloudSql:
         maintenance: false
-      cometbft:
-        expectedMaxBlocksPerSecond: 3.5
       confirmationRequests:
         total:
           overMinutes: 5
@@ -217,26 +202,6 @@ monitoring:
     loggedSecretsFilter: "(\n  (\n    jsonPayload.message=~\"(?i)(secret|token|(private|secret)(-)?key|password)=[^, ]+\" AND\n    -jsonPayload.message=~\"(?i)(secret|token|(private|secret)(-)?key|password)=(\\\"\\*\\*\\*\\*\\\"|hidden)\" AND\n    -jsonPayload.message=~\"(?i)page(_|-)?token=[^, ]+\"\n  ) OR\n  jsonPayload.message=~\"eyJhbGc[A-Za-z0-9_-]{2,}\\.[A-Za-z0-9_-]{2,}\\.[A-Za-z0-9_-]{2,}\" OR\n  jsonPayload.message=~\"Bearer\\s+eyJ[A-Za-z0-9_-]{2,}\"\n)\n"
     muteTimeIntervals: []
   enableGrafanaServiceAccountToken: true
-multiValidator:
-  postgresPvcSize: '100Gi'
-  resources:
-    participant:
-      limits:
-        memory: '16Gi'
-      requests:
-        cpu: '1'
-        memory: '8Gi'
-    postgres:
-      limits:
-        memory: '12Gi'
-      requests:
-        memory: '5Gi'
-    validator:
-      limits:
-        memory: '8Gi'
-      requests:
-        cpu: '0.5'
-        memory: '2400Mi'
 operatorDeployment:
   reference:
     deploymentDir: 'cluster/deployment'
@@ -254,6 +219,7 @@ pulumiProjectConfig:
       enabled: false
       enterprisePlus: false
       flags:
+        autovacuum_freeze_max_age: '500000000'
         maintenance_work_mem: '2000000'
         max_wal_size: '20480'
         random_page_cost: '1.1'
@@ -279,152 +245,28 @@ pulumiStacks:
     resources:
       requests:
         memory: '2Gi'
+    retryMaxBackoffDurationSeconds: 60
   multi-validator:
     parallelism: 10
     resources:
       requests:
         memory: '6Gi'
 splitwell:
-  participant:
-    additionalEnvVars:
-      - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-        value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
   walletGateway:
-    enabled: false
-    portfolioVersion: '1.11.0'
-    version: '1.10.0'
+    enabled: true
+    portfolioVersion: '1.17.0'
+    version: '1.17.0'
 sv:
   scan:
     externalRateLimits:
       globalLimits:
-        fillInterval: '60s'
-        maxTokens: 10000
+        fillInterval: '10s'
+        maxTokens: 60000
         tokensPerFill: 10000
       globalPerIpLimits:
-        fillInterval: '60s'
-        maxTokens: 1000
+        fillInterval: '10s'
+        maxTokens: 6000
         tokensPerFill: 1000
-      rateLimits:
-        /registry/allocation-instruction/v1/allocation-factory:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-allocation-factory'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/allocation-instruction/v2:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-allocation-instruction-v2'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/allocation-instruction/v2/allocation-factory:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-allocation-factory-v2'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/allocation/v2/settlement-factory:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-settlement-factory-v2'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/allocations/v1:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-allocations'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/allocations/v2:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-allocations-v2'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/metadata/v1/info:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-metadata-info'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/metadata/v1/instruments:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-metadata-instruments'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/transfer-instruction/v1:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-transfer-instruction'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/transfer-instruction/v1/transfer-factory:
-          fillInterval: '60s'
-          maxTokens: 1440
-          name: 'registry-transfer-factory'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 240
-            tokensPerFill: 240
-          tokensPerFill: 1440
-          type: 'limited'
-        /registry/transfer-instruction/v2:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-transfer-instruction-v2'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
-        /registry/transfer-instruction/v2/transfer-factory:
-          fillInterval: '60s'
-          maxTokens: 720
-          name: 'registry-transfer-factory-v2'
-          perIpLimits:
-            fillInterval: '60s'
-            maxTokens: 120
-            tokensPerFill: 120
-          tokensPerFill: 720
-          type: 'limited'
   synchronizer:
     sequencer:
       externalRateLimits:
@@ -436,62 +278,17 @@ sv:
           fillInterval: '60s'
           maxTokens: 10000
           tokensPerFill: 10000
-        rateLimits:
-          /com.digitalasset.canton.sequencer.api.v30.SequencerAuthenticationService/:
-            fillInterval: '60s'
-            maxTokens: 10000
-            name: 'sequencer-authentication'
-            perIpLimits:
-              fillInterval: '60s'
-              maxTokens: 100
-              tokensPerFill: 100
-            tokensPerFill: 10000
-            type: 'limited'
-          /com.digitalasset.canton.sequencer.api.v30.SequencerConnectService/:
-            fillInterval: '60s'
-            maxTokens: 10000
-            name: 'sequencer-connect'
-            perIpLimits:
-              fillInterval: '60s'
-              maxTokens: 100
-              tokensPerFill: 100
-            tokensPerFill: 10000
-            type: 'limited'
-          /com.digitalasset.canton.sequencer.api.v30.SequencerService/DownloadTopologyStateForInit:
-            fillInterval: '60s'
-            maxTokens: 600
-            name: 'sequencer-download-topology-state-for-init'
-            perIpLimits:
-              fillInterval: '60s'
-              maxTokens: 20
-              tokensPerFill: 20
-            tokensPerFill: 600
-            type: 'limited'
-          /com.digitalasset.canton.sequencer.api.v30.SequencerService/Subscribe:
-            fillInterval: '60s'
-            maxTokens: 10000
-            name: 'sequencer-subscribe'
-            perIpLimits:
-              fillInterval: '60s'
-              maxTokens: 100
-              tokensPerFill: 100
-            tokensPerFill: 10000
-            type: 'limited'
 svs:
   sv:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -501,9 +298,8 @@ svs:
           memory: '2Gi'
     participant:
       additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
       resources:
         limits:
           memory: '18Gi'
@@ -511,8 +307,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -528,6 +322,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -537,6 +333,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -545,28 +344,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-1:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -575,10 +367,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -586,8 +374,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -603,6 +389,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -612,6 +400,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -622,26 +413,22 @@ svs:
     validatorApp:
       additionalEnvVars:
         - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
+          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 10m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-10:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -650,10 +437,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -661,8 +444,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -678,6 +459,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -687,6 +470,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -695,28 +481,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-11:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -725,10 +504,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -736,8 +511,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -753,6 +526,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -762,6 +537,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -770,28 +548,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-12:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -800,10 +571,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -811,8 +578,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -828,6 +593,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -837,6 +604,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -845,28 +615,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-13:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -875,10 +638,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -886,8 +645,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -903,6 +660,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -912,6 +671,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -920,28 +682,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-14:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -950,10 +705,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -961,8 +712,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -978,6 +727,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -987,6 +738,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -995,28 +749,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-15:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1025,10 +772,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1036,8 +779,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1053,6 +794,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1062,6 +805,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1070,28 +816,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-16:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1100,10 +839,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1111,8 +846,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1128,6 +861,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1137,6 +872,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1145,28 +883,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-2:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1175,10 +906,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1186,8 +913,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1203,6 +928,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1212,6 +939,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1220,28 +950,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-3:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1250,10 +973,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1261,8 +980,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1278,6 +995,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1287,6 +1006,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1295,28 +1017,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-4:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1325,10 +1040,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1336,8 +1047,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1353,6 +1062,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1362,6 +1073,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1370,28 +1084,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-5:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1400,10 +1107,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1411,8 +1114,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1428,6 +1129,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1437,6 +1140,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1445,28 +1151,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-6:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1475,10 +1174,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1486,8 +1181,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1503,6 +1196,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1512,6 +1207,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1520,28 +1218,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-7:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1550,10 +1241,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1561,8 +1248,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1578,6 +1263,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1587,6 +1274,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1595,28 +1285,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-8:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1625,10 +1308,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1636,8 +1315,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1653,6 +1330,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1662,6 +1341,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1670,28 +1352,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-9:
-    cometbft:
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1700,10 +1375,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1711,8 +1382,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1728,6 +1397,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1737,6 +1408,9 @@ svs:
           cpu: '1'
           memory: '2Gi'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       resources:
         limits:
           cpu: '3'
@@ -1745,30 +1419,21 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       resources:
         limits:
           memory: '4Gi'
         requests:
           memory: '2Gi'
   sv-da-1:
-    cometbft:
-      nodeId: 'd825622358065aea3cb3b3479cf64d172675037e'
-      resources:
-        limits:
-          memory: '4Gi'
-        requests:
-          memory: '2Gi'
-      validatorKeyAddress: '2D21D8AB2306770E9F93E8BD0E0F07B3E86817D7'
+    cantonBft:
+      cloudSql:
+        backupStartTime: '00:00'
     logging:
       apiRequestLogLevel: 'DEBUG'
       appsAsync: false
       appsLogLevel: 'DEBUG'
       cantonAsync: false
       cantonLogLevel: 'DEBUG'
-      cometbftLogLevel: 'debug'
     mediator:
       resources:
         limits:
@@ -1777,10 +1442,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
-      bftSequencerConnection: true
       resources:
         limits:
           memory: '18Gi'
@@ -1788,8 +1449,6 @@ svs:
           cpu: '1'
           memory: '12Gi'
     pruning:
-      cometbft:
-        retainBlocks: 2000
       participant:
         cron: '0 /10 * * * ?'
         enabled: true
@@ -1806,6 +1465,8 @@ svs:
           cpu: '2'
           memory: '2Gi'
     sequencer:
+      cloudSql:
+        backupStartTime: '02:00'
       enableAntiAffinity: false
       resources:
         limits:
@@ -1816,6 +1477,9 @@ svs:
           memory: '2Gi'
     subdomain: 'sv-1'
     svApp:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_CANTONBFT_EXPONENTIAL_BLACKLISTING'
+          value: "canton.sv-apps.sv.canton-bft-sequencing-parameters.blacklist-leader-selection-policy-config{\n  how-long-to-blacklist {\n    type=linear\n    maximum-epoch-blacklisted=62\n  }\n  how-many-can-we-blacklist=num-faults-tolerated\n}\n"
       auth0:
         clientId: 'bxjt0vzLyRG2rk2fapXfOzH5lzK4mrl7'
       resources:
@@ -1826,9 +1490,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     validatorApp:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_TOPOLOGY_METRICS_EXPORT'
-          value: "canton.validator-apps.validator_backend.automation.topology-metrics-polling-interval = 5m\n"
       auth0:
         clientId: 'fBFpzZSRuufk9ueV2pSEkOXNYXuQtVmY'
       resources:
@@ -1849,33 +1510,32 @@ synchronizerMigration:
       pulumiStacksDir: 'cluster/stacks/prod'
       repoUrl: 'https://github.com/canton-network/splice'
       spliceRoot: 'splice'
-    sequencer:
-      enableBftSequencer: true
     version: 'local'
   frozenMigrationId: 0
 validator1:
   deduplicationDuration: '30m'
   logging:
     level: 'DEBUG'
-  participant:
-    additionalEnvVars:
-      - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-        value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
   participantPruningSchedule:
     cron: '0 /10 * * * ?'
     maxDuration: '5m'
     retention: '1h'
   walletGateway:
     enabled: true
-    portfolioVersion: '1.11.0'
-    version: '1.10.0'
+    portfolioVersion: '1.17.0'
+    version: '1.17.0'
 validators:
   validator-runbook:
     namespace: 'validator'
     nodeIdentifier: 'validator-runbook'
     onboardingSecret: 'validatorsecret'
+    participant:
+      additionalEnvVars:
+        - name: 'ADDITIONAL_CONFIG_USE_ML_DSA'
+          value: "canton.participants.participant.crypto {\n  signing {\n    algorithms.default = ml-dsa-65\n    keys.default = ml-dsa-65\n  }\n}\n"
+      enableKeyDownload: true
     partyHint: 'digitalasset-testValidator-1'
     walletGateway:
       enabled: true
-      portfolioVersion: '1.11.0'
-      version: '1.10.0'
+      portfolioVersion: '1.17.0'
+      version: '1.17.0'

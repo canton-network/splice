@@ -17,7 +17,6 @@ import com.digitalasset.canton.error.CantonErrorGroups.SequencerErrorGroup
 import com.digitalasset.canton.error.{CantonBaseError, TransactionError, TransactionErrorImpl}
 import com.digitalasset.canton.networking.grpc.GrpcError
 import com.digitalasset.canton.topology.Member
-import com.digitalasset.canton.version.ProtocolVersion
 import com.google.rpc.status.Status
 
 import java.time.Instant
@@ -51,13 +50,13 @@ sealed abstract class SequencerDeliverErrorCode(id: String, category: ErrorCateg
 @Explanation("""Delivery errors wrapped into sequenced events""")
 object SequencerErrors extends SequencerErrorGroup {
   @Explanation("""
-      |This error occurs when the sequencer receives an invalid submission request, e.g. it has an
-      |aggregation rule with an unreachable threshold.
-      |Malformed requests will not emit any deliver event.
+                 |This error occurs when the sequencer receives an invalid submission request, e.g. it has an
+                 |aggregation rule with an unreachable threshold.
+                 |Malformed requests will not emit any deliver event.
       """)
   @Resolution("""
-      |Check if the sender is running an attack.
-      |If you can rule out an attack, please reach out to Canton support.
+                |Check if the sender is running an attack.
+                |If you can rule out an attack, please reach out to Canton support.
       """)
   case object SubmissionRequestMalformed
       extends AlarmErrorCode(id = "SEQUENCER_SUBMISSION_REQUEST_MALFORMED", redactDetails = false) {
@@ -75,6 +74,20 @@ object SequencerErrors extends SequencerErrorGroup {
         Error(submissionRequest.sender.toProtoPrimitive, submissionRequest.messageId.unwrap, error)
     }
   }
+
+  @Explanation("""
+                 |This error occurs when the sequencer receives an invalid submission request.
+                 |The request will be rejected so that the sender can be charged for the submission attempt.
+      """)
+  @Resolution("""
+                |Check if the sender is running an attack.
+                |If you can rule out an attack, please reach out to Canton support.
+      """)
+  case object SubmissionRequestMalformedAndRejected
+      extends SequencerDeliverErrorCode(
+        id = "SEQUENCER_SUBMISSION_REQUEST_MALFORMED_REJECTED",
+        ErrorCategory.UnredactedSecurityAlert,
+      )
 
   @Explanation(
     """This error occurs when the sequencer cannot accept submission request due to the current state of the system."""
@@ -180,6 +193,21 @@ object SequencerErrors extends SequencerErrorGroup {
   }
 
   @Explanation(
+    """This error happens when a submission request specifies recipients that are known to the synchronizer but are not currently authorized to receive events."""
+  )
+  @Resolution(
+    """Check the synchronizer topology at the sequencing time and ensure that each recipient is active and authorized. Retry after correcting the topology or recipient list."""
+  )
+  case object UnauthorizedRecipients
+      extends SequencerDeliverErrorCode(
+        id = "SEQUENCER_UNAUTHORIZED_RECIPIENTS",
+        ErrorCategory.InvalidGivenCurrentSystemStateOther,
+      ) {
+    def apply(unauthorizedRecipients: Seq[Member]): SequencerDeliverError =
+      apply(s"Unauthorized recipients: ${unauthorizedRecipients.toList.take(1000).mkString(", ")}")
+  }
+
+  @Explanation(
     """This error occurs when the provided aggregation rule cannot be resolved against the topology state."""
   )
   @Resolution(
@@ -190,27 +218,7 @@ object SequencerErrors extends SequencerErrorGroup {
         id = "SEQUENCER_AGGREGATE_INVALID_RULE",
         ErrorCategory.InvalidGivenCurrentSystemStateOther,
       ) {
-    def invalidMediatorGroup(desc: String): SequencerDeliverError = apply(desc)
-  }
-
-  @Explanation(
-    """This error occurs when the sequencer has already sent out the aggregate submission for the request."""
-  )
-  @Resolution(
-    """This is expected to happen during operation of a system with aggregate submissions enabled. No action required."""
-  )
-  case object AggregateSubmissionAlreadySent
-      extends SequencerDeliverErrorCode(
-        id = "SEQUENCER_AGGREGATE_SUBMISSION_ALREADY_SENT",
-        ErrorCategory.InvalidGivenCurrentSystemStateOther,
-      ) {
-
-    def apply(message: String, protocolVersion: ProtocolVersion): SequencerDeliverError =
-      // for backward compatibility reasons, we need to keep the message format unchanged
-      if (protocolVersion <= ProtocolVersion.v35)
-        super.apply(message)
-      else
-        AggregateSubmissionAlreadySentV2.apply(message)
+    def invalid(desc: String): SequencerDeliverError = apply(desc)
   }
 
   @Explanation(
@@ -219,9 +227,9 @@ object SequencerErrors extends SequencerErrorGroup {
   @Resolution(
     """This is expected to happen during operation of a system with aggregate submissions enabled. No action required.
       |This error code has been modified to report Grpc RESOURCE_EXISTS and is used for synchronous rejects and
-      |async rejects starting with PV36."""
+      |async rejects."""
   )
-  case object AggregateSubmissionAlreadySentV2
+  case object AggregateSubmissionAlreadySent
       extends SequencerDeliverErrorCode(
         id = "SEQUENCER_AGGREGATE_SUBMISSION_ALREADY_SENT",
         ErrorCategory.InvalidGivenCurrentSystemStateResourceExists,
@@ -304,7 +312,7 @@ object SequencerErrors extends SequencerErrorGroup {
       )
 
   @Explanation("""The sequencer is currently unavailable.""")
-  @Resolution("""Retry quickly.""")
+  @Resolution("""Retry with backoff and jittering.""")
   case object Unavailable
       extends SequencerDeliverErrorCode(
         id = "SEQUENCER_UNAVAILABLE",

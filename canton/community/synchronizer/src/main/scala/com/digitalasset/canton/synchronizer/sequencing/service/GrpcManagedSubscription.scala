@@ -10,6 +10,7 @@ import cats.syntax.traverse.*
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, UnlessShutdown}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.sequencing.*
@@ -19,7 +20,7 @@ import com.digitalasset.canton.sequencing.client.transports.ServerSubscriptionCl
 import com.digitalasset.canton.synchronizer.sequencer.errors.CreateSubscriptionError
 import com.digitalasset.canton.synchronizer.sequencer.errors.CreateSubscriptionError.{
   EventsUnavailableForTimestamp,
-  MemberDisabled,
+  MemberNotActive,
 }
 import com.digitalasset.canton.topology.Member
 import com.digitalasset.canton.tracing.TraceContext
@@ -53,6 +54,16 @@ trait ManagedSubscription extends FlagCloseable with CloseNotification {
     * the connection to the sequencer itself is not terminated, and the subscription can be retried.
     */
   def transientClose(reason: ServerSubscriptionCloseReason.TransientCloseReason): Unit
+
+  /** Close the subscription for a fatal reason using the provided reason.
+    *
+    * Unlike [[transientClose]], which signals a temporary retryable condition (UNAVAILABLE), this
+    * method indicates that the subscription is permanently terminated (e.g. due to permission
+    * revocation or unrecoverable initialization error) and should not be automatically retried by
+    * the client.
+    */
+  def fatalClose(reason: ServerSubscriptionCloseReason.FatalCloseReason): Unit
+
 }
 
 /** Creates and manages a SequencerSubscription for the given grpc response observer. The sequencer
@@ -72,7 +83,7 @@ private[service] class GrpcManagedSubscription[T](
     val expireAt: Option[CantonTimestamp],
     override protected val timeouts: ProcessingTimeout,
     baseLoggerFactory: NamedLoggerFactory,
-    toSubscriptionResponse: SequencedSerializedEvent => T,
+    toSubscriptionResponse: ConnectionSerializedEvent => T,
 )(implicit ec: ExecutionContext)
     extends ManagedSubscription
     with NamedLogging {
@@ -80,8 +91,7 @@ private[service] class GrpcManagedSubscription[T](
 
   protected val loggerFactory: NamedLoggerFactory =
     baseLoggerFactory.append("member", show"$member")
-  private val subscriptionRef =
-    new AtomicReference[Option[SequencerSubscription[SequencedEventError]]](None)
+  private val subscriptionStateRef = new AtomicReference[UnderlyingSubscriptionState](NotCreated)
 
   private val closeSignalRef = new AtomicReference[Option[ObserverCloseSignal]](None)
 
@@ -98,6 +108,11 @@ private[service] class GrpcManagedSubscription[T](
   override def transientClose(reason: ServerSubscriptionCloseReason.TransientCloseReason): Unit =
     signalAndClose(
       ErrorSignal(Status.UNAVAILABLE.withDescription(reason.description).asException())
+    )
+
+  override def fatalClose(reason: ServerSubscriptionCloseReason.FatalCloseReason): Unit =
+    signalAndClose(
+      ErrorSignal(reason.status.withDescription(reason.description).asException())
     )
 
   private val handler: SequencedEventOrErrorHandler[SequencedEventError] = {
@@ -127,7 +142,6 @@ private[service] class GrpcManagedSubscription[T](
   }
 
   def initialize(): FutureUnlessShutdown[Unit] =
-    // TODO(#5705) Redo this when revisiting the subscription pool
     withNewTraceContext("init_grpc_subscription") { implicit traceContext =>
       synchronizeWithClosing("grpc-managed-subscription-handler") {
         val createSub =
@@ -145,7 +159,7 @@ private[service] class GrpcManagedSubscription[T](
                 // where a participant updates its sequencer connection config before it has caught up to the point
                 // where the sequencer was actually onboarded.
                 logger.info(message)
-              case _: MemberDisabled =>
+              case _: MemberNotActive =>
                 // Logging at INFO level because this can happen during normal operations when a participant is administratively
                 // disabled while off-line for >30d.
                 logger.info(message)
@@ -155,10 +169,22 @@ private[service] class GrpcManagedSubscription[T](
               ErrorSignal(Status.FAILED_PRECONDITION.withDescription(err.toString).asException())
             )
           case Success(UnlessShutdown.Outcome(Right(subscription))) =>
-            subscriptionRef.set(Some(subscription))
-            logger.debug(
-              "Underlying subscription has been successfully created (may still be starting)"
-            )
+            subscriptionStateRef.getAndUpdate {
+              case NotCreated => Created(subscription)
+              case other => other
+            } match {
+              case NotCreated =>
+                logger.debug(
+                  "Underlying subscription has been successfully created (may still be starting)"
+                )
+              case Created(_) | Closed =>
+                // Closed: onClosed has already run and could not see this subscription, so close it
+                // here. Created cannot happen as initialize is called once; closing is safe anyway.
+                logger.debug(
+                  "Managed subscription was closed during creation, closing the underlying subscription"
+                )
+                subscription.close()
+            }
           case Success(UnlessShutdown.AbortedDueToShutdown) =>
             logger.debug(
               "Received shutdown signal"
@@ -183,13 +209,20 @@ private[service] class GrpcManagedSubscription[T](
           s"Closing subscription for $member and completing subscription observer with $closeSignal"
         )
 
-        subscriptionRef
-          .get()
-          .fold(logger.debug("Closing but underlying subscription has not been created"))(_.close())
-
+        // important to complete grpcObserverHandle before subscription
+        // in order to avoid a race condition where an element is accepted
+        // by grpcObserverHandle while subscription is being closed, which
+        // can cause the subscription to get stuck and prevent shutdown
         closeSignal match {
           case CompleteSignal => grpcObserverHandle.onCompleted()
           case ErrorSignal(cause) => grpcObserverHandle.onError(cause)
+        }
+        // Publishing Closed makes a subscription created from now on close itself in initialize
+        subscriptionStateRef.getAndSet(Closed) match {
+          case Created(subscription) => subscription.close()
+          case NotCreated =>
+            logger.debug("Closing but underlying subscription has not been created")
+          case Closed => ()
         }
       } finally notifyClosed()
   }
@@ -204,4 +237,14 @@ private object GrpcManagedSubscription {
   private sealed trait ObserverCloseSignal extends Product with Serializable
   private case object CompleteSignal extends ObserverCloseSignal
   private final case class ErrorSignal(cause: Throwable) extends ObserverCloseSignal
+
+  /** State of the underlying sequencer subscription. Once [[Closed]], it never changes again, so
+    * that a subscription created after the managed subscription was closed is closed rather than
+    * stored.
+    */
+  private sealed trait UnderlyingSubscriptionState extends Product with Serializable
+  private case object NotCreated extends UnderlyingSubscriptionState
+  private final case class Created(subscription: SequencerSubscription[SequencedEventError])
+      extends UnderlyingSubscriptionState
+  private case object Closed extends UnderlyingSubscriptionState
 }

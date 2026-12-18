@@ -4,7 +4,6 @@
 package com.digitalasset.canton.participant.store
 
 import cats.data.EitherT
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
@@ -14,6 +13,7 @@ import com.digitalasset.canton.participant.store.memory.InMemoryRegisteredSynchr
 import com.digitalasset.canton.resource.{DbStorage, MemoryStorage, Storage}
 import com.digitalasset.canton.topology.PhysicalSynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.nonempty.NonEmpty
 
 import scala.concurrent.ExecutionContext
 
@@ -21,9 +21,10 @@ trait RegisteredSynchronizersStore extends SynchronizerAliasAndIdStore
 
 /** Keeps track of synchronizerIds of all synchronizers the participant has previously connected to.
   *
-  * Store invariant:
+  * Store invariants:
   *   - For a given synchronizer alias, all the physical synchronizer IDs have the same logical
   *     synchronizer ID
+  *   - A logical synchronizer ID is registered under at most one synchronizer alias
   */
 trait SynchronizerAliasAndIdStore extends AutoCloseable {
 
@@ -50,6 +51,15 @@ object SynchronizerAliasAndIdStore {
   ) extends Error {
     val message =
       s"Synchronizer with id $synchronizerId is already registered with alias $existingAlias"
+  }
+
+  final case class LogicalSynchronizerIdAlreadyAdded(
+      psid: PhysicalSynchronizerId,
+      alias: SynchronizerAlias,
+      existingAlias: SynchronizerAlias,
+  ) extends Error {
+    val message =
+      s"Synchronizer with id $psid cannot be registered with alias $alias because logical synchronizer ${psid.logical} is already registered with alias $existingAlias"
   }
 
   final case class InconsistentLogicalSynchronizerIds(

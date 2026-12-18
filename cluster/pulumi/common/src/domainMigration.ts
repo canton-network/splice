@@ -44,12 +44,12 @@ export class DecentralizedSynchronizerMigrationConfig {
       .concat(this.upgrade ? [this.upgrade] : []);
   }
 
-  usesCometbft(): boolean {
-    return !this.runningMigrations().every(x => x.sequencer.enableBftSequencer);
-  }
-
   isStillRunning(id: DomainMigrationIndex): boolean {
     return this.runningMigrations().some(info => info.id == id);
+  }
+
+  isLegacy(id: DomainMigrationIndex): boolean {
+    return this.legacy?.id === id || this.additionalLegacy.some(info => info.id === id);
   }
 
   get allMigrations(): MigrationInfo[] {

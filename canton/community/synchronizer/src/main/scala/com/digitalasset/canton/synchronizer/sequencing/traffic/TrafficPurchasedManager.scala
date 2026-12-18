@@ -15,21 +15,28 @@ import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.lifecycle.*
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.sequencing.traffic.TrafficPurchased
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
+import com.digitalasset.canton.synchronizer.sequencer.store.{RegisteredMember, SequencerStore}
 import com.digitalasset.canton.synchronizer.sequencer.time.LsuSequencingBounds
 import com.digitalasset.canton.synchronizer.sequencer.traffic.SequencerTrafficConfig
 import com.digitalasset.canton.synchronizer.sequencing.traffic.TrafficPurchasedManager.{
   PendingBalanceUpdate,
+  PendingProcessing,
+  PendingUpdate,
+  PrePurchaseMinimumProtocolVersion,
   TrafficPurchasedAlreadyPruned,
   TrafficPurchasedForMember,
   TrafficPurchasedManagerError,
+  isPrePurchaseSupported,
 }
 import com.digitalasset.canton.synchronizer.sequencing.traffic.store.TrafficPurchasedStore
 import com.digitalasset.canton.topology.Member
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.{ErrorUtil, Mutex}
+import com.digitalasset.canton.version.ProtocolVersion
 import com.github.blemale.scaffeine.Scaffeine
 
 import java.util.concurrent.atomic.AtomicReference
@@ -48,11 +55,13 @@ import scala.concurrent.ExecutionContext
   */
 class TrafficPurchasedManager(
     val store: TrafficPurchasedStore,
+    sequencerStore: SequencerStore,
     trafficConfig: SequencerTrafficConfig,
     futureSupervisor: FutureSupervisor,
     sequencerMetrics: SequencerMetrics,
     override protected val timeouts: ProcessingTimeout,
     lsuSequencingBounds: Option[LsuSequencingBounds],
+    protocolVersion: ProtocolVersion,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit executionContext: ExecutionContext)
     extends NamedLogging
@@ -62,9 +71,9 @@ class TrafficPurchasedManager(
   private val lock = new Mutex()
   private val lastUpdateAt: AtomicReference[Option[CantonTimestamp]] =
     new AtomicReference[Option[CantonTimestamp]](None)
-  private val pendingBalanceUpdates = new mutable.PriorityQueue[PendingBalanceUpdate]()(
+  private val pendingBalanceUpdates = new mutable.PriorityQueue[PendingUpdate]()(
     // Reverse because higher timestamp means "younger", and we want to dequeue from oldest to youngest
-    Ordering.by[PendingBalanceUpdate, CantonTimestamp](_.lastSeen).reverse
+    Ordering.by[PendingUpdate, CantonTimestamp](_.lastSeen).reverse
   )
   // Holds a timestamp, signalled externally, before which it is safe to prune traffic purchased entries.
   // If empty, we cannot prune.
@@ -132,6 +141,34 @@ class TrafficPurchasedManager(
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] = {
     logger.debug(s"Updating traffic purchased entry: $balance")
     for {
+      registeredMemberO <- sequencerStore.lookupMember(balance.member)
+      // Registering a member that is only onboarding requires a protocol version whose sequencer snapshot
+      // can represent it (PV37 and above). Below that, drop the purchase instead of registering the member:
+      // the v30 snapshot would encode the onboarding member as disabled, which would corrupt the state of
+      // any sequencer subsequently onboarded from this one.
+      // Sequenced purchases are not expected to reach this branch: a TrafficPurchase is only valid if signed
+      // by a threshold of sequencers, and below PV37 an honest sequencer only signs purchases for members it
+      // knows as registered. So it would take a quorum of malicious sequencers to get here (the recipient
+      // check at sequencing time helps, but is not a guarantee since a malicious node can drop the recipient).
+      // This branch therefore only guards against a broken invariant.
+      _ <-
+        if (registeredMemberO.isEmpty && !isPrePurchaseSupported(protocolVersion)) {
+          logger.warn(
+            s"Ignoring traffic purchased entry $balance for '${balance.member}': the member is not" +
+              s" registered on the synchronizer, and purchasing traffic for members that are not yet" +
+              s" registered requires protocol version $PrePurchaseMinimumProtocolVersion or higher (this synchronizer" +
+              s" runs protocol version $protocolVersion)."
+          )
+          FutureUnlessShutdown.unit
+        } else applyTrafficPurchased(balance, registeredMemberO)
+    } yield updateAndCompletePendingUpdates(balance.sequencingTimestamp)
+  }
+
+  private def applyTrafficPurchased(
+      balance: TrafficPurchased,
+      registeredMemberO: Option[RegisteredMember],
+  )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] =
+    for {
       balances <- trafficPurchased.compute(
         balance.member,
         (_, oldBalanceO) => {
@@ -165,16 +202,25 @@ class TrafficPurchasedManager(
       shouldInsert = balances.trafficPurchasedMap.lastOption.forall { case (_, cachedBalance) =>
         cachedBalance == balance
       }
-      _ <- if (shouldInsert) store.store(balance) else FutureUnlessShutdown.unit
+      _ <-
+        if (shouldInsert)
+          // Traffic can be purchased for a member that is not yet onboarded, so register it if necessary
+          registeredMemberO
+            .fold[FutureUnlessShutdown[Unit]] {
+              logger.info(s"Registering '${balance.member}' as `Onboarding` member")
+              sequencerStore
+                .registerOnboardingMember(balance.member, balance.sequencingTimestamp)
+                .map(_ => ())
+            }(_ => FutureUnlessShutdown.unit)
+            .flatMap(_ => store.store(balance))
+        else FutureUnlessShutdown.unit
     } yield {
       // Increment the metrics
       sequencerMetrics.trafficControl.balanceUpdateProcessed.inc()
       sequencerMetrics.trafficControl.trafficConsumption
         .extraTrafficPurchased(MetricsContext("member" -> balance.member.toString))
         .updateValue(balance.extraTrafficPurchased.value)
-      updateAndCompletePendingUpdates(balance.sequencingTimestamp)
     }
-  }
 
   /** Get the balance valid at the given timestamp from the provided sorted map
     */
@@ -263,11 +309,13 @@ class TrafficPurchasedManager(
       case previous if previous.forall(_ <= timestamp) => {
         lock.exclusive {
           logger.trace(s"Dequeueing pending balances up until $timestamp")
-          dequeueUntil(timestamp).foreach { update =>
-            logger.trace(s"Providing balance update at timestamp ${update.desired}")
-            update.promise
-              .completeWithUS(getBalanceAt(update.member, update.desired).value)
-              .discard
+          dequeueUntil(timestamp).foreach {
+            case update: PendingBalanceUpdate =>
+              logger.trace(s"Providing balance update at timestamp ${update.desired}")
+              update.promise
+                .completeWithUS(getBalanceAt(update.member, update.desired).value)
+                .discard
+            case PendingProcessing(_, promise) => promise.outcome_(())
           }
         }
       }
@@ -282,9 +330,9 @@ class TrafficPurchasedManager(
     }
   }
 
-  private def dequeueUntil(timestamp: CantonTimestamp): List[PendingBalanceUpdate] = {
+  private def dequeueUntil(timestamp: CantonTimestamp): List[PendingUpdate] = {
     @tailrec
-    def go(acc: List[PendingBalanceUpdate]): List[PendingBalanceUpdate] =
+    def go(acc: List[PendingUpdate]): List[PendingUpdate] =
       if (pendingBalanceUpdates.headOption.exists(_.lastSeen <= timestamp))
         go(pendingBalanceUpdates.dequeue() +: acc)
       else
@@ -400,6 +448,37 @@ class TrafficPurchasedManager(
       }
     }
 
+  /** Completes once this manager has processed the sequenced events up to and including
+    * `timestamp`, that is once [[tick]] or [[addTrafficPurchased]] has been called for that
+    * timestamp or a later one. Completes immediately if that is already the case.
+    *
+    * Use this before reading state that is written while processing a traffic purchased entry, such
+    * as the registration of a member for which traffic is purchased before it is registered.
+    *
+    * @param timestamp
+    *   the sequencing timestamp to wait for
+    */
+  def awaitUpdatesUntil(timestamp: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Unit] =
+    // Same synchronization as in makePromiseForBalance, so that the promise cannot be enqueued after
+    // the update completing it has been dequeued
+    lock
+      .exclusive {
+        Option.when(lastUpdateAt.get().forall(_ < timestamp)) {
+          logger.trace(
+            s"Waiting to observe an event at $timestamp. Last update: ${lastUpdateAt.get()}"
+          )
+          val promise = mkPromise[Unit](
+            s"waiting for the traffic purchased entries until $timestamp to be processed",
+            futureSupervisor,
+          )
+          pendingBalanceUpdates.addOne(PendingProcessing(timestamp, promise)).discard
+          promise
+        }
+      }
+      .fold(FutureUnlessShutdown.unit)(_.futureUS)
+
   /** Prune traffic purchased for members such as it can be queried for timestamps as old as
     * "timestamp"
     */
@@ -418,6 +497,15 @@ class TrafficPurchasedManager(
 }
 
 object TrafficPurchasedManager {
+
+  /** Lowest protocol version that supports purchasing traffic for members that are not registered
+    * yet, as its sequencer snapshot can represent onboarding members
+    */
+  val PrePurchaseMinimumProtocolVersion: ProtocolVersion = ProtocolVersion.v37
+
+  def isPrePurchaseSupported(protocolVersion: ProtocolVersion): Boolean =
+    protocolVersion >= PrePurchaseMinimumProtocolVersion
+
   sealed trait TrafficPurchasedManagerError extends Product with Serializable
   final case class TrafficPurchasedAlreadyPruned(member: Member, timestamp: CantonTimestamp)
       extends TrafficPurchasedManagerError
@@ -433,6 +521,11 @@ object TrafficPurchasedManager {
       trafficPurchasedMap: SortedMap[CantonTimestamp, TrafficPurchased],
       eligibleForPruningBefore: AtomicReference[Option[CantonTimestamp]] = new AtomicReference(None),
   )
+
+  /** A promise to complete once the updates up to `lastSeen` have been processed */
+  private sealed trait PendingUpdate extends Product with Serializable {
+    def lastSeen: CantonTimestamp
+  }
 
   /** Internal class holding a promise for a request for a balance value at a timestamp that isn't
     * available yet
@@ -450,5 +543,11 @@ object TrafficPurchasedManager {
       lastSeen: CantonTimestamp,
       member: Member,
       promise: PromiseUnlessShutdown[Either[TrafficPurchasedManagerError, Option[TrafficPurchased]]],
-  )
+  ) extends PendingUpdate
+
+  /** Internal class holding a promise for a request to wait for the updates up to `lastSeen` */
+  private final case class PendingProcessing(
+      lastSeen: CantonTimestamp,
+      promise: PromiseUnlessShutdown[Unit],
+  ) extends PendingUpdate
 }

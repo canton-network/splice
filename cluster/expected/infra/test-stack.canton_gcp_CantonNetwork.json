@@ -1,0 +1,9 @@
+{
+  "custom": false,
+  "id": "",
+  "inputs": {},
+  "name": "test-stack",
+  "provider": "",
+  "transforms": [],
+  "type": "canton:gcp:CantonNetwork"
+}

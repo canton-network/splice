@@ -1,0 +1,12 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "disableDependentServices": true,
+    "service": "container.googleapis.com"
+  },
+  "name": "container",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:projects/service:Service"
+}

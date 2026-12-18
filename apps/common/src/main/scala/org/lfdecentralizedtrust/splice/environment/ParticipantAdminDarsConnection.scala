@@ -22,7 +22,6 @@ import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.daml.lf.data.Ref.PackageId
 import com.google.protobuf.ByteString
 import io.grpc.Status
-import monocle.Monocle.toAppliedFocusOps
 import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection.HasParticipantId
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.{
   TopologyResult,
@@ -72,14 +71,22 @@ trait ParticipantAdminDarsConnection {
       dars: Seq[DarResource],
       fromDate: Option[Instant],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor = RetryFor.Automation,
   )(implicit
       tc: TraceContext
   ): Future[Unit] = {
     val cantonFromDate = fromDate.map(CantonTimestamp.assertFromInstant)
-    lookupVettingState(
-      Some(synchronizerId),
-      TopologyAdminConnection.TopologyTransactionType.AuthorizedState,
-    ).flatMap {
+    val vettingState = retryProvider.retry(
+      retryFor,
+      "lookup_vetting_state",
+      s"Lookup vetting state on $synchronizerId",
+      lookupVettingState(
+        Some(synchronizerId),
+        TopologyAdminConnection.TopologyTransactionType.AuthorizedState,
+      ),
+      logger,
+    )
+    vettingState.flatMap {
       case None =>
         for {
           participantId <- getParticipantId()
@@ -124,13 +131,12 @@ trait ParticipantAdminDarsConnection {
                 currentVetting = currentVettingState,
               )
             ),
-          RetryFor.Automation,
+          retryFor,
           maxSubmissionDelay = maxVettingDelay,
         ).map(_ => ())
     }
   }
 
-  // TODO(DACH-NY/splice#4803): unvet dependencies
   def unvetDars(
       synchronizerId: SynchronizerId,
       dars: Seq[DarResource],
@@ -175,21 +181,15 @@ trait ParticipantAdminDarsConnection {
     }
   }
 
-  def lookupDar(mainPackageId: String)(implicit
-      traceContext: TraceContext
-  ): Future[Option[ByteString]] =
-    runCmd(
-      ParticipantAdminConnection.LookupDarByteString(mainPackageId)
-    )
-
   private def removeDarsFromVettingState(
       dars: Seq[DarResource],
       currentVetting: VettedPackages,
   ): VettedPackages = {
-    val packageIdsToRemove: Seq[String] = dars.map(_.packageId)
-    currentVetting
-      .focus(_.packages)
-      .modify(packages => packages.filterNot(pkg => packageIdsToRemove.contains(pkg.packageId)))
+    val packageIdsToRemove: Set[String] = dars.view.map(_.packageId).toSet
+    tryModifyVettedPackages(
+      currentVetting,
+      _.filterNot(pkg => packageIdsToRemove(pkg.packageId)),
+    )
   }
 
   private def addDarsToVettingState(
@@ -206,41 +206,46 @@ trait ParticipantAdminDarsConnection {
       dar: DarResource,
       packageValidFrom: Option[CantonTimestamp],
       currentVetting: VettedPackages,
-  ) = {
-    currentVetting
-      .focus(_.packages)
-      .modify(packages => {
-        def addVettingStateForPackage(packageId: PackageId, packages: Seq[VettedPackage]) = {
-          // while the main package is guaranteed to not exist the dependencies might already have been vetted, and they might have been vetted with a later date so we make sure that the dependencies are available as early as we need them
-          packages.find(_.packageId == packageId) match {
-            case Some(existingVettingState) =>
-              if (
-                existingVettingState.validFromInclusive
-                  .exists(existingValidFrom =>
-                    existingValidFrom.isAfter(CantonTimestamp.now()) &&
-                      packageValidFrom.forall(_ isBefore existingValidFrom)
-                  )
-              ) {
-                packages.filterNot(_.packageId == packageId) :+ VettedPackage(
-                  packageId,
-                  packageValidFrom,
-                  None,
+  ) = tryModifyVettedPackages(
+    currentVetting,
+    { packages =>
+      def addVettingStateForPackage(packageId: PackageId, packages: Seq[VettedPackage]) = {
+        // while the main package is guaranteed to not exist the dependencies might already have been vetted, and they might have been vetted with a later date so we make sure that the dependencies are available as early as we need them
+        packages.find(_.packageId == packageId) match {
+          case Some(existingVettingState) =>
+            if (
+              existingVettingState.validFromInclusive
+                .exists(existingValidFrom =>
+                  existingValidFrom.isAfter(CantonTimestamp.now()) &&
+                    packageValidFrom.forall(_ isBefore existingValidFrom)
                 )
-              } else {
-                packages
-              }
-            case None => packages :+ VettedPackage(packageId, packageValidFrom, None)
-          }
+            ) {
+              packages.filterNot(_.packageId == packageId) :+ VettedPackage(
+                packageId,
+                packageValidFrom,
+                None,
+              )
+            } else {
+              packages
+            }
+          case None => packages :+ VettedPackage(packageId, packageValidFrom, None)
         }
-        (dar.dependencyPackageIds.toSeq :+ dar.packageId)
-          .map(
-            PackageId.assertFromString
-          )
-          .foldLeft(packages) { case (vettingState, newPackage) =>
-            addVettingStateForPackage(newPackage, vettingState)
-          }
-      })
-  }
+      }
+      (dar.dependencyPackageIds.toSeq :+ dar.packageId)
+        .map(
+          PackageId.assertFromString
+        )
+        .foldLeft(packages) { case (vettingState, newPackage) =>
+          addVettingStateForPackage(newPackage, vettingState)
+        }
+    },
+  )
+
+  private[this] def tryModifyVettedPackages(
+      vetting: VettedPackages,
+      packages: Seq[VettedPackage] => Seq[VettedPackage],
+  ): VettedPackages =
+    VettedPackages.tryCreate(vetting.participantId, packages(vetting.packages))
 
   def listVettedPackages(
       participantId: ParticipantId,
@@ -304,7 +309,6 @@ trait ParticipantAdminDarsConnection {
           logger.warn(
             s"Vetted state contains multiple entries on domain $domain for $participantId: $other. Will use the last entry"
           )
-          // TODO(DACH-NY/canton-network-node#18175) - remove once canton can handle this and fixed the issue
           Some(other.maxBy(_.base.serial))
       }
     }
@@ -325,7 +329,9 @@ trait ParticipantAdminDarsConnection {
   ): Future[Unit] = {
     for {
       existingDars <- listDars().map(_.map(_.mainPackageId))
-      darsToUploads = dars.filterNot(dar => existingDars.contains(dar.packageId))
+      darsToUploads = UploadablePackage.distinct(
+        dars.filterNot(dar => existingDars.contains(dar.packageId))
+      )
       _ <- MonadUtil.parTraverseWithLimit(PositiveInt.tryCreate(5))(darsToUploads)(
         uploadDar(_, retryFor)
       )

@@ -51,14 +51,20 @@ class UpdateHistoryBulkStoragePersistentProgress(
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Option[UpdatesSegment]] = {
-    kvProvider.store.readValueAndLogOnDecodingFailure(kvStoreKey).value
+    kvProvider.store
+      .readValueAndLogOnDecodingFailure(kvStoreKey)
+      .value
+      .map { segment =>
+        segment.foreach(s => metric.updateValue(current => current.max(s.toTimestamp)))
+        segment
+      }
   }
 
   def persistLatestProcessedSegment(segment: UpdatesSegment)(implicit
       tc: TraceContext,
       ec: ExecutionContext,
   ): Future[Unit] = {
-    metric.updateValue(segment.toTimestamp.timestamp)
+    metric.updateValue(segment.toTimestamp)
     kvProvider.store
       .setValue(kvStoreKey, segment)
       .map(_ => {
@@ -69,6 +75,7 @@ class UpdateHistoryBulkStoragePersistentProgress(
   }
 
   def reset(implicit tc: TraceContext): Future[Unit] = {
+    metric.updateValue(CantonTimestamp.MinValue)
     kvProvider.store.deleteKey(kvStoreKey)
   }
 }
@@ -80,7 +87,7 @@ class UpdateHistoryBulkStorage(
     writer: UpdateHistoryBulkStorageWriter,
     val persistentProgress: UpdateHistoryBulkStoragePersistentProgress,
     appConfig: BulkStorageConfig,
-    backfillingCompleteGate: Source[Boolean, Cancellable],
+    mayStart: Source[Boolean, Cancellable],
     override val loggerFactory: NamedLoggerFactory,
 )(implicit actorSystem: ActorSystem, ec: ExecutionContext)
     extends NamedLogging
@@ -134,7 +141,7 @@ class UpdateHistoryBulkStorage(
       tc: TraceContext,
   ): Source[UpdatesSegment, Cancellable] = {
 
-    backfillingCompleteGate.flatMap { _ =>
+    mayStart.flatMap { _ =>
       Source
         .future(persistentProgress.readLatestProcessedSegment)
         .flatMapConcat(getUpdatesSegmentsAfter(_))

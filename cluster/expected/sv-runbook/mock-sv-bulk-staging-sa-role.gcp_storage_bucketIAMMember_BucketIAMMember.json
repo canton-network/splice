@@ -1,0 +1,13 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "bucket": "mock-sv-bulk-staging",
+    "member": "serviceAccount:undefined",
+    "role": "roles/storage.objectUser"
+  },
+  "name": "mock-sv-bulk-staging-sa-role",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:storage/bucketIAMMember:BucketIAMMember"
+}

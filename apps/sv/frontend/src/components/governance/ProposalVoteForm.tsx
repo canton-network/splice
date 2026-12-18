@@ -96,7 +96,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
         onSubmit={e => {
           e.preventDefault();
           e.stopPropagation();
-          form.handleSubmit();
+          void form.handleSubmit();
         }}
         style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}
       >
@@ -127,7 +127,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
                     error={!field.state.meta.isValid}
                     helperText={field.state.meta.errors?.[0]}
                     placeholder={VOTE_REASON_PLACEHOLDER}
-                    inputProps={{ 'data-testid': 'your-vote-reason-input' }}
+                    slotProps={{ htmlInput: { 'data-testid': 'your-vote-reason-input' } }}
                     sx={proposalSummaryFieldSx}
                   />
                 </Box>
@@ -170,7 +170,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
                       </span>
                     }
                     placeholder={VOTE_REASON_URL_PLACEHOLDER}
-                    inputProps={{ 'data-testid': 'your-vote-url-input' }}
+                    slotProps={{ htmlInput: { 'data-testid': 'your-vote-url-input' } }}
                     sx={singleLineFieldSx}
                   />
                 </Box>
@@ -193,7 +193,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
               }}
             >
               {isSubmitting ? (
-                <Typography color="text.secondary">Submitting...</Typography>
+                <Typography sx={{ color: 'text.secondary' }}>Submitting...</Typography>
               ) : (
                 <>
                   <Button
@@ -202,7 +202,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
                     disabled={!isValid}
                     onClick={() => {
                       form.setFieldValue('vote', 'rejected');
-                      form.handleSubmit();
+                      void form.handleSubmit();
                     }}
                     sx={{ backgroundColor: 'transparent' }}
                     data-testid="your-vote-reject"
@@ -214,7 +214,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
                     disabled={!isValid}
                     onClick={() => {
                       form.setFieldValue('vote', 'accepted');
-                      form.handleSubmit();
+                      void form.handleSubmit();
                     }}
                     data-testid="your-vote-accept"
                   >

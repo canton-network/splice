@@ -30,8 +30,7 @@ export const useUnclaimedDevelopmentFundTotal = (): UseUnclaimedDevelopmentFundT
 
       return coupons.reduce((total, coupon) => {
         const payload = coupon.contract?.payload as
-          | UnclaimedDevelopmentFundCouponPayload
-          | undefined;
+          UnclaimedDevelopmentFundCouponPayload | undefined;
         const amount = new BigNumber(payload?.amount || 0);
         return total.plus(amount);
       }, new BigNumber(0));
@@ -39,7 +38,7 @@ export const useUnclaimedDevelopmentFundTotal = (): UseUnclaimedDevelopmentFundT
   });
 
   const invalidate = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: DEVELOPMENT_FUND_QUERY_KEYS.unclaimedTotal });
+    void queryClient.invalidateQueries({ queryKey: DEVELOPMENT_FUND_QUERY_KEYS.unclaimedTotal });
   }, [queryClient]);
 
   return {

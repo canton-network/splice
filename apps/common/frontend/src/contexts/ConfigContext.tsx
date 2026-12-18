@@ -5,18 +5,16 @@ import { z } from 'zod';
 
 import { ConfigReader } from '../config';
 
-export class ConfigProvider<
-  A extends z.ZodRawShape,
-  B extends z.ZodTypeAny,
-  T extends z.ZodObject<A, 'strip', B>,
-> extends Component<{
+export class ConfigProvider<T extends z.ZodType> extends Component<{
   children: React.ReactNode;
   configScheme: T;
   configContext: Context<z.infer<T> | undefined>;
 }> {
-  render(): JSX.Element {
-    const configReader = new ConfigReader(this.props.configScheme);
-    const config = configReader.loadConfig();
+  // Parsed once, so consumers can use the config object as a hook dependency.
+  private config: z.infer<T> = new ConfigReader(this.props.configScheme).loadConfig();
+
+  render(): React.JSX.Element {
+    const config = this.config;
     const ConfigContext = this.props.configContext;
     return <ConfigContext.Provider value={config}>{this.props.children}</ConfigContext.Provider>;
   }

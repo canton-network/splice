@@ -1,0 +1,76 @@
+## Upcoming for next patch release:
+
+{/* Add all release notes in this section */}
+
+  - SV, Scan and Validator Apps
+
+    - The validator app no longer stores any update history.
+      A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
+
+  - Deployment
+
+    - The default resources of the participant Helm chart (`splice-participant`) changed:
+      the memory limit is now 16Gi (was 32Gi) and the memory request 10Gi (was 16Gi).
+    - The Docker Compose validator deployment no longer sets CPU limits on the participant and validator containers,
+      so the `PARTICIPANT_CPUS` and `VALIDATOR_CPUS` environment variables are no longer used.
+      The default participant memory limit (`PARTICIPANT_MEMORY`) is now 16G (was 20G).
+    - The SV charts (`splice-sv-node`, `splice-scan`) now honour `persistence.user` and
+      `persistence.bootstrapDatabaseName` as well, and gain `persistence.enablePgInitContainer`.
+    - All three app charts (`splice-sv-node`, `splice-scan`, `splice-validator`) accept an optional
+      administrative credential, `persistence.adminUser` and `persistence.adminSecretName` (secret key
+      `postgresPassword`). When set, the `pg-init` container connects as the admin and, idempotently,
+      creates or updates `persistence.user` as a least-privilege role (`LOGIN`, `NOCREATEDB`,
+      `NOCREATEROLE`, and `NOSUPERUSER` when the admin is a superuser; password taken from
+      `persistence.secretName`), creates the app's database owned by that role or transfers ownership of
+      an existing one, and revokes the default public `CONNECT` privilege on it (roles with an explicit
+      grant keep it). This lets each app run under its own role instead of the shared `cnadmin`
+      superuser, and migrates an existing deployment on the next `helm upgrade`. Rolling back is
+      reverting the values; `cnadmin` keeps working against an app-owned database. The pg-init container
+      also now checks whether the database exists before trying to create it, so a pre-provisioned
+      non-superuser role no longer loops on `permission denied to create database`. Other roles that
+      connect to an app's database (such as the Scan BigQuery replication user) need an explicit
+      `GRANT CONNECT`, because the default public `CONNECT` privilege is revoked and reverting the
+      values does not restore it. The `postgres-exporter` sidecar also connects as the app role and
+      therefore reports fewer metrics than as a superuser (e.g. no query text of other sessions).
+
+  - SV App
+
+    - SV participants are always connected only to their own sequencer now after onboarding,
+      mirroring the established practice.
+      SVs should remove any `ADDITIONAL_CONFIG_` overrides on their SV validator apps that set `disable-sv-validator-bft-sequencer-connection = true`
+      and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
+      Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
+
+  - Scan
+
+    - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
+      the bulk storage objects for that time from other SVs. Both are on by default.
+      A joining SV needs no extra values, but enough other SVs must hold that history in their bulk storage.
+      Scans that hold update history from before Splice 0.10.4 load nothing. Other SVs with bulk storage, apart from
+      the founding SV, stop backfilling update history from other SVs.
+      A Scan with only one of the two bulk storage buckets configured runs without bulk storage, and logs a warning.
+    - The bulk storage progress metrics (`splice_history_bulk_storage_latest_*`) now show the stored progress soon
+      after a Scan restart, instead of staying at the minimum timestamp until the next segment or snapshot is written.
+
+## Upcoming for next minor release (template):
+
+{/* If you introduce any breaking changes in the next minor release,
+    then in addition to the release notes as above,
+    please also duplicate this template (if it's not duplicated already),
+    update the yes/no columns, and write up the corresponding details. */}
+
+  - Summary of Breaking Changes:
+
+    | Breaking API Changes | Protocol Changes  | Daml Model Changes |
+    | :------------------- | :---------------- | :----------------- |
+    | no                   | no                | no                 |
+
+    Details:
+
+    - Breaking API Changes:
+
+    - Breaking Deployment Changes:
+
+    - Protocol Changes:
+
+    - Daml Model Changes:

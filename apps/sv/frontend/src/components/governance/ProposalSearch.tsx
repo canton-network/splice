@@ -15,7 +15,7 @@ import {
   fieldSectionTitleSx,
   singleLineFieldSx,
 } from '../../themes/fieldStyles';
-import { scrollableTextFieldSx } from '../beta/identifierStyles';
+import { scrollableTextFieldSx } from '../ui/identifierStyles';
 
 const searchTextFieldSx = (theme: Theme) => ({
   ...(typeof singleLineFieldSx === 'function' ? singleLineFieldSx(theme) : singleLineFieldSx),
@@ -140,7 +140,7 @@ export const ProposalSearch: React.FC<ProposalSearchProps> = memo(function Propo
         onSearchChangeRef.current(query);
       });
       syncUrl(trimmed);
-      navigate(`/governance/proposals/${trimmed as ContractId<VoteRequest>}`);
+      void navigate(`/governance/proposals/${trimmed as ContractId<VoteRequest>}`);
     }
   };
 

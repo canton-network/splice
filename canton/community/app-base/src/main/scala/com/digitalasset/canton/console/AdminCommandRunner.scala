@@ -28,6 +28,7 @@ trait AdminCommandRunner {
 
   protected[console] def tracedLogger: TracedLogger
 
+  protected[console] def adminApiToken: Option[String]
 }
 
 object AdminCommandRunner {
@@ -57,11 +58,11 @@ object AdminCommandRunner {
   */
 trait LedgerApiCommandRunner {
 
-  def ledgerApiCommand[Result](
+  protected[console] def ledgerApiCommand[Result](
       command: GrpcAdminCommand[?, ?, Result]
   ): ConsoleCommandResult[Result]
 
-  protected[console] def token: Option[String]
+  protected[console] def ledgerApiToken: Option[String]
 }
 
 trait PublicApiCommandRunner {
@@ -95,6 +96,11 @@ trait BaseInspection[+I <: CantonNode] {
   protected[canton] def crypto: Crypto =
     runningNode
       .flatMap(_.crypto)
+      .getOrElse(throw new IllegalArgumentException(s"instance $name is not running."))
+
+  protected[canton] def enableKeyDownload: Boolean =
+    runningNode
+      .map(_.parameters.enableKeyDownload)
       .getOrElse(throw new IllegalArgumentException(s"instance $name is not running."))
 
 }

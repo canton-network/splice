@@ -5,10 +5,8 @@ syntax = "proto3";
 
 package com.digitalasset.canton.sequencer.admin.v30;
 
-import "com/digitalasset/canton/protocol/v30/sequencing.proto";
 import "com/digitalasset/canton/protocol/v30/traffic_control_parameters.proto";
 import "com/digitalasset/canton/sequencer/admin/v30/sequencer_initialization_snapshot.proto";
-import "com/digitalasset/canton/topology/admin/v30/common.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "scalapb/scalapb.proto";
@@ -19,7 +17,8 @@ service SequencerAdministrationService {
   rpc PruningStatus(PruningStatusRequest) returns (PruningStatusResponse);
 
   /* Return the status of the specified members. If the list is empty, return the status of all members.
-   * Requested members who are not registered or disabled in the Sequencer will not be in the response.
+   * Requested members who are not registered or disabled in the Sequencer will not be in the response,
+   * unless they are onboarding and the request sets include_onboarding_members.
    * Registered members with no sent or received event will return an empty status.
    */
   rpc TrafficControlState(TrafficControlStateRequest) returns (TrafficControlStateResponse);
@@ -45,16 +44,11 @@ service SequencerAdministrationService {
   rpc SetThroughputCap(SetThroughputCapRequest) returns (SetThroughputCapResponse);
   // Get the throughput caps configured on the sequencer
   rpc GetThroughputCap(GetThroughputCapRequest) returns (GetThroughputCapResponse);
+  // List all named throughput cap settings
+  rpc ListThroughputCaps(ListThroughputCapsRequest) returns (ListThroughputCapsResponse);
 
   // fetch a snapshot of the sequencer state based on the given timestamp
   rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
-
-  // Fetch the onboarding state for a given sequencer.
-  // the returned bytestring can be used directly to initialize the given sequencer later on
-  // Deprecated in favor of OnboardingStateV2
-  rpc OnboardingState(OnboardingStateRequest) returns (stream OnboardingStateResponse) {
-    option deprecated = true;
-  }
 
   // Fetch the onboarding state for a given sequencer.
   // the returned bytestring can be used directly to initialize the given sequencer later on
@@ -113,6 +107,11 @@ message TrafficControlStateRequest {
     // A relative timestamp based on the sequencer's state at the time of the request, see above for details
     RelativeTimestamp relative_timestamp = 3;
   }
+
+  // Also return the traffic state of onboarding members, i.e. members that traffic was purchased for
+  // before they joined the synchronizer. If members is set, only the onboarding members among them are added.
+  // Defaults to false.
+  bool include_onboarding_members = 4;
 }
 
 message TrafficControlStateResponse {
@@ -159,22 +158,29 @@ message IndividualThroughputCapConfig {
   double global_kbps_cap = 2;
   double per_client_tps_cap = 3;
   double per_client_kbps_cap = 4;
+  int32 observation_period_seconds = 5;
+  // Message type to which this setting applies, e.g. "confirmation request"
+  string request_type = 6;
 }
 
-/** Set throughput cap for the given type */
+/** Set throughput cap for the given setting name */
 message SetThroughputCapRequest {
-  // Message type for which the cap should apply
-  // "confirmation request", "topology transaction"
-  string type = 1;
+  // Name of the setting to create or replace
+  string name = 1;
   // Optional: send empty to disable
   IndividualThroughputCapConfig config = 2;
 }
 message SetThroughputCapResponse {}
 message GetThroughputCapRequest {
-  string type = 1;
+  string name = 1;
 }
 message GetThroughputCapResponse {
   IndividualThroughputCapConfig config = 1;
+}
+
+message ListThroughputCapsRequest {}
+message ListThroughputCapsResponse {
+  map<string, IndividualThroughputCapConfig> configs = 1;
 }
 
 message SnapshotRequest {
@@ -199,28 +205,6 @@ message SnapshotResponse {
     // Used for sequencers running protocol version CNTestNet or higher.
     VersionedSuccess versioned_success = 3;
   }
-}
-
-message OnboardingStateRequest {
-  oneof request {
-    // The sequencer for which to fetch the onboarding state
-    string sequencer_uid = 1;
-    // The effective time the should be "contained" in the sequencer snapshot
-    google.protobuf.Timestamp timestamp = 2;
-  }
-}
-
-message OnboardingStateResponse {
-  // versioned OnboardingStateForSequencer
-  bytes onboarding_state_for_sequencer = 1;
-}
-
-message OnboardingStateForSequencer {
-  option (scalapb.message).companion_extends = "com.digitalasset.canton.version.StableProtoVersion";
-
-  com.digitalasset.canton.topology.admin.v30.TopologyTransactions topology_snapshot = 1;
-  com.digitalasset.canton.protocol.v30.StaticSynchronizerParameters static_synchronizer_parameters = 2;
-  SequencerSnapshot sequencer_snapshot = 3;
 }
 
 message OnboardingStateV2Request {

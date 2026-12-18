@@ -4,14 +4,20 @@
 package com.digitalasset.canton.participant.ledger.api.client
 
 import com.daml.ledger.api.v2.commands.Commands
-import com.digitalasset.canton.concurrent.{DirectExecutionContext, FutureSupervisor}
+import com.digitalasset.canton.concurrent.DirectExecutionContext.directExecutionContext
+import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.*
 import com.digitalasset.canton.ledger.client.LedgerClientUtils
 import com.digitalasset.canton.ledger.client.services.commands.CommandServiceClient
 import com.digitalasset.canton.lifecycle.*
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.tracing.TraceContext
@@ -38,8 +44,6 @@ class CommandSubmitterWithRetry(
 )(implicit ec: ExecutionContext)
     extends NamedLogging
     with FlagCloseableAsync {
-
-  private val directEc = DirectExecutionContext(noTracingLogger)
 
   // abort retries if the remaining timeout is less than this (in case there is little chance that the command will succeed)
   // if our descendants ever get to lower latencies, they should lower this value as well
@@ -77,13 +81,12 @@ class CommandSubmitterWithRetry(
       future: => Future[R]
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[R] =
     unlessClosing {
-      implicit val ec: ExecutionContext = directEc
       val promise = PromiseUnlessShutdown.abortOnShutdown[R](
         description = name,
         hasRunOnClosing = this,
         futureSupervisor = futureSupervisor,
       )
-      promise.completeWithUS(FutureUnlessShutdown.outcomeF(future)).discard
+      promise.completeWithUS(FutureUnlessShutdown.outcomeF(future)(directExecutionContext)).discard
       promise.futureUS
     }
 
@@ -138,30 +141,48 @@ class CommandSubmitterWithRetry(
   override protected def closeAsync(): Seq[AsyncOrSyncCloseable] = Nil
 }
 
-sealed trait CommandResult extends PrettyPrinting with Product with Serializable
+sealed trait CommandResult extends PrettyPrintingFromCompanion with Product with Serializable
 
 object CommandResult {
   final case class Success(updateId: String) extends CommandResult {
-    override protected def pretty: Pretty[Success.this.type] = prettyOfClass(
+    override def prettyCompanion: PrettyPrintingCompanion[Success] = Success
+  }
+
+  object Success extends PrettyPrintingCompanion[Success] {
+    override protected val pretty: Pretty[Success] = prettyOfClass(
       param("updateId", _.updateId.doubleQuoted)
     )
   }
 
   final case class Failed(commandId: String, errorStatus: Status) extends CommandResult {
-    override protected def pretty: Pretty[Failed] = prettyOfClass(
+    override def prettyCompanion: PrettyPrintingCompanion[Failed] = Failed
+  }
+
+  object Failed extends PrettyPrintingCompanion[Failed] {
+    override protected val pretty: Pretty[Failed] = prettyOfClass(
       param("commandId", _.commandId.doubleQuoted),
       param("errorStatus", _.errorStatus),
     )
   }
 
   final case object AbortedDueToShutdown extends CommandResult {
-    override protected def pretty: Pretty[AbortedDueToShutdown.this.type] =
-      prettyOfObject[AbortedDueToShutdown.this.type]
+    override def prettyCompanion: PrettyPrintingCompanion[AbortedDueToShutdown.this.type] =
+      AbortedDueToShutdownPrettyPrintingCompanion
+  }
+
+  private object AbortedDueToShutdownPrettyPrintingCompanion
+      extends PrettyPrintingCompanion[AbortedDueToShutdown.type] {
+    override protected val pretty: Pretty[AbortedDueToShutdown.type] =
+      prettyOfObject[AbortedDueToShutdown.type]
   }
 
   final case class TimeoutReached(commandId: String, lastErrorStatus: Status)
       extends CommandResult {
-    override protected def pretty: Pretty[TimeoutReached] = prettyOfClass(
+    override def prettyCompanion: PrettyPrintingCompanion[TimeoutReached] = TimeoutReached
+  }
+
+  object TimeoutReached extends PrettyPrintingCompanion[TimeoutReached] {
+    override protected val pretty: Pretty[TimeoutReached] = prettyOfClass(
       param("commandId", _.commandId.doubleQuoted),
       param("lastError", _.lastErrorStatus),
     )

@@ -8,7 +8,7 @@ import com.digitalasset.canton.auth.AuthInterceptor
 import com.digitalasset.canton.config.ApiLoggingConfig
 import com.digitalasset.canton.http.json.JsHealthService
 import com.digitalasset.canton.http.json.v2.damldefinitionsservice.DamlDefinitionsView
-import com.digitalasset.canton.http.{HealthService, WebsocketConfig}
+import com.digitalasset.canton.http.{HealthService, ServerRequestTimeout, WebsocketConfig}
 import com.digitalasset.canton.ledger.client.LedgerClient
 import com.digitalasset.canton.ledger.client.services.version.VersionClient
 import com.digitalasset.canton.ledger.participant.state.PackageSyncService
@@ -25,6 +25,7 @@ import org.apache.pekko.util.ByteString
 import sttp.model.{Header, StatusCode, StatusText}
 import sttp.tapir.model.{ConnectionInfo, ServerRequest}
 import sttp.tapir.server.interceptor.RequestInterceptor.RequestResultTransform
+import sttp.tapir.server.interceptor.decodefailure.DefaultDecodeFailureHandler.FailureMessages
 import sttp.tapir.server.interceptor.{RequestInterceptor, RequestResult}
 import sttp.tapir.server.pekkohttp.{PekkoHttpServerInterpreter, PekkoHttpServerOptions}
 
@@ -44,10 +45,12 @@ class V2Routes(
     userManagementService: JsUserManagementService,
     versionService: JsVersionService,
     metadataServiceIfEnabled: Option[JsDamlDefinitionsService],
+    trafficServiceIfEnabled: Option[JsTrafficService],
     versionClient: VersionClient,
     requestLogger: ApiRequestLogger,
     val loggerFactory: NamedLoggerFactory,
     jsHealthService: JsHealthService,
+    joseService: JsJoseService,
 )(implicit ec: ExecutionContext, apiLoggingConfig: ApiLoggingConfig)
     extends NamedLogging {
   @SuppressWarnings(Array("org.wartremover.warts.Product", "org.wartremover.warts.Serializable"))
@@ -57,8 +60,12 @@ class V2Routes(
       .endpoints() ++ stateService.endpoints() ++ updateService.endpoints() ++ userManagementService
       .endpoints() ++ identityProviderService
       .endpoints() ++ interactiveSubmissionService
-      .endpoints() ++ metadataServiceIfEnabled.toList.flatMap(_.endpoints()) ++ jsHealthService
-      .endpoints() ++ contractService.endpoints()
+      .endpoints() ++ metadataServiceIfEnabled.toList.flatMap(
+      _.endpoints()
+    ) ++ jsHealthService
+      .endpoints() ++ contractService.endpoints() ++
+      joseService.endpoints() ++ trafficServiceIfEnabled.toList
+        .flatMap(_.endpoints())
 
   private val docs =
     new JsApiDocsService(
@@ -83,6 +90,7 @@ object V2Routes {
   def apply(
       ledgerClient: LedgerClient,
       metadataServiceEnabled: Boolean,
+      trafficEnforcementEnabled: Boolean,
       packageSyncService: PackageSyncService,
       packagePreferenceBackend: PackagePreferenceBackend,
       executionContext: ExecutionContext,
@@ -91,6 +99,7 @@ object V2Routes {
       healthService: HealthService,
   )(implicit
       ws: WebsocketConfig,
+      serverRequestTimeout: ServerRequestTimeout,
       esf: ExecutionSequencerFactory,
       materializer: Materializer,
       authInterceptor: AuthInterceptor,
@@ -158,10 +167,19 @@ object V2Routes {
         new DamlDefinitionsView(packageSyncService.getPackageMetadataSnapshot(_))
       new JsDamlDefinitionsService(damlDefinitionsService, requestLogger, loggerFactory)
     }
+    val trafficServiceIfEnabled = Option.when(trafficEnforcementEnabled) {
+      new JsTrafficService(ledgerClient, requestLogger, loggerFactory)
+    }
     val jsHealthService = new JsHealthService(
       healthService = healthService,
       requestLogger = requestLogger,
       loggerFactory = loggerFactory,
+    )
+    val jsJoseService = new JsJoseService(
+      ledgerClient,
+      protocolConverters,
+      requestLogger,
+      loggerFactory,
     )
 
     new V2Routes(
@@ -177,10 +195,12 @@ object V2Routes {
       userManagementService,
       versionService,
       damlDefinitionsServiceIfEnabled,
+      trafficServiceIfEnabled,
       ledgerClient.versionClient,
       requestLogger,
       loggerFactory,
       jsHealthService,
+      jsJoseService,
     )(executionContext, apiLoggingConfig)
   }
 }
@@ -311,7 +331,7 @@ class RequestInterceptors(
           )
           Future.successful(result)
         case RequestResult.Failure(fails) =>
-          val error = fails.map(_.failure.toString).mkString("; ")
+          val error = fails.map(FailureMessages.failureMessage).mkString("; ")
           auditLogger.logResponseStatus(
             callMetadata,
             ResponseKind.MinorError,

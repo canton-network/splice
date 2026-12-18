@@ -4,7 +4,6 @@
 package com.digitalasset.canton.sequencing
 
 import cats.syntax.functor.*
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.{Hash, HashOps, HashPurpose}
 import com.digitalasset.canton.data.CantonTimestamp
@@ -14,7 +13,11 @@ import com.digitalasset.canton.health.{
   HealthComponent,
 }
 import com.digitalasset.canton.lifecycle.{HasRunOnClosing, OnShutdownRunner}
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging, TracedLogger}
 import com.digitalasset.canton.sequencing.client.{
   SequencedEventValidator,
@@ -41,6 +44,7 @@ import com.digitalasset.canton.util.{
   OrderedBucketMergeHubOps,
 }
 import com.digitalasset.canton.version.RepresentativeProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
 import org.apache.pekko.Done
 import org.apache.pekko.stream.scaladsl.{Flow, Source}
 import org.apache.pekko.stream.{KillSwitch, OverflowStrategy}
@@ -92,7 +96,7 @@ class SequencerAggregatorPekko(
     val ops = new SequencerAggregatorMergeOps(initialTimestampOrPriorEvent)
     val hub = new OrderedBucketMergeHub[
       SequencerId,
-      SequencedSerializedEvent,
+      ConnectionSerializedEvent,
       HasSequencerSubscriptionFactoryPekko[E],
       Option[CantonTimestamp],
       HealthComponent,
@@ -119,31 +123,18 @@ class SequencerAggregatorPekko(
   }
 
   private def mergeBucket(
-      elems: NonEmpty[Map[SequencerId, SequencedSerializedEvent]]
+      elems: NonEmpty[Map[SequencerId, ConnectionSerializedEvent]]
   ): SequencedSerializedEvent = {
-    val (_, someElem) = elems.head1
-
-    // By the definition of `Bucket`, the contents
-    // and the representative protocol version are the same
-    // The SequencedEventValidator ensures that the timestamp of signing key is always None.
-    val content = someElem.signedEvent.content
-    val representativeProtocolVersion = someElem.signedEvent.representativeProtocolVersion
-
     // We don't want to force trace contexts to be propagated identically.
     // So lets merge them.
     implicit val mergedTraceContext: TraceContext =
       TraceContext.ofBatch("merge_bucket_batch")(elems.values)(logger)
 
-    val mergedSigs = elems.flatMap { case (_, event) => event.signedEvent.signatures }.toSeq
-    val mergedSignedEvent = SignedContent
-      .create(
-        content,
-        mergedSigs,
-        timestampOfSigningKey = None,
-        representativeProtocolVersion,
-      )
-    // We intentionally do not use the copy method
-    // so that we notice when fields are added
+    // By the definition of `Bucket`, the contents
+    // and the representative protocol version are the same
+    // The SequencedEventValidator ensures that the timestamp of signing key is always None.
+    val mergedSignedEvent =
+      SequencerAggregator.mergeSignatures(elems.toSeq.map { case (_, event) => event.signedEvent })
     SequencedEventWithTraceContext(mergedSignedEvent)(mergedTraceContext)
   }
 
@@ -181,7 +172,7 @@ class SequencerAggregatorPekko(
   )(implicit val traceContext: TraceContext)
       extends OrderedBucketMergeHubOps[
         SequencerId,
-        SequencedSerializedEvent,
+        ConnectionSerializedEvent,
         HasSequencerSubscriptionFactoryPekko[E],
         Option[CantonTimestamp],
         HealthComponent,
@@ -191,7 +182,7 @@ class SequencerAggregatorPekko(
 
     override def prettyBucket: Pretty[Bucket] = implicitly[Pretty[Bucket]]
 
-    override def bucketOf(event: SequencedSerializedEvent): Bucket =
+    override def bucketOf(event: ConnectionSerializedEvent): Bucket =
       Bucket(
         Some(event.timestamp),
         // keep only the content hash instead of the content itself.
@@ -226,7 +217,7 @@ class SequencerAggregatorPekko(
       timestampToSubscribeFrom
     }
 
-    override def traceContextOf(event: SequencedSerializedEvent): TraceContext =
+    override def traceContextOf(event: ConnectionSerializedEvent): TraceContext =
       event.traceContext
 
     override type PriorElement = ProcessingSerializedEvent
@@ -235,7 +226,7 @@ class SequencerAggregatorPekko(
       initialTimestampOrPriorEvent.toOption
 
     override def toPriorElement(
-        output: OrderedBucketMergeHub.OutputElement[SequencerId, SequencedSerializedEvent]
+        output: OrderedBucketMergeHub.OutputElement[SequencerId, ConnectionSerializedEvent]
     ): PriorElement = mergeBucket(output.elem)
 
     override def makeSource(
@@ -243,7 +234,7 @@ class SequencerAggregatorPekko(
         config: HasSequencerSubscriptionFactoryPekko[E],
         startFromInclusive: Option[CantonTimestamp],
         priorElement: Option[PriorElement],
-    ): Source[SequencedSerializedEvent, (KillSwitch, Future[Done], HealthComponent)] = {
+    ): Source[ConnectionSerializedEvent, (KillSwitch, Future[Done], HealthComponent)] = {
       val prior = priorElement.collect { case event @ SequencedEventWithTraceContext(_) =>
         event
       }
@@ -278,14 +269,14 @@ object SequencerAggregatorPekko {
   type SubscriptionControl[E] = ControlOutput[
     SequencerId,
     HasSequencerSubscriptionFactoryPekko[E],
-    SequencedSerializedEvent,
+    ConnectionSerializedEvent,
     Option[CantonTimestamp],
   ]
 
   private type SubscriptionControlInternal[E] = ControlOutput[
     SequencerId,
     (HasSequencerSubscriptionFactoryPekko[E], Option[HealthComponent]),
-    SequencedSerializedEvent,
+    ConnectionSerializedEvent,
     Option[CantonTimestamp],
   ]
 
@@ -297,8 +288,12 @@ object SequencerAggregatorPekko {
       sequencingTimestamp: Option[CantonTimestamp],
       contentHash: Hash,
       representativeProtocolVersion: RepresentativeProtocolVersion[SignedContent.type],
-  ) extends PrettyPrinting {
-    override protected def pretty: Pretty[Bucket] =
+  ) extends PrettyPrintingFromCompanion {
+    override def prettyCompanion: PrettyPrintingCompanion[Bucket] = Bucket
+  }
+
+  private[SequencerAggregatorPekko] object Bucket extends PrettyPrintingCompanion[Bucket] {
+    override protected val pretty: Pretty[Bucket] =
       prettyOfClass(
         param("sequencing timestamp", _.sequencingTimestamp),
         param("content hash", _.contentHash),
@@ -310,7 +305,7 @@ object SequencerAggregatorPekko {
       override protected val associatedHasRunOnClosing: HasRunOnClosing,
       override protected val logger: TracedLogger,
   ) extends CompositeHealthComponent[SequencerId, HealthComponent]
-      with PrettyPrinting {
+      with PrettyPrintingFromCompanion {
 
     private val additionalState: AtomicReference[SequencerAggregatorHealth.State] =
       new AtomicReference[SequencerAggregatorHealth.State](
@@ -365,13 +360,17 @@ object SequencerAggregatorPekko {
           refreshFromDependencies()(TraceContext.empty)
       }
 
-    override protected def pretty: Pretty[SequencerAggregatorHealth] = prettyOfClass(
+    override def prettyCompanion: PrettyPrintingCompanion[SequencerAggregatorHealth] =
+      SequencerAggregatorHealth
+  }
+
+  private[SequencerAggregatorPekko] object SequencerAggregatorHealth
+      extends PrettyPrintingCompanion[SequencerAggregatorHealth] {
+    override protected val pretty: Pretty[SequencerAggregatorHealth] = prettyOfClass(
       param("synchronizer id", _.synchronizerId),
       param("state", _.getState),
     )
-  }
 
-  private[SequencerAggregatorPekko] object SequencerAggregatorHealth {
     private final case class State(
         currentThreshold: PositiveInt,
         deadlocked: Boolean,

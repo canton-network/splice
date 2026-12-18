@@ -7,7 +7,7 @@ import {
   validatePartyId,
   validateRevokeFeaturedAppRight,
 } from '../components/forms/formValidators';
-import { useSvAdminClient } from '../contexts/SvAdminServiceContext';
+import { GovernanceReadClient } from '../contexts/GovernanceReadClientContext';
 import { DEFAULT_APP_ACTIVITY_WEIGHT } from '../utils/constants';
 
 interface FeatureAppRightPicker {
@@ -20,7 +20,7 @@ interface FeatureAppRightPicker {
 }
 
 export const useFeaturedAppRightPicker = (
-  svAdminClient: ReturnType<typeof useSvAdminClient>
+  readClient: Pick<GovernanceReadClient, 'listFeaturedAppRightsByProvider'>
 ): FeatureAppRightPicker => {
   const [rightOptions, setRightOptions] = useState<Option[]>([]);
   const [providerSearched, setProviderSearched] = useState(false);
@@ -30,7 +30,7 @@ export const useFeaturedAppRightPicker = (
     if (validatePartyId(value)) return undefined;
 
     try {
-      const response = await svAdminClient.listFeaturedAppRightsByProvider(value);
+      const response = await readClient.listFeaturedAppRightsByProvider(value);
       const options = response.featured_app_rights.map((contract: { contract_id: string }) => ({
         key: contract.contract_id,
         value: contract.contract_id,

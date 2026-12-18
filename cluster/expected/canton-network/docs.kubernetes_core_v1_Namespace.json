@@ -1,0 +1,16 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+      "labels": {},
+      "name": "docs"
+    }
+  },
+  "name": "docs",
+  "provider": "",
+  "transforms": [],
+  "type": "kubernetes:core/v1:Namespace"
+}

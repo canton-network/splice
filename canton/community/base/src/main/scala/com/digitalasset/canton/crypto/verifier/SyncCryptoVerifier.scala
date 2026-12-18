@@ -8,7 +8,6 @@ import cats.implicits.{catsSyntaxAlternativeSeparate, catsSyntaxValidatedId}
 import cats.syntax.either.*
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.daml.metrics.api.{HistogramInventory, MetricName, MetricsContext}
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.CacheConfig
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.crypto.EncryptionAlgorithmSpec.RsaOaepSha256
@@ -26,14 +25,17 @@ import com.digitalasset.canton.crypto.{
   Fingerprint,
   Hash,
   PbkdfScheme,
+  PublicKey,
   Signature,
   SignatureCheckError,
   SignatureDelegation,
+  SignatureWithoutSigner,
   SigningKeyUsage,
   SigningPublicKey,
   SynchronizerCryptoPureApi,
 }
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.metrics.{
   DecryptionHistograms,
@@ -43,11 +45,13 @@ import com.digitalasset.canton.metrics.{
 }
 import com.digitalasset.canton.protocol.StaticSynchronizerParameters
 import com.digitalasset.canton.topology.client.TopologySnapshot
-import com.digitalasset.canton.topology.{Member, SynchronizerId}
+import com.digitalasset.canton.topology.{Member, PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.{EitherTUtil, MonadUtil}
-import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.canton.version.ProtocolVersionValidation
+import com.digitalasset.nonempty.NonEmpty
 import com.github.blemale.scaffeine.{Cache, Scaffeine}
+import com.google.protobuf.ByteString
 
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.{FiniteDuration, *}
@@ -96,6 +100,7 @@ class SyncCryptoVerifier(
       // with a public signing key, and the private key conversion cache is never used.
       privateKeyConversionCacheTtl = None,
       signatureVerificationParallelism = signatureVerificationParallelism,
+      encryptionParallelism = PositiveInt.one, // not used
       signingMetrics = new SigningMetrics(
         new SigningHistograms(MetricName("signing"))(new HistogramInventory()),
         NoOpMetricsFactory,
@@ -186,7 +191,7 @@ class SyncCryptoVerifier(
       signerStr: String,
   ): EitherT[FutureUnlessShutdown, SignatureCheckError, SigningPublicKey] =
     (for {
-      _ <- Either.cond(
+      _ <- Either.cond[SignatureCheckError, Unit](
         validKeys.nonEmpty,
         (),
         SignerHasNoValidKeys(
@@ -265,14 +270,27 @@ class SyncCryptoVerifier(
         doNotCacheAndWarn: Boolean,
     ): EitherT[FutureUnlessShutdown, SignatureCheckError, Unit] =
       for {
+        _ <- PublicKey
+          .validateNamedCurve(
+            ProtocolVersionValidation(staticSynchronizerParameters.protocolVersion),
+            sessionKey,
+          )
+          .leftMap[SignatureCheckError](err =>
+            SignatureCheckError.InvalidSignatureDelegation(err.message)
+          )
+          .toEitherT[FutureUnlessShutdown]
         // validate signature of delegation (key validity is tested below)
+        delegationHash <- SignatureDelegation
+          .generateHash(
+            synchronizerId,
+            signatureDelegation.sessionKey,
+            signatureDelegation.validityPeriod,
+          )
+          .leftMap[SignatureCheckError](SignatureCheckError.DelegationHashingError(_))
+          .toEitherT[FutureUnlessShutdown]
         _ <- verifyPublicApiWithLongTermKeys
           .verifySignature(
-            SignatureDelegation.generateHash(
-              synchronizerId,
-              signatureDelegation.sessionKey,
-              signatureDelegation.validityPeriod,
-            ),
+            delegationHash,
             longTermKey,
             signatureDelegation.signature,
             usage,
@@ -328,7 +346,6 @@ class SyncCryptoVerifier(
           s"Session signing keys are not supposed to be used for non-protocol messages. Requested usage: $usage"
         ),
       )
-
       // get the current long-term valid keys
       validKeys <- validKeysO.fold(
         getValidKeys(topologySnapshot, signers, usage)
@@ -371,14 +388,6 @@ class SyncCryptoVerifier(
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SignatureCheckError, Unit] =
     signature.signatureDelegation match {
-      case Some(_) if staticSynchronizerParameters.protocolVersion < ProtocolVersion.v35 =>
-        EitherT.leftT[FutureUnlessShutdown, Unit](
-          SignatureCheckError.UnsupportedDelegationSignatureError(
-            s"Session signing keys are not supposed to be used with protocol version " +
-              s"${staticSynchronizerParameters.protocolVersion} and must be used with protocol version " +
-              s"${ProtocolVersion.v35} or higher."
-          )
-        )
       case Some(signatureDelegation) =>
         verifySignatureWithSessionKey(
           signatureDelegation,
@@ -524,29 +533,26 @@ class SyncCryptoVerifier(
             ).fold(
               _.invalid,
               _ => {
-                if (staticSynchronizerParameters.protocolVersion >= ProtocolVersion.v35) {
-                  val fp = signature.authorizingLongTermKey
-                  keyMembers.get(fp) match {
-                    case Some(Seq(singleMember)) =>
-                      singleMember.valid[SignatureCheckError]
-                    case Some(members) =>
-                      // The key fingerprint is shared by multiple members in the group.
-                      // We cannot reliably attribute the signature to a specific member,
-                      // so we reject it to prevent threshold bypass via misattribution.
-                      SignatureWithWrongKey(
-                        s"Key $fp is shared by multiple group members " +
-                          s"(${members.mkString(", ")}); cannot attribute signature unambiguously"
-                      ).invalid
-                    case None =>
-                      // Should not happen since verifySignatureInternal already validated the key,
-                      // but handle defensively.
-                      SignatureWithWrongKey(
-                        s"Key $fp used to sign is not associated with any member in $groupName"
-                      ).invalid
-                  }
-                } else {
-                  keyMembers(signature.authorizingLongTermKey).valid[SignatureCheckError]
+                val fp = signature.authorizingLongTermKey
+                keyMembers.get(fp) match {
+                  case Some(Seq(singleMember)) =>
+                    singleMember.valid[SignatureCheckError]
+                  case Some(members) =>
+                    // The key fingerprint is shared by multiple members in the group.
+                    // We cannot reliably attribute the signature to a specific member,
+                    // so we reject it to prevent threshold bypass via misattribution.
+                    SignatureWithWrongKey(
+                      s"Key $fp is shared by multiple group members " +
+                        s"(${members.mkString(", ")}); cannot attribute signature unambiguously"
+                    ).invalid
+                  case None =>
+                    // Should not happen since verifySignatureInternal already validated the key,
+                    // but handle defensively.
+                    SignatureWithWrongKey(
+                      s"Key $fp used to sign is not associated with any member in $groupName"
+                    ).invalid
                 }
+
               },
             )
         }
@@ -571,6 +577,58 @@ class SyncCryptoVerifier(
           ): SignatureCheckError,
         )
       }
+    } yield ()
+
+  /** @see
+    *   com.digitalasset.canton.crypto.SyncCryptoApi.verifyPartyJwtSignature
+    */
+  def verifyPartyJwtSignature(
+      topologySnapshot: TopologySnapshot,
+      bytes: ByteString,
+      signer: PartyId,
+      signature: SignatureWithoutSigner,
+      usage: NonEmpty[Set[SigningKeyUsage]],
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, SignatureCheckError, Unit] =
+    for {
+      signingKeysWithThresholdO <-
+        EitherT.liftF(topologySnapshot.signingKeysWithThreshold(signer))
+      signingKeysWithThreshold <- EitherT.fromEither[FutureUnlessShutdown](
+        signingKeysWithThresholdO.toRight[SignatureCheckError](
+          SignatureCheckError.PartyKeysDoNotExist(signer)
+        )
+      )
+      _ <- EitherT.cond[FutureUnlessShutdown](
+        signingKeysWithThreshold.threshold == PositiveInt.one,
+        (),
+        SignatureCheckError.PartyKeysInvalidThreshold(
+          partyId = signer,
+          configuredThreshold = signingKeysWithThreshold.threshold,
+          expectedThreshold = PositiveInt.one,
+        ): SignatureCheckError,
+      )
+      (errs, oks) = signingKeysWithThreshold.keys.toList.partitionMap { key =>
+        verifyPublicApiWithLongTermKeys.verifySignature(
+          bytes = bytes,
+          publicKey = key,
+          signature = Signature.fromExternalSigning(
+            format = signature.format,
+            signedBy = key.fingerprint,
+            signature = signature.signature,
+            signingAlgorithmSpec = signature.signingAlgorithmSpec,
+          ),
+          usage = usage,
+        )
+      }
+      _ <- EitherT.cond[FutureUnlessShutdown](
+        !oks.isEmpty,
+        (),
+        errs match {
+          case Seq(single) => single
+          case _ => SignatureCheckError.MultipleErrors(errs)
+        },
+      )
     } yield ()
 
   override def close(): Unit = {

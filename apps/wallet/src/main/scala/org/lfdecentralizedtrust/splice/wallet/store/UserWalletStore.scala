@@ -3,6 +3,9 @@
 
 package org.lfdecentralizedtrust.splice.wallet.store
 
+import com.digitalasset.canton.topology.SynchronizerId
+import com.digitalasset.canton.tracing.TraceContext
+
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import org.lfdecentralizedtrust.splice.automation.MultiDomainExpiredContractTrigger.ListExpiredContracts
@@ -52,7 +55,6 @@ import com.digitalasset.canton.logging.pretty.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.{ParticipantId, PartyId}
-import com.digitalasset.canton.tracing.TraceContext
 import io.grpc.Status
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 
@@ -78,7 +80,6 @@ trait UserWalletStore extends TxLogAppStore[TxLogEntry] with TransferInputStore 
   ] =
     // Note: a party can have WalletAppInstall contracts if there are multiple end-users that share the same party
     // here we just take the first one, preferring an assigned one if available
-    // TODO(DACH-NY/canton-network-node#12550): remove this confusing behavior and create only one WalletAppInstall per user-party
     lookupArbitraryPreferAssigned(installCodegen.WalletAppInstall.COMPANION)
 
   final def getInstall()(implicit ec: ExecutionContext, tc: TraceContext): Future[
@@ -568,17 +569,13 @@ object UserWalletStore {
       paymentInterval: RelTime,
       paymentDuration: RelTime,
   )
-  final case class EntryWithSubscriptionContext(
-      entry: Contract[ansCodegen.AnsEntry.ContractId, ansCodegen.AnsEntry],
-      subscriptionReference: subsCodegen.SubscriptionRequest.ContractId,
-  )
-
   def apply(
       key: Key,
       storage: DbStorage,
       loggerFactory: NamedLoggerFactory,
       retryProvider: RetryProvider,
       migrationId: Long,
+      synchronizerId: SynchronizerId,
       participantId: ParticipantId,
       ingestionConfig: IngestionConfig,
       defaultLimit: Limit,
@@ -586,13 +583,15 @@ object UserWalletStore {
       ec: ExecutionContext,
       templateJsonDecoder: TemplateJsonDecoder,
       close: CloseContext,
-  ): UserWalletStore = {
-    new DbUserWalletStore(
+      tc: TraceContext,
+  ): Future[UserWalletStore] = {
+    DbUserWalletStore.create(
       key,
       storage,
       loggerFactory,
       retryProvider,
       migrationId,
+      synchronizerId,
       participantId,
       ingestionConfig,
       defaultLimit,
@@ -679,14 +678,10 @@ object UserWalletStore {
             rewardCouponWeight = Some(co.payload.weight),
           )
         ),
-        mkFilter(amuletCodegen.RewardCouponV2.COMPANION)(
-          co =>
-            co.payload.dso == dso &&
-              (co.payload.provider == endUser ||
-                co.payload.beneficiary == java.util.Optional.of(endUser)),
-          versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) => pkgVersionSupport.supportsTrafficBasedAppRewards(Seq(key.endUserParty), now)(tc)
-          },
+        mkFilter(amuletCodegen.RewardCouponV2.COMPANION)(co =>
+          co.payload.dso == dso &&
+            (co.payload.provider == endUser ||
+              co.payload.beneficiary == java.util.Optional.of(endUser))
         )(co =>
           UserWalletAcsStoreRowData(
             co,
@@ -823,17 +818,10 @@ object UserWalletStore {
         } { contract =>
           UserWalletAcsStoreRowData(contract)
         },
-        mkFilter(amuletallocationv2.AmuletAllocationV2.COMPANION)(
-          { co =>
-            co.payload.allocation.admin == dso &&
-            co.payload.allocation.authorizer.owner.toScala.contains(endUser)
-          },
-          versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) =>
-              pkgVersionSupport
-                .supportsAmuletAllocationV2(Seq(key.endUserParty), now)(tc)
-          },
-        ) { contract =>
+        mkFilter(amuletallocationv2.AmuletAllocationV2.COMPANION) { co =>
+          co.payload.allocation.admin == dso &&
+          co.payload.allocation.authorizer.owner.toScala.contains(endUser)
+        } { contract =>
           UserWalletAcsStoreRowData(contract)
         },
         // Development fund coupons
@@ -841,11 +829,8 @@ object UserWalletStore {
           co.payload.dso == dso && (co.payload.fundManager == endUser || co.payload.beneficiary == endUser)
         )(UserWalletAcsStoreRowData(_)),
         // Minting delegations for user as the delegate
-        mkFilter(mintingDelegationCodegen.MintingDelegationProposal.COMPANION)(
-          co => co.payload.delegation.dso == dso && co.payload.delegation.delegate == endUser,
-          versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) => pkgVersionSupport.supportsMintingDelegation(Seq(key.endUserParty), now)(tc)
-          },
+        mkFilter(mintingDelegationCodegen.MintingDelegationProposal.COMPANION)(co =>
+          co.payload.delegation.dso == dso && co.payload.delegation.delegate == endUser
         )(contract =>
           UserWalletAcsStoreRowData(
             contract,
@@ -853,17 +838,31 @@ object UserWalletStore {
               Some(Timestamp.assertFromInstant(contract.payload.delegation.expiresAt)),
           )
         ),
-        mkFilter(mintingDelegationCodegen.MintingDelegation.COMPANION)(
-          co => co.payload.dso == dso && co.payload.delegate == endUser,
-          versionGuard = { case (pkgVersionSupport, now) =>
-            (tc) => pkgVersionSupport.supportsMintingDelegation(Seq(key.endUserParty), now)(tc)
-          },
+        mkFilter(mintingDelegationCodegen.MintingDelegation.COMPANION)(co =>
+          co.payload.dso == dso && co.payload.delegate == endUser
         )(contract =>
           UserWalletAcsStoreRowData(
             contract,
             contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
           )
         ),
+        mkFilter(splice.governancelock.GovernanceLock.COMPANION)(
+          co => co.payload.dso == dso && co.payload.owner == endUser,
+          versionGuard = { case (pkgVersionSupport, now) =>
+            (tc) => pkgVersionSupport.supportsGovernanceLock(Seq(key.dsoParty), now)(tc)
+          },
+        ) { contract =>
+          val (lockType, lockSubject) =
+            GovernanceLockUtil.governanceLockTypeAndSubject(contract.payload)
+          UserWalletAcsStoreRowData(
+            contract = contract,
+            contractExpiresAt = GovernanceLockUtil
+              .getVestingLockSpecification(contract.payload)
+              .map(v => Timestamp.assertFromInstant(v.endTime)),
+            governanceLockType = Some(lockType.storeValue),
+            governanceLockSubject = Some(lockSubject),
+          )
+        },
       ),
       Map(
         mkFilterInterface(allocationrequestv1.AllocationRequest.INTERFACE)(co =>

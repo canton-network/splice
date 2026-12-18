@@ -9,7 +9,7 @@ import {
   ExactNamespace,
   failOnAppVersionMismatch,
   getAdditionalJvmOptions,
-  getSvAppApiAudience,
+  getApiAudience,
   initialPackageConfigJson,
   initialSynchronizerFeesConfig,
   InstalledHelmChart,
@@ -31,6 +31,7 @@ import {
   delegatelessAutomationExpectedTaskDuration,
   delegatelessAutomationExpiredRewardCouponBatchSize,
   delegatelessAutomationExpiredRewardCouponNumBatches,
+  unavailablePartiesBackoff,
 } from '@canton-network/splice-pulumi-common/src/automation';
 import { initialAmuletPrice } from '@canton-network/splice-pulumi-common/src/initialAmuletPrice';
 import { Postgres, PostgresUser } from '@canton-network/splice-pulumi-common/src/postgres';
@@ -66,8 +67,19 @@ export function installSvApp(
     config.ingressName
   );
 
+  const initialProtocolVersion = svsConfig?.synchronizer?.initialProtocolVersion;
+  const initialProtocolVersionEnvVars =
+    config.onboarding.type == 'found-dso' && initialProtocolVersion !== undefined
+      ? [
+          {
+            name: 'ADDITIONAL_CONFIG_INITIAL_PROTOCOL_VERSION',
+            value: `canton.sv-apps.sv.onboarding.initial-protocol-version = "${initialProtocolVersion}"`,
+          },
+        ]
+      : [];
   const svValues = {
     ...commonSvAppValues,
+    additionalEnvVars: commonSvAppValues.additionalEnvVars.concat(initialProtocolVersionEnvVars),
     ...spliceInstanceNames,
     onboardingType: config.onboarding.type,
     onboardingName: config.onboardingName,
@@ -117,7 +129,7 @@ export function installSvApp(
     onboardingPollingInterval: config.onboardingPollingInterval,
     enablePostgresMetrics: true,
     auth: {
-      audience: getSvAppApiAudience(config.auth0Client.getCfg(), xns.logicalName),
+      audience: getApiAudience('svAppApi', xns.logicalName),
       jwksUrl: `https://${config.auth0Client.getCfg().auth0Domain}/.well-known/jwks.json`,
     },
     contactPoint: daContactPoint,
@@ -127,6 +139,7 @@ export function installSvApp(
       delegatelessAutomationExpiredRewardCouponBatchSize,
     delegatelessAutomationExpiredRewardCouponNumBatches:
       delegatelessAutomationExpiredRewardCouponNumBatches,
+    unavailablePartiesBackoff: unavailablePartiesBackoff,
     maxVettingDelay: networkWideConfig?.maxVettingDelay,
     logLevel: config.logging?.appsLogLevel,
     apiRequestLogLevel: config.logging?.apiRequestLogLevel,

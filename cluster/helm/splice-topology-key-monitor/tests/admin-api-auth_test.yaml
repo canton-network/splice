@@ -1,0 +1,53 @@
+# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+suite: "participant admin API auth"
+templates:
+  - topology-key-monitor.yaml
+set:
+  keys: [ "mock-key" ]
+tests:
+  - it: "reads the admin API token from the default secret by default"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='topology-key-monitor')].env[?(@.name=='TOPOLOGY_KEY_MONITOR_ADMIN_API_TOKEN')]
+          value:
+            name: TOPOLOGY_KEY_MONITOR_ADMIN_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                key: token
+                name: topology-key-monitor-admin-api-token
+                optional: false
+
+  - it: "authenticates to the participant admin API by default"
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["app.conf"]
+          pattern: '(?m)^  admin-api-token = \$\{TOPOLOGY_KEY_MONITOR_ADMIN_API_TOKEN\}$'
+
+  - it: "does not read the admin API token when admin API auth is disabled"
+    set:
+      participant.disableAdminApiAuth: true
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[?(@.name=='topology-key-monitor')].env[?(@.name=='TOPOLOGY_KEY_MONITOR_ADMIN_API_TOKEN')]
+
+  - it: "does not authenticate to the participant admin API when admin API auth is disabled"
+    set:
+      participant.disableAdminApiAuth: true
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - notMatchRegex:
+          path: data["app.conf"]
+          pattern: 'admin-api-token'

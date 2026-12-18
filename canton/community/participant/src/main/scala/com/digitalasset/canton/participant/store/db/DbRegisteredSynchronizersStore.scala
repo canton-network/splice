@@ -6,21 +6,23 @@ package com.digitalasset.canton.participant.store.db
 import cats.data.EitherT
 import cats.syntax.bifunctor.*
 import com.daml.nameof.NameOf.functionFullName
-import com.daml.nonempty.NonEmpty
-import com.daml.nonempty.NonEmptyReturningOps.*
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.participant.store.RegisteredSynchronizersStore
 import com.digitalasset.canton.participant.store.SynchronizerAliasAndIdStore.{
   Error,
   InconsistentLogicalSynchronizerIds,
+  LogicalSynchronizerIdAlreadyAdded,
   SynchronizerIdAlreadyAdded,
 }
 import com.digitalasset.canton.resource.{DbStorage, DbStore}
 import com.digitalasset.canton.topology.PhysicalSynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmptyReturningOps.*
 import slick.dbio
 import slick.dbio.DBIOAction
 import slick.jdbc.TransactionIsolation
@@ -89,6 +91,7 @@ class DbRegisteredSynchronizersStore(
     val queries = for {
       _ <- checkAliasConsistent(alias, psid)
       _ <- checkLogicalIdConsistent(alias, psid)
+      _ <- checkLogicalIdNotRegisteredWithOtherAlias(alias, psid)
       nrRows <- dbEitherT[Error](insert)
       _ <- checkInsertion(nrRows)
     } yield ()
@@ -139,6 +142,27 @@ class DbRegisteredSynchronizersStore(
             existingPsid = existing,
           )
         )
+        .toLeft(())
+        .leftWiden[Error]
+    )
+  } yield ()
+
+  // Ensure the logical synchronizer id is not already registered with another alias.
+  private def checkLogicalIdNotRegisteredWithOtherAlias(
+      alias: SynchronizerAlias,
+      psid: PhysicalSynchronizerId,
+  ): EitherT[dbio.DBIO, Error, Unit] = for {
+    otherRows <- dbEitherT[Error](
+      sql"select synchronizer_alias, physical_synchronizer_id from par_registered_synchronizers where synchronizer_alias <> $alias"
+        .as[(SynchronizerAlias, PhysicalSynchronizerId)]
+    )
+
+    _ <- EitherT.fromEither[DBIO](
+      otherRows
+        .collectFirst {
+          case (existingAlias, existingPsid) if existingPsid.logical == psid.logical =>
+            LogicalSynchronizerIdAlreadyAdded(psid, alias, existingAlias)
+        }
         .toLeft(())
         .leftWiden[Error]
     )

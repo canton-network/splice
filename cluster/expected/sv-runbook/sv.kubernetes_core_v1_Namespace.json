@@ -1,0 +1,18 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+      "labels": {
+        "istio-injection": "enabled"
+      },
+      "name": "sv"
+    }
+  },
+  "name": "sv",
+  "provider": "",
+  "transforms": [],
+  "type": "kubernetes:core/v1:Namespace"
+}

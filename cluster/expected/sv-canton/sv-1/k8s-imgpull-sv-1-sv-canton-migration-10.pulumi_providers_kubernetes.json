@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "enableServerSideApply": "true"
+  },
+  "name": "k8s-imgpull-sv-1-sv-canton-migration-10",
+  "provider": "",
+  "transforms": [],
+  "type": "pulumi:providers:kubernetes"
+}

@@ -31,11 +31,12 @@ class JsHealthService(
 ) extends Endpoints {
 
   def endpoints() = List(
-    withServerLogic(
+    // health checks are probed without a token
+    withPublicServerLogic(
       JsHealthService.livez,
       livez,
     ),
-    withServerLogic(
+    withPublicServerLogic(
       JsHealthService.readyz,
       readyz,
     ),
@@ -48,12 +49,14 @@ class JsHealthService(
 
   private def readyz(@unused caller: CallerContext): TracedInput[Unit] => Future[
     Either[JsCantonError, (StatusCode, String)]
-  ] =
+  ] = {
+    implicit val tc = caller.traceContext()
     _ =>
       healthService
         .ready()
         .map(response => (response.getStatusCode, response.getResponseBody))
         .resultToRight
+  }
 }
 
 object JsHealthService extends DocumentationEndpoints {

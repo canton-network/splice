@@ -1,11 +1,11 @@
 package org.lfdecentralizedtrust.splice.integration.plugins
 
 import cats.data.Chain
-import com.digitalasset.canton.ScalaFuturesWithPatience
 import com.digitalasset.canton.logging.NamedLoggerFactory
+import com.digitalasset.canton.scalatest.ScalaFuturesWithPatience
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules_AddSv
 import org.lfdecentralizedtrust.splice.console.ScanAppBackendReference
-import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.CompactJson
+import org.lfdecentralizedtrust.splice.http.v0.definitions.DamlValueEncoding.members.LedgerApiJson
 import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   EventHistoryItem,
   TreeEvent,
@@ -54,7 +54,7 @@ class EventHistorySanityCheckPlugin(
       after: Option[(Long, String)],
       acc: Chain[EventHistoryItem],
   ): Chain[EventHistoryItem] = {
-    val result = scan.getEventHistory(10, after, encoding = CompactJson)
+    val result = scan.getEventHistory(10, after, encoding = LedgerApiJson)
     val newAcc = acc ++ Chain.fromSeq(result)
     if (result.isEmpty) newAcc
     else {
@@ -71,8 +71,12 @@ class EventHistorySanityCheckPlugin(
   ): Unit = {
     val (founders, others) = scans.partition(_.config.isFirstSv)
     val founder = founders.loneElement
+    val dsoRules = founder.getDsoInfo().dsoRules.payload
+    val scansInDsoRules = others.filter { otherScan =>
+      dsoRules.svs.containsKey(otherScan.getSvInfo().svParty.toProtoPrimitive)
+    }
     val completeFounderHistory = paginateEventHistory(founder, None, Chain.empty).toVector
-    forAll(others) { otherScan =>
+    forAll(scansInDsoRules) { otherScan =>
       // we have to exclude all history before the otherScan was onboarded because:
       // - they will be missing verdicts for everything that happened before they joined (we don't do backfilling yet)
       // - they will have extra verdicts that do not involve the DSO party as part of onboarding, so the founder doesn't have them

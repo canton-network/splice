@@ -3,7 +3,7 @@
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
-import { ExactNamespace } from '@canton-network/splice-pulumi-common';
+import { ChartValues, ExactNamespace } from '@canton-network/splice-pulumi-common';
 import {
   ClusterBasename,
   GcpRegion,
@@ -22,16 +22,23 @@ export type BulkStorageBuckets = {
   committed: BulkStorageBucket;
 };
 
+const committedSoftDeleteRetentionSeconds = 90 * 24 * 60 * 60;
+
+export function committedBulkStorageBucketName(namespace: string): string {
+  return `${ClusterBasename}-${namespace}-bulk-committed`;
+}
+
 export function installScanBulkStorage(
   xns: ExactNamespace,
-  bulkStorageConfig: BulkStorageConfig
+  bulkStorageConfig: BulkStorageConfig,
+  forceDestroy: boolean = false
 ): BulkStorageBuckets | undefined {
   if (!bulkStorageConfig.enabled) {
     return;
   }
 
   const stagingBucketName = `${ClusterBasename}-${xns.logicalName}-bulk-staging`;
-  const committedBucketName = `${ClusterBasename}-${xns.logicalName}-bulk-committed`;
+  const committedBucketName = committedBulkStorageBucketName(xns.logicalName);
   const saName = `${ClusterBasename}-${xns.logicalName}-bulk-sa`;
 
   // TODO(#3429): review other bucket configs
@@ -50,6 +57,7 @@ export function installScanBulkStorage(
   const staging = new gcp.storage.Bucket(stagingBucketName, {
     name: stagingBucketName,
     location: GcpRegion,
+    ...(forceDestroy ? { forceDestroy: true } : {}),
   });
   new gcp.storage.BucketIAMMember(
     `${stagingBucketName}-sa-role`,
@@ -63,6 +71,9 @@ export function installScanBulkStorage(
   const committed = new gcp.storage.Bucket(committedBucketName, {
     name: committedBucketName,
     location: GcpRegion,
+    ...(forceDestroy
+      ? { forceDestroy: true }
+      : { softDeletePolicy: { retentionDurationSeconds: committedSoftDeleteRetentionSeconds } }),
   });
   new gcp.storage.BucketIAMMember(
     `${committedBucketName}-sa-role-creator`,
@@ -117,4 +128,42 @@ export function installScanBulkStorage(
       secret,
     },
   };
+}
+
+export function scanBulkStorageValues(
+  buckets: BulkStorageBuckets | undefined,
+  bulkStorage?: Pick<BulkStorageConfig, 'backfilling' | 'updateHistoryLoad'>
+): ChartValues {
+  if (!buckets) {
+    return {};
+  }
+  const values = (b: BulkStorageBucket) => ({
+    region: b.region,
+    bucketName: b.bucket.name,
+    endpoint: 'https://storage.googleapis.com', // gcs endpoint for s3
+    secretName: b.secret.metadata.name,
+  });
+  return {
+    bulkStorage: {
+      staging: values(buckets.staging),
+      committed: values(buckets.committed),
+      ...(bulkStorage?.backfilling ? { backfilling: bulkStorage.backfilling } : {}),
+      ...(bulkStorage?.updateHistoryLoad
+        ? { updateHistoryLoad: bulkStorage.updateHistoryLoad }
+        : {}),
+    },
+  };
+}
+
+export function scanBulkStorageDependencies(
+  buckets: BulkStorageBuckets | undefined
+): pulumi.Resource[] {
+  return buckets
+    ? [
+        buckets.staging.secret,
+        buckets.staging.bucket,
+        buckets.committed.secret,
+        buckets.committed.bucket,
+      ]
+    : [];
 }

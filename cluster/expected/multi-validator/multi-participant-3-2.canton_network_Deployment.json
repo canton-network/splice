@@ -1,0 +1,9 @@
+{
+  "custom": false,
+  "id": "",
+  "inputs": {},
+  "name": "multi-participant-3-2",
+  "provider": "",
+  "transforms": [],
+  "type": "canton:network:Deployment"
+}

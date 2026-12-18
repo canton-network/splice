@@ -14,8 +14,13 @@ import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.ledger.api.*
 import com.digitalasset.canton.ledger.error.PackageServiceErrors
 import com.digitalasset.canton.ledger.participant.state.PackageDescription
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{FlagCloseable, FutureUnlessShutdown, LifeCycle}
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.admin.CantonPackageServiceError.PackageRemovalErrorCode
 import com.digitalasset.canton.participant.admin.CantonPackageServiceError.PackageRemovalErrorCode.{
@@ -44,15 +49,16 @@ import com.digitalasset.canton.topology.{ForceFlag, ForceFlags, PhysicalSynchron
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.PackageConsumer.PackageResolver
 import com.digitalasset.canton.util.{EitherTUtil, MonadUtil}
-import com.digitalasset.canton.{LedgerSubmissionId, LfPackageId, ProtoDeserializationError, config}
+import com.digitalasset.canton.{LedgerSubmissionId, LfPackageId, ProtoDeserializationError}
 import com.digitalasset.daml.lf.archive
-import com.digitalasset.daml.lf.archive.{DamlLf, DarParser, Error as LfArchiveError}
+import com.digitalasset.daml.lf.archive.{DamlLf, DarDecoder, DarParser, Error as LfArchiveError}
 import com.digitalasset.daml.lf.data.Ref.PackageId
 import com.digitalasset.daml.lf.engine.Engine
 import com.digitalasset.daml.lf.language.Ast.Package
 import com.google.protobuf.ByteString
 import slick.jdbc.GetResult
 
+import java.nio.file.Path
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import scala.concurrent.ExecutionContext
@@ -189,20 +195,29 @@ class PackageService(
         .leftWiden[RpcError]
     }(ifNotExistsOperationFailed = "DAR archive vetting")
 
-  def unvetDar(mainPackageId: DarMainPackageId, psid: PhysicalSynchronizerId)(implicit
+  def unvetDar(
+      mainPackageId: DarMainPackageId,
+      psid: PhysicalSynchronizerId,
+      unvetDarDependencies: Boolean,
+  )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, RpcError, Unit] =
     ifDarExists(mainPackageId) { (descriptor, lfArchive) =>
-      val packages = lfArchive.all.map(readPackageId)
-      val mainPkg = readPackageId(lfArchive.main)
-      revokeVettingForDar(
-        mainPkg,
-        packages,
-        descriptor,
-        psid,
-        waitToBecomeEffective =
-          None, // Hardcoded for simplicity. Can be exposed to the operator at some point
-      )
+      val packagesToBeUnvetted =
+        if (unvetDarDependencies) lfArchive.all.map(readPackageId)
+        else Seq(readPackageId(lfArchive.main))
+      packageOps
+        .revokeVettingForPackages(
+          packages = packagesToBeUnvetted,
+          darDescriptor = descriptor,
+          psid = psid,
+          forceFlags =
+            if (unvetDarDependencies) ForceFlags(ForceFlag.AllowUnvettedDependencies)
+            else ForceFlags.none,
+          waitToBecomeEffective =
+            None, // Hardcoded for simplicity. Can be exposed to the operator at some point
+        )
+        .leftWiden
     }(ifNotExistsOperationFailed = "DAR archive unvetting")
 
   def resolveTargetVettingReferences(
@@ -285,13 +300,13 @@ class PackageService(
       opts: ListVettedPackagesOpts
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, RpcError, Seq[EnrichedVettedPackages]] = {
+  ): EitherT[FutureUnlessShutdown, RpcError, VettedPackagesPage[EnrichedVettedPackages]] = {
     val snapshot = getPackageMetadataView.getSnapshot
     val packagePredicate = opts.toPackagePredicate(snapshot)
     packageOps
       .getVettedPackages(opts)
       .leftWiden[RpcError]
-      .map(_.flatMap(pkgs => filterAndEnrich(pkgs, predicate = packagePredicate)))
+      .map(_.mapResults(_.flatMap(pkgs => filterAndEnrich(pkgs, predicate = packagePredicate))))
   }
 
   private def enrichVettedPackages(vetted: ParticipantVettedPackages)(implicit
@@ -383,10 +398,7 @@ class PackageService(
     //     - Already un-vetted
     //     - Or can be automatically un-vetted, by revoking a vetting transaction corresponding to all packages in the DAR
 
-    val packages = {
-      import scalaz.syntax.traverse.*
-      dar.map(readPackageId)
-    }
+    val packages = dar.map(readPackageId)
 
     val mainPkg = readPackageId(dar.main)
     for {
@@ -420,13 +432,15 @@ class PackageService(
       packagesThatCanBeRemoved = packagesThatCanBeRemoved_.toList
 
       _ <- MonadUtil.sequentialTraverse(connectedSynchronizers.toSeq)(psid =>
-        revokeVettingForDar(
-          mainPkg,
-          packagesThatCanBeRemoved,
-          darDescriptor,
-          psid,
-          Some(timeouts.network.asNonNegativeFiniteApproximation),
-        )
+        packageOps
+          .revokeVettingForPackages(
+            packages = packagesThatCanBeRemoved,
+            darDescriptor = darDescriptor,
+            psid = psid,
+            forceFlags = ForceFlags(ForceFlag.AllowUnvettedDependencies),
+            waitToBecomeEffective = Some(timeouts.network.asNonNegativeFiniteApproximation),
+          )
+          .leftWiden
       )
 
       // Bail out if a package is still vetted somewhere.
@@ -447,39 +461,6 @@ class PackageService(
       }
     } yield ()
   }
-
-  private def revokeVettingForDar(
-      mainPkg: PackageId,
-      packages: List[PackageId],
-      darDescriptor: DarDescription,
-      psid: PhysicalSynchronizerId,
-      waitToBecomeEffective: Option[config.NonNegativeFiniteDuration],
-  )(implicit
-      tc: TraceContext
-  ): EitherT[FutureUnlessShutdown, RpcError, Unit] =
-    packageOps
-      .synchronizersWithVettedPackageEntry(packages.toSet)
-      .flatMap { psIds =>
-        if (psIds.isEmpty)
-          EitherT.pure[FutureUnlessShutdown, RpcError](
-            logger.info(
-              s"Package with id $mainPkg is already unvetted. Doing nothing for the unvet operation"
-            )
-          )
-        else
-          packageOps
-            .revokeVettingForPackages(
-              packages,
-              darDescriptor,
-              psid,
-              // Unvetting a DAR requires AllowUnvettedDependencies because it is going to unvet all
-              // packages from the DAR, even the utility packages. UnvetDar is an experimental
-              // operation that requires expert-level knowledge.
-              ForceFlags(ForceFlag.AllowUnvettedDependencies),
-              waitToBecomeEffective,
-            )
-            .leftWiden
-      }
 
   /** Performs the upload DAR flow:
     *   1. Decodes the provided DAR payload
@@ -698,6 +679,7 @@ object PackageService {
     def unwrap: String = value.unwrap
     def toProtoPrimitive: String = value.toProtoPrimitive
     def str: String = value.str
+    def toLfPackageId: LfPackageId = LfPackageId.assertFromString(value.unwrap)
   }
 
   object DarMainPackageId {
@@ -718,6 +700,17 @@ object PackageService {
 
     def fromProtoPrimitive(str: String): Either[ProtoDeserializationError, DarMainPackageId] =
       create(str).leftMap(err => ProtoDeserializationError.StringConversionError(err))
+
+    def fromDarPath(darPath: Path): Either[String, DarMainPackageId] =
+      DarDecoder
+        .readArchiveFromFile(darPath.toFile)
+        .leftMap(_.msg)
+        .flatMap(dar => create(dar.main._1))
+
+    def tryFromDarPath(darPath: Path): DarMainPackageId =
+      fromDarPath(darPath)
+        .leftMap(errMsg => throw new IllegalArgumentException(errMsg))
+        .merge
   }
 
   final case class DarDescription(
@@ -725,18 +718,13 @@ object PackageService {
       description: String255,
       name: String255,
       version: String255,
-  ) extends PrettyPrinting {
+  ) extends PrettyPrintingFromCompanion {
 
-    override protected def pretty: Pretty[DarDescription] = prettyOfClass(
-      param("dar-id", _.mainPackageId.unwrap.readableHash),
-      param("name", _.name.str.unquoted),
-      param("version", _.version.str.unquoted),
-      param("description", _.description.str.unquoted),
-    )
+    override def prettyCompanion: PrettyPrintingCompanion[DarDescription] = DarDescription
 
   }
 
-  object DarDescription {
+  object DarDescription extends PrettyPrintingCompanion[DarDescription] {
     implicit val getResult: GetResult[DarDescription] =
       GetResult(r =>
         DarDescription(
@@ -746,6 +734,13 @@ object PackageService {
           version = String255.tryCreate(r.<<),
         )
       )
+
+    override protected val pretty: Pretty[DarDescription] = prettyOfClass(
+      param("dar-id", _.mainPackageId.unwrap.readableHash),
+      param("name", _.name.str.unquoted),
+      param("version", _.version.str.unquoted),
+      param("description", _.description.str.unquoted),
+    )
   }
 
   final case class Dar(descriptor: DarDescription, bytes: Array[Byte]) {

@@ -70,7 +70,7 @@ npm error
 .*o.o.codegen.TemplateManager - writing file .*JsCantonError.ts
 
 # Output by guardrail if the yaml file changes because we cache the previous generated code
-^.\[31mWarning:.\[0m$
+^Warning:$
 .*contained different content than was expected.*
 
 # This suffix is used to mark ignored errors reported by check-logs.sh as part of our sbt build.
@@ -112,6 +112,11 @@ You are using an unreleased and unstable version of damml3. This will break with
 curl.*The requested URL returned error
 WARNING: Failed to fetch secret, retrying in 10 seconds
 
+# Workaround: a registry request times out while pulling a compose image. start.sh retries (#8724) and the test
+# still fails when every attempt fails (DACH-NY/cn-test-failures/12439)
+Image \S+ Error failed to resolve reference .*: i/o timeout
+Error response from daemon: failed to resolve reference .*: i/o timeout
+
 # This is actually not a warning
 .*No want/action statements, nothing to do
 
@@ -125,7 +130,7 @@ Retried waiting for GCLocker too often allocating
 
 canton/base/errors
 
-Cannot use file /tmp/hsperfdata_ci
+Cannot use file /tmp/hsperfdata_
 
 # Produced by the console container build
 WARN: InvalidDefaultArgInFrom

@@ -92,7 +92,7 @@ class DsoPartyHosting(
           )
           .asRuntimeException()
       ) { mapping =>
-        logger.debug(show"the party to participant authorization $mapping has been observed")
+        logger.info(show"the party to participant authorization $mapping has been observed")
         mapping.base.validFrom
       },
     logger,
@@ -106,5 +106,9 @@ object DsoPartyHosting {
 
   final case class RequiredProposalNotFound(
       partyToParticipantSerial: PositiveInt
+  ) extends DsoPartyMigrationFailure
+
+  final case class AcceptedStateNotFound(
+      participantId: ParticipantId
   ) extends DsoPartyMigrationFailure
 }

@@ -10,7 +10,7 @@ import cats.syntax.parallel.*
 import com.daml.grpc.adapter.ExecutionSequencerFactory
 import com.daml.ledger.api.v2.state_service.GetActiveContractsResponse.ContractEntry
 import com.daml.ledger.api.v2.update_service.GetUpdatesResponse
-import com.digitalasset.base.error.{ErrorCategory, ErrorCode, Explanation, Resolution, RpcError}
+import com.digitalasset.base.error.*
 import com.digitalasset.canton.auth.CantonAdminTokenDispenser
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.ProcessingTimeout
@@ -21,32 +21,35 @@ import com.digitalasset.canton.ledger.api.refinements.ApiTypes as A
 import com.digitalasset.canton.ledger.client.configuration.CommandClientConfiguration
 import com.digitalasset.canton.ledger.client.{LedgerClient, ResilientLedgerSubscription}
 import com.digitalasset.canton.lifecycle.*
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.ParticipantNodeParameters
-import com.digitalasset.canton.participant.admin.AdminWorkflowServices.isPartyReplicationWorkflowLoaded
-import com.digitalasset.canton.participant.admin.party.{
-  PartyReplicationAdminWorkflow,
-  PartyReplicator,
+import com.digitalasset.canton.participant.admin.party.acsreplication.{
+  AcsReplicationAdminWorkflow,
+  AcsReplicator,
 }
-import com.digitalasset.canton.participant.config.{
-  AlphaOnlinePartyReplicationConfig,
-  ParticipantNodeConfig,
-}
+import com.digitalasset.canton.participant.config.ParticipantNodeConfig
 import com.digitalasset.canton.participant.ledger.api.client.LedgerConnection
 import com.digitalasset.canton.participant.sync.CantonSyncService
-import com.digitalasset.canton.participant.topology.ParticipantTopologyManagerError
+import com.digitalasset.canton.tea.daml.java.canton.api.traffic.creditv1.TrafficCreditReporter
+import com.digitalasset.canton.tea.ingestion.TeaCreditIngestionService
 import com.digitalasset.canton.time.{Clock, NonNegativeFiniteDuration}
+import com.digitalasset.canton.topology.ParticipantId
 import com.digitalasset.canton.topology.TopologyManagerError.{
   MappingAlreadyExists,
   NoAppropriateSigningKeyInStore,
   SecretKeyNotInStore,
 }
-import com.digitalasset.canton.topology.{ParticipantId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext.withNewTraceContext
-import com.digitalasset.canton.tracing.{Spanning, TraceContext, Traced, TracerProvider}
+import com.digitalasset.canton.tracing.{Spanning, TraceContext, TracerProvider}
 import com.digitalasset.canton.util.FutureInstances.*
 import com.digitalasset.canton.util.ResourceUtil.withResource
-import com.digitalasset.canton.util.{DamlPackageLoader, EitherTUtil, FutureUtil, MonadUtil}
+import com.digitalasset.canton.util.{
+  DamlPackageLoader,
+  EitherTUtil,
+  FutureUnlessShutdownUtil,
+  MonadUtil,
+}
 import com.digitalasset.daml.lf.data.Ref.PackageId
 import com.digitalasset.daml.lf.language.Ast
 import com.google.protobuf.ByteString
@@ -58,15 +61,15 @@ import java.io.InputStream
 import scala.concurrent.{ExecutionContext, ExecutionContextExecutor, Future}
 import scala.util.chaining.scalaUtilChainingOps
 
-/** Manages our admin workflow applications (ping, party management). Currently, each is an
-  * individual application with their own ledger connection and acting independently.
+/** Manages our admin workflow applications (ping, ACS replication management). Currently, each is
+  * an individual application with their own ledger connection and acting independently.
   */
 class AdminWorkflowServices(
     config: ParticipantNodeConfig,
     parameters: ParticipantNodeParameters,
     packageService: PackageService,
     syncService: CantonSyncService,
-    partyReplicatorO: Option[PartyReplicator],
+    acsReplicatorO: Option[AcsReplicator],
     participantId: ParticipantId,
     adminTokenDispenser: CantonAdminTokenDispenser,
     futureSupervisor: FutureSupervisor,
@@ -120,42 +123,37 @@ class AdminWorkflowServices(
       timeouts,
       syncService.maxDeduplicationDuration, // Set the deduplication duration for Ping command to the maximum allowed.
       tracer,
-      new PingService.SyncServiceHandle {
-        override def isActive: Boolean = syncService.isActive()
-        override def subscribeToConnections(subscriber: Traced[SynchronizerId] => Unit): Unit =
-          syncService.subscribeToConnections(subscriber)
-      },
+      syncService,
       futureSupervisor,
       loggerFactory,
       clock,
     )
   }
 
-  val partyManagementO: Option[
-    (FutureUnlessShutdown[ResilientLedgerSubscription[?, ?]], PartyReplicationAdminWorkflow)
-  ] =
-    partyReplicatorO
-      .collect {
-        case partyReplicator
-            if isPartyReplicationWorkflowLoaded(parameters.alphaOnlinePartyReplicationSupport) =>
-          createService(
-            "party-management",
-            // TODO(#20637): Don't resubscribe if the ledger api has been pruned as that would mean missing updates that
-            //  the PartyReplicationAdminWorkflow cares about. Instead let the ledger subscription fail after logging an error.
-            resubscribeIfPruned = false,
-          ) { connection =>
-            new PartyReplicationAdminWorkflow(
-              connection,
-              participantId,
-              syncService,
-              partyReplicator,
-              clock,
-              futureSupervisor,
-              timeouts,
-              loggerFactory,
-            ).tap(partyReplicator.initializeDamlAdminWorkflow)
-          }
+  val (acsReplicationManagementSubscription, acsReplicationAdminWorkflow)
+      : (FutureUnlessShutdown[ResilientLedgerSubscription[?, ?]], AcsReplicationAdminWorkflow) =
+    createService(
+      "acs-replication-management",
+      // Resubscribe if the ledger api has been pruned at the risk of missing updates that
+      //  the AcsReplicationAdminWorkflow cares about.
+      resubscribeIfPruned = true,
+    ) { connection =>
+      new AcsReplicationAdminWorkflow(
+        connection,
+        participantId,
+        syncService,
+        clock,
+        futureSupervisor,
+        timeouts,
+        loggerFactory,
+      ).tap { workflow =>
+        // AcsReplicationAdminWorkflow is created even if ACS replication is not enabled
+        // so that it can observe and reject proposals
+        acsReplicatorO.collect { case acsReplicator =>
+          acsReplicator.initializeDamlAdminWorkflow(workflow)
+        }
       }
+    }
 
   protected def closeAsync(): Seq[AsyncOrSyncCloseable] = {
     import TraceContext.Implicits.Empty.*
@@ -181,11 +179,12 @@ class AdminWorkflowServices(
         SyncCloseable(s"$name-service", LifeCycle.close(service)(logger)),
       )
 
-    adminServiceCloseables("ping", pingSubscription, ping) ++ partyManagementO
-      .fold(Seq.empty[AsyncOrSyncCloseable]) {
-        case (partyManagementSubscription, partyManagement) =>
-          adminServiceCloseables("party-management", partyManagementSubscription, partyManagement)
-      }
+    adminServiceCloseables("ping", pingSubscription, ping) ++
+      adminServiceCloseables(
+        "acs-replication-management",
+        acsReplicationManagementSubscription,
+        acsReplicationAdminWorkflow,
+      )
   }
 
   private def checkPackagesStatus(
@@ -209,15 +208,10 @@ class AdminWorkflowServices(
 
         for {
           adminWorkflowLoaded <- isLoaded(AdminWorkflowServices.PingDarResourceFileName)
-          partReplicationWorkflowLoaded <-
-            if (
-              AdminWorkflowServices.isPartyReplicationWorkflowLoaded(
-                config.parameters.alphaOnlinePartyReplicationSupport
-              )
-            ) {
-              isLoaded(AdminWorkflowServices.PartyReplicationDarResourceFileName)
-            } else FutureUnlessShutdown.pure(true)
-        } yield adminWorkflowLoaded && partReplicationWorkflowLoaded
+          acsReplicationWorkflowLoaded <- isLoaded(
+            AdminWorkflowServices.AcsReplicationDarResourceFileName
+          )
+        } yield adminWorkflowLoaded && acsReplicationWorkflowLoaded
       }
     }
 
@@ -243,14 +237,7 @@ class AdminWorkflowServices(
 
         val resultUS = for {
           _ <- load(AdminWorkflowServices.PingDarResourceFileName)
-          _ <-
-            if (
-              AdminWorkflowServices.isPartyReplicationWorkflowLoaded(
-                config.parameters.alphaOnlinePartyReplicationSupport
-              )
-            ) {
-              load(AdminWorkflowServices.PartyReplicationDarResourceFileName)
-            } else FutureUnlessShutdown.unit
+          _ <- load(AdminWorkflowServices.AcsReplicationDarResourceFileName)
         } yield ()
 
         resultUS.transform[Unit](
@@ -276,21 +263,8 @@ class AdminWorkflowServices(
     */
   private def loadDamlArchiveResource(darName: String)(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, IllegalStateException, Unit] = {
-    val bytes =
-      withResource(AdminWorkflowServices.getDarInputStream(darName))(ByteString.readFrom)
-    AdminWorkflowServices.handleDamlErrorDuringPackageLoading(darName)(
-      packageService
-        .upload(
-          darBytes = bytes,
-          description = Some("System package"),
-          submissionIdO = None,
-          vettingInfo = None,
-          expectedMainPackageId = None,
-        )
-        .void
-    )
-  }
+  ): EitherT[FutureUnlessShutdown, IllegalStateException, Unit] =
+    AdminWorkflowServices.uploadBuiltInDar(packageService, darName)
 
   private def createLedgerClient(
       userId: String
@@ -344,6 +318,7 @@ class AdminWorkflowServices(
                     client.updateService.getUpdatesSource(
                       begin = subscribeOffset,
                       eventFormat = service.eventFormat,
+                      transactionShape = service.transactionShape,
                     ),
                   consumingFlow = Flow[GetUpdatesResponse]
                     .map(_.update)
@@ -369,7 +344,10 @@ class AdminWorkflowServices(
         }
       }
 
-    (FutureUtil.logOnFailureUS(startupUS, s"Failed to start $service"), service)
+    (
+      FutureUnlessShutdownUtil.logOnFailureUnlessShutdown(startupUS, s"Failed to start $service"),
+      service,
+    )
   }
 
 }
@@ -378,11 +356,12 @@ object AdminWorkflowServices extends AdminWorkflowServicesErrorGroup {
 
   val PingDarResourceName: String = "canton-builtin-admin-workflow-ping"
   val PingDarResourceFileName: String = s"dar/$PingDarResourceName.dar"
-  val PartyReplicationDarResourceName: String =
-    "canton-builtin-admin-workflow-party-replication-alpha"
-  private val PartyReplicationDarResourceFileName: String =
-    s"dar/$PartyReplicationDarResourceName.dar"
-  val AdminWorkflowNames: Set[String] = Set(PingDarResourceName, PartyReplicationDarResourceName)
+  val AcsReplicationDarResourceName: String =
+    "canton-builtin-admin-workflow-acs-replication-alpha"
+  private val AcsReplicationDarResourceFileName: String =
+    s"dar/$AcsReplicationDarResourceName.dar"
+  val AdminWorkflowNames: Set[String] =
+    Set(PingDarResourceName, AcsReplicationDarResourceName, TrafficCreditReporter.PACKAGE_NAME)
 
   private def getDarInputStream(resourceName: String): InputStream =
     Option(
@@ -402,6 +381,48 @@ object AdminWorkflowServices extends AdminWorkflowServicesErrorGroup {
         throw new IllegalStateException(s"Unable to load admin workflow packages: $err")
       )
 
+  /** Uploads a DAR from the classpath as a system package. Does NOT vet the DAR. */
+  private def uploadBuiltInDar(packageService: PackageService, darName: String)(implicit
+      ec: ExecutionContext,
+      traceContext: TraceContext,
+      loggingContext: ErrorLoggingContext,
+  ): EitherT[FutureUnlessShutdown, IllegalStateException, Unit] = {
+    val bytes = withResource(getDarInputStream(darName))(ByteString.readFrom)
+    handleDamlErrorDuringPackageLoading(darName)(
+      packageService
+        .upload(
+          darBytes = bytes,
+          description = Some("System package"),
+          submissionIdO = None,
+          vettingInfo = None,
+          expectedMainPackageId = None,
+        )
+        .void
+    )
+  }
+
+  /** Whether all packages of the canton-api-traffic-credit-v1 DAR are registered with the
+    * participant.
+    */
+  private[participant] def isTrafficCreditDarRegistered(packageService: PackageService)(implicit
+      loggingContext: ErrorLoggingContext
+  ): Boolean =
+    TrafficCreditPackages.keySet.subsetOf(
+      packageService.getPackageMetadataView.getSnapshot.packages.keySet
+    )
+
+  /** Uploads the canton-api-traffic-credit-v1 DAR read by the traffic enforcement top-up ingestion,
+    * unless all its packages are already registered with the participant. Does NOT vet the DAR.
+    */
+  private[participant] def uploadTrafficCreditDarUnlessRegistered(packageService: PackageService)(
+      implicit
+      ec: ExecutionContext,
+      traceContext: TraceContext,
+      loggingContext: ErrorLoggingContext,
+  ): EitherT[FutureUnlessShutdown, IllegalStateException, Unit] =
+    if (isTrafficCreditDarRegistered(packageService)) EitherTUtil.unitUS
+    else uploadBuiltInDar(packageService, TeaCreditIngestionService.DarResourceFileName)
+
   private[participant] def handleDamlErrorDuringPackageLoading(adminWorkflow: String)(
       res: EitherT[FutureUnlessShutdown, RpcError, Unit]
   )(implicit
@@ -411,9 +432,7 @@ object AdminWorkflowServices extends AdminWorkflowServicesErrorGroup {
     EitherTUtil
       .leftSubflatMap(res) {
         case CantonPackageServiceError.IdentityManagerParentError(
-              ParticipantTopologyManagerError.IdentityManagerParentError(
-                NoAppropriateSigningKeyInStore.Failure(_, _) | SecretKeyNotInStore.Failure(_)
-              )
+              NoAppropriateSigningKeyInStore.Failure(_, _) | SecretKeyNotInStore.Failure(_)
             ) =>
           // Log error by creating error object, but continue processing.
           AdminWorkflowServices.CanNotAutomaticallyVetAdminWorkflowPackage
@@ -421,9 +440,7 @@ object AdminWorkflowServices extends AdminWorkflowServicesErrorGroup {
             .discard
           Either.unit
         case CantonPackageServiceError.IdentityManagerParentError(
-              ParticipantTopologyManagerError.IdentityManagerParentError(
-                MappingAlreadyExists.Failure(_, _)
-              )
+              MappingAlreadyExists.Failure(_, _)
             ) =>
           // Ignore this error, which comes from racily vetting admin packages, since the desired target state has already been achieved.
           Either.unit
@@ -431,18 +448,15 @@ object AdminWorkflowServices extends AdminWorkflowServicesErrorGroup {
           Left(new IllegalStateException(CantonError.stringFromContext(err)))
       }
 
-  // The party replication admin workflow is only loaded when online party replication is enabled
-  // in sequencer channel mode.
-  private[participant] def isPartyReplicationWorkflowLoaded(
-      config: Option[AlphaOnlinePartyReplicationConfig]
-  ): Boolean = config.exists(_.unsafeSequencerChannelSupport)
-
   lazy val PingPackages: Map[PackageId, Ast.Package] = getDarPackages(PingDarResourceFileName)
-  lazy val PartyReplicationPackages: Map[PackageId, Ast.Package] = getDarPackages(
-    PartyReplicationDarResourceFileName
+  lazy val AcsReplicationPackages: Map[PackageId, Ast.Package] = getDarPackages(
+    AcsReplicationDarResourceFileName
+  )
+  lazy val TrafficCreditPackages: Map[PackageId, Ast.Package] = getDarPackages(
+    TeaCreditIngestionService.DarResourceFileName
   )
   lazy val AllBuiltInPackages: Map[PackageId, Ast.Package] =
-    PingPackages ++ PartyReplicationPackages
+    PingPackages ++ AcsReplicationPackages ++ TrafficCreditPackages
 
   @Explanation(
     """This error indicates that the admin workflow package could not be vetted. The admin workflows is

@@ -7,6 +7,7 @@ import com.daml.ledger.javaapi.data.Identifier
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.BaseTest
+import org.lfdecentralizedtrust.splice.BaseTestExtensions
 import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.environment.EnvironmentFactory
@@ -49,6 +50,7 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.concurrent.duration.*
 import scala.language.implicitConversions
 import scala.util.{Failure, Success, Try}
+import scala.util.control.NonFatal
 
 /** Analogue to Canton's CommunityTests */
 object SpliceTests extends LazyLogging with HasRetryProvider {
@@ -64,6 +66,16 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
   type IsolatedSpliceEnvironments =
     BaseIsolatedEnvironments[SpliceConfig, SpliceEnvironment]
 
+  private def closeEnvironmentIfDestroyFails(
+      environment: SpliceTestConsoleEnvironment
+  )(destroy: () => Unit): Unit =
+    try destroy()
+    catch {
+      case NonFatal(e) =>
+        Try(environment.close()).failed.foreach(e.addSuppressed)
+        throw e
+    }
+
   trait IntegrationTestWithIsolatedEnvironment
       extends BaseIntegrationTest[SpliceConfig, SpliceEnvironment]
       with IsolatedSpliceEnvironments
@@ -72,6 +84,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     override def environmentFactory: EnvironmentFactory[SpliceConfig, SpliceEnvironment] =
       SpliceEnvironmentFactory
+
+    override protected def manualDestroyEnvironment(
+        environment: SpliceTestConsoleEnvironment
+    ): Unit =
+      closeEnvironmentIfDestroyFails(environment)(() => super.manualDestroyEnvironment(environment))
 
     type SpliceEnvironmentDefinition =
       BaseEnvironmentDefinition[SpliceConfig, SpliceEnvironment]
@@ -140,6 +157,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     override def environmentFactory: EnvironmentFactory[SpliceConfig, SpliceEnvironment] =
       SpliceEnvironmentFactory
+
+    override protected def manualDestroyEnvironment(
+        environment: SpliceTestConsoleEnvironment
+    ): Unit =
+      closeEnvironmentIfDestroyFails(environment)(() => super.manualDestroyEnvironment(environment))
 
     type SpliceEnvironmentDefinition =
       BaseEnvironmentDefinition[SpliceConfig, SpliceEnvironment]
@@ -287,6 +309,7 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
   trait TestCommon
       extends BaseTest
+      with BaseTestExtensions
       with CommonAppInstanceReferences
       with LedgerApiExtensions
       with AppendedClues
@@ -304,16 +327,17 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
     protected val testEntryDescription = "Sample ANS Entry Description"
 
     protected def initDso(
-        includeLocal: Boolean = true
+        includeLocal: Boolean = true,
+        startSvsSequentially: Boolean = false,
     )(implicit env: SpliceTestConsoleEnvironment): Unit = {
       val apps = env.fullDsoApps.local.filter(a => !a.name.endsWith("Local") || includeLocal)
-      apps.foreach(_.start())
-      apps.foreach(_.waitForInitialization())
+      EnvironmentDefinition.startNodes(apps, startSvsSequentially)
+      EnvironmentDefinition.waitForInitialization(apps)
     }
 
     protected def initDsoWithSv1Only()(implicit env: SpliceTestConsoleEnvironment): Unit = {
       env.minimalDsoApps.local.foreach(_.start())
-      env.minimalDsoApps.local.foreach(_.waitForInitialization())
+      EnvironmentDefinition.waitForInitialization(env.minimalDsoApps.local)
     }
 
     def defaultTickDuration(implicit env: SpliceTestConsoleEnvironment): NonNegativeFiniteDuration =
@@ -347,6 +371,16 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
         actionExpr: => T,
     )(check: String, checkFun: T => U): (T, U) = actAndCheck()(action, actionExpr)(check, checkFun)
 
+    def checkAction[U](
+        timeUntilSuccess: FiniteDuration = 20.seconds,
+        maxPollInterval: FiniteDuration = 5.seconds,
+    )(action: String, check: String, checkThunk: => U): U =
+      withClue(s"Check $check for $action") {
+        clue(s"(check) $check") {
+          eventually(timeUntilSuccess, maxPollInterval)(checkThunk)
+        }
+      }
+
     /** A function abstracting the common pattern of acting and then waiting for the action to
       * eventually have its expected results.
       */
@@ -359,14 +393,7 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
     )(check: String, checkFun: T => U): (T, U) = {
       {
         val x = clue(s"(act) $action")(actionExpr)
-        withClue(s"Check $check for $action") {
-          clue(s"(check) $check") {
-            eventually(timeUntilSuccess, maxPollInterval) {
-              val y = checkFun(x)
-              (x, y)
-            }
-          }
-        }
+        (x, checkAction(timeUntilSuccess, maxPollInterval)(action, check, checkFun(x)))
       }
     }
 
@@ -439,8 +466,8 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
       LfContractId.assertFromString(cid.contractId)
 
     protected def startAllSync(nodes: AppBackendReference*): Unit = {
-      nodes.foreach(_.start())
-      nodes.foreach(_.waitForInitialization())
+      EnvironmentDefinition.startNodes(nodes)
+      EnvironmentDefinition.waitForInitialization(nodes)
     }
 
     protected def stopAllAsync(

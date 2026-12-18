@@ -3,7 +3,6 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import better.files.File
 import com.digitalasset.canton.ConsoleScriptRunner
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
-import org.lfdecentralizedtrust.splice.config.ConfigTransforms.useSelfSignedTokensForLedgerApiAuth
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
 import com.digitalasset.canton.logging.SuppressionRule
@@ -26,7 +25,7 @@ class BootstrapTest extends IntegrationTestWithIsolatedEnvironment {
       .addConfigTransforms((_, config) =>
         ConfigTransforms.withPausedSvDomainComponentsOffboardingTriggers()(config)
       )
-      .addConfigTransform((_, config) => useSelfSignedTokensForLedgerApiAuth("test")(config))
+      .addConfigTransform((_, config) => ConfigTransforms.useSelfSignedTokensForAuth(config))
       // We reduce the polling interval here primarily for the top-up trigger to ensure that a top-up happens as soon as
       // possible during the validator setup and other txs do not get throttled for want of traffic.
       .addConfigTransform((_, config) => ConfigTransforms.reducePollingInterval(config))
@@ -58,9 +57,8 @@ class BootstrapTest extends IntegrationTestWithIsolatedEnvironment {
             .or(include("Encountered 4 consecutive transient failures"))
             // Warnings because of things being slow
             .or(
-              include(
-                "Waiting for domain Synchronizer 'splitwell' to be connected has not completed after"
-              )
+              include("Waiting for domain Synchronizer")
+                .and(include("to be connected has not completed after"))
             )
             .or(include("Supervised futures for the following trace IDs have not completed"))
         }

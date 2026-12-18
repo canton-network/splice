@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "name": "cantonnet"
+  },
+  "name": "sv-da-1-db-sequencer-bft-9-pg-cantonnet",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:sql/database:Database"
+}

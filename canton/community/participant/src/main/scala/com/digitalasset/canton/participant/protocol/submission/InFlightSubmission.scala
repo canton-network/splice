@@ -6,7 +6,11 @@ package com.digitalasset.canton.participant.protocol.submission
 import cats.Functor
 import com.digitalasset.canton.LedgerSubmissionId
 import com.digitalasset.canton.data.CantonTimestamp
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.participant.store.InFlightSubmissionStore.InFlightByMessageId
 import com.digitalasset.canton.protocol.RootHash
 import com.digitalasset.canton.sequencing.protocol.MessageId
@@ -53,7 +57,7 @@ final case class InFlightSubmission[+SequencingInfo <: SubmissionSequencingInfo]
     rootHashO: Option[RootHash],
     sequencingInfo: SequencingInfo,
     submissionTraceContext: TraceContext,
-) extends PrettyPrinting {
+) extends PrettyPrintingFromCompanion {
 
   def messageId: MessageId = MessageId.fromUuid(messageUuid)
 
@@ -75,24 +79,18 @@ final case class InFlightSubmission[+SequencingInfo <: SubmissionSequencingInfo]
   private[participant] def associatedTimestamp: CantonTimestamp =
     (sequencingInfo: @unchecked) match {
       case UnsequencedSubmission(timeout, _) => timeout
-      case SequencedSubmission(sequencingTime) => sequencingTime
+      case SequencedSubmission(sequencingTime, _) => sequencingTime
     }
 
-  override protected def pretty: Pretty[InFlightSubmission.this.type] = prettyOfClass(
-    param("change ID hash", _.changeIdHash),
-    paramIfDefined("submission id", _.submissionId),
-    param("submission synchronizer", _.submissionSynchronizerId),
-    param("message UUID", _.messageUuid),
-    paramIfDefined("root hash", _.rootHashO),
-    param("sequencing info", _.sequencingInfo),
-    param("submission trace context", _.submissionTraceContext),
-  )
+  override def prettyCompanion
+      : PrettyPrintingCompanion[InFlightSubmission[SubmissionSequencingInfo]] = InFlightSubmission
 
   def referenceByMessageId: InFlightByMessageId =
     InFlightByMessageId(submissionSynchronizerId, messageId)
 }
 
-object InFlightSubmission {
+object InFlightSubmission
+    extends PrettyPrintingCompanion[InFlightSubmission[SubmissionSequencingInfo]] {
   implicit def getResultInFlightSubmission[SequencingInfo <: SubmissionSequencingInfo: GetResult](
       implicit getResultTraceContext: GetResult[SerializableTraceContext]
   ): GetResult[InFlightSubmission[SequencingInfo]] = { r =>
@@ -114,16 +112,32 @@ object InFlightSubmission {
       submissionTraceContext.unwrap,
     )
   }
+
+  override protected val pretty: Pretty[InFlightSubmission[SubmissionSequencingInfo]] =
+    prettyOfClass(
+      param("change ID hash", _.changeIdHash),
+      paramIfDefined("submission id", _.submissionId),
+      param("submission synchronizer", _.submissionSynchronizerId),
+      param("message UUID", _.messageUuid),
+      paramIfDefined("root hash", _.rootHashO),
+      param("sequencing info", _.sequencingInfo),
+      param("submission trace context", _.submissionTraceContext),
+    )
 }
 
 /** Information about when an [[InFlightSubmission]] was/will be sequenced */
-sealed trait SubmissionSequencingInfo extends Product with Serializable with PrettyPrinting {
+sealed trait SubmissionSequencingInfo
+    extends Product
+    with Serializable
+    with PrettyPrintingFromCompanion {
 
   /** Whether the [[InFlightSubmission]]'s sequencing was observed. */
   def isSequenced: Boolean = asUnsequenced.isEmpty
 
   def asUnsequenced: Option[UnsequencedSubmission]
   def asSequenced: Option[SequencedSubmission]
+
+  def trackingDataO: Option[SubmissionTrackingData]
 }
 
 object SubmissionSequencingInfo {
@@ -137,8 +151,8 @@ object SubmissionSequencingInfo {
     (timeoutO, sequencingTimeO, trackingDataO) match {
       case (Some(timeout), None, Some(trackingData)) =>
         UnsequencedSubmission(timeout, trackingData)
-      case (None, Some(sequencingTime), None) =>
-        SequencedSubmission(sequencingTime)
+      case (None, Some(sequencingTime), trackingDataO) =>
+        SequencedSubmission(sequencingTime, trackingDataO)
       case _ =>
         throw new DbSerializationException(
           s"Invalid submission sequencing info: timeout=$timeoutO, sequencing time=$sequencingTimeO, tracking data=$trackingDataO"
@@ -165,14 +179,13 @@ final case class UnsequencedSubmission(
 
   override def asUnsequenced: Some[UnsequencedSubmission] = Some(this)
   override def asSequenced: None.type = None
+  override def trackingDataO: Some[SubmissionTrackingData] = Some(trackingData)
 
-  override protected def pretty: Pretty[UnsequencedSubmission] = prettyOfClass(
-    param("timeout", _.timeout),
-    param("tracking data", _.trackingData),
-  )
+  override def prettyCompanion: PrettyPrintingCompanion[UnsequencedSubmission] =
+    UnsequencedSubmission
 }
 
-object UnsequencedSubmission {
+object UnsequencedSubmission extends PrettyPrintingCompanion[UnsequencedSubmission] {
   implicit def getResultUnsequencedSubmission(implicit
       getResultByteArray: GetResult[Array[Byte]]
   ): GetResult[UnsequencedSubmission] = GetResult { r =>
@@ -180,6 +193,11 @@ object UnsequencedSubmission {
     val trackingData = r.<<[SubmissionTrackingData]
     UnsequencedSubmission(timeout, trackingData)
   }
+
+  override protected val pretty: Pretty[UnsequencedSubmission] = prettyOfClass(
+    param("timeout", _.timeout),
+    param("tracking data", _.trackingData),
+  )
 }
 
 /** The observed sequencing information of an [[InFlightSubmission]]
@@ -187,22 +205,33 @@ object UnsequencedSubmission {
   * @param sequencingTime
   *   The sequencer timestamp assigned to the
   *   [[com.digitalasset.canton.sequencing.protocol.SubmissionRequest]]
+  * @param trackingDataO
+  *   The tracking data kept from the [[UnsequencedSubmission]], to produce a rejection event if the
+  *   sequenced request yields no update. `None` if the sequencing was observed before the tracking
+  *   data was kept.
   */
 final case class SequencedSubmission(
-    sequencingTime: CantonTimestamp
+    sequencingTime: CantonTimestamp,
+    override val trackingDataO: Option[SubmissionTrackingData],
 ) extends SubmissionSequencingInfo {
 
   override def asUnsequenced: None.type = None
   override def asSequenced: Some[SequencedSubmission] = Some(this)
 
-  override protected def pretty: Pretty[SequencedSubmission] = prettyOfClass(
-    param("sequencing time", _.sequencingTime)
-  )
+  override def prettyCompanion: PrettyPrintingCompanion[SequencedSubmission] = SequencedSubmission
 }
 
-object SequencedSubmission {
-  implicit val getResultSequencedSubmission: GetResult[SequencedSubmission] = GetResult { r =>
+object SequencedSubmission extends PrettyPrintingCompanion[SequencedSubmission] {
+  implicit def getResultSequencedSubmission(implicit
+      getResultByteArrayO: GetResult[Option[Array[Byte]]]
+  ): GetResult[SequencedSubmission] = GetResult { r =>
     val timestamp = r.<<[CantonTimestamp]
-    SequencedSubmission(timestamp)
+    val trackingDataO = r.<<[Option[SubmissionTrackingData]]
+    SequencedSubmission(timestamp, trackingDataO)
   }
+
+  override protected val pretty: Pretty[SequencedSubmission] = prettyOfClass(
+    param("sequencing time", _.sequencingTime),
+    paramIfDefined("tracking data", _.trackingDataO),
+  )
 }

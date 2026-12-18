@@ -58,7 +58,7 @@ persistence:
   adminUser: ""
   adminSecretName: ""
   enablePgInitContainer: true
-  initImageName: "postgres:14"
+  initImageName: "postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
 #  secretOverrides:
 #    postgresPassword: ""
 
@@ -68,6 +68,9 @@ migration:
 pvc:
   volumeName: sv-app-global-domain-migration-pvc
   volumeStorageClass: standard-rwo
+
+onboardingSnapshotsPvc:
+  size: 35Gi
 
 failOnAppVersionMismatch: true
 permissionedSynchronizer: false
@@ -126,3 +129,8 @@ securityContexts:
       security_context_profile: ui_security_context
     persistence:
       security_context_profile: persistent_security_context
+
+participantClient:
+  adminApi:
+    # set to true if participant admin API auth is disabled
+    disableAuth: false

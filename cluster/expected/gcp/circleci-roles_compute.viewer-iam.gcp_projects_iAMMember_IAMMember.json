@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "role": "roles/compute.viewer"
+  },
+  "name": "circleci-roles/compute.viewer-iam",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:projects/iAMMember:IAMMember"
+}

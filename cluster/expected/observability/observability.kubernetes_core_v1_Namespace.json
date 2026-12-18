@@ -1,0 +1,18 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "apiVersion": "v1",
+    "kind": "Namespace",
+    "metadata": {
+      "labels": {
+        "istio-injection": "disabled"
+      },
+      "name": "observability"
+    }
+  },
+  "name": "observability",
+  "provider": "",
+  "transforms": [],
+  "type": "kubernetes:core/v1:Namespace"
+}

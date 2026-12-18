@@ -1,0 +1,9 @@
+{
+  "custom": false,
+  "id": "",
+  "inputs": {},
+  "name": "sv-1-global-domain-10",
+  "provider": "",
+  "transforms": [],
+  "type": "canton:network:domain:global"
+}

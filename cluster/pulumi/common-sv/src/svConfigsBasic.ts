@@ -25,7 +25,7 @@ export function fromSingleSvConfigBasic(nodeName: string): StaticSvConfigBasic {
   };
 }
 
-// TODO(DACH-NY/canton-network-node#12169): consider making nodeName and ingressName the same (also for all other SVs)
+// TODO(#9235): we can think about moving all of the values here to config.yaml
 export const standardSvConfigsBasic: StaticSvConfigBasic[] = isMainNet
   ? [
       {

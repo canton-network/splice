@@ -57,12 +57,14 @@ const Login: React.FC<LoginProps> = ({
   return (
     <Container maxWidth="xs">
       {loginFailed && <LoginFailed message={failureMessage} />}
-      <Stack alignItems="center" paddingTop={16} spacing={4}>
+      <Stack spacing={4} sx={{ alignItems: 'center', paddingTop: 16 }}>
         <Typography
           variant="h5"
-          textTransform="uppercase"
-          fontFamily={theme.fonts.monospace.fontFamily}
-          fontWeight={theme.fonts.monospace.fontWeight}
+          sx={{
+            textTransform: 'uppercase',
+            fontFamily: theme.fonts.monospace.fontFamily,
+            fontWeight: theme.fonts.monospace.fontWeight,
+          }}
         >
           {title}
         </Typography>
@@ -109,7 +111,7 @@ const SstLoginPrompt: React.FC<SstLoginPromptProps> = ({ secret, audience, scope
         onChange={evt => setUserId(evt.target.value)}
         onKeyDown={evt => {
           if (evt.key === 'Enter') {
-            loginWithSst(userId, secret, audience, scope);
+            void loginWithSst(userId, secret, audience, scope);
             evt.preventDefault();
           }
         }}
@@ -140,7 +142,7 @@ const SstLoginPrompt: React.FC<SstLoginPromptProps> = ({ secret, audience, scope
           size="large"
           onClick={e => {
             e.preventDefault();
-            loginWithSst(userId, secret, audience, scope);
+            void loginWithSst(userId, secret, audience, scope);
             setUserId('');
           }}
         >

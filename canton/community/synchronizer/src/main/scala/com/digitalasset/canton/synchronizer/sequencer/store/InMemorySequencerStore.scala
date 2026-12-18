@@ -4,17 +4,13 @@
 package com.digitalasset.canton.synchronizer.sequencer.store
 
 import cats.data.EitherT
-import cats.syntax.bifunctor.*
-import cats.syntax.either.*
-import cats.syntax.functor.*
 import cats.syntax.option.*
 import cats.syntax.order.*
-import com.daml.nonempty.NonEmpty
-import com.daml.nonempty.NonEmptyReturningOps.*
+import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
-import com.digitalasset.canton.config.{BatchingConfig, ProcessingTimeout}
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.discard.Implicits.DiscardOps
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{CloseContext, FlagCloseable, FutureUnlessShutdown}
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.sequencing.protocol.{Batch, ClosedEnvelope}
@@ -22,10 +18,13 @@ import com.digitalasset.canton.synchronizer.block.UninitializedBlockHeight
 import com.digitalasset.canton.synchronizer.block.update.InFlightAggregations
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
 import com.digitalasset.canton.synchronizer.sequencer.*
+import com.digitalasset.canton.synchronizer.sequencer.config.SequencerBatchingConfig
 import com.digitalasset.canton.topology.Member
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.{BytesUnit, EitherTUtil, ErrorUtil, MonadUtil, retry}
+import com.digitalasset.canton.util.*
 import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmptyReturningOps.*
 import com.google.common.annotations.VisibleForTesting
 import com.google.protobuf.ByteString
 
@@ -46,7 +45,6 @@ class UniqueKeyViolationException(message: String) extends RuntimeException(mess
 class InMemorySequencerStore(
     protocolVersion: ProtocolVersion,
     override val sequencerMember: Member,
-    override val blockSequencerMode: Boolean,
     protected val loggerFactory: NamedLoggerFactory,
     protected override val timeouts: ProcessingTimeout,
     override protected val sequencerMetrics: SequencerMetrics,
@@ -55,12 +53,13 @@ class InMemorySequencerStore(
 ) extends SequencerStore
     with FlagCloseable {
 
-  override protected val batchingConfig: BatchingConfig = BatchingConfig()
+  override protected val batchingConfig: SequencerBatchingConfig = SequencerBatchingConfig()
 
   private case class StoredPayload(instanceDiscriminator: UUID, content: ByteString)
 
   private val nextNewMemberId = new AtomicInteger()
   private val memberMap = TrieMap[Member, RegisteredMember]()
+  private val memberOnboardedAt = TrieMap[Member, CantonTimestamp]()
   private val memberPrunedPreviousEventTimestamps: mutable.Map[Member, CantonTimestamp] =
     mutable.Map.empty
   private val payloads = new ConcurrentSkipListMap[CantonTimestamp, StoredPayload]()
@@ -78,18 +77,46 @@ class InMemorySequencerStore(
     // we're running in-memory so we immediately committing to the "store" we have
     EitherTUtil.unitUS
 
-  protected override def registerMemberInternal(member: Member, timestamp: CantonTimestamp)(implicit
+  protected override def registerOnboardingMemberInternal(
+      member: Member,
+      timestamp: CantonTimestamp,
+  )(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[RegisteredMember] =
     FutureUnlessShutdown.pure {
       memberMap
         .getOrElseUpdate(
-          member,
-          RegisteredMember(
-            SequencerMemberId(nextNewMemberId.getAndIncrement()),
-            timestamp,
-            enabled = true,
-          ),
+          member, {
+            memberOnboardedAt.putIfAbsent(member, timestamp).discard
+            RegisteredMember.Onboarding(SequencerMemberId(nextNewMemberId.getAndIncrement()))
+          },
+        )
+    }
+
+  protected override def registerMemberInternal(member: Member, timestamp: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[RegisteredMember] =
+    FutureUnlessShutdown.pure {
+      memberMap
+        .updateWith(member) {
+          case Some(registeredMember) =>
+            registeredMember match {
+              case RegisteredMember.Onboarding(memberId) =>
+                Some(RegisteredMember.Active(memberId, timestamp))
+              case existing =>
+                Some(existing)
+            }
+          case None =>
+            Some(
+              RegisteredMember.Active(
+                SequencerMemberId(nextNewMemberId.getAndIncrement()),
+                timestamp,
+              )
+            )
+        }
+        .getOrElse(
+          // Never happens as long as we return Some(_) above
+          ErrorUtil.invalidState(s"Failed to register member $member")
         )
     }
 
@@ -115,10 +142,22 @@ class InMemorySequencerStore(
     FutureUnlessShutdown.pure(
       memberMap
         .filter { case (_, registeredMember) =>
-          registeredMember.registeredFrom <= registeredAtBeforeInclusive
+          registeredMember.registeredFrom.exists(_ <= registeredAtBeforeInclusive)
         }
         .map { case (member, _) => member }
         .toSet
+    )
+
+  override def onboardingMembersAt(asOf: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Set[Member]] =
+    FutureUnlessShutdown.pure(
+      memberMap.collect {
+        case (member, _: RegisteredMember.Onboarding) => member
+        case (member, RegisteredMember.Active(_, registeredAt))
+            if registeredAt >= asOf && memberOnboardedAt.contains(member) =>
+          member
+      }.toSet
     )
 
   override def savePayloads(
@@ -127,27 +166,12 @@ class InMemorySequencerStore(
   )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SavePayloadsError, Unit] =
-    MonadUtil
-      .sequentialTraverse(payloadsToInsert.toNEF) { case BytesPayload(id, content) =>
-        Option(payloads.putIfAbsent(id.unwrap, StoredPayload(instanceDiscriminator, content)))
-          .flatMap { existingPayload =>
-            // if we found an existing payload it must have a matching instance discriminator
-            if (existingPayload.instanceDiscriminator == instanceDiscriminator) None // no error
-            else {
-              if (blockSequencerMode) {
-                None
-              } else {
-                SavePayloadsError
-                  .ConflictingPayloadId(id, existingPayload.instanceDiscriminator)
-                  .some
-              }
-            }
-          }
-          .toLeft(())
-          .leftWiden[SavePayloadsError]
-          .toEitherT[FutureUnlessShutdown]
+    EitherT.pure[FutureUnlessShutdown, SavePayloadsError](
+      payloadsToInsert.foreach { case BytesPayload(id, content) =>
+        // payloads that already exist are left untouched
+        val _ = payloads.putIfAbsent(id.unwrap, StoredPayload(instanceDiscriminator, content))
       }
-      .void
+    )
 
   override def saveEvents(instanceIndex: Int, eventsToInsert: NonEmpty[Seq[Sequenced[PayloadId]]])(
       implicit traceContext: TraceContext
@@ -271,12 +295,12 @@ class InMemorySequencerStore(
           Option(payloads.get(id.unwrap))
             .map(storedPayload =>
               id -> BytesPayload(id, storedPayload.content)
-                .decodeBatchAndTrim(protocolVersion, member)
+                .decodeBatchAndTrim(member)
             )
             .toList
         case payload: BytesPayload =>
           List(
-            payload.id -> payload.decodeBatchAndTrim(protocolVersion, member)
+            payload.id -> payload.decodeBatchAndTrim(member)
           )
       }.toMap
     )
@@ -292,11 +316,11 @@ class InMemorySequencerStore(
           Option(payloads.get(id.unwrap))
             .map(storedPayload =>
               id -> BytesPayload(id, storedPayload.content)
-                .decodeBatch(protocolVersion)
+                .decodeBatch()
             )
             .toList
         case payload: BytesPayload =>
-          List(payload.id -> payload.decodeBatch(protocolVersion))
+          List(payload.id -> payload.decodeBatch())
       }.toMap
     )
 
@@ -434,13 +458,14 @@ class InMemorySequencerStore(
         lowerBound.get().map { case (timestamp, _) => timestamp }.getOrElse(CantonTimestamp.Epoch),
       now = now,
       members = memberMap.collect {
-        case (member, RegisteredMember(memberId, registeredFrom, enabled))
-            if (registeredFrom <= now) =>
-          SequencerMemberStatus(
+        case (member, registeredMember)
+            if registeredMember.registeredFrom.exists(_ <= now) ||
+              memberOnboardedAt.get(member).exists(_ <= now) =>
+          memberStatusAt(
             member,
-            registeredFrom,
-            lastAcknowledged = acknowledgements.asScala.get(memberId),
-            enabled = enabled,
+            registeredMember,
+            now,
+            acknowledgements.asScala.get(registeredMember.memberId),
           )
       }.toSet,
     )
@@ -455,8 +480,9 @@ class InMemorySequencerStore(
     */
   private def lookupExpectedMember(memberId: SequencerMemberId): Member =
     memberMap
-      .collectFirst { case (member, RegisteredMember(`memberId`, _, _)) =>
-        member
+      .collectFirst {
+        case (member, registeredMember) if registeredMember.memberId == memberId =>
+          member
       }
       .getOrElse(sys.error(s"Member id [$memberId] is not registered"))
 
@@ -465,7 +491,10 @@ class InMemorySequencerStore(
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[Unit] =
     FutureUnlessShutdown.pure {
       val member = lookupExpectedMember(memberId)
-      memberMap.put(member, memberMap(member).copy(enabled = false)).discard
+      val registeredMember = memberMap(member)
+      memberMap
+        .put(member, RegisteredMember.Disabled(memberId, registeredMember.registeredFrom))
+        .discard
     }
 
   /** There can be no other sequencers sharing this storage */
@@ -589,7 +618,7 @@ class InMemorySequencerStore(
             if latestTopologyTimestampCandidate.forall(_ < lowerBound) =>
           topologyLowerBound
         // if no lower bound is set we use the candidate or fall back to the member registration time
-        case _ => Some(latestTopologyTimestampCandidate.getOrElse(registeredMember.registeredFrom))
+        case _ => latestTopologyTimestampCandidate.orElse(registeredMember.registeredFrom)
       }
     }
 

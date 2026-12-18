@@ -10,8 +10,9 @@ import com.daml.metrics.api.testing.InMemoryMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.data.CantonTimestamp
+import org.lfdecentralizedtrust.splice.data.CantonTimestampExtensions.*
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
-import com.digitalasset.canton.logging.SuppressionRule
+import com.digitalasset.canton.logging.{SuppressingLogger, SuppressionRule}
 import com.digitalasset.canton.protocol.LfContractId
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.time.WallClock
@@ -26,7 +27,6 @@ import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider,
 import org.lfdecentralizedtrust.splice.environment.ledger.api.TransactionTreeUpdate
 import org.lfdecentralizedtrust.splice.http.v0.definitions.UpdateHistoryItemV2
 import org.lfdecentralizedtrust.splice.scan.admin.http.{
-  CompactJsonScanHttpEncodings,
   ProtobufJsonScanHttpEncodings,
   ScanHttpEncodings,
 }
@@ -55,7 +55,7 @@ class UpdateHistoryBulkStorageTest
   val bulkStorageTestConfig = ScanStorageConfig(
     dbAcsSnapshotPeriodHours = 1,
     bulkAcsSnapshotPeriodHours = 2,
-    bulkDbReadChunkSize = 500,
+    bulkZstdBlockSize = 2000L,
     bulkZstdFrameSize = 10000L,
     maxFileSize,
     zstdCompressionLevel = 3,
@@ -64,6 +64,7 @@ class UpdateHistoryBulkStorageTest
     updatesPollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
     bftCheckEnabled = false, // bft checks are tested elsewhere
   )
+  override val initialBuckets = Seq("bucket", "bucket2")
 
   "UpdateHistoryBulkStorage" should {
 
@@ -79,10 +80,7 @@ class UpdateHistoryBulkStorageTest
       val toTimestamp =
         CantonTimestamp.tryFromInstant(Instant.ofEpochMilli(segmentFromTimestamp + segmentSize))
 
-      val segment = UpdatesSegment(
-        TimestampWithMigrationId(fromTimestamp, 0),
-        TimestampWithMigrationId(toTimestamp, 0),
-      )
+      val segment = UpdatesSegment(fromTimestamp, toTimestamp)
       val metricsFactory = new InMemoryMetricsFactory
       val probe = UpdateHistorySegmentBulkStorage
         .asSource(
@@ -102,7 +100,7 @@ class UpdateHistoryBulkStorageTest
       clue(
         "Initially, 1000 updates will be ready, but the segment will not be complete, so no output is expected"
       ) {
-        probe.expectNoMessage(20.seconds)
+        assertSegmentNotComplete(loggerFactory)
       }
 
       clue(
@@ -113,6 +111,7 @@ class UpdateHistoryBulkStorageTest
           Seq(
             s"1970-01-01T00:00:00.100Z~1970-01-01T00:00:02.300Z/${e.storageKey("updates", 0)}",
             s"1970-01-01T00:00:00.100Z~1970-01-01T00:00:02.300Z/${e.storageKey("updates", 1)}",
+            s"1970-01-01T00:00:00.100Z~1970-01-01T00:00:02.300Z/${e.storageKey("updates", 2)}",
           )
         )
         val actualKeys = probe.expectNext(20.seconds)
@@ -144,8 +143,8 @@ class UpdateHistoryBulkStorageTest
             )
             .value
             .get()
-        numObjectsFromMetric(ScanStorageConfig.Encoding.CompactJson) shouldBe 2
-        numObjectsFromMetric(ScanStorageConfig.Encoding.ProtobufJson) shouldBe 2
+        numObjectsFromMetric(ScanStorageConfig.Encoding.LedgerApiJson) shouldBe 3
+        numObjectsFromMetric(ScanStorageConfig.Encoding.ProtobufJson) shouldBe 3
       }
 
       clue("Check that the dumped content is correct") {
@@ -164,22 +163,18 @@ class UpdateHistoryBulkStorageTest
             /* We hard-code the expected digests to enforce that the persisted data format does not change.
                These values must not be modified unless there is a conscious decision to change the persisted format,
                with a migration plan for how to apply it consistently across SVs. */
-            val (encodings, expectedDigests): (ScanHttpEncodings, Seq[String]) = encoding match {
-              case ScanStorageConfig.Encoding.CompactJson =>
-                (
-                  new CompactJsonScanHttpEncodings(identity, identity),
-                  Seq(
-                    "MM+DyxPP6UgpAaSCsm99j4ZAtYIK3TIrPmxFyodBrQQ=",
-                    "2oWb5Um18xwnJTMkC4yilyrcsUADYoxtV7toJi29VsI=",
-                  ),
+            val expectedDigests: Seq[String] = encoding match {
+              case ScanStorageConfig.Encoding.LedgerApiJson =>
+                Seq(
+                  "0eImmIjyazFOwY+FTTPTTz3OhIO17/M6lDLHAtIEsK4=",
+                  "7w/7yx+uWqZK8TlolFRUnvEVjNsQNv1LXfS576d4UqA=",
+                  "ZTMI/VrXRZzbrm022fpd42lazU+GW6j/7czNHorI0h8=",
                 )
               case ScanStorageConfig.Encoding.ProtobufJson =>
-                (
-                  ProtobufJsonScanHttpEncodings,
-                  Seq(
-                    "9QrYwnzkSce+GIh82uzY+1JHv4ukYC+llD0Idx1GDio=",
-                    "pCOz8MG6Zoxup4NGnzBx48kFPm582cWn+GxWSZFyq+E=",
-                  ),
+                Seq(
+                  "+MeeOS/qMeEWaqaf0SXscROnVNmCEac2OIcv2z+k6hc=",
+                  "Y9IX/Ku0drtxoYGAdV6t63c+Szpjuz9v0q0/Z9ybWNs=",
+                  "P/Y+o2eY+nl8p5bgxsqsRd6E6fIrZ5H7z4FZNwSRewM=",
                 )
             }
 
@@ -192,17 +187,23 @@ class UpdateHistoryBulkStorageTest
               readUncompressAndDecode(bucketConnection, io.circe.parser.decode[UpdateHistoryItemV2])
             )
             allUpdatesFromS3.length shouldBe segmentUpdates.length
-            allUpdatesFromS3
-              .map(
-                encodings.httpToLapiUpdate
-              ) should contain theSameElementsInOrderAs segmentUpdates
+            allUpdatesFromS3 should contain theSameElementsInOrderAs segmentUpdates.map(
+              ScanHttpEncodings.encodeUpdateV2(_, encoding.damlValueEncoding, ScanHttpEncodings.V1)
+            )
+            // Only protobuf_json is lossless
+            if (encoding == ScanStorageConfig.Encoding.ProtobufJson) {
+              allUpdatesFromS3
+                .map(
+                  ProtobufJsonScanHttpEncodings.httpToLapiUpdate
+                ) should contain theSameElementsInOrderAs segmentUpdates
+            }
             bucketConnection
               .getChecksums(objectKeys.toSeq)
               .futureValue
               .map(_.checksum) should contain theSameElementsInOrderAs expectedDigests
           }
 
-          checkEncoding(ScanStorageConfig.Encoding.CompactJson)
+          checkEncoding(ScanStorageConfig.Encoding.LedgerApiJson)
           checkEncoding(ScanStorageConfig.Encoding.ProtobufJson)
         }
       }
@@ -217,10 +218,7 @@ class UpdateHistoryBulkStorageTest
       val toTimestamp =
         CantonTimestamp.tryFromInstant(Instant.ofEpochMilli(200L))
 
-      val segment = UpdatesSegment(
-        TimestampWithMigrationId(fromTimestamp, 0),
-        TimestampWithMigrationId(toTimestamp, 0),
-      )
+      val segment = UpdatesSegment(fromTimestamp, toTimestamp)
       val metricsFactory = new InMemoryMetricsFactory
 
       loggerFactory.assertEventuallyLogsSeq(SuppressionRule.Level(Level.WARN))(
@@ -251,6 +249,70 @@ class UpdateHistoryBulkStorageTest
 
     }
 
+    "maintain BFT guarantees regardless of DB read chunk size and ingestion rate" in {
+      val bucketConnection1 = new S3BucketConnectionForUnitTests(s3ConfigMock(), loggerFactory)
+      val bucketConnection2 =
+        new S3BucketConnectionForUnitTests(s3ConfigMock("bucket2"), loggerFactory)
+      val initialStoreSize1 = 100
+      val initialStoreSize2 = 10
+      val segmentSize = 160L
+      val segmentFromTimestamp = 0L
+      val fromTimestamp =
+        CantonTimestamp.tryFromInstant(Instant.ofEpochMilli(segmentFromTimestamp))
+      val toTimestamp =
+        CantonTimestamp.tryFromInstant(Instant.ofEpochMilli(segmentFromTimestamp + segmentSize))
+      val segment = UpdatesSegment(fromTimestamp, toTimestamp)
+      val dbReadChunkSize1 = 30
+      val dbReadChunkSize2 = 4
+
+      def completePipeline(
+          initialStoreSize: Int,
+          dbReadChunkSize: Int,
+          connection: S3BucketConnection,
+      ): Seq[String] = {
+        val _appConfig = BulkStorageConfig(
+          updatesPollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
+          bftCheckEnabled = false, // bft checks are tested elsewhere
+          dbReadChunkSize = dbReadChunkSize,
+        )
+
+        val mockStore = new MockUpdateHistoryStore(initialStoreSize, Instant.ofEpochMilli)
+        val probe = UpdateHistorySegmentBulkStorage
+          .asSource(
+            bulkStorageTestConfig,
+            _appConfig,
+            mockStore.store,
+            connection,
+            segment,
+            new HistoryMetrics(new InMemoryMetricsFactory)(MetricsContext.Empty),
+            loggerFactory,
+          )
+          .toMat(TestSink.probe[Seq[String]])(Keep.right)
+          .run()
+
+        probe.request(1)
+        assertSegmentNotComplete(loggerFactory)
+        mockStore.mockIngestion(
+          segmentSize.toInt - initialStoreSize + 2
+        ) // +2 to have another update beyond the segment, so that the source completes
+        val ret = probe.expectNext(20.seconds)
+        probe.expectComplete()
+        ret
+      }
+
+      val objs1 = completePipeline(initialStoreSize1, dbReadChunkSize1, bucketConnection1)
+      val objs2 = completePipeline(initialStoreSize2, dbReadChunkSize2, bucketConnection2)
+
+      // The results interleave objects from both encodings in non-deterministic order, so we should not compare with theSameElementsInOrderAs
+      objs1 should contain theSameElementsAs objs2
+      // getChecksums has parallelism, so we should not compare the checksums with theSameElementsInOrderAs either
+      bucketConnection1
+        .getChecksums(objs1)
+        .futureValue should contain theSameElementsAs bucketConnection2
+        .getChecksums(objs2)
+        .futureValue
+    }
+
     "successfully dump all segments" in {
       val bucketConnection = new S3BucketConnectionForUnitTests(s3ConfigMock(), loggerFactory)
       val initialStoreSize = 2000
@@ -270,7 +332,7 @@ class UpdateHistoryBulkStorageTest
       )
       val kvProvider = mkProvider.futureValue
 
-      def newRetryProviderAndUpdatesBulkStorageService(migrationId: Long) = {
+      def newRetryProviderAndUpdatesBulkStorageService() = {
 
         val retryProvider =
           RetryProvider(loggerFactory, timeouts, FutureSupervisor.Noop, NoOpMetricsFactory)
@@ -281,7 +343,6 @@ class UpdateHistoryBulkStorageTest
           mockStore.store,
           bucketConnection,
           metrics,
-          migrationId,
           loggerFactory,
         )
         val progress = new UpdateHistoryBulkStoragePersistentProgress(
@@ -313,22 +374,14 @@ class UpdateHistoryBulkStorageTest
       def assertLatestSegmentInDb(
           progress: UpdateHistoryBulkStoragePersistentProgress,
           fromHour: Int,
-          fromMigration: Int,
           toHour: Int,
-          toMigration: Int,
       ) = {
         val segment = UpdatesSegment(
-          TimestampWithMigrationId(
-            CantonTimestamp.tryFromInstant(
-              genesisDate.atTime(fromHour, 0).toInstant(ZoneOffset.UTC)
-            ),
-            fromMigration.toLong,
+          CantonTimestamp.tryFromInstant(
+            genesisDate.atTime(fromHour, 0).toInstant(ZoneOffset.UTC)
           ),
-          TimestampWithMigrationId(
-            CantonTimestamp.tryFromInstant(
-              genesisDate.atTime(toHour, 0).toInstant(ZoneOffset.UTC)
-            ),
-            toMigration.toLong,
+          CantonTimestamp.tryFromInstant(
+            genesisDate.atTime(toHour, 0).toInstant(ZoneOffset.UTC)
           ),
         )
         progress.readLatestProcessedSegment.futureValue.value shouldBe segment
@@ -340,15 +393,15 @@ class UpdateHistoryBulkStorageTest
           .toInstant(ZoneOffset.UTC)
           .toEpochMilli * 1000
 
-      val (retryProvider, bulkStorage, svc, progress) =
-        newRetryProviderAndUpdatesBulkStorageService(0L)
+      val (retryProvider, _, svc, progress) =
+        newRetryProviderAndUpdatesBulkStorageService()
       Using.resources(
         svc,
         retryProvider,
       ) { (_, _) =>
         clue("First 2000 events end at 08:07:10, so expecting segments up to 08:00") {
           eventually() {
-            assertLatestSegmentInDb(progress, 6, 0, 8, 0)
+            assertLatestSegmentInDb(progress, 6, 8)
 
             assertLatestSegmentInMetrics(8)
           }
@@ -357,7 +410,7 @@ class UpdateHistoryBulkStorageTest
         clue("Ingest 2000 more updates, up to 13:14, expecting segments up to 12:00") {
           mockStore.mockIngestion(2000)
           eventually() {
-            assertLatestSegmentInDb(progress, 10, 0, 12, 0)
+            assertLatestSegmentInDb(progress, 10, 12)
             assertLatestSegmentInMetrics(12)
           }
 
@@ -368,13 +421,13 @@ class UpdateHistoryBulkStorageTest
       // then start a new one with the new migration and ingest updates in the new migration
 
       mockStore.mockMigration()
-      val (retryProvider1, bulkStorage1, svc1, progress1) =
-        newRetryProviderAndUpdatesBulkStorageService(1L)
+      val (retryProvider1, _, svc1, progress1) =
+        newRetryProviderAndUpdatesBulkStorageService()
       Using.resources(svc1, retryProvider1) { (_, _) =>
         clue("500 more updates in the new migration, up to 15:03") {
           mockStore.mockIngestion(500)
           eventually() {
-            assertLatestSegmentInDb(progress1, 12, 0, 14, 1)
+            assertLatestSegmentInDb(progress1, 12, 14)
             assertLatestSegmentInMetrics(14)
           }
         }
@@ -397,14 +450,8 @@ class UpdateHistoryBulkStorageTest
           Future(
             Some(
               UpdatesSegment(
-                TimestampWithMigrationId(
-                  CantonTimestamp.tryFromInstant(Instant.parse("2015-10-23T00:00:00Z")),
-                  1L,
-                ),
-                TimestampWithMigrationId(
-                  CantonTimestamp.tryFromInstant(Instant.parse("2015-10-24T00:00:00Z")),
-                  1L,
-                ),
+                CantonTimestamp.tryFromInstant(Instant.parse("2015-10-23T00:00:00Z")),
+                CantonTimestamp.tryFromInstant(Instant.parse("2015-10-24T00:00:00Z")),
               )
             )
           )
@@ -428,7 +475,8 @@ class UpdateHistoryBulkStorageTest
         stagingS3Connection = bucketConnection,
         committedS3Connection =
           bucketConnection, // we use the same bucket for staging and committed for this test, as we don't run the commit from staging flow
-        loggerFactory,
+        firstOwnSegmentStart = () => Future.successful(None),
+        loggerFactory = loggerFactory,
       )
 
       def makeObjectKeys(dates: String, prefix: String = "updates"): Seq[String] =
@@ -458,6 +506,44 @@ class UpdateHistoryBulkStorageTest
           bucketConnection.createObject(_)
         })
         .futureValue
+
+      clue(
+        "The first committed segment after a time, and a committed segment's objects in one encoding"
+      ) {
+        def ts(s: String) = CantonTimestamp.tryFromInstant(Instant.parse(s))
+        def seg(from: String, to: String) = UpdatesSegment(ts(from), ts(to))
+        reader.getCommittedSegmentAfter(CantonTimestamp.MinValue).futureValue shouldBe Some(
+          seg("2015-10-20T00:00:00Z", "2015-10-21T00:00:00Z")
+        )
+        reader.getCommittedSegmentAfter(ts("2015-10-21T00:00:00Z")).futureValue shouldBe Some(
+          seg("2015-10-21T00:00:00Z", "2015-10-22T00:00:00Z")
+        )
+        reader.getCommittedSegmentAfter(ts("2015-10-23T12:00:00Z")).futureValue shouldBe Some(
+          seg("2015-10-23T00:00:00Z", "2015-10-24T00:00:00Z")
+        )
+        // The segment 2015-10-24 to 2015-10-25 has objects, but the committed
+        // segment progress has not reached it
+        reader.getCommittedSegmentAfter(ts("2015-10-24T00:00:00Z")).futureValue shouldBe None
+        val protobufJson = ScanStorageConfig.Encoding.ProtobufJson
+        reader
+          .getCommittedUpdateObjectsInSegment(
+            seg("2015-10-21T00:00:00Z", "2015-10-22T00:00:00Z"),
+            protobufJson,
+          )
+          .futureValue should contain theSameElementsAs d21.filter(
+          protobufJson.storageKeyRegex("updates").matches
+        )
+      }
+
+      clue("A listing with more keys than its HardLimit fails") {
+        val ex = bucketConnection
+          .listObjects("2015-10-21", _ => true, HardLimit.tryCreate(d21.size - 1))
+          .failed
+          .futureValue
+        inside(ex) { case e: StatusRuntimeException =>
+          e.getStatus.getCode shouldBe io.grpc.Status.Code.FAILED_PRECONDITION
+        }
+      }
 
       // A wider range than the data
       val res1 = getCommitted("2015-10-10T00:00:00Z", "2015-10-30T00:00:00Z", 20, None).futureValue
@@ -531,14 +617,8 @@ class UpdateHistoryBulkStorageTest
           Future(
             Some(
               UpdatesSegment(
-                TimestampWithMigrationId(
-                  CantonTimestamp.tryFromInstant(Instant.parse("2015-10-26T00:00:00Z")),
-                  1L,
-                ),
-                TimestampWithMigrationId(
-                  CantonTimestamp.tryFromInstant(Instant.parse("2015-10-27T00:00:00Z")),
-                  1L,
-                ),
+                CantonTimestamp.tryFromInstant(Instant.parse("2015-10-26T00:00:00Z")),
+                CantonTimestamp.tryFromInstant(Instant.parse("2015-10-27T00:00:00Z")),
               )
             )
           )
@@ -657,6 +737,13 @@ class UpdateHistoryBulkStorageTest
       loggerFactory,
     ).map(new ScanKeyValueProvider(_, loggerFactory))
   }
+
+  def assertSegmentNotComplete(loggerFactory: SuppressingLogger) =
+    loggerFactory.assertEventuallyLogsSeq_(SuppressionRule.Level(Level.DEBUG))(entries =>
+      forAtLeast(1, entries)(entry =>
+        entry.message should include("we don't know if we're done with the segment")
+      )
+    )
 
   override protected def cleanDb(
       storage: DbStorage

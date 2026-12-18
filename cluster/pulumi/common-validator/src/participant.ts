@@ -5,29 +5,50 @@ import {
   activeVersion,
   Auth0Config,
   auth0UserNameEnvVarSource,
+  BucketConfig,
   ChartValues,
+  checkKeyDownloadForPeriodicBackups,
   ExactNamespace,
   getAdditionalJvmOptions,
   getParticipantKmsHelmResources,
   installSpliceHelmChart,
+  renderPurgeObsoleteTopologyCantonConfig,
   loadYamlFromFile,
   SPLICE_ROOT,
   SpliceCustomResourceOptions,
   spliceConfig,
-  getLedgerApiAudience,
   DecentralizedSynchronizerUpgradeConfig,
+  getClientId,
+  getApiAudience,
 } from '@canton-network/splice-pulumi-common';
 import { ValidatorNodeConfig } from '@canton-network/splice-pulumi-common-validator';
 import { CnChartVersion } from '@canton-network/splice-pulumi-common/src/artifacts';
 import { Output } from '@pulumi/pulumi';
 
+export function checkValidatorKeyDownloadForPeriodicBackups(
+  nodeName: string,
+  validatorConfig: ValidatorNodeConfig,
+  periodicBackupConfig?: BucketConfig
+): void {
+  checkKeyDownloadForPeriodicBackups(nodeName, {
+    usesKms: validatorConfig.kms !== undefined,
+    enableKeyDownload: validatorConfig.participant.enableKeyDownload,
+    periodicBackups: periodicBackupConfig !== undefined,
+  });
+}
+
 export async function installParticipant(
   validatorConfig: ValidatorNodeConfig,
   xns: ExactNamespace,
   auth0Config: Auth0Config,
+  nodeIdentifier: string,
+  // false while the participant restores its identity from a dump: Canton must
+  // not create a fresh one first.
+  enableAutoInit: boolean,
   disableAuth?: boolean,
   version: CnChartVersion = activeVersion,
   defaultPostgres?: postgres.Postgres,
+  extraAdminApiUsers: Array<string> = [],
   customOptions?: SpliceCustomResourceOptions
 ): Promise<{ participantAddress: Output<string> }> {
   const kmsConfig = validatorConfig.kms;
@@ -51,6 +72,12 @@ export async function installParticipant(
       `${SPLICE_ROOT}/apps/app/src/pack/examples/sv-helm/participant-values.yaml`,
       {
         OIDC_AUTHORITY_URL: auth0Config.auth0Domain,
+        OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getApiAudience('ledgerApi', xns.logicalName),
+        OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE: getApiAudience(
+          'participantAdminApi',
+          xns.logicalName
+        ),
+        VALIDATOR_CLIENT_SUB: `${getClientId(auth0Config, 'validator', xns.logicalName)}@clients`,
       }
     ),
     ...loadYamlFromFile(
@@ -60,15 +87,14 @@ export async function installParticipant(
     metrics: {
       enable: true,
     },
+    enableKeyDownload: validatorConfig.participant.enableKeyDownload,
+    enableRepairCommands: validatorConfig.participant.enableRepairCommands,
   };
 
-  const participantValuesWithSpecifiedAud: ChartValues = {
-    ...participantValues,
-    auth: {
-      ...participantValues.auth,
-      targetAudience: getLedgerApiAudience(auth0Config, xns.logicalName),
-    },
-  };
+  const purgeObsoleteTopology = renderPurgeObsoleteTopologyCantonConfig(
+    validatorConfig.participant.purgeObsoleteTopology,
+    'participant'
+  );
 
   const name = 'participant';
   const pgName = `participant_${DecentralizedSynchronizerUpgradeConfig.frozenMigrationId}`;
@@ -77,7 +103,7 @@ export async function installParticipant(
     name,
     'splice-participant',
     {
-      ...participantValuesWithSpecifiedAud,
+      ...participantValues,
       logLevel: validatorConfig.logging?.level,
       apiRequestLogLevel:
         validatorConfig.logging?.cantonApiRequestLogLevel ??
@@ -97,12 +123,25 @@ export async function installParticipant(
       additionalJvmOptions: getAdditionalJvmOptions(
         validatorConfig.participant?.additionalJvmOptions
       ),
-      additionalEnvVars: (participantValuesWithSpecifiedAud.additionalEnvVars ?? []).concat(
-        validatorConfig.participant?.additionalEnvVars ?? []
-      ),
+      nodeIdentifier,
+      enableAutoInit,
+      additionalEnvVars: (participantValues.additionalEnvVars ?? [])
+        .concat(
+          purgeObsoleteTopology !== undefined
+            ? [{ name: 'ADDITIONAL_CONFIG_PURGE_OBSOLETE_TOPOLOGY', value: purgeObsoleteTopology }]
+            : []
+        )
+        .concat(validatorConfig.participant?.additionalEnvVars ?? []),
       enablePostgresMetrics: true,
       resources: validatorConfig.participant.resources,
       disableAuth: disableAuth || false,
+      adminApi: {
+        ...participantValues.adminApi,
+        auth: {
+          ...participantValues.adminApi?.auth,
+          additionalUsers: extraAdminApiUsers,
+        },
+      },
     },
     version,
     {

@@ -9,7 +9,7 @@ repos:
         language: system
         require_serial: true
         entry: "bash -c 'sbt --client \"headerCreate\"' bash"
-        files: '(.*\.daml|.*\.scala|.*\.sh|.*\.py|.*\.tsx|.*\.rst)'
+        files: '\.(daml|scala|sh|py|tsx?|js|rst|mk)$|^cluster/helm/.*\.yaml$'
       - id: scalafmt
         name: scalafmt
         language: system
@@ -62,6 +62,12 @@ repos:
         language: system
         entry: "scripts/actionlint.sh"
         files: '^.github/.*$'
+        pass_filenames: false
+      - id: gha_zizmor
+        name: static check github actions with zizmor
+        language: system
+        entry: "scripts/zizmor.sh"
+        files: '^(.github|gha-scripts/actions)/.*$'
         pass_filenames: false
       - id: check-trailing-whitespace
         name: Check for trailing whitespace

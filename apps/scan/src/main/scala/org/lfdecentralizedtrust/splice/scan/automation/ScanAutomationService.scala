@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.scan.automation
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
   AutomationServiceCompanion,
+  UpdateHistoryPartitionMaintenanceTrigger,
   SpliceAppAutomationService,
   SqlIndexInitializationTrigger,
   TxLogBackfillingTrigger,
@@ -19,7 +20,11 @@ import org.lfdecentralizedtrust.splice.environment.{
 }
 import org.lfdecentralizedtrust.splice.http.HttpClient
 import org.lfdecentralizedtrust.splice.scan.config.ScanAppBackendConfig
-import org.lfdecentralizedtrust.splice.store.{DomainTimeSynchronization, UpdateHistory}
+import org.lfdecentralizedtrust.splice.store.{
+  DomainTimeSynchronization,
+  KeyValueStore,
+  UpdateHistory,
+}
 import org.lfdecentralizedtrust.splice.scan.store.{
   AcsSnapshotStore,
   AppActivityStore,
@@ -27,7 +32,13 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanStore,
 }
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
-import org.lfdecentralizedtrust.splice.scan.store.db.DbScanAppRewardsStore
+import org.lfdecentralizedtrust.splice.scan.store.bulk.{AcsSnapshotSeed, BulkStorageReader}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbScanAppRewardsStore,
+  DbScanVerdictStore,
+  DbVotesStore,
+}
+import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, ScanHistoryStart}
 import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.DbStorage
@@ -55,6 +66,10 @@ class ScanAutomationService(
     svName: String,
     upgradesConfig: UpgradesConfig,
     packageVersionSupport: PackageVersionSupport,
+    historyReadiness: HistoryReadiness,
+    kvStore: KeyValueStore,
+    acsSnapshotSeed: Option[AcsSnapshotSeed],
+    acsSnapshotSeedProgress: AcsSnapshotSeed.Progress,
 )(implicit
     ec: ExecutionContextExecutor,
     mat: Materializer,
@@ -89,7 +104,51 @@ class ScanAutomationService(
       )
     )
 
+  def registerHistoryStartTrigger(historyStart: ScanHistoryStart): Unit =
+    registerTrigger(new ScanHistoryStartTrigger(historyStart, triggerContext))
+
+  def registerVotesStoreTranscodeTrigger(votesStore: DbVotesStore): Unit =
+    registerTrigger(
+      new VotesStoreTranscodeTrigger(
+        votesStore,
+        VotesStoreTranscodeTrigger.DefaultBatchSize,
+        triggerContext,
+      )
+    )
+
+  def registerPruneRewardAccountingTrigger(
+      rewardsReferenceStore: ScanRewardsReferenceStore,
+      verdictStore: DbScanVerdictStore,
+  ): Unit =
+    registerTrigger(
+      new PruneRewardAccountingTrigger(
+        appRewardsStore,
+        rewardsReferenceStore,
+        verdictStore,
+        updateHistory,
+        config.rewardAccountingRetentionPeriod,
+        triggerContext,
+      )
+    )
+
+  def registerPruneUpdateHistoryTrigger(bulkStorage: BulkStorageReader): Unit =
+    registerTrigger(
+      new PruneUpdateHistoryTrigger(
+        updateHistory,
+        bulkStorage,
+        historyReadiness,
+        snapshotStore,
+        triggerContext,
+      )
+    )
+
   registerUpdateHistoryIngestion(updateHistory)
+  registerTrigger(
+    new UpdateHistoryPartitionMaintenanceTrigger(
+      updateHistory,
+      triggerContext,
+    )
+  )
 
   def registerRewardsReferenceStoreIngestion(
       rewardsReferenceStore: ScanRewardsReferenceStore
@@ -128,9 +187,40 @@ class ScanAutomationService(
       snapshotStore,
       updateHistory,
       scanStorageConfigV1,
+      config.perAcsSnapshotTablesEnabled,
+      historyReadiness,
       triggerContext,
     )
   )
+  acsSnapshotSeed.foreach(seed =>
+    registerTrigger(
+      new AcsSnapshotSeedTrigger(
+        snapshotStore,
+        seed,
+        acsSnapshotSeedProgress,
+        historyReadiness,
+        triggerContext,
+      )
+    )
+  )
+  if (config.perAcsSnapshotTablesEnabled) {
+    registerTrigger(
+      new AcsSnapshotIndexTrigger(
+        snapshotStore,
+        triggerContext,
+      )
+    )
+  }
+  if (config.pruning.snapshots.enabled) {
+    registerTrigger(
+      new PruneAcsSnapshotsTrigger(
+        snapshotStore,
+        scanStorageConfigV1,
+        kvStore,
+        triggerContext,
+      )
+    )
+  }
   // The acs snapshot backfilling trigger should not attempt to backfill snapshots unless the
   // backfilling UpdateHistory is fully enabled and complete.
   if (config.updateHistoryBackfillEnabled && config.updateHistoryBackfillImportUpdatesEnabled) {
@@ -139,15 +229,6 @@ class ScanAutomationService(
         snapshotStore,
         updateHistory,
         scanStorageConfigV1,
-        triggerContext,
-      )
-    )
-  }
-  if (config.updateHistoryBackfillImportUpdatesEnabled) {
-    registerTrigger(
-      new DeleteCorruptAcsSnapshotTrigger(
-        snapshotStore,
-        updateHistory,
         triggerContext,
       )
     )

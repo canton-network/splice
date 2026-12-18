@@ -28,6 +28,7 @@ import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
 import com.digitalasset.canton.topology.store.TimeQuery.HeadState
+import com.digitalasset.canton.topology.PartyId
 import monocle.macros.syntax.lens.*
 import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.AmuletRules_SetConfig
@@ -131,16 +132,29 @@ class AppUpgradeIntegrationTest
           ).foreach { case (conf, apps) =>
             val version = getBaseVersion()
             val bundledConfig = getConfigFileFromBundle(version, conf)
-            val suffix = apps
-              .map(app =>
-                s"canton.$app.storage.config.properties.databaseName = ${conf.replace("-", "").toLowerCase}"
+            val dbSuffix = apps
+              .flatMap(app =>
+                Seq(
+                  s"canton.$app.storage.config.properties.databaseName = ${conf.replace("-", "").toLowerCase}"
+                )
               )
-              .mkString("\n")
+            // Like ConfigTransforms.useDecentralizedSynchronizerSplitwell for the upgraded apps,
+            // run splitwell on the global synchronizer also on the base version.
+            val splitwellSuffix =
+              if (conf == "bobSplitwellValidators")
+                Seq(
+                  """canton.splitwell-apps.providerSplitwellBackend.domains.splitwell.preferred.alias = "global"""",
+                  "canton.splitwell-apps.providerSplitwellBackend.domains.splitwell.others = []",
+                  "canton.validator-apps.bobValidator.domains.extra = []",
+                  "canton.validator-apps.splitwellValidator.domains.extra = []",
+                )
+              else Seq.empty
+            val suffix = (dbSuffix ++ splitwellSuffix).mkString("\n")
             val inputConfig = generateConfig(bundledConfig, version, testId, Some(suffix))
             spliceProcs.startBundledSplice(conf, inputConfig)
           }
 
-          eventually(5.minute) {
+          eventually(10.minutes) {
             Seq("sv1", "sv2", "sv3").foreach(sv => {
               sv_client(s"${sv}Client").httpHealth.successOption.exists(_.active) should be(
                 true
@@ -209,7 +223,7 @@ class AppUpgradeIntegrationTest
             p2pTransfer(
               bobValidatorWalletClient,
               sv1WalletClient,
-              sv1Client.getDsoInfo().svParty,
+              PartyId.tryFromProtoPrimitive(sv1WalletClient.userStatus().party),
               501,
             )
             sv1WalletClient.balance().unlockedQty should be > BigDecimal(400)
@@ -253,6 +267,7 @@ class AppUpgradeIntegrationTest
             amuletConfig.developmentFundManagerBlacklist,
             amuletConfig.minDevelopmentFundMintingDelay,
             amuletConfig.amuletSwitchOverTimes,
+            amuletConfig.governanceLockConfig,
           )
           val upgradeAction = new ARC_AmuletRules(
             new CRARC_SetConfig(
@@ -301,7 +316,8 @@ class AppUpgradeIntegrationTest
           )
 
           clue("SVs have vetted new dso governance version") {
-            eventually() {
+            // SVs first upload all DARs of the new package config before vetting them, which can take more than 20s.
+            eventually(60.seconds) {
               // dso party vetting only changes once all SVs vetted the package.
               val preferredPackages =
                 sv1Backend.participantClientWithAdminToken.ledger_api.interactive_submission
@@ -625,7 +641,6 @@ object AppUpgradeIntegrationTest {
     val result = Process(
       Seq("bash", "-c", cmd),
       None,
-      // TODO(DACH-NY/canton-network-node#10595): consider reading these from config files:
       "SV1_URL" -> "http://127.0.0.1:5114",
       "SV1_SCAN_URL" -> "http://127.0.0.1:5012",
       "SV2_SCAN_URL" -> "http://127.0.0.1:5112",

@@ -10,6 +10,7 @@ import org.lfdecentralizedtrust.splice.auth.AuthUtil
 import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.util.{FrontendLoginUtil, WalletFrontendTestUtil}
+import com.digitalasset.canton.config.Confidential
 import com.digitalasset.canton.http.json.v2.JsStateServiceCodecs.*
 import com.digitalasset.canton.version.ProtocolVersion
 import com.daml.ledger.api.v2.state_service.GetConnectedSynchronizersResponse
@@ -99,7 +100,7 @@ class LocalNetFrontendIntegrationTest
       withFrontEnd("frontend") { implicit webDriver =>
         actAndCheck(
           "Open the Scan UI",
-          go to "scan.localhost:4000",
+          go to "http://scan.localhost:4000",
         )(
           "Open rounds should be listed",
           _ => findAll(className("open-mining-round-row")) should have length 2,
@@ -191,7 +192,7 @@ class LocalNetFrontendIntegrationTest
   }
 
   "localnet supports configurable protocol versions" in { implicit env =>
-    withLocalNet(Seq("-u", "-p", "35")) { implicit env =>
+    withLocalNet(Seq("-p", "37")) { implicit env =>
       val appProviderParticipant =
         env.participants.remote
           .find(_.name == "app-provider")
@@ -200,13 +201,13 @@ class LocalNetFrontendIntegrationTest
       val participantClient = new ParticipantClientReference(
         env,
         appProviderParticipant.name,
-        appProviderParticipant.config.copy(token = Some(token)),
+        appProviderParticipant.config.copy(token = Some(Confidential(token))),
       )
       participantClient.synchronizers
         .list_connected()
         .loneElement
         .physicalSynchronizerId
-        .protocolVersion shouldBe ProtocolVersion.v35
+        .protocolVersion shouldBe ProtocolVersion.v37
     }
   }
 }

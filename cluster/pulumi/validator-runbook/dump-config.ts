@@ -8,18 +8,21 @@ import {
   NamespacedAuth0Configs,
 } from '@canton-network/splice-pulumi-common';
 
-import { SecretsFixtureMap, initDumpConfig } from '../common/src/dump-config-common';
+import {
+  SecretsFixtureMap,
+  dummyAudiences,
+  initDumpConfig,
+  withDumpConfigStack,
+} from '../common/src/dump-config-common';
 
 async function main() {
   await initDumpConfig();
+  const validatorName = 'validator-runbook';
   // eslint-disable-next-line no-process-env
-  process.env.SPLICE_VALIDATOR_RUNBOOK_VALIDATOR_NAME = 'validator-runbook';
+  process.env.SPLICE_VALIDATOR_RUNBOOK_VALIDATOR_NAME = validatorName;
   const installNode = await import('./src/installNode');
   const namespaceAuth0Cfg: Auth0NamespaceConfig = {
-    audiences: {
-      ledgerApi: 'https://ledger_api.example.com',
-      validatorApi: 'https://validator.example.com/api',
-    },
+    audiences: dummyAudiences,
     backendClientIds: {
       validator: 'validator-client-id',
     },
@@ -36,17 +39,17 @@ async function main() {
     auth0Domain: 'auth0Domain',
     auth0MgtClientId: 'auth0MgtClientId',
     auth0MgtClientSecret: 'auth0MgtClientSecret',
-    fixedTokenCacheName: 'fixedTokenCacheName',
   };
   const secrets = new SecretsFixtureMap();
 
-  await installNode.installNode({
-    getSecrets: () => Promise.resolve(secrets),
-    getClientAccessToken: (clientId: string, clientSecret: string, audience: string) =>
-      Promise.resolve('access_token'),
-    getCfg: () => auth0Cfg,
-    reuseNamespaceConfig: (fromNamespace: string, toNamespace: string) => {},
-  });
+  await withDumpConfigStack(validatorName, () =>
+    installNode.installNode({
+      getSecrets: () => Promise.resolve(secrets),
+      getClientFixedToken: (clientId: string, clientSecret: string, audience: string) =>
+        Promise.resolve('access_token'),
+      getCfg: () => auth0Cfg,
+    })
+  );
 }
 
 main().catch(e => {

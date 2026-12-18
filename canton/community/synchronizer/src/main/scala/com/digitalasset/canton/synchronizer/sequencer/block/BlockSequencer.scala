@@ -25,8 +25,10 @@ import com.digitalasset.canton.data.{CantonTimestamp, SynchronizerSuccessor}
 import com.digitalasset.canton.error.{CantonBaseError, FatalError}
 import com.digitalasset.canton.health.HealthComponent
 import com.digitalasset.canton.lifecycle.*
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.networking.grpc.ClientChannelParams
+import com.digitalasset.canton.protocol.SynchronizerLimits
 import com.digitalasset.canton.protocol.messages.{
   EncryptedViewMessage,
   LsuSequencingTestMessage,
@@ -42,7 +44,7 @@ import com.digitalasset.canton.sequencing.client.{
 }
 import com.digitalasset.canton.sequencing.protocol.*
 import com.digitalasset.canton.sequencing.protocol.SequencerErrors.{
-  AggregateSubmissionAlreadySentV2,
+  AggregateSubmissionAlreadySent,
   AggregateSubmissionInvalidRule,
   Overloaded,
   SubmissionRequestRefused,
@@ -60,12 +62,12 @@ import com.digitalasset.canton.sequencing.traffic.{
 }
 import com.digitalasset.canton.sequencing.{GroupAddressResolver, GrpcSequencerConnection}
 import com.digitalasset.canton.serialization.HasCryptographicEvidence
+import com.digitalasset.canton.synchronizer.block.BlockSequencerStateManagerBase
 import com.digitalasset.canton.synchronizer.block.data.SequencerBlockStore
 import com.digitalasset.canton.synchronizer.block.update.{
   BlockProcessingParameters,
   BlockUpdateGeneratorImpl,
 }
-import com.digitalasset.canton.synchronizer.block.{BlockSequencerStateManagerBase, RawLedgerBlock}
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
 import com.digitalasset.canton.synchronizer.sequencer.*
 import com.digitalasset.canton.synchronizer.sequencer.PruningError.UnsafePruningPoint
@@ -82,7 +84,12 @@ import com.digitalasset.canton.synchronizer.sequencer.errors.SequencerError.{
   MissingSynchronizerPredecessor,
   SequencerPastUpgradeTime,
 }
-import com.digitalasset.canton.synchronizer.sequencer.store.{PayloadId, SequencerStore}
+import com.digitalasset.canton.synchronizer.sequencer.store.{
+  MemberLifeCycleStatus,
+  PayloadId,
+  SequencerMemberId,
+  SequencerStore,
+}
 import com.digitalasset.canton.synchronizer.sequencer.traffic.TimestampSelector.*
 import com.digitalasset.canton.synchronizer.sequencer.traffic.{
   LsuTrafficState,
@@ -90,6 +97,7 @@ import com.digitalasset.canton.synchronizer.sequencer.traffic.{
   SequencerRateLimitManager,
   SequencerTrafficStatus,
 }
+import com.digitalasset.canton.synchronizer.sequencing.traffic.TrafficPurchasedManager
 import com.digitalasset.canton.synchronizer.sequencing.traffic.store.TrafficPurchasedStore
 import com.digitalasset.canton.time.{Clock, SynchronizerTimeTracker}
 import com.digitalasset.canton.topology.*
@@ -103,6 +111,7 @@ import com.digitalasset.canton.tracing.{TraceContext, Traced}
 import com.digitalasset.canton.util.EitherTUtil.condUnitET
 import com.digitalasset.canton.util.FutureUnlessShutdownUtil.doNotAwaitUnlessShutdown
 import com.digitalasset.canton.util.retry.{AllExceptionRetryPolicy, Backoff, Pause}
+import com.digitalasset.canton.util.signalling.LocalEventSignaller
 import com.digitalasset.canton.util.{
   EitherTUtil,
   FutureUnlessShutdownUtil,
@@ -110,7 +119,6 @@ import com.digitalasset.canton.util.{
   PekkoUtil,
   SimpleExecutionQueue,
 }
-import com.digitalasset.canton.version.ProtocolVersion
 import com.digitalasset.canton.{RichGeneratedMessage, SequencerAlias}
 import io.grpc.ServerServiceDefinition
 import io.opentelemetry.api.trace.Tracer
@@ -137,7 +145,6 @@ class BlockSequencer(
     store: SequencerBlockStore,
     dbSequencerStore: SequencerStore,
     blockSequencerConfig: BlockSequencerConfig,
-    producePostOrderingTopologyTicks: Boolean,
     trafficPurchasedStore: TrafficPurchasedStore,
     storage: Storage,
     futureSupervisor: FutureSupervisor,
@@ -157,24 +164,21 @@ class BlockSequencer(
       SequencerWriterStoreFactory.singleInstance,
       dbSequencerStore,
       blockSequencerConfig.toDatabaseSequencerConfig,
-      None,
       TotalNodeCountValues.SingleSequencerTotalNodeCount,
-      new LocalSequencerStateEventSignaller(
+      new LocalEventSignaller[SequencerMemberId, Unit](
+        "member",
         parameters.processingTimeouts,
         loggerFactory,
       ),
       None,
-      None,
       parameters.processingTimeouts,
       storage,
-      None,
       health,
       clock,
       sequencerId,
       cryptoApi,
       metrics,
       loggerFactory,
-      blockSequencerMode = true,
       blockProcessingParameters.lsuSequencingBounds,
       parameters.drSequencingTimeUpperBound,
       rateLimitManagerO = Some(blockRateLimitManager),
@@ -309,7 +313,6 @@ class BlockSequencer(
       blockRateLimitManager,
       drSequencingTimeUpperBound = parameters.drSequencingTimeUpperBound,
       getAnnouncedLsu = announcedLsu.get(),
-      producePostOrderingTopologyTicks = producePostOrderingTopologyTicks,
       consistencyChecks = parameters.enableAdditionalConsistencyChecks,
       parameters = blockProcessingParameters,
       metrics = metrics,
@@ -331,7 +334,7 @@ class BlockSequencer(
         }
       }
 
-    val driverSource = {
+    val blockOrdererSource = {
       val step1 = Source
         .futureSource(runtimeReady.unwrap.map {
           case UnlessShutdown.AbortedDueToShutdown =>
@@ -365,7 +368,7 @@ class BlockSequencer(
         }
     }
     PekkoUtil.runSupervised(
-      driverSource.toMat(Sink.ignore)(Keep.both),
+      blockOrdererSource.toMat(Sink.ignore)(Keep.both),
       errorLogMessagePrefix = "Fatally failed to handle state changes",
     )
   }
@@ -404,9 +407,7 @@ class BlockSequencer(
         // intermediate topology change is impossible here (will need to communicate with the BlockUpdateGenerator).
         // If topologyTimestamp happens to be ahead of current topology's timestamp we grab the latter
         // to prevent a deadlock.
-        val topologyTimestamp = cryptoApi.approximateTimestamp.min(
-          submission.topologyTimestamp.getOrElse(CantonTimestamp.MaxValue)
-        )
+        val topologyTimestamp = cryptoApi.approximateTimestamp
         for {
           snapshot <- EitherT.right(cryptoApi.snapshot(topologyTimestamp))
           synchronizerParameters <- EitherT(
@@ -529,7 +530,7 @@ class BlockSequencer(
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SequencerDeliverError, Unit] =
     submission
-      .aggregationId(cryptoApi.pureCrypto)
+      .aggregationId(cryptoApi.pureCrypto, protocolVersion)
       .leftMap { err =>
         AggregateSubmissionInvalidRule.apply(
           s"Failed to compute aggregation ID for submission with id ${submission.messageId}: $err"
@@ -541,18 +542,14 @@ class BlockSequencer(
             // We can check if the aggregation has already been delivered by looking at the head
             // state. If the delivered at is not yet cached (after a crash) we just allow the submission
             // to go through for simplicity.
-            protocolVersion < ProtocolVersion.v35 || // never reject for pv34
-              (protocolVersion == ProtocolVersion.v35 && // if pv35, only check if sender code is the set of codes
-                !parameters.enableRejectDeliveredAggregationsOnPv35
-                  .contains(submission.sender.code.threeLetterId.str)) ||
-              !stateManager.getProcessingHeadState.inFlightAggregations.byId
-                .get(aggregationId)
-                .exists(_.cachedDeliveredAt.exists(_.nonEmpty)),
+            !stateManager.getProcessingHeadState.inFlightAggregations.byId
+              .get(aggregationId)
+              .exists(_.cachedDeliveredAt.exists(_.nonEmpty)),
             (), {
               val str =
                 s"Not accepting submission as aggregation ID $aggregationId is already marked as delivered"
               logger.debug(str)
-              AggregateSubmissionAlreadySentV2.apply(str)
+              AggregateSubmissionAlreadySent(str)
             },
           )
         case None => Right(())
@@ -590,7 +587,6 @@ class BlockSequencer(
       maxSequencingTime,
       _,
       _,
-      _,
     ) = submission
 
     val maybeDelayedProcessingMessage =
@@ -622,7 +618,6 @@ class BlockSequencer(
           _ <- rejectSubmissionsIfOverloaded(submission)
           _ <- validateMaxSequencingTime(submission)
           _ <- validateAggregationAlreadyDelivered(submission)
-          // TODO(#19476): Why we don't check group recipients here?
           approximateSnapshot <- EitherT.liftF(
             cryptoApi.currentSnapshotApproximation
           )
@@ -685,14 +680,19 @@ class BlockSequencer(
     logger.debug(s"Request for member ${req.member} to acknowledge timestamp ${req.timestamp}")
     for {
       _ <- EitherTUtil.toFutureUnlessShutdown(
-        rejectAcknowledgementIfOverloaded().leftMap(_.asGrpcError)
+        rejectAcknowledgementIfOverloaded().leftMap(_.toGrpcError)
       )
 
       waitForAcknowledgementF = stateManager.waitForAcknowledgementToComplete(
         req.member,
         req.timestamp,
       )
-      _ <- FutureUnlessShutdown.outcomeF(blockOrderer.acknowledge(signedAcknowledgeRequest))
+      _ <- EitherTUtil.toFutureUnlessShutdown(
+        blockOrderer
+          .acknowledge(signedAcknowledgeRequest)
+          .leftMap(_.toGrpcError)
+          .mapK(FutureUnlessShutdown.outcomeK)
+      )
       _ <- FutureUnlessShutdown.outcomeF(waitForAcknowledgementF)
     } yield ()
   }
@@ -780,8 +780,8 @@ class BlockSequencer(
           batch,
           trafficParams.readVsWriteScalingFactor,
           groupToMembers,
-          protocolVersion,
           trafficParams.baseEventCost,
+          protocolVersion,
         )
       } yield eventCost
     }
@@ -791,11 +791,12 @@ class BlockSequencer(
     def buildEnvelopeTrafficSummary(
         eventCostDetails: EventCostCalculator.EventCostDetails,
         sequencingTimestamp: CantonTimestamp,
+        synchronizerLimits: SynchronizerLimits,
     ): Seq[EnvelopeTrafficSummary] =
       eventCostDetails.envelopes.toSeq
         .map { case (closedEnvelope, costDetails) =>
           val viewHashes = closedEnvelope
-            .toOpenEnvelope(cryptoApi.pureCrypto, protocolVersion)
+            .toOpenEnvelope(cryptoApi.pureCrypto, synchronizerLimits, protocolVersion)
             .map { openEnvelope =>
               openEnvelope.protocolMessage match {
                 // For encrypted view messages, extract the view hash
@@ -821,13 +822,17 @@ class BlockSequencer(
         batch: Batch[ClosedEnvelope],
         sequencingTimestamp: CantonTimestamp,
     ): EitherT[FutureUnlessShutdown, TrafficControlError, TrafficSummary] =
-      computeDetailedEventCostForBatch(batch, sequencingTimestamp).map { eventCostDetails =>
-        TrafficSummary(
-          sequencingTime = Some(sequencingTimestamp.toProtoTimestamp),
-          totalTrafficCost = eventCostDetails.eventCost.value,
-          envelopes = buildEnvelopeTrafficSummary(eventCostDetails, sequencingTimestamp),
-        )
-      }
+      for {
+        eventCostDetails <- computeDetailedEventCostForBatch(batch, sequencingTimestamp)
+      } yield TrafficSummary(
+        sequencingTime = Some(sequencingTimestamp.toProtoTimestamp),
+        totalTrafficCost = eventCostDetails.eventCost.value,
+        envelopes = buildEnvelopeTrafficSummary(
+          eventCostDetails,
+          sequencingTimestamp,
+          cryptoApi.ips.getSynchronizerLimits,
+        ),
+      )
 
     for {
       _ <- EitherTUtil.condUnitET[FutureUnlessShutdown](
@@ -1149,8 +1154,24 @@ class BlockSequencer(
           s"The provided serial value $serial is too low. Latest serial used by this member is $maxSerialO"
         ),
       )
+      registeredMemberO <- EitherT.liftF(dbSequencerStore.lookupMember(member))
+      // Traffic can only be pre-purchased for a member that is not yet registered from PV37 onwards:
+      // below that, an `Onboarding` member cannot be represented in the v30 sequencer snapshot and would
+      // be silently turned into a disabled member when onboarding a new sequencer.
+      _ <- EitherTUtil.condUnitET[FutureUnlessShutdown](
+        registeredMemberO.isDefined || TrafficPurchasedManager.isPrePurchaseSupported(
+          protocolVersion
+        ),
+        TrafficControlErrors.TrafficPurchasedRequestAsyncSendFailed
+          .Error(
+            s"""Traffic was purchased for a member that is not registered on the synchronizer, " +
+               |which is only supported from protocol version 37 onwards.""".stripMargin
+          ): TrafficControlError,
+      )
+      isActive = registeredMemberO.exists(_.status == MemberLifeCycleStatus.Active)
       _ <- trafficPurchasedSubmissionHandler.sendTrafficPurchasedRequest(
         member,
+        isActive,
         serial,
         totalTrafficPurchased,
         sequencerClient,
@@ -1160,7 +1181,11 @@ class BlockSequencer(
     } yield ()
 
   @nowarn("cat=deprecation")
-  override def trafficStatus(requestedMembers: Seq[Member], selector: TimestampSelector)(implicit
+  override def trafficStatus(
+      requestedMembers: Seq[Member],
+      selector: TimestampSelector,
+      includeOnboardingMembers: Boolean,
+  )(implicit
       traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, TrafficControlError, SequencerTrafficStatus] =
     for {
@@ -1169,18 +1194,19 @@ class BlockSequencer(
         TrafficControlErrors.LsuTrafficNotInitialized.Error(),
       )
       topologySnapshot <- EitherT.right(cryptoApi.currentSnapshotApproximation)
-      members <- EitherT.right(
-        if (requestedMembers.isEmpty) {
-          // If requestedMembers is not set get the traffic states of all known members
-          topologySnapshot.ipsSnapshot.knownMembers()
-        } else {
-          topologySnapshot.ipsSnapshot
-            .knownMembers()
-            .map { registered =>
-              requestedMembers.toSet.intersect(registered)
-            }
-        }
+      requested = requestedMembers.toSet
+      known <- EitherT.right(topologySnapshot.ipsSnapshot.knownMembers())
+      // Members that traffic was purchased for ahead of their registration are not known in
+      // topology yet. They are only looked up on request, and not when all requested members are
+      // known, so that polling the state of known members does not query the database.
+      onboarding <- EitherT.right(
+        if (includeOnboardingMembers && !(requested.nonEmpty && requested.subsetOf(known)))
+          dbSequencerStore.onboardingMembersAt(topologySnapshot.ipsSnapshot.timestamp)
+        else FutureUnlessShutdown.pure(Set.empty[Member])
       )
+      eligible = known ++ onboarding
+      // If requestedMembers is not set get the traffic states of all eligible members
+      members = if (requested.isEmpty) eligible else requested.intersect(eligible)
       trafficState <- EitherT.right(trafficStatesForMembers(members, selector))
     } yield SequencerTrafficStatus(trafficState)
 
@@ -1294,7 +1320,7 @@ class BlockSequencer(
         }
 
       case Right(bootstrapInfo) =>
-        if (bootstrapInfo.psid != successorPsid) {
+        if (bootstrapInfo.psid.opaque != successorPsid) {
           logger.warn(
             s"Error when contacting successor: expecting psid to be $successorPsid but found ${bootstrapInfo.psid}"
           )
@@ -1428,14 +1454,24 @@ class BlockSequencer(
           latestSequencerEventTimestamp,
         )
       )
+      // Traffic purchased for a member that is not registered yet registers that member when it is
+      // processed, so we also await the processing of the traffic purchased entries.
+      _ <- EitherT.right[LsuSequencerError](
+        latestSequencerEventTimestamp.fold(FutureUnlessShutdown.unit)(
+          blockRateLimitManager.trafficPurchasedManager.awaitUpdatesUntil
+        )
+      )
       // - All checks passed
-      // - Get all members known at the upgrade time
-      allMembers <- EitherT.right[LsuSequencerError](
-        dbSequencerStore.allRegisteredMembers(registeredAtBeforeInclusive = ts)
+      // - Get all members present at the upgrade time, with their status at that time
+      status <- EitherT.right[LsuSequencerError](dbSequencerStore.status(ts))
+      // Registered members are only kept if they are still known in the topology.
+      knownRegisteredMembers <- EitherT.right[LsuSequencerError](
+        snapshot.ipsSnapshot.areMembersKnown(status.registeredMembers)
       )
-      allKnownMembers <- EitherT.right[LsuSequencerError](
-        snapshot.ipsSnapshot.areMembersKnown(allMembers)
-      )
+      // Members for which traffic was purchased before their registration are not part of the
+      // topology yet, so they are all kept. This does not depend on whether the member has been
+      // disabled, as that is local to this sequencer whereas the traffic purchased is not.
+      allKnownMembers = knownRegisteredMembers ++ status.unregisteredMembers
       // - Get traffic states at the upgrade time for all members
       consumedRecordsPerMember <- EitherT.right[LsuSequencerError](
         blockRateLimitManager.trafficConsumedStore
@@ -1535,7 +1571,7 @@ class BlockSequencer(
           missingMembers = allMembers.diff(state.membersTraffic.keySet)
           _ <- EitherTUtil.condUnitET[FutureUnlessShutdown](
             // We expect all members mentioned in topology to have a traffic record.
-            // Some may have been offboarded or disabled, so the provided state may contain more members.
+            // The provided state may contain more members: those that are not registered yet.
             missingMembers.isEmpty,
             InvalidTrafficState.Error(
               s"The provided traffic states must contain traffic state for all members known in topology at the upgrade time $upgradeTime, missing members: $missingMembers"
@@ -1552,12 +1588,17 @@ class BlockSequencer(
           membersTraffic = state.membersTraffic.toList.sortBy { case (_, state) => state.timestamp }
           _ <- EitherT.right(
             blockRateLimitManager.trafficConsumedStore.store(
-              membersTraffic.map { case (member, trafficState) =>
-                val trafficConsumed = trafficState.toTrafficConsumed(member)
-                logger.debug(
-                  s"Setting LSU traffic consumed for member $member to $trafficConsumed"
-                )
-                trafficConsumed
+              // Traffic consumed can only be stored for registered members. The other members of the
+              // provided state had traffic purchased for them on the predecessor before their
+              // registration: only their traffic purchased is transferred below, which registers
+              // them as onboarding members.
+              membersTraffic.collect {
+                case (member, trafficState) if allMembers.contains(member) =>
+                  val trafficConsumed = trafficState.toTrafficConsumed(member)
+                  logger.debug(
+                    s"Setting LSU traffic consumed for member $member to $trafficConsumed"
+                  )
+                  trafficConsumed
               }
             )
           )
@@ -1594,14 +1635,18 @@ class BlockSequencer(
   }
 
   override def getThroughputCap(
-      requestType: SubmissionRequestType
-  ): Option[BlockSequencerConfig.IndividualThroughputCapConfig] =
-    throughputCap.getCap(requestType)
+      name: String
+  ): Option[BlockSequencerConfig.ThroughputCapByMessageTypeConfig] =
+    throughputCap.getCap(name)
+
+  override def listThroughputCaps
+      : Map[String, BlockSequencerConfig.ThroughputCapByMessageTypeConfig] =
+    throughputCap.getCaps
 
   override def setThroughputCap(
-      requestType: SubmissionRequestType,
-      config: Option[BlockSequencerConfig.IndividualThroughputCapConfig],
-  )(implicit traceContext: TraceContext): Unit = throughputCap.replaceCap(requestType, config)
+      name: String,
+      config: Option[BlockSequencerConfig.ThroughputCapByMessageTypeConfig],
+  )(implicit traceContext: TraceContext): Unit = throughputCap.replaceCap(name, config)
 
   override def performLsuSequencingTest(mediatorGroupRecipient: MediatorGroupRecipient)(implicit
       traceContext: TraceContext
@@ -1638,13 +1683,17 @@ class BlockSequencer(
           )
       )
 
-      content = LsuSequencingTestMessageContent.create(psid = cryptoApi.psid, sender = sequencerId)
+      content = LsuSequencingTestMessageContent.create(
+        psid = cryptoApi.psid,
+        sender = sequencerId,
+        protocolVersion = protocolVersion,
+      )
       signedContent <- sign(syncCryptoApi, HashPurpose.LsuSequencingTestMessageContent, content)
 
       batch = Batch.of(
         protocolVersion,
         (
-          LsuSequencingTestMessage(signedContent.content, signedContent.signature),
+          LsuSequencingTestMessage(signedContent.content, signedContent.signature, protocolVersion),
           Recipients.cc(mediatorGroupRecipient),
         ),
       )
@@ -1661,7 +1710,6 @@ class BlockSequencer(
           messageId,
           Batch.closeEnvelopes(batch),
           maxSequencingTime = CantonTimestamp.MaxValue,
-          topologyTimestamp = None,
           aggregationRule = None,
           submissionCost = None, // sequencer is the sender
           SubmissionRequest.protocolVersionRepresentativeFor(protocolVersion),

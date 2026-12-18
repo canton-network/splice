@@ -225,11 +225,17 @@ paths:
                 "$ref": "#/components/schemas/ListTransferPreapprovalsResponse"
 
   /v0/admin/external-party/topology/generate:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [ validator ]
       x-jvm-package: validator_admin
       operationId: "generateExternalPartyTopology"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Only supports a single Ed25519 signing key.
+        Allocate external parties through the Ledger API's `PartyManagementService` instead
+        (`GenerateExternalPartyTopology` and `AllocateExternalParty`).
+
         Creates a root namespace topology transaction, which will create the party and sets the public key
         controlling the party namespace,
         a party to participant mapping topology transaction, which hosts the party on the participant with Confirmation rights,
@@ -255,11 +261,17 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/topology/submit:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [ validator ]
       x-jvm-package: validator_admin
       operationId: "submitExternalPartyTopology"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Only supports a single Ed25519 signing key.
+        Allocate external parties through the Ledger API's `PartyManagementService` instead
+        (`GenerateExternalPartyTopology` and `AllocateExternalParty`).
+
         Constructs a SignedTopologyTransaction and writes the topology transactions to the authorized store.
         The input will consist of the unchanged topology transaction and the signed hash from the /v0/external-party-topology/generate endpoint
       security:
@@ -286,9 +298,11 @@ paths:
       x-jvm-package: validator_admin
       operationId: "createExternalPartySetupProposal"
       description: |
-        Create the ExternalPartySetupProposal contract as the validator operator
-        which then has to be accepted by the external party using /v0/admin/external-party/setup-proposal/prepare-accept
-        and /v0/admin/external-party/setup-proposal/submit-accept
+        Create the ExternalPartySetupProposal contract as the validator operator.
+        The validator operator pays the fee for the transfer preapproval.
+        The external party then accepts it by exercising the `ExternalPartySetupProposal_Accept` choice,
+        through an interactive submission (prepare and execute) on the Ledger API.
+        This creates a `TransferPreapproval` and a `ValidatorRight` for the external party.
       security:
         - adminAuth: []
       requestBody:
@@ -329,11 +343,16 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/setup-proposal/prepare-accept:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [validator]
       x-jvm-package: validator_admin
       operationId: "prepareAcceptExternalPartySetupProposal"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Instead, accept the proposal by preparing and executing
+        the `ExternalPartySetupProposal_Accept` choice through an interactive submission on the Ledger API.
+
         Given a contract id of an ExternalPartySetupProposal, prepare the transaction
         to accept it such that it can be signed externally and then submitted using
         /v0/admin/external-party/setup-proposal/submit-accept
@@ -360,11 +379,17 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/setup-proposal/submit-accept:
+    # TODO(#9131): remove in Splice 0.12.0
     post:
+      deprecated: true
       tags: [validator]
       x-jvm-package: validator_admin
       operationId: "submitAcceptExternalPartySetupProposal"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Only supports a single Ed25519 signing key.
+        Instead, accept the proposal by preparing and executing the `ExternalPartySetupProposal_Accept` choice
+        through an interactive submission on the Ledger API.
+
         Submit a transaction prepared using /v0/admin/external-party/setup-proposal/prepare-accept
         together with its signature.
       security:
@@ -388,11 +413,16 @@ paths:
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/501"
 
   /v0/admin/external-party/balance:
+    # TODO(#9131): remove in Splice 0.12.0
     get:
+      deprecated: true
       tags: [validator]
       x-jvm-package: validator_admin
       operationId: "getExternalPartyBalance"
       description: |
+        Deprecated, will be removed in Splice 0.12.0. Read the external party's token standard holdings
+        through the Ledger API instead.
+
         Get the balance of an external party.
       security:
         - adminAuth: []
@@ -843,86 +873,6 @@ components:
       properties:
         transfer_preapproval:
           "$ref": "../../../../common/src/main/openapi/common-internal.yaml#/components/schemas/ContractWithState"
-
-    PrepareTransferPreapprovalSendRequest:
-      type: object
-      required:
-        - sender_party_id
-        - receiver_party_id
-        - amount
-        - expires_at
-        - nonce
-      properties:
-        sender_party_id:
-          type: string
-        receiver_party_id:
-          type: string
-        amount:
-          type: number
-        expires_at:
-          type: string
-          format: date-time
-        nonce:
-          type: integer
-          format: int64
-          description: |
-            The expected value of the counter that is used to order and deduplicate TransferCommands. Starts at 0 and  increases
-            by 1 for each executed TransferCommand (independent of whether is succeeded or not). The most recent value can be read from scan
-            through /v0/transfer-command-counter/{party}
-        verbose_hashing:
-          type: boolean
-          description: |
-            When true, the response will contain additional details on how the transaction was encoded and hashed.
-            This can be useful for troubleshooting of hash mismatches. Should only be used for debugging.
-          default: false
-        description:
-          type: string
-
-    PrepareTransferPreapprovalSendResponse:
-      type: object
-      required:
-        - transaction
-        - tx_hash
-        - transfer_command_contract_id_prefix
-      properties:
-        transaction:
-          type: string
-          description: |
-            base64-encoded transaction. The transaction corresponds to
-            the protobuf definition of a `PreparedTransaction`
-            https://github.com/digital-asset/canton/blob/main/community/ledger-api/src/main/protobuf/com/daml/ledger/api/v2/interactive_submission_data.proto#L18
-            and can be decoded using standard protobuf libraries.
-        tx_hash:
-          description: Hex-encoded hash of the transaction
-          type: string
-        transfer_command_contract_id_prefix:
-          description: |
-            Prefix of the ContractId of the created TransferCommand. Matches the contract id of the corresponding `Create` node in the prepared transaction which
-            also only contains the prefix. The final transaction observed on the update stream or in the result of looking up the transfer command status on Scan
-            adds an additional suffix to the contract id.
-          type: string
-        hashing_details:
-          description: |
-            Optional additional details on how the transaction was encoded and hashed. Only set if verbose_hashing=true in the request.
-            Note that there are no guarantees on the stability of the format or content of this field.
-            Its content should NOT be parsed and should only be used for troubleshooting purposes.
-          type: string
-
-    SubmitTransferPreapprovalSendRequest:
-      type: object
-      required:
-        - submission
-      properties:
-        submission:
-          "$ref": "#/components/schemas/ExternalPartySubmission"
-
-    SubmitTransferPreapprovalSendResponse:
-      type: object
-      required:
-        - update_id
-      properties:
-        update_id:
-          type: string
 
     ExternalPartySubmission:
       type: object

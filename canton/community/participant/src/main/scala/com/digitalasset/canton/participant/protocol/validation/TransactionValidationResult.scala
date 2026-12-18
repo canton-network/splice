@@ -13,8 +13,11 @@ import com.digitalasset.canton.participant.protocol.conflictdetection.{Activenes
 import com.digitalasset.canton.participant.protocol.validation.ContractConsistencyChecker.ReferenceToFutureContractError
 import com.digitalasset.canton.participant.protocol.validation.InternalConsistencyChecker.ErrorWithInternalConsistencyCheck
 import com.digitalasset.canton.participant.protocol.validation.TimeValidator.TimeCheckFailure
+import com.digitalasset.canton.participant.store.ActiveContractStore.ChangeType
 import com.digitalasset.canton.protocol.*
 import com.digitalasset.canton.{LfPartyId, WorkflowId}
+
+import scala.concurrent.ExecutionContext
 
 final case class TransactionValidationResult(
     updateId: UpdateId,
@@ -33,6 +36,7 @@ final case class TransactionValidationResult(
       ErrorWithInternalConsistencyCheck,
       Unit,
     ],
+    externalCallCheckResultF: FutureUnlessShutdown[Map[ViewPosition, ExternalCallCheck.Result]],
     consumedInputsOfHostedParties: Map[LfContractId, Set[LfPartyId]],
     witnessed: Map[LfContractId, GenContractInstance],
     createdContracts: Map[LfContractId, NewContractInstance],
@@ -43,18 +47,29 @@ final case class TransactionValidationResult(
     hostedWitnesses: Set[LfPartyId],
     replayCheckResult: Option[String],
     validatedExternalTransactionHash: Option[Hash],
-    commitAfterFailedActivenessCheck: Boolean,
+    crashAfterFailedValidation: Boolean,
+    hostedOnboardingPartiesO: Option[HostedOnboardingParties],
+    activationsDeactivationsOrderFO: FutureUnlessShutdown[
+      Option[Map[LfContractId, Seq[ChangeType]]]
+    ],
 ) {
 
   def commitSet(
       requestId: RequestId
-  )(implicit loggingContext: ErrorLoggingContext): CommitSet =
-    CommitSet.createForTransaction(
-      activenessResult,
-      requestId,
-      consumedInputsOfHostedParties,
-      transient,
-      createdContracts,
-      commitAfterFailedActivenessCheck,
-    )
+  )(implicit
+      loggingContext: ErrorLoggingContext,
+      ec: ExecutionContext,
+  ): FutureUnlessShutdown[CommitSet] =
+    activationsDeactivationsOrderFO.map { activationsDeactivationsOrderO =>
+      CommitSet.createForTransaction(
+        activenessResult,
+        requestId,
+        consumedInputsOfHostedParties,
+        transient,
+        createdContracts,
+        crashAfterFailedValidation,
+        hostedOnboardingPartiesO,
+        activationsDeactivationsOrderO,
+      )
+    }
 }

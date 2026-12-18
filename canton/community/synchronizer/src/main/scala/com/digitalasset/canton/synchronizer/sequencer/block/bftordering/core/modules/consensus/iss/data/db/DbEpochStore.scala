@@ -5,12 +5,13 @@ package com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.mo
 
 import cats.syntax.either.*
 import com.daml.nameof.NameOf.functionFullName
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.{BatchAggregatorConfig, ProcessingTimeout}
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{CloseContext, FutureUnlessShutdown}
 import com.digitalasset.canton.logging.pretty.Pretty
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, TracedLogger}
+import com.digitalasset.canton.protocol.BftOrdererLimitsView
 import com.digitalasset.canton.resource.DbStorage.Profile.{H2, Postgres}
 import com.digitalasset.canton.resource.{DbStorage, DbStore}
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
@@ -19,8 +20,8 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.bindings
   PekkoEnv,
   PekkoFutureUnlessShutdown,
 }
+import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.integration.canton.SupportedVersions
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.integration.canton.topology.TopologyActivationTime
-import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.modules.consensus.iss.IssConsensusModule
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.modules.consensus.iss.data.EpochStore.{
   Block,
   Epoch,
@@ -30,11 +31,16 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.mod
   EpochStore,
   EpochStoreReader,
 }
+import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.core.modules.consensus.iss.{
+  EpochState,
+  IssConsensusModule,
+}
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.BftOrderingIdentifiers.{
   BftNodeId,
   BlockNumber,
   EpochLength,
   EpochNumber,
+  ViewNumber,
 }
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.SignedMessage
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.data.ordering.iss.EpochInfo
@@ -47,6 +53,7 @@ import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framewor
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.modules.ConsensusSegment.ConsensusMessage
 import com.digitalasset.canton.synchronizer.sequencer.block.bftordering.framework.modules.ConsensusSegment.ConsensusMessage.{
   Commit,
+  ConsensusSegmentDeserializationContext,
   PbftNetworkMessage,
   PbftNormalCaseMessage,
   PbftViewChangeMessage,
@@ -57,8 +64,11 @@ import com.digitalasset.canton.synchronizer.sequencing.sequencer.bftordering.v30
 import com.digitalasset.canton.synchronizer.sequencing.sequencer.bftordering.v30.ConsensusMessage as ProtoConsensusMessage
 import com.digitalasset.canton.tracing.{TraceContext, Traced}
 import com.digitalasset.canton.util.BatchAggregator
+import com.digitalasset.canton.version.ProtocolVersionValidation
 import com.digitalasset.canton.{ProtoDeserializationError, RichGeneratedMessage}
+import com.digitalasset.nonempty.NonEmpty
 import com.google.protobuf.ByteString
+import slick.dbio.DBIOAction
 import slick.jdbc.{GetResult, PositionedResult, SetParameter}
 
 import scala.collection.immutable
@@ -91,25 +101,45 @@ class DbEpochStore(
     )
   }
 
+  @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
   private implicit val readPbftMessage: GetResult[SignedMessage[PbftNetworkMessage]] =
     GetResult(
       parseSignedMessage(from =>
         // actual sender is not needed when reading from the store
-        IssConsensusModule.parseConsensusNetworkMessage(from, actualSender = None, _)
+        // Trusted path from DB: data was already validated when it was written.
+        // Without validation, the limits are not read.
+        IssConsensusModule.parseConsensusNetworkMessage(
+          ProtocolVersionValidation.NoValidation,
+          BftOrdererLimitsView.default,
+          from,
+          actualSender = None,
+          _,
+        )
       )
     )
 
+  @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
   private implicit val tryReadPrePrepareMessageAndEpochInfo: GetResult[(PrePrepare, EpochInfo)] =
     GetResult { r =>
-      // actual sender is not needed when reading from the store
+      // Trusted path from DB: data was already validated when it was written.
+      // Without validation, the limits are not read.
       val prePrepare =
-        parseSignedMessage(_ => PrePrepare.fromProtoConsensusMessage(actualSender = None, _))(r)
+        parseSignedMessage(originator =>
+          PrePrepare.fromProtoConsensusMessage(
+            ProtocolVersionValidation.NoValidation,
+            // actual sender is not needed when reading from the store
+            ConsensusSegmentDeserializationContext(originator, None, BftOrdererLimitsView.default),
+            _,
+          )
+        )(r)
       prePrepare.message -> readEpoch(r)
     }
 
   private implicit val readCommitMessage: GetResult[SignedMessage[Commit]] = GetResult {
     // actual sender is not needed when reading from the store
-    parseSignedMessage(_ => Commit.fromProtoConsensusMessage(actualSender = None, _))
+    parseSignedMessage(originator =>
+      Commit.fromProtoConsensusMessage(claimedOriginatorAndActualSender = (originator, None), _)
+    )
   }
 
   private val insertInProgressPbftMessagesBatchAggregator =
@@ -150,6 +180,8 @@ class DbEpochStore(
       Some(orderingStage),
     )
 
+  // Trusted path from DB: data was already validated when it was written.
+  @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
   private def parseSignedMessage[A <: PbftNetworkMessage](
       parse: BftNodeId => ProtoConsensusMessage => ByteString => ParsingResult[A]
   )(
@@ -160,7 +192,11 @@ class DbEpochStore(
     val messageOrError = for {
       signedMessageProto <- Try(v30.SignedMessage.parseFrom(messageBytes)).toEither
         .leftMap(x => ProtoDeserializationError.OtherError(x.toString))
-      message <- SignedMessage.fromProtoWithNodeId(v30.ConsensusMessage)(parse)(
+      message <- SignedMessage.fromProtoWithNodeId(
+        ProtocolVersionValidation.NoValidation,
+        v30.ConsensusMessage,
+        SupportedVersions.ProtoData30,
+      )(parse)(
         signedMessageProto
       )
     } yield message
@@ -403,34 +439,176 @@ class DbEpochStore(
   }
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  override def loadEpochProgress(activeEpochInfo: EpochInfo)(implicit
+  override def loadEpochProgress(activeEpoch: EpochState.Epoch)(implicit
       traceContext: TraceContext
   ): PekkoFutureUnlessShutdown[EpochInProgress] =
-    createFuture(loadEpochProgressActionName(activeEpochInfo), orderingStage = functionFullName) {
+    createFuture(loadEpochProgressActionName(activeEpoch.info), orderingStage = functionFullName) {
+      import DbStorage.Implicits.BuilderChain.*
+      val epochNumber = activeEpoch.info.number
       storage
         .query(
           for {
             completeBlockMessages <-
               sql"""select message
                     from ord_pbft_messages_completed
-                    where epoch_number = ${activeEpochInfo.number}
+                    where epoch_number = $epochNumber
                     order by from_sequencer_id, block_number
                  """.as[SignedMessage[PbftNetworkMessage]](readPbftMessage)
-            pbftMessagesForIncompleteBlocks <-
-              sql"""select message
-                    from ord_pbft_messages_in_progress
-                    where epoch_number = ${activeEpochInfo.number}
-                    order by from_sequencer_id, block_number, discriminator, view_number
-                 """
-                // had to set the GetResult explicitly because for some reason it was picking the one for commit messages
+
+            completeBlockNumbers = completeBlockMessages
+              .map(_.message.blockMetadata.blockNumber)
+              .toSet
+
+            // if a block is complete, we can exclude its messages from the incomplete block message results.
+            // we do that by inserting this predicate in some of the queries below
+            excludeCompleteBlockNumbersPredicate = NonEmpty
+              .from(completeBlockNumbers)
+              .fold(sql"") { blockNumbers =>
+                sql" and not " ++ DbStorage
+                  .toInClause("block_number", blockNumbers.map(_.toLong))
+              }
+
+            // for each incomplete block in epoch, highest view quorum of prepares
+            preparesForIncompleteBlocks <-
+              (sql"""
+                select m.message
+                from ord_pbft_messages_in_progress m
+                join (
+                  select block_number, max(view_number) as view_number
+                  from ord_pbft_messages_in_progress
+                  where epoch_number = $epochNumber
+                    and discriminator = $PrepareMessageDiscriminator
+                    """ ++ excludeCompleteBlockNumbersPredicate ++ sql"""
+                    group by block_number
+                ) latest
+                  on m.block_number = latest.block_number
+                 and m.view_number = latest.view_number
+                where m.epoch_number = $epochNumber
+                  and m.discriminator = $PrepareMessageDiscriminator
+                order by m.block_number, m.from_sequencer_id
+              """).as[SignedMessage[PbftNetworkMessage]](readPbftMessage)
+
+            // all pre-prepares for view 0 (excluding for complete blocks)
+            initialPrePreparesPerIncompleteBlock <-
+              (sql"""
+                select message
+                from ord_pbft_messages_in_progress
+                where epoch_number = $epochNumber
+                  and view_number = 0
+                  and discriminator = $PrePrepareMessageDiscriminator
+              """ ++ excludeCompleteBlockNumbersPredicate)
                 .as[SignedMessage[PbftNetworkMessage]](readPbftMessage)
+
+            completeSegmentBlockNumbers = activeEpoch.segments
+              .collect {
+                case segment
+                    if segment.slotNumbers
+                      .forall(blockNumber => completeBlockNumbers.contains(blockNumber)) =>
+                  segment.slotNumbers.head1
+              }
+            // if all blocks in a segment are complete, we also don't want to rehydrate any view change related
+            // message for that segment, because we can use the commit certificates to complete the segment.
+            excludeCompleteSegmentsPredicate = NonEmpty
+              .from(completeSegmentBlockNumbers)
+              .fold(sql"") { blockNumbers =>
+                sql" and not " ++ DbStorage
+                  .toInClause("block_number", blockNumbers.map(_.toLong))
+              }
+            // for each incomplete segment find the highest view number of a new-view
+            highestNewViewsPerSegment <-
+              (sql"""
+                select block_number, max(view_number) as highest_view_number
+                from ord_pbft_messages_in_progress
+                where epoch_number = $epochNumber
+                  and discriminator = $NewViewDiscriminator
+                  """ ++ excludeCompleteSegmentsPredicate ++ sql"""
+                group by block_number
+              """)
+                .as[(Long, Long)]
+                // we get a map from block number that represents a segment (first slot in segment) to highest view of a new view
+                .map(_.map { case (blockNumber, viewNumber) =>
+                  (BlockNumber(blockNumber), ViewNumber(viewNumber))
+                }.toMap)
+
+            // compute for each segment the view numbers we want to find new views for
+            // the ones where there is a prepare quorum and the one for the highest new view for that segment
+            highestPrepareQuorumViewNumberPerBlockNumber = preparesForIncompleteBlocks
+              .map(_.message)
+              .map(m => m.blockMetadata.blockNumber -> m.viewNumber)
+              .distinct
+              .toMap
+            segmentToViews = activeEpoch.segments
+              .map { segment =>
+                val headOfSegment = segment.slotNumbers.head1
+                val highestNewViewViewNumberForSegmentOption =
+                  highestNewViewsPerSegment.get(headOfSegment)
+                val prepareViewNumbersForSegment = segment.slotNumbers.forgetNE.flatMap(
+                  highestPrepareQuorumViewNumberPerBlockNumber.get
+                )
+                headOfSegment -> NonEmpty.from(
+                  highestNewViewViewNumberForSegmentOption.toList ++ prepareViewNumbersForSegment
+                )
+              }
+              .collect { case (headOfSegment, Some(relevantViewsNonEmptyList)) =>
+                headOfSegment -> relevantViewsNonEmptyList
+              }
+
+            // for each segment, all new-views where we have a highest view prepare quorum for and highest view new-view.
+            // note: no need to include the excludeCompleteSegmentsPredicate here since we are already filtering the prepares and the highest new-view queries.
+            newViews <- DBIOAction
+              .sequence(segmentToViews.map { case (segmentFirstBlock, newViewNumbersToLoad) =>
+                (sql"""
+                select message
+                from ord_pbft_messages_in_progress
+                where epoch_number =  $epochNumber
+                  and block_number = $segmentFirstBlock
+                  and discriminator = $NewViewDiscriminator
+                  and """ ++ DbStorage
+                  .toInClause("view_number", newViewNumbersToLoad.map(_.toLong)))
+                  .as[SignedMessage[PbftNetworkMessage]](readPbftMessage)
+              })
+
+            // per (incomplete) segment highest view view-change message and the one from one view before that if it exists,
+            // but only above the highest new-view's view number for the segment
+            viewChangeMessages <- DBIOAction
+              .sequence(
+                activeEpoch.segments
+                  .map(_.slotNumbers.head1)
+                  .filter(!completeSegmentBlockNumbers.contains(_))
+                  .map(headOfSegment =>
+                    sql"""
+                        select m.message
+                        from ord_pbft_messages_in_progress m
+                        join (
+                          select block_number, max(view_number) as highest_view_number
+                          from ord_pbft_messages_in_progress
+                          where epoch_number = $epochNumber
+                            and block_number = $headOfSegment
+                            and discriminator = $ViewChangeDiscriminator
+                          group by block_number
+                        ) highest
+                          on m.block_number = highest.block_number
+                         and m.view_number in (
+                           highest.highest_view_number,
+                           highest.highest_view_number - 1
+                         )
+                         and m.view_number > ${highestNewViewsPerSegment
+                        .get(headOfSegment)
+                        .fold(0L)(_.toLong)}
+                        where m.epoch_number = $epochNumber
+                          and m.discriminator = $ViewChangeDiscriminator
+                      """.as[SignedMessage[PbftNetworkMessage]](readPbftMessage)
+                  )
+              )
           } yield {
+            val pbftMessagesForIncompleteBlocks =
+              preparesForIncompleteBlocks ++ initialPrePreparesPerIncompleteBlock ++ newViews.flatten ++ viewChangeMessages.flatten
             val commits = getCommits(completeBlockMessages)
             val sortedBlocks = completeBlockMessages
               .collect { case s @ SignedMessage(pp: PrePrepare, _) =>
                 val blockNumber = pp.blockMetadata.blockNumber
                 Block(
-                  activeEpochInfo.number,
+                  epochNumber,
                   blockNumber,
                   CommitCertificate(
                     s.asInstanceOf[SignedMessage[PrePrepare]],

@@ -40,7 +40,7 @@ tests:
     set:
       imageRepo: "secure-registry.example.com"
       imageName: "custom-splitwell"
-      persistence.initImageName: "secure-registry.example.com/postgres:14-custom"
+      persistence.initImageName: "secure-registry.example.com/postgres:18-custom"
       scanAddress: "dummy"
       participantHost: "dummy"
       persistence.host: "dummy"
@@ -54,7 +54,7 @@ tests:
           pattern: "^secure-registry\\.example\\.com/custom-splitwell:"
       - equal:
           path: spec.template.spec.initContainers[0].image
-          value: "secure-registry.example.com/postgres:14-custom"
+          value: "secure-registry.example.com/postgres:18-custom"
 
   - it: "allows overriding splitwell database secret env vars with raw strings"
     set:
@@ -94,6 +94,14 @@ tests:
           clientId: "vault:kv/data/splitwell/auth-client-id"
           clientSecret: "vault:kv/data/splitwell/auth-client-secret"
           scope: "vault:kv/data/splitwell/auth-scope"
+      participantClient:
+        adminApi:
+          auth:
+            secretOverrides:
+              url: "vault:kv/data/splitwell/admin-api-auth-url"
+              clientId: "vault:kv/data/splitwell/admin-api-auth-client-id"
+              clientSecret: "vault:kv/data/splitwell/admin-api-auth-client-secret"
+              audience: "vault:kv/data/splitwell/admin-api-auth-aud"
     documentSelector:
       path: kind
       value: Deployment

@@ -4,15 +4,17 @@
 package org.lfdecentralizedtrust.splice.sv.automation.singlesv
 
 import cats.syntax.either.*
-import com.daml.nonempty.NonEmpty
+import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias}
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
+import com.digitalasset.canton.config.SynchronizerTimeTrackerConfig
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
 import com.digitalasset.canton.sequencing.{
   GrpcSequencerConnection,
   SequencerConnectionPoolDelays,
   SequencerConnections,
   SubmissionRequestAmplification,
+  SubscriptionLivenessLimits,
 }
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
@@ -39,7 +41,8 @@ class LocalSequencerConnectionsTrigger(
     synchronizerNodeService: SynchronizerNodeService[LocalSynchronizerNode],
     sequencerRequestAmplification: SubmissionRequestAmplification,
     sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
-    migrationId: Long,
+    subscriptionLivenessLimits: SubscriptionLivenessLimits,
+    timeTracker: SynchronizerTimeTrackerConfig,
     reconnectOnSynchronizerConfigurationChange: Boolean,
     useInternalSequencerApi: Boolean,
 )(implicit
@@ -70,7 +73,6 @@ class LocalSequencerConnectionsTrigger(
             dsoRulesActiveSequencerConfig = rulesAndState.lookupActiveSequencerIdConfigFor(
               decentralizedSynchronizerId,
               domainTimeLb.timestamp.toInstant,
-              migrationId,
             )
             _ <- dsoRulesActiveSequencerConfig.fold {
               logger.debug(
@@ -130,23 +132,28 @@ class LocalSequencerConnectionsTrigger(
             sequencerLivenessMargin = NonNegativeInt.zero,
             submissionRequestAmplification = sequencerRequestAmplification,
             sequencerConnectionPoolDelays = sequencerConnectionPoolDelays,
+            subscriptionLivenessLimits = subscriptionLivenessLimits,
+            sequencerConnectionPenaltyConfig =
+              conf.sequencerConnections.sequencerConnectionPenaltyConfig,
           )
           if (
             ParticipantAdminConnection.dropSequencerId(
               conf.sequencerConnections
-            ) == ParticipantAdminConnection.dropSequencerId(newConnections)
+            ) == ParticipantAdminConnection.dropSequencerId(newConnections) &&
+            conf.timeTracker == timeTracker
           ) {
             logger.trace(
-              "already set SynchronizerConnectionConfig.sequencerConnections to the local sequencer only."
+              "already set the local sequencer connection and time tracker configuration."
             )
             None
           } else {
             logger.info(
-              "setting SynchronizerConnectionConfig.sequencerConnections to the local sequencer only."
+              "setting the local sequencer connection and time tracker configuration."
             )
             Some(
               conf.copy(
-                sequencerConnections = newConnections
+                sequencerConnections = newConnections,
+                timeTracker = timeTracker,
               )
             )
           }

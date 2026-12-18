@@ -8,25 +8,20 @@ import cats.data.EitherT
 import cats.syntax.alternative.*
 import cats.syntax.bifunctor.*
 import cats.syntax.either.*
-import cats.syntax.foldable.*
-import cats.syntax.functor.*
 import cats.syntax.option.*
 import cats.syntax.traverse.*
 import com.daml.metrics.CacheMetrics
 import com.daml.nameof.NameOf.functionFullName
-import com.daml.nonempty.catsinstances.*
-import com.daml.nonempty.{NonEmpty, NonEmptyUtil}
 import com.digitalasset.canton.caching.ScaffeineCache
 import com.digitalasset.canton.caching.ScaffeineCache.TracedAsyncLoadingCache
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, NonNegativeLong, PositiveInt}
 import com.digitalasset.canton.config.{
   BatchAggregatorConfig,
-  BatchingConfig,
   CacheConfigWithMemoryBounds,
-  CachingConfigs,
   ProcessingTimeout,
 }
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{
   CloseContext,
   FlagCloseable,
@@ -47,9 +42,13 @@ import com.digitalasset.canton.store.db.RequiredTypesCodec.*
 import com.digitalasset.canton.synchronizer.block.UninitializedBlockHeight
 import com.digitalasset.canton.synchronizer.block.update.InFlightAggregations
 import com.digitalasset.canton.synchronizer.metrics.SequencerMetrics
+import com.digitalasset.canton.synchronizer.sequencer.config.{
+  SequencerBatchingConfig,
+  SequencerCachingConfigs,
+}
+import com.digitalasset.canton.synchronizer.sequencer.store.MemberLifeCycleStatus
 import com.digitalasset.canton.synchronizer.sequencer.{
   CommitMode,
-  SequencerMemberStatus,
   SequencerPruningStatus,
   SequencerSnapshot,
 }
@@ -58,20 +57,16 @@ import com.digitalasset.canton.tracing.{SerializableTraceContext, TraceContext, 
 import com.digitalasset.canton.util.Thereafter.syntax.*
 import com.digitalasset.canton.util.{BatchAggregator, BytesUnit, EitherTUtil, ErrorUtil, retry}
 import com.digitalasset.canton.version.ProtocolVersion
+import com.digitalasset.nonempty.{NonEmpty, NonEmptyUtil}
 import com.google.common.annotations.VisibleForTesting
 import com.google.protobuf.ByteString
-import org.h2.api.ErrorCode as H2ErrorCode
-import org.postgresql.util.PSQLState
 import slick.jdbc.*
 import slick.sql.SqlStreamingAction
 
-import java.sql.SQLException
 import java.util.UUID
-import scala.annotation.tailrec
 import scala.collection.immutable
 import scala.collection.immutable.SortedSet
 import scala.concurrent.{ExecutionContext, Future, TimeoutException}
-import scala.util.{Failure, Success}
 
 /** Database backed sequencer store. Supports many concurrent instances reading and writing to the
   * same backing database.
@@ -84,9 +79,8 @@ class DbSequencerStore(
     override protected val timeouts: ProcessingTimeout,
     override protected val loggerFactory: NamedLoggerFactory,
     override val sequencerMember: Member,
-    override val blockSequencerMode: Boolean,
-    cachingConfigs: CachingConfigs,
-    override val batchingConfig: BatchingConfig,
+    cachingConfigs: SequencerCachingConfigs,
+    override val batchingConfig: SequencerBatchingConfig,
     override protected val sequencerMetrics: SequencerMetrics,
     overrideCloseContext: Option[CloseContext] = None,
 )(protected implicit val executionContext: ExecutionContext)
@@ -174,7 +168,6 @@ class DbSequencerStore(
       senderO: Option[SequencerMemberId] = None,
       recipientsO: Option[NonEmpty[SortedSet[SequencerMemberId]]] = None,
       payloadO: Option[P] = None,
-      topologyTimestampO: Option[CantonTimestamp] = None,
       traceContext: TraceContext,
       // TODO(#15628) We should represent this differently, so that DeliverErrorStoreEvent.fromByteString parameter is always defined as well
       errorO: Option[ByteString],
@@ -200,7 +193,6 @@ class DbSequencerStore(
         messageId,
         recipients,
         payload,
-        topologyTimestampO,
         traceContext,
         trafficReceiptO,
       )
@@ -224,7 +216,6 @@ class DbSequencerStore(
       } yield ReceiptStoreEvent(
         sender,
         messageId,
-        topologyTimestampO,
         traceContext,
         trafficReceiptO,
       )
@@ -242,7 +233,6 @@ class DbSequencerStore(
               messageId,
               members,
               payloadId,
-              topologyTimestampO,
               traceContext,
               trafficReceiptO,
             ) =>
@@ -254,7 +244,6 @@ class DbSequencerStore(
             senderO = Some(sender),
             recipientsO = Some(members),
             payloadO = Some(payloadId),
-            topologyTimestampO = topologyTimestampO,
             traceContext = traceContext,
             errorO = None,
             trafficReceiptO = trafficReceiptO,
@@ -275,7 +264,6 @@ class DbSequencerStore(
         case ReceiptStoreEvent(
               sender,
               messageId,
-              topologyTimestampO,
               traceContext,
               trafficReceiptO,
             ) =>
@@ -289,7 +277,6 @@ class DbSequencerStore(
               Some(NonEmpty(SortedSet, sender)), // must be set for sender to receive value
             traceContext = traceContext,
             errorO = None,
-            topologyTimestampO = topologyTimestampO,
             trafficReceiptO = trafficReceiptO,
           )
       }
@@ -310,7 +297,6 @@ class DbSequencerStore(
 
   private implicit val getDeliverStoreEventRowResult: GetResult[Sequenced[PayloadId]] = {
     val timestampGetter = implicitly[GetResult[CantonTimestamp]]
-    val timestampOGetter = implicitly[GetResult[Option[CantonTimestamp]]]
     val discriminatorGetter = implicitly[GetResult[EventTypeDiscriminator]]
     val messageIdGetter = implicitly[GetResult[Option[MessageId]]]
     val memberIdGetter = implicitly[GetResult[Option[SequencerMemberId]]]
@@ -329,7 +315,6 @@ class DbSequencerStore(
         memberIdGetter(r),
         memberIdNesGetter(r),
         payloadIdGetter(r),
-        timestampOGetter(r),
         traceContextGetter(r).unwrap,
         errorOGetter(r),
         trafficReceipt(r),
@@ -394,7 +379,10 @@ class DbSequencerStore(
       "catchupPayloadCache",
     )
 
-  protected override def registerMemberInternal(member: Member, timestamp: CantonTimestamp)(implicit
+  protected override def registerOnboardingMemberInternal(
+      member: Member,
+      timestamp: CantonTimestamp,
+  )(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[RegisteredMember] =
     storage
@@ -405,32 +393,64 @@ class DbSequencerStore(
               sqlu"""merge into sequencer_members using dual
                     on member = $member
                     when not matched then
-                      insert (member, registered_ts) values ($member, $timestamp)
-                  """
+                      insert (member, registered_ts, onboarded_ts, status)
+                      values ($member, null, $timestamp, ${MemberLifeCycleStatus.Onboarding})
+                   """
             case _: Postgres =>
-              sqlu"""insert into sequencer_members (member, registered_ts)
-                  values ($member, $timestamp)
-                  on conflict (member) do nothing
-             """
+              sqlu"""insert into sequencer_members (member, status, registered_ts, onboarded_ts)
+                   values ($member, ${MemberLifeCycleStatus.Onboarding}, null, $timestamp)
+                   on conflict (member) do nothing
+                   """
           }
           registeredMember <-
-            sql"select id, registered_ts, enabled from sequencer_members where member = $member"
-              .as[(SequencerMemberId, CantonTimestamp, Boolean)]
+            sql"select id, registered_ts, status from sequencer_members where member = $member"
+              .as[RegisteredMember]
               .head
-              .map((RegisteredMember.apply _).tupled)
+        } yield (updated, registeredMember),
+        "registeredOnboardingMember",
+      )
+      .map { case (_, member) => member }
+
+  protected override def registerMemberInternal(member: Member, timestamp: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[RegisteredMember] =
+    storage
+      .queryAndUpdate(
+        for {
+          updated <- profile match {
+            case _: H2 =>
+              sqlu"""merge into sequencer_members using dual
+                     on member = $member
+                     when not matched then
+                       insert (member, registered_ts, status) values ($member, $timestamp, ${MemberLifeCycleStatus.Active})
+                     when matched and status = ${MemberLifeCycleStatus.Onboarding} then
+                       update set registered_ts = $timestamp, status = ${MemberLifeCycleStatus.Active}
+                  """
+            case _: Postgres =>
+              sqlu"""insert into sequencer_members (member, registered_ts, status)
+                     values ($member, $timestamp, ${MemberLifeCycleStatus.Active})
+                     on conflict (member) do update
+                       set registered_ts = excluded.registered_ts,
+                           status = excluded.status
+                       where sequencer_members.status = ${MemberLifeCycleStatus.Onboarding}
+                  """
+          }
+          registeredMember <-
+            sql"select id, registered_ts, status from sequencer_members where member = $member"
+              .as[RegisteredMember]
+              .head
         } yield (updated, registeredMember),
         "registerMember",
-      )(traceContext, closeContext, { case (updated, _) => updated > 0 })
+      )(traceContext, closeContext)
       .map { case (_, registeredMember) => registeredMember }
 
   protected override def lookupMemberInternal(member: Member)(implicit
       traceContext: TraceContext
   ): FutureUnlessShutdown[Option[RegisteredMember]] =
     storage.query(
-      sql"""select id, registered_ts, enabled from sequencer_members where member = $member"""
-        .as[(SequencerMemberId, CantonTimestamp, Boolean)]
-        .headOption
-        .map(_.map((RegisteredMember.apply _).tupled)),
+      sql"""select id, registered_ts, status from sequencer_members where member = $member"""
+        .as[RegisteredMember]
+        .headOption,
       functionFullName,
     )
 
@@ -441,18 +461,16 @@ class DbSequencerStore(
       case Some(nonEmptyMembers) =>
         val inClause = DbStorage.toInClause("member", nonEmptyMembers)
         val query =
-          sql"""select id, registered_ts, enabled, member from sequencer_members where """ ++ inClause
+          sql"""select id, registered_ts, status, member from sequencer_members where """ ++ inClause
 
         storage.query(
           query
-            .as[(SequencerMemberId, CantonTimestamp, Boolean, Member)]
+            .as[(RegisteredMember, Member)]
             .map { rows =>
               val initialMap: Map[Member, Option[RegisteredMember]] = members.map(_ -> None).toMap
 
-              rows.foldLeft(initialMap) {
-                case (currentMap, (id, registeredFrom, enabled, member)) =>
-                  val registeredMember = RegisteredMember(id, registeredFrom, enabled)
-                  currentMap.updated(member, registeredMember.some)
+              rows.foldLeft(initialMap) { case (currentMap, (registeredMember, member)) =>
+                currentMap.updated(member, registeredMember.some)
               }
             },
           functionFullName,
@@ -465,6 +483,19 @@ class DbSequencerStore(
   ): FutureUnlessShutdown[Set[Member]] =
     storage.query(
       sql"""select member from sequencer_members where registered_ts <= $registeredAtBeforeInclusive"""
+        .as[Member]
+        .map(_.toSet),
+      functionFullName,
+    )
+
+  override def onboardingMembersAt(asOf: CantonTimestamp)(implicit
+      traceContext: TraceContext
+  ): FutureUnlessShutdown[Set[Member]] =
+    storage.query(
+      sql"""select member from sequencer_members
+            where onboarded_ts is not null
+              and (status = ${MemberLifeCycleStatus.Onboarding}
+                   or (status = ${MemberLifeCycleStatus.Active} and registered_ts >= $asOf))"""
         .as[Member]
         .map(_.toSet),
       functionFullName,
@@ -500,165 +531,10 @@ class DbSequencerStore(
   override def bufferPayload(payload: BytesPayload)(implicit tc: TraceContext): Unit =
     payloadCache.put(payload.id, payload)
 
-  /** Save the provided payloads to the store.
-    *
-    * For DB implementations we suspect that this will be a hot spot for performance primarily due
-    * to size of the payload content values being inserted. To help with this we use
-    * `storage.queryAndUpdateUnsafe` to do these inserts using the full connection pool of the node
-    * instead of the single connection that is protected with an exclusive lock in the HA sequencer
-    * setup.
-    *
-    * The downside of this optimization is that if a HA writer was to lose its lock, writes for
-    * payloads will continue regardless for a period until it shuts down. During this time another
-    * writer with the same instance index could come online. As we generate the payload id using a
-    * value generated for a partition based on the instance index this could worse case mean that
-    * two sequencer writers attempt to insert different payloads with the same id. If we use a
-    * simple idempotency method of just ignoring conflicts this could result in the active sequencer
-    * writing an event with a different payload resulting in a horrid corruption problem. This will
-    * admittedly be difficult to hit, but possible all the same.
-    *
-    * The approach we use here is to generate an ephemeral instance discriminator for each writer
-    * instance.
-    *   - We insert the payloads using a simple insert (intentionally not ignoring conflicts unlike
-    *     our other idempotent inserts). If this was successful we end here.
-    *   - If this insert hits a payload with the same id the query will blow up with a unique
-    *     constraint violation exception. Now there's a couple of reasons this may have happened:
-    *     1. Another instance is running and has inserted a conflicting payload (bad!) 2. There was
-    *        some connection issue when running this query and our storage layer didn't see a
-    *        successful result so it retried our query unaware that it did actually succeed so now
-    *        we conflicting with our own insert. (a bit of a shame but not really a problem).
-    *   - We now query filtered on the payload ids we're attempting to insert to select out which
-    *     payloads exist and their respective discriminators. For any payloads that exist we check
-    *     that the discriminators indicate that we inserted this payload, if not a
-    *     [[SavePayloadsError.ConflictingPayloadId]] error will be returned.
-    *   - Finally we filter to payloads that haven't yet been successfully inserted and go back to
-    *     the first step attempting to reinsert just this subset.
-    */
-  private def savePayloadsResolvingConflicts(
-      payloads: NonEmpty[Seq[BytesPayload]],
-      instanceDiscriminator: UUID,
-  )(implicit
-      traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, SavePayloadsError, Unit] = {
-
-    // insert the provided payloads with the associated discriminator to the payload table.
-    // we're intentionally using a insert that will fail with a primary key constraint violation if rows exist
-    def insert(payloadsToInsert: NonEmpty[Seq[BytesPayload]]): FutureUnlessShutdown[Boolean] = {
-      def isConstraintViolation(batchUpdateException: SQLException): Boolean = profile match {
-        case Postgres(_) => batchUpdateException.getSQLState == PSQLState.UNIQUE_VIOLATION.getState
-        case H2(_) => batchUpdateException.getSQLState == H2ErrorCode.DUPLICATE_KEY_1.toString
-      }
-
-      // batch update exceptions can chain multiple exceptions for potentially each query
-      // only kick in to this retry if we only see constraint violations and nothing more severe
-      @tailrec
-      def areAllConstraintViolations(batchUpdateException: SQLException): Boolean =
-        if (!isConstraintViolation(batchUpdateException)) false
-        else {
-          // this one is, but are the rest?
-          val nextException = batchUpdateException.getNextException
-
-          if (nextException == null) true // no more
-          else areAllConstraintViolations(nextException)
-        }
-
-      val insertSql =
-        "insert into sequencer_payloads (id, instance_discriminator, content) values (?, ?, ?)"
-
-      storage
-        .queryAndUpdate(
-          DbStorage.bulkOperation(insertSql, payloadsToInsert, storage.profile) { pp => payload =>
-            pp >> payload.id.unwrap
-            pp >> instanceDiscriminator
-            pp >> payload.content
-          },
-          functionFullName,
-        )
-        .transform {
-          // we would typically expect a constraint violation to be thrown if there is a conflict
-          // however we double check here that each command returned a updated row and will double check if not
-          case Success(UnlessShutdown.Outcome(rowCounts)) =>
-            val allRowsInserted = rowCounts.forall(_ > 0)
-            Success(UnlessShutdown.Outcome(allRowsInserted))
-
-          case Success(UnlessShutdown.AbortedDueToShutdown) =>
-            Success(UnlessShutdown.AbortedDueToShutdown)
-
-          // if the only exceptions we received are constraint violations then just check and maybe try again
-          case Failure(batchUpdateException: java.sql.BatchUpdateException)
-              if areAllConstraintViolations(batchUpdateException) =>
-            Success(UnlessShutdown.Outcome(false))
-
-          case Failure(otherThrowable) => Failure(otherThrowable)
-        }
-    }
-
-    // work out from the provided set of payloads that we attempted to insert which are now stored successfully
-    // and which are still missing.
-    // will return an error if the payload exists but with a different uniquifier as this suggests another process
-    // has inserted a conflicting value.
-    def listMissing(): EitherT[FutureUnlessShutdown, SavePayloadsError, Seq[BytesPayload]] = {
-      val payloadIds = payloads.map(_.id)
-      val query =
-        (sql"select id, instance_discriminator from sequencer_payloads where " ++ DbStorage
-          .toInClause("id", payloadIds))
-          .as[(PayloadId, UUID)]
-
-      for {
-        inserted <- EitherT.right {
-          storage.query(query, functionFullName)
-        } map (_.toMap)
-        // take all payloads we were expecting and then look up from inserted whether they are present and if they have
-        // a matching instance discriminator (meaning we put them there)
-        missing <- payloads.toNEF
-          .foldM(Seq.empty[BytesPayload]) { (missing, payload) =>
-            inserted
-              .get(payload.id)
-              .fold[Either[SavePayloadsError, Seq[BytesPayload]]](Right(missing :+ payload)) {
-                storedDiscriminator =>
-                  // we expect the local and stored instance discriminators should match otherwise it suggests the payload
-                  // was inserted by another `savePayloads` call
-                  Either.cond(
-                    storedDiscriminator == instanceDiscriminator,
-                    missing,
-                    SavePayloadsError.ConflictingPayloadId(payload.id, storedDiscriminator),
-                  )
-              }
-          }
-          .toEitherT[FutureUnlessShutdown]
-      } yield missing
-    }
-
-    def go(
-        remainingPayloadsToInsert: NonEmpty[Seq[BytesPayload]]
-    ): EitherT[FutureUnlessShutdown, SavePayloadsError, Unit] =
-      EitherT
-        .right(insert(remainingPayloadsToInsert))
-        .flatMap { successful =>
-          if (!successful) listMissing()
-          else EitherT.pure[FutureUnlessShutdown, SavePayloadsError](Seq.empty[BytesPayload])
-        }
-        .flatMap { missing =>
-          // do we have any remaining to insert
-          NonEmpty.from(missing).fold(EitherTUtil.unitUS[SavePayloadsError]) { missing =>
-            logger.debug(
-              s"Retrying to insert ${missing.size} missing of ${remainingPayloadsToInsert.size} payloads"
-            )
-            go(missing)
-          }
-        }
-
-    go(payloads)
-  }
-
   override def savePayloads(payloads: NonEmpty[Seq[BytesPayload]], instanceDiscriminator: UUID)(
       implicit traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SavePayloadsError, Unit] =
-    if (blockSequencerMode) {
-      savePayloadsWithDiscriminator(payloads, instanceDiscriminator)
-    } else {
-      savePayloadsResolvingConflicts(payloads, instanceDiscriminator)
-    }
+    savePayloadsWithDiscriminator(payloads, instanceDiscriminator)
 
   override def saveEvents(instanceIndex: Int, events: NonEmpty[Seq[Sequenced[PayloadId]]])(implicit
       traceContext: TraceContext
@@ -666,9 +542,9 @@ class DbSequencerStore(
     val saveEventSql =
       """insert into sequencer_events (
         |  ts, node_index, event_type, message_id, sender, recipients,
-        |  payload_id, topology_timestamp, trace_context, error, consumed_cost, extra_traffic_consumed, base_traffic_remainder
+        |  payload_id, trace_context, error, consumed_cost, extra_traffic_consumed, base_traffic_remainder
         |)
-        |  values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        |  values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         |  on conflict do nothing""".stripMargin
 
     val eventRows = events.map(DeliverStoreEventRow(instanceIndex, _))
@@ -683,7 +559,6 @@ class DbSequencerStore(
           sender,
           recipients,
           payloadId,
-          topologyTimestampO,
           traceContext,
           errorO,
           trafficReceiptO,
@@ -696,7 +571,6 @@ class DbSequencerStore(
         pp >> sender
         pp >> recipients
         pp >> payloadId
-        pp >> topologyTimestampO
         pp >> SerializableTraceContext(traceContext)
         pp >> errorO
         pp >> trafficReceiptO.map(_.consumedCost)
@@ -870,7 +744,7 @@ class DbSequencerStore(
             )
 
         storage
-          .update_(action, functionFullName)(traceContext, cc, implicitly)
+          .update_(action, functionFullName)(traceContext, cc)
           .recover { case _: TimeoutException =>
             logger.debug(s"goOffline of instance $instanceIndex timed out")
             if (cc.context.isClosing) UnlessShutdown.AbortedDueToShutdown else UnlessShutdown.unit
@@ -912,7 +786,7 @@ class DbSequencerStore(
           )
         },
         functionFullName,
-      )(traceContext, closeContext, { case (updated, _) => updated > 0 })
+      )(traceContext, closeContext)
       .map { case (_, watermark) => watermark }
 
   override def fetchOnlineInstances(implicit
@@ -963,7 +837,7 @@ class DbSequencerStore(
       } yield {
         preloadedPayloads ++ accessedPayloads ++ cachedPayloads.toMap
       }
-      ret.map(_.map { case (k, v) => (k, v.decodeBatchAndTrim(protocolVersion, member)) })
+      ret.map(_.map { case (k, v) => (k, v.decodeBatchAndTrim(member)) })
     }
     if (recentEvents) {
       // normal read where we'll expect the payload cache to have the data but we also peek into the
@@ -1006,7 +880,7 @@ class DbSequencerStore(
       (needsLoadingFromDB, loadedFromCache) = attemptedLoadingFromCache.separate
       loadedFromDB <- readPayloadsFromStore(needsLoadingFromDB)
     } yield (preloadedPayloads ++ loadedFromDB ++ loadedFromCache.toMap)
-      .map { case (k, v) => (k, v.decodeBatch(protocolVersion)) }
+      .map { case (k, v) => (k, v.decodeBatch()) }
   }
 
   private def readPayloadsFromStore(payloadIds: Seq[PayloadId])(implicit
@@ -1097,7 +971,6 @@ class DbSequencerStore(
         topologyClientMemberId: SequencerMemberId
     ): GetResult[Sequenced[PayloadId]] = {
       val timestampGetter = implicitly[GetResult[CantonTimestamp]]
-      val timestampOGetter = implicitly[GetResult[Option[CantonTimestamp]]]
       val discriminatorGetter = implicitly[GetResult[EventTypeDiscriminator]]
       val messageIdGetter = implicitly[GetResult[Option[MessageId]]]
       val memberIdGetter = implicitly[GetResult[Option[SequencerMemberId]]]
@@ -1120,7 +993,6 @@ class DbSequencerStore(
             Some(NonEmpty(SortedSet, memberId))
           },
           payloadIdGetter(r),
-          timestampOGetter(r),
           traceContextGetter(r).unwrap,
           errorOGetter(r),
           trafficReceipt(r),
@@ -1151,7 +1023,7 @@ class DbSequencerStore(
                 when #$memberContainsBefore $topologyClientMemberId #$memberContainsAfter or #$memberContainsBefore ${SequencerMemberId.Broadcast} #$memberContainsAfter then true
                 else false
               end as addressed_to_sequencer,
-              events.payload_id, events.topology_timestamp,
+              events.payload_id,
               events.trace_context, events.error,
               events.consumed_cost, events.extra_traffic_consumed, events.base_traffic_remainder
             from
@@ -1205,7 +1077,7 @@ class DbSequencerStore(
                 when #$memberContainsBefore $topologyClientMemberId #$memberContainsAfter or #$memberContainsBefore ${SequencerMemberId.Broadcast} #$memberContainsAfter then true
                 else false
               end as addressed_to_sequencer,
-              events.payload_id, events.topology_timestamp,
+              events.payload_id,
               events.trace_context, events.error,
               events.consumed_cost, events.extra_traffic_consumed, events.base_traffic_remainder
             from sequencer_event_recipients recipients
@@ -1263,7 +1135,7 @@ class DbSequencerStore(
     ): SqlStreamingAction[Vector[Sequenced[IdOrPayload]], Sequenced[IdOrPayload], Effect.Read] =
       sql"""
         select events.ts, events.node_index, events.event_type, events.message_id, events.sender,
-          events.recipients, events.payload_id, events.topology_timestamp,
+          events.recipients, events.payload_id,
           events.trace_context, events.error,
           events.consumed_cost, events.extra_traffic_consumed, events.base_traffic_remainder
         from sequencer_events events
@@ -1377,7 +1249,7 @@ class DbSequencerStore(
     }
   }
 
-  /**   - Without filters this returns results for all enabled members, to be used in the sequencer
+  /**   - Without filters this returns results for all active members, to be used in the sequencer
     *     snapshot.
     *   - With `filterForMemberO = Some(member, false)` this returns results for a specific member,
     *     to be used when reading events for the member.
@@ -1407,7 +1279,7 @@ class DbSequencerStore(
 
     (sql"""
             with
-              enabled_members as (
+              active_members as (
                 select
                   member,
                   id,
@@ -1418,7 +1290,7 @@ class DbSequencerStore(
                   -- consider the given timestamp
                   registered_ts <= $beforeInclusive
                   -- no need to consider disabled members since they can't be served events anymore
-                  and enabled = true
+                  and status = ${MemberLifeCycleStatus.Active}
                   """ ++ memberFilter ++ sql"""
               ),
               watermarks as (
@@ -1477,7 +1349,7 @@ class DbSequencerStore(
                )), -- end of greatest
                m.pruned_previous_event_timestamp
              ) previous_ts
-           from enabled_members m""").as[(Member, Option[CantonTimestamp])].map(_.toMap)
+           from active_members m""").as[(Member, Option[CantonTimestamp])].map(_.toMap)
   }
 
   override def deleteEventsPastWatermark(
@@ -1710,8 +1582,9 @@ class DbSequencerStore(
       lowerBoundO <- fetchLowerBound()
       members <- storage.query(
         sql"""
-      select member, id, registered_ts, enabled from sequencer_members where registered_ts <= $now"""
-          .as[(Member, SequencerMemberId, CantonTimestamp, Boolean)],
+      select member, id, registered_ts, status from sequencer_members
+      where registered_ts <= $now or onboarded_ts <= $now"""
+          .as[(Member, RegisteredMember)],
         functionFullName,
       )
       acknowledgements <- latestAcknowledgements()
@@ -1720,12 +1593,12 @@ class DbSequencerStore(
         lowerBound =
           lowerBoundO.map { case (timestamp, _) => timestamp }.getOrElse(CantonTimestamp.Epoch),
         now = now,
-        members = members.view.map { case (member, memberId, registeredAt, enabled) =>
-          SequencerMemberStatus(
+        members = members.view.map { case (member, registeredMember) =>
+          memberStatusAt(
             member,
-            registeredAt,
-            lastAcknowledged = acknowledgements.get(memberId),
-            enabled = enabled,
+            registeredMember,
+            now,
+            acknowledgements.get(registeredMember.memberId),
           )
         }.toSet,
       )
@@ -1779,7 +1652,7 @@ class DbSequencerStore(
   ): FutureUnlessShutdown[Unit] =
     // we assume here that the member is already registered in order to have looked up the memberId
     storage.update_(
-      sqlu"update sequencer_members set enabled = ${false} where id = $member",
+      sqlu"update sequencer_members set status = ${MemberLifeCycleStatus.Disabled} where id = $member",
       functionFullName,
     )
 
@@ -1875,7 +1748,7 @@ class DbSequencerStore(
         //   that reached both the sequencer and the member
         case _ =>
           // We use the looked up event, falling back to the member's registration time
-          Some(latestTopologyTimestampCandidate.getOrElse(registeredMember.registeredFrom))
+          latestTopologyTimestampCandidate.orElse(registeredMember.registeredFrom)
       }
     }
   }

@@ -1,7 +1,7 @@
 // Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { UseQueryResult } from '@tanstack/react-query';
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { AnsEntry } from '@canton-network/scan-openapi';
 
 import { Autocomplete, StandardTextFieldProps, TextField } from '@mui/material';
@@ -42,25 +42,32 @@ interface BaseAnsFieldProps extends AnsFieldProps {
 
 export const BaseAnsField: React.FC<BaseAnsFieldProps> = propas => {
   const { userInput, updateUserInput, onPartyChanged, ansEntries, ansEntry, ...props } = propas;
-  const [resolvedPartyId, setResolvedPartyId] = React.useState<string>('');
   const nameServiceAcronym =
     window.splice_config.spliceInstanceNames?.nameServiceNameAcronym.toLowerCase();
   const dsoEntryName = `dso.${nameServiceAcronym}`;
   const filteredAnsEntriesData = ansEntries.data?.filter(entry => entry.name !== dsoEntryName);
 
-  useEffect(() => {
-    const setPartyAndNotify = (party: string) => {
-      onPartyChanged(party);
-      setResolvedPartyId(party);
-    };
-    const ansEntryParty = ansEntry.data?.user || userInput.value;
-    if (resolvedPartyId !== ansEntryParty) {
-      // prevent infinite loop
-      setPartyAndNotify(ansEntryParty);
-    }
-  }, [userInput, ansEntry, resolvedPartyId, onPartyChanged]);
+  const resolvedPartyId = ansEntry.data?.user || userInput.value;
 
-  const onInputChange = async (_: React.SyntheticEvent, newValue: string, reason: string) => {
+  const lastNotifiedPartyIdRef = useRef<string>('');
+  const notifyPartyChanged = useCallback(
+    (party: string) => {
+      if (lastNotifiedPartyIdRef.current !== party) {
+        lastNotifiedPartyIdRef.current = party;
+        onPartyChanged(party);
+      }
+    },
+    [onPartyChanged]
+  );
+
+  const ansEntryParty = ansEntry.data?.user;
+  useEffect(() => {
+    if (ansEntryParty) {
+      notifyPartyChanged(ansEntryParty);
+    }
+  }, [ansEntryParty, notifyPartyChanged]);
+
+  const onInputChange = (_: React.SyntheticEvent, newValue: string, reason: string) => {
     if (reason === 'reset') {
       return;
     }
@@ -70,14 +77,16 @@ export const BaseAnsField: React.FC<BaseAnsFieldProps> = propas => {
     }
 
     updateUserInput({ type: 'typed', value: newValue });
+    notifyPartyChanged(newValue);
   };
 
-  const onItemSelected = async (_: React.SyntheticEvent, item: AnsEntry | string | null) => {
+  const onItemSelected = (_: React.SyntheticEvent, item: AnsEntry | string | null) => {
     if (item === null || typeof item === 'string') {
       return;
     }
     // User selected an item from the auto-complete dropdown. Use the party associated with that entry.
     updateUserInput({ type: 'selected', value: item.user });
+    notifyPartyChanged(item.user);
   };
 
   return (
@@ -92,7 +101,10 @@ export const BaseAnsField: React.FC<BaseAnsFieldProps> = propas => {
         <TextField
           {...params}
           fullWidth
-          inputProps={{ ...params.inputProps, 'data-resolved-party-id': resolvedPartyId }}
+          slotProps={{
+            ...params.slotProps,
+            htmlInput: { ...params.slotProps.htmlInput, 'data-resolved-party-id': resolvedPartyId },
+          }}
         />
       )}
       options={filteredAnsEntriesData || []}

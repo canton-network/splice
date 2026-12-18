@@ -1,0 +1,11 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "name": "cantonnet"
+  },
+  "name": "validator1-db-validator-pg-cantonnet",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:sql/database:Database"
+}

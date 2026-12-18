@@ -6,12 +6,15 @@ package com.digitalasset.canton.participant.synchronizer
 import cats.syntax.either.*
 import cats.syntax.option.*
 import cats.syntax.traverse.*
-import com.daml.nonempty.catsinstances.`cats nonempty traverse`
 import com.digitalasset.canton.ProtoDeserializationError.InvariantViolation
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.admin.participant.v30
 import com.digitalasset.canton.config.SynchronizerTimeTrackerConfig
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.sequencing.{GrpcSequencerConnection, SequencerConnections}
 import com.digitalasset.canton.serialization.ProtoConverter
 import com.digitalasset.canton.serialization.ProtoConverter.ParsingResult
@@ -51,6 +54,9 @@ import monocle.syntax.all.*
   * @param initializeFromTrustedSynchronizer
   *   if false will automatically generate a SynchronizerTrustCertificate when connecting to a new
   *   synchronizer.
+  * @param disableAuthorizedStoreDispatching
+  *   if true, the transactions of the authorized store are not pushed to this synchronizer. Set
+  *   when the operator provides the onboarding transactions at registration.
   */
 final case class SynchronizerConnectionConfig(
     synchronizerAlias: SynchronizerAlias,
@@ -63,8 +69,10 @@ final case class SynchronizerConnectionConfig(
     maxRetryDelay: Option[NonNegativeFiniteDuration] = None,
     timeTracker: SynchronizerTimeTrackerConfig = SynchronizerTimeTrackerConfig(),
     initializeFromTrustedSynchronizer: Boolean = false,
+    // TODO(#34022): remove once the authorized store is removed
+    disableAuthorizedStoreDispatching: Boolean = false,
 ) extends HasVersionedWrapper[SynchronizerConnectionConfig]
-    with PrettyPrinting {
+    with PrettyPrintingFromCompanion {
 
   /** Merges this connection config with provided config, but only if the provided config is
     * subsumed by this config. The provided configuration is considered subsumed, if all its
@@ -76,6 +84,8 @@ final case class SynchronizerConnectionConfig(
     *     connections with the same sequencer alias. The SequencerConnections' sequencerId fields
     *     may be set in either or none of the two configs, but if it's set in both, it must be the
     *     same sequencer id.
+    *   - the field `disableAuthorizedStoreDispatching` is true in the merged configuration if it is
+    *     true in either config.
     * @return
     *   either the merged configuration if the other configuration is subsumed by this
     *   configuration, or an error
@@ -92,6 +102,8 @@ final case class SynchronizerConnectionConfig(
               `sequencerConnections`.`sequencerLivenessMargin`,
               `sequencerConnections`.submissionRequestAmplification,
               `sequencerConnections`.sequencerConnectionPoolDelays,
+              `sequencerConnections`.subscriptionLivenessLimits,
+              `sequencerConnections`.`sequencerConnectionPenaltyConfig`,
             ),
             `manualConnect`,
             otherSynchronizerId,
@@ -100,6 +112,7 @@ final case class SynchronizerConnectionConfig(
             `maxRetryDelay`,
             `timeTracker`,
             `initializeFromTrustedSynchronizer`,
+            otherDisableAuthorizedStoreDispatching,
           ) =>
         val unknownAliases =
           otherAliasToConnection.keySet.diff(sequencerConnections.aliasToConnection.keySet)
@@ -155,10 +168,14 @@ final case class SynchronizerConnectionConfig(
             sequencerConnections.sequencerLivenessMargin,
             sequencerConnections.submissionRequestAmplification,
             sequencerConnections.sequencerConnectionPoolDelays,
+            sequencerConnections.subscriptionLivenessLimits,
+            sequencerConnections.sequencerConnectionPenaltyConfig,
           )
         } yield this.copy(
           psid = updatedSynchronizerId,
           sequencerConnections = updatedSequencerConnections,
+          disableAuthorizedStoreDispatching =
+            disableAuthorizedStoreDispatching || otherDisableAuthorizedStoreDispatching,
         )
       case _ =>
         Left("the new synchronizer config does not subsume the existing synchronizer config")
@@ -175,22 +192,8 @@ final case class SynchronizerConnectionConfig(
 
   override protected def companionObj = SynchronizerConnectionConfig
 
-  override protected def pretty: Pretty[SynchronizerConnectionConfig] =
-    prettyOfClass(
-      param("synchronizer", _.synchronizerAlias),
-      paramIfDefined("physicalSynchronizerId", _.psid),
-      param("sequencerConnections", _.sequencerConnections),
-      param("manualConnect", _.manualConnect),
-      paramIfDefined("priority", x => Option.when(x.priority != 0)(x.priority)),
-      paramIfDefined("initialRetryDelay", _.initialRetryDelay),
-      paramIfDefined("maxRetryDelay", _.maxRetryDelay),
-      paramIfNotDefault("timeTracker", _.timeTracker, SynchronizerTimeTrackerConfig()),
-      paramIfNotDefault(
-        "initializeFromTrustedSynchronizer",
-        _.initializeFromTrustedSynchronizer,
-        false,
-      ),
-    )
+  override def prettyCompanion: PrettyPrintingCompanion[SynchronizerConnectionConfig] =
+    SynchronizerConnectionConfig
 
   def toProtoV30: v30.SynchronizerConnectionConfig =
     v30.SynchronizerConnectionConfig(
@@ -203,15 +206,17 @@ final case class SynchronizerConnectionConfig(
       maxRetryDelay = maxRetryDelay.map(_.toProtoPrimitive),
       timeTracker = timeTracker.toProtoV30.some,
       initializeFromTrustedSynchronizer = initializeFromTrustedSynchronizer,
+      disableAuthorizedStoreDispatching = disableAuthorizedStoreDispatching,
     )
 }
 
 object SynchronizerConnectionConfig
     extends HasVersionedMessageCompanion[SynchronizerConnectionConfig]
-    with HasVersionedMessageCompanionDbHelpers[SynchronizerConnectionConfig] {
+    with HasVersionedMessageCompanionDbHelpers[SynchronizerConnectionConfig]
+    with PrettyPrintingCompanion[SynchronizerConnectionConfig] {
   val supportedProtoVersions: SupportedProtoVersions = SupportedProtoVersions(
     ProtoVersion(30) -> ProtoCodec(
-      ProtocolVersion.v34,
+      ProtocolVersion.minimum,
       supportedProtoVersion(v30.SynchronizerConnectionConfig)(fromProtoV30),
       _.toProtoV30,
     )
@@ -231,6 +236,7 @@ object SynchronizerConnectionConfig
       maxRetryDelayP,
       timeTrackerP,
       initializeFromTrustedSynchronizer,
+      disableAuthorizedStoreDispatching,
     ) =
       synchronizerConnectionConfigP
     for {
@@ -264,6 +270,29 @@ object SynchronizerConnectionConfig
       maxRetryDelay,
       timeTracker,
       initializeFromTrustedSynchronizer,
+      disableAuthorizedStoreDispatching,
     )
   }
+
+  override protected val pretty: Pretty[SynchronizerConnectionConfig] =
+    prettyOfClass(
+      param("synchronizer", _.synchronizerAlias),
+      paramIfDefined("physicalSynchronizerId", _.psid),
+      param("sequencerConnections", _.sequencerConnections),
+      param("manualConnect", _.manualConnect),
+      paramIfDefined("priority", x => Option.when(x.priority != 0)(x.priority)),
+      paramIfDefined("initialRetryDelay", _.initialRetryDelay),
+      paramIfDefined("maxRetryDelay", _.maxRetryDelay),
+      paramIfNotDefault("timeTracker", _.timeTracker, SynchronizerTimeTrackerConfig()),
+      paramIfNotDefault(
+        "initializeFromTrustedSynchronizer",
+        _.initializeFromTrustedSynchronizer,
+        false,
+      ),
+      paramIfNotDefault(
+        "disableAuthorizedStoreDispatching",
+        _.disableAuthorizedStoreDispatching,
+        false,
+      ),
+    )
 }

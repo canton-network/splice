@@ -1,0 +1,35 @@
+-- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
+module Splice.Scripts.TestAmuletRulesContractStateSchemaMigration where
+
+import DA.Assert
+import Daml.Script
+
+import Splice.AmuletRules
+import Splice.DsoRules
+
+import Splice.Scripts.DsoTestUtils
+
+testAmuletRulesContractStateSchemaMigration : Script ()
+testAmuletRulesContractStateSchemaMigration = do
+  (_app, dso, (sv1, _sv2, _sv3, _)) <- initMainNet
+  nonSv <- allocateParty "nonSv"
+
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  [(amuletRulesCid, amuletRules)] <- query @AmuletRules dso
+  amuletRules.contractStateSchemaVersion === None
+
+  -- only SV can call migrate
+  submitMustFail (actAs nonSv <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_AmuletRules_MigrateContractStateSchema with
+    amuletRulesCid
+    sv = nonSv
+
+  -- There are no migrations yet, so the initial state is already at the latest version
+  -- and calling migrate fails.
+  latestContractStateSchemaVersion === 0
+  submitMustFail (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_AmuletRules_MigrateContractStateSchema with
+    amuletRulesCid
+    sv = sv1
+
+  pure ()

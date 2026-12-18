@@ -6,10 +6,15 @@ package com.digitalasset.canton.participant.protocol.conflictdetection
 import cats.syntax.functor.*
 import cats.syntax.parallel.*
 import com.digitalasset.canton.RequestCounter
-import com.digitalasset.canton.concurrent.DirectExecutionContext
+import com.digitalasset.canton.concurrent.DirectExecutionContext.directExecutionContext
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
-import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
+import com.digitalasset.canton.logging.pretty.{
+  Pretty,
+  PrettyPrintingCompanion,
+  PrettyPrintingFromCompanion,
+}
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.participant.admin.party.PartyReplicator.AddPartyRequestId
 import com.digitalasset.canton.participant.store.{ConflictDetectionStore, HasPrunable}
@@ -37,7 +42,7 @@ import scala.reflect.ClassTag
   */
 private[conflictdetection] class LockableStates[
     Key,
-    Status <: PrettyPrinting with HasPrunable,
+    Status <: PrettyPrintingFromCompanion & HasPrunable,
 ] private (
     private val store: ConflictDetectionStore[Key, Status],
     protected override val loggerFactory: NamedLoggerFactory,
@@ -57,8 +62,6 @@ private[conflictdetection] class LockableStates[
     */
   private val states: concurrent.Map[Key, MutableLockableState[Status]] =
     new TrieMap[Key, MutableLockableState[Status]]()
-
-  private val directExecutionContext = DirectExecutionContext(noTracingLogger)
 
   /** Registers the activeness check as pending for the given request.
     *
@@ -85,7 +88,7 @@ private[conflictdetection] class LockableStates[
     var otherStatesAvailable: Future[Unit] = Future.unit
     def joinFuture(f: Future[?]): Unit = {
       // deliberately discard the contents of the future
-      implicit val ec = directExecutionContext
+      implicit val ec: ExecutionContext = directExecutionContext
       otherStatesAvailable = otherStatesAvailable.zip(f).void
     }
 
@@ -331,7 +334,7 @@ private[conflictdetection] class LockableStates[
       notFree = notFree.result(),
       notActive = notActive.result(),
       priorStates = priorStates.result(),
-    )(handle.prettyK)
+    )
 
     (obtainedLocks.result(), result)
   }
@@ -657,7 +660,7 @@ private[conflictdetection] class LockableStates[
 }
 
 private[conflictdetection] object LockableStates {
-  def empty[K: Pretty: ClassTag, A <: PrettyPrinting with HasPrunable](
+  def empty[K: Pretty: ClassTag, A <: PrettyPrintingFromCompanion with HasPrunable](
       store: ConflictDetectionStore[K, A],
       loggerFactory: NamedLoggerFactory,
       timeouts: ProcessingTimeout,
@@ -702,7 +705,10 @@ private[conflictdetection] object LockableStates {
     *   The items whose state prior to the activeness check shall be returned in the
     *   [[ActivenessCheckResult]].
     */
-  class LockableStatesCheckHandle[Key, Status <: PrettyPrinting] private[LockableStates] (
+  class LockableStatesCheckHandle[
+      Key,
+      Status <: PrettyPrintingFromCompanion,
+  ] private[LockableStates] (
       val requestCounter: RequestCounter,
       val availableF: Future[Unit],
       private[LockableStates] val lockCount: Int,
@@ -715,7 +721,7 @@ private[conflictdetection] object LockableStates {
       private[LockableStates] val priorStates: Seq[KeyStateLock[Key, Status]],
   )(implicit
       val prettyK: Pretty[Key]
-  ) extends PrettyPrinting {
+  ) extends PrettyPrintingFromCompanion {
 
     def toBeFetched: collection.Set[Key] = toBeFetchedM.keySet
 
@@ -726,7 +732,13 @@ private[conflictdetection] object LockableStates {
         .map(_.id)
         .toSet ++ lockOnlyMaybeUnknown.map(_.id).toSet
 
-    override protected def pretty: Pretty[LockableStatesCheckHandle.this.type] = prettyOfClass(
+    override def prettyCompanion: PrettyPrintingCompanion[LockableStatesCheckHandle[?, ?]] =
+      LockableStatesCheckHandle
+  }
+
+  object LockableStatesCheckHandle
+      extends PrettyPrintingCompanion[LockableStatesCheckHandle[?, ?]] {
+    override protected val pretty: Pretty[LockableStatesCheckHandle[?, ?]] = prettyOfClass(
       param("request counter", _.requestCounter)
     )
   }
@@ -738,7 +750,7 @@ private[conflictdetection] object LockableStates {
     * @param doLock
     *   Whether the activeness check shall obtain a lock on this item
     */
-  private final case class KeyStateLock[Key, Status <: PrettyPrinting](
+  private final case class KeyStateLock[Key, Status <: PrettyPrintingFromCompanion](
       id: Key,
       state: MutableLockableState[Status],
       doLock: Boolean,

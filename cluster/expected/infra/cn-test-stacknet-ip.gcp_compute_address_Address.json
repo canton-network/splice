@@ -1,0 +1,12 @@
+{
+  "custom": true,
+  "id": "",
+  "inputs": {
+    "name": "cn-test-stacknet-ip",
+    "networkTier": "PREMIUM"
+  },
+  "name": "cn-test-stacknet-ip",
+  "provider": "",
+  "transforms": [],
+  "type": "gcp:compute/address:Address"
+}

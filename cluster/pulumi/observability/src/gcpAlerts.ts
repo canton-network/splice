@@ -3,22 +3,26 @@
 import * as gcp from '@pulumi/gcp';
 import * as pulumi from '@pulumi/pulumi';
 import {
-  CLOUD_ARMOR_POLICY_NAME,
   CLUSTER_BASENAME,
   CLUSTER_NAME,
   conditionalString,
   config,
+  supportsSvRunbookReset,
 } from '@canton-network/splice-pulumi-common';
+import {
+  appendRoutineId,
+  appendRoutineIdPrefix,
+  legacyMaxStalenessErrorTag,
+} from '@canton-network/splice-pulumi-common-sv/src/bigQueryAlerts';
+import { committedBulkStorageBucketName } from '@canton-network/splice-pulumi-common-sv/src/bulkStorage';
+import { svRunbookNodeName } from '@canton-network/splice-pulumi-common-sv/src/dsoConfig';
 
 import { slackAlertNotificationChannel, slackToken } from './alertings';
-import {
-  type CloudArmorAlertsConfig,
-  type GcpQuotaAlertsConfig,
-  monitoringConfig,
-  type NatPortUsageConfig,
-} from './config';
+import { type GcpQuotaAlertsConfig, monitoringConfig, type NatPortUsageConfig } from './config';
 
 const enableChaosMesh = config.envFlag('ENABLE_CHAOS_MESH');
+
+const topologyKeyMonitorContainerName = 'topology-key-monitor';
 
 function ensureTrailingNewline(s: string): string {
   return s.endsWith('\n') ? s : `${s}\n`;
@@ -63,6 +67,25 @@ function getAlertStrategy(notificationChannel: gcp.monitoring.NotificationChanne
         renotifyInterval: `${4 * 60 * 60}s`, // 4 hours
       },
     ],
+  };
+}
+
+type AlertPolicyBaseArgs = Pick<
+  gcp.monitoring.AlertPolicyArgs,
+  'alertStrategy' | 'combiner' | 'notificationChannels' | 'userLabels'
+>;
+
+// Arguments shared by all our alert policies: same notification channel, same
+// strategy, and the cluster label that alert routing filters on.
+function getAlertPolicyBaseArgs(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): AlertPolicyBaseArgs {
+  return {
+    alertStrategy: getAlertStrategy(notificationChannel),
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    // severity: 'SEVERITY_UNSPECIFIED', // "Policy Severity Level"
   };
 }
 
@@ -206,6 +229,67 @@ ${ensureTrailingNewline(loggedSecretsFilter)}`;
   });
 }
 
+export function installTopologyKeyMonitorAlerts(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const topologyKeyMonitorMetric = new gcp.logging.Metric('topology_key_monitor_warnings', {
+    name: `topology_key_monitor_warnings_${CLUSTER_BASENAME}`,
+    description: 'Logs of the topology key monitor with a severity level of warning or above',
+    filter: `resource.labels.cluster_name="${CLUSTER_NAME}"
+resource.type="k8s_container"
+resource.labels.container_name="${topologyKeyMonitorContainerName}"
+severity>=WARNING
+`,
+    labelExtractors: {
+      cluster: 'EXTRACT(resource.labels.cluster_name)',
+      namespace: 'EXTRACT(resource.labels.namespace_name)',
+    },
+    metricDescriptor: {
+      labels: [
+        {
+          description: 'Pod namespace',
+          key: 'namespace',
+        },
+        {
+          description: 'Cluster name',
+          key: 'cluster',
+        },
+      ],
+      metricKind: 'DELTA',
+      valueType: 'INT64',
+    },
+  });
+
+  const displayName = `Topology key monitor warnings in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('topologyKeyMonitorAlert', {
+    alertStrategy: getAlertStrategy(notificationChannel),
+    combiner: 'OR',
+    conditions: [
+      {
+        conditionThreshold: {
+          aggregations: [
+            {
+              alignmentPeriod: '600s',
+              crossSeriesReducer: 'REDUCE_SUM',
+              groupByFields: ['metric.label.cluster'],
+              perSeriesAligner: 'ALIGN_SUM',
+            },
+          ],
+          comparison: 'COMPARISON_GT',
+          duration: '0s',
+          filter: pulumi.interpolate`resource.type="k8s_container" AND metric.type = "logging.googleapis.com/user/${topologyKeyMonitorMetric.name}"`,
+          trigger: {
+            count: 1,
+          },
+        },
+        displayName: displayName,
+      },
+    ],
+    displayName: displayName,
+    notificationChannels: [notificationChannel.name],
+  });
+}
+
 // https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-upgrades#control_plane_upgrade_logs
 export function installClusterMaintenanceUpdateAlerts(
   notificationChannel: gcp.monitoring.NotificationChannel
@@ -331,16 +415,7 @@ export function installGcpQuotaAlerts(
   const rollingWindowDuration = `${rollingWindowSeconds}s`;
   const retestWindowDuration = `${retestWindowSeconds}s`;
 
-  const baseArgs: Pick<
-    gcp.monitoring.AlertPolicyArgs,
-    'alertStrategy' | 'combiner' | 'notificationChannels' | 'userLabels'
-  > = {
-    alertStrategy: getAlertStrategy(notificationChannel),
-    combiner: 'OR',
-    notificationChannels: [notificationChannel.name],
-    userLabels: { cluster: CLUSTER_BASENAME },
-    // severity: 'SEVERITY_UNSPECIFIED', // "Policy Severity Level"
-  };
+  const baseArgs = getAlertPolicyBaseArgs(notificationChannel);
 
   new gcp.monitoring.AlertPolicy('quotaExceededAlert', {
     ...baseArgs,
@@ -450,15 +525,7 @@ export function installNatAlerts(
   notificationChannel: gcp.monitoring.NotificationChannel,
   natConfig: NatPortUsageConfig
 ): void {
-  const baseArgs: Pick<
-    gcp.monitoring.AlertPolicyArgs,
-    'alertStrategy' | 'combiner' | 'notificationChannels' | 'userLabels'
-  > = {
-    alertStrategy: getAlertStrategy(notificationChannel),
-    combiner: 'OR',
-    notificationChannels: [notificationChannel.name],
-    userLabels: { cluster: CLUSTER_BASENAME },
-  };
+  const baseArgs = getAlertPolicyBaseArgs(notificationChannel);
 
   const prometheusDefaults = {
     duration: '0s',
@@ -528,6 +595,80 @@ export function installNatAlerts(
   });
 }
 
+export function installSequencerParticipantRegistrationAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Participant registered with sv-1 sequencer in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('sequencerParticipantRegistrationAlert', {
+    alertStrategy: {
+      autoClose: '1800s',
+      // Minimum allowed for log match alerts; registrations within this period are not notified separately.
+      notificationRateLimit: { period: '300s' },
+    },
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    displayName,
+    documentation: {
+      subject: `Participant \${log.extracted_label.participant} registered in ${CLUSTER_BASENAME}`,
+      content: `Participant \`\${log.extracted_label.participant}\` was registered in ${CLUSTER_BASENAME}.`,
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="k8s_container"
+resource.labels.cluster_name="${CLUSTER_NAME}"
+resource.labels.namespace_name="sv-1"
+resource.labels.container_name="sequencer"
+jsonPayload.message:"Topology change has triggered sequencer registration of member PAR::"`,
+          labelExtractors: {
+            participant:
+              'REGEXP_EXTRACT(jsonPayload.message, "registration of member (PAR::[^ ]+)")',
+          },
+        },
+      },
+    ],
+  });
+}
+
+export function installSequencerForkDetectedAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const displayName = `Sequencer fork detected in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('sequencerForkDetectedAlert', {
+    alertStrategy: {
+      autoClose: '1800s',
+      notificationRateLimit: { period: '7200s' }, //2h
+    },
+    combiner: 'OR',
+    notificationChannels: [notificationChannel.name],
+    userLabels: { cluster: CLUSTER_BASENAME },
+    displayName,
+    documentation: {
+      subject: `Sequencer fork detected in ${CLUSTER_BASENAME}`,
+      content: `A sequencer fork (\`SEQUENCER_FORK_DETECTED\`) was reported by \`\${log.extracted_label.container}\` in namespace \`\${log.extracted_label.namespace}\` (pod \`\${log.extracted_label.pod}\`) in ${CLUSTER_BASENAME}. This should never happen in normal operation; restoring from a correctly ordered backup is likely required. See the Canton \`SEQUENCER_FORK_DETECTED\` error documentation for details.`,
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="k8s_container"
+resource.labels.cluster_name="${CLUSTER_NAME}"
+jsonPayload."error-code"="SEQUENCER_FORK_DETECTED"`,
+          labelExtractors: {
+            namespace: 'EXTRACT(resource.labels.namespace_name)',
+            container: 'EXTRACT(resource.labels.container_name)',
+            pod: 'EXTRACT(resource.labels.pod_name)',
+          },
+        },
+      },
+    ],
+  });
+}
+
 export function installCloudSqlTxIdUtilizationAlert(
   notificationChannel: gcp.monitoring.NotificationChannel
 ): void {
@@ -561,76 +702,113 @@ export function installCloudSqlTxIdUtilizationAlert(
   });
 }
 
-export function installCloudArmorAlerts(
-  notificationChannel: gcp.monitoring.NotificationChannel,
-  cloudArmorAlertsConfig: CloudArmorAlertsConfig,
-  hasPreviewOnlyRules: boolean
+// Fires while the legacy BigQuery max_staleness check, a scheduled query
+// installed with the legacy Datastream (common-sv bigQuery.ts), fails
+export function installLegacyBqMaxStalenessAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
 ): void {
-  const { deniedRequestsThreshold } = cloudArmorAlertsConfig;
-  // Scoped to the policy of this cluster; other clusters in the same GCP project
-  // report to the same metric.
-  const policyFilter = `resource.type="network_security_policy" AND resource.label.policy_name="${CLOUD_ARMOR_POLICY_NAME}"`;
-
-  const aggregations = [
-    {
-      alignmentPeriod: '300s',
-      crossSeriesReducer: 'REDUCE_SUM',
-      groupByFields: ['metric.label.backend_target_name'],
-      perSeriesAligner: 'ALIGN_SUM',
+  const displayName = `Legacy BigQuery max_staleness below safe value in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('legacyBqMaxStalenessAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // log-match conditions need a rate limit, and do not support
+    // notificationChannelStrategies; this re-notifies at most every 4
+    // hours while the hourly check keeps failing. autoClose spans two
+    // check runs, so incidents don't churn hourly into the limit of 20
+    // incidents a day per log-based policy.
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
     },
-  ];
-
-  const deniedCondition = (
-    displayName: string,
-    metricType: string
-  ): gcp.types.input.monitoring.AlertPolicyCondition => ({
     displayName,
-    conditionThreshold: {
-      aggregations,
-      comparison: 'COMPARISON_GT',
-      duration: '0s',
-      filter: assertFilterLength(
-        `${policyFilter} AND metric.type="${metricType}" AND metric.label.blocked="true"`
-      ),
-      thresholdValue: deniedRequestsThreshold,
-      trigger: {
-        count: 1,
-      },
-    },
-  });
-
-  const enforcedDisplayName = `Cloud Armor denied requests in ${CLUSTER_BASENAME}`;
-  const previewedDisplayName = `Cloud Armor would deny requests in ${CLUSTER_BASENAME}`;
-
-  new gcp.monitoring.AlertPolicy('cloudArmorDeniedRequestsAlert', {
-    alertStrategy: getAlertStrategy(notificationChannel),
-    combiner: 'OR',
-    notificationChannels: [notificationChannel.name],
-    userLabels: { cluster: CLUSTER_BASENAME },
-    displayName: enforcedDisplayName,
     documentation: {
-      subject: enforcedDisplayName,
+      subject: displayName,
       content: [
-        `Requests to **${CLUSTER_BASENAME}** were denied by the Cloud Armor security policy \`${CLOUD_ARMOR_POLICY_NAME}\`.`,
-        'This is either an abusive client being blocked at the GCP edge, or legitimate traffic that our rules (WAF signatures, IP whitelist, per endpoint throttles, default deny) reject by mistake.',
-        'Check the Cloud Armor request logs of the load balancer to see which rule matched.',
+        `A legacy Datastream table in **${CLUSTER_BASENAME}** has a \`max_staleness\` below the safe value, perhaps lowered for debugging and not raised again; the incident's log entry names the tables.`,
+        'Restore each with e.g. `ALTER TABLE <dataset>.<table> SET OPTIONS (max_staleness = INTERVAL 4 HOUR);`, see https://github.com/canton-network/splice/issues/2011',
       ].join('\n\n'),
       mimeType: 'text/markdown',
     },
     conditions: [
-      deniedCondition(enforcedDisplayName, 'networksecurity.googleapis.com/https/request_count'),
-      // Rules in preview mode do not actually deny anything, so we also alert on the
-      // requests they would have denied; for the WAF rules that previewed signal is
-      // exactly the attack detection we want, and while rolling the whole policy out
-      // it is the only signal available.
-      ...(hasPreviewOnlyRules
-        ? [
-            deniedCondition(
-              previewedDisplayName,
-              'networksecurity.googleapis.com/https/previewed_request_count'
-            ),
-          ]
-        : []),
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${legacyMaxStalenessErrorTag(CLUSTER_BASENAME)}"`,
+        },
+      },
+    ],
+  });
+}
+
+// Fires while an hourly append of a BigQuery staging table to its
+// production table, a scheduled query calling sp_append_<table> (common-sv
+// bigQuery.ts), fails. The purge removes rows from staging
+// `stagingRetentionSeconds` after their record time, appended or not.
+export function installBqAppendFailedAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel,
+  stagingRetentionSeconds: number
+): void {
+  const displayName = `BigQuery append to production failed in ${CLUSTER_BASENAME}`;
+  const retentionDays = stagingRetentionSeconds / (24 * 60 * 60);
+  new gcp.monitoring.AlertPolicy('bqAppendFailedAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    // as for installLegacyBqMaxStalenessAlert: log-match conditions need a
+    // rate limit, and autoClose spans two hourly runs
+    alertStrategy: {
+      autoClose: `${2 * 60 * 60}s`,
+      notificationRateLimit: { period: `${4 * 60 * 60}s` },
+    },
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        `An hourly append of a staging table to production in **${CLUSTER_BASENAME}** failed; the incident's log entry names the routine \`${appendRoutineId('<table>')}\` and the error.`,
+        `A failed append commits nothing, and the next run retries its rows. A single failure, e.g. \`Could not serialize access to table ... due to concurrent update\`, needs no action. If the appends keep failing, production falls behind, and the purge removes rows from staging ${retentionDays} days after their record time, appended or not: fix the cause within ${retentionDays} days of the first failure, or the rows not yet appended are lost.`,
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionMatchedLog: {
+          filter: `resource.type="bigquery_dts_config" AND severity>=ERROR AND "${appendRoutineIdPrefix}"`,
+        },
+      },
+    ],
+  });
+}
+
+// Scan only adds objects to a committed bulk storage bucket, so any
+// DeleteObject request on one is a mistake. The bucket's soft delete policy
+// keeps the deleted objects restorable. The SV runbook bucket on clusters
+// that reset the runbook SV is dropped with the stack and has no soft delete.
+export function installBulkStorageCommittedDeletesAlert(
+  notificationChannel: gcp.monitoring.NotificationChannel
+): void {
+  const excludedBuckets = supportsSvRunbookReset
+    ? `, bucket_name!="${committedBulkStorageBucketName(svRunbookNodeName)}"`
+    : '';
+  const displayName = `Objects deleted from a committed bulk storage bucket in ${CLUSTER_BASENAME}`;
+  new gcp.monitoring.AlertPolicy('bulkStorageCommittedDeletesAlert', {
+    ...getAlertPolicyBaseArgs(notificationChannel),
+    displayName,
+    documentation: {
+      subject: displayName,
+      content: [
+        'Scan never deletes objects from a committed bulk storage bucket, so the history in the bucket was deleted by someone or something else.',
+        'The deleted objects are soft deleted and can be restored during the retention period of the soft delete policy of the bucket: `gcloud storage ls --soft-deleted gs://<bucket>/**` and `gcloud storage restore`.',
+        'The Cloud Audit Logs of the bucket tell who deleted them, if data access logging is enabled.',
+      ].join('\n\n'),
+      mimeType: 'text/markdown',
+    },
+    conditions: [
+      {
+        displayName,
+        conditionPrometheusQueryLanguage: {
+          query: `sum by (bucket_name) (increase(storage_googleapis_com:api_request_count{monitored_resource="gcs_bucket", method="DeleteObject", bucket_name=~"${CLUSTER_BASENAME}-.*-bulk-committed"${excludedBuckets}}[10m])) > 0`,
+          duration: '0s',
+          evaluationInterval: '60s',
+        },
+      },
     ],
   });
 }

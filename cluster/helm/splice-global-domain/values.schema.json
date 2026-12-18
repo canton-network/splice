@@ -1,7 +1,18 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
+  "required": ["sequencer"],
   "properties": {
+    "sequencer": {
+      "type": "object",
+      "required": ["driver"],
+      "properties": {
+        "driver": {
+          "type": "object",
+          "description": "The Canton BFT (DA BFT) sequencer driver configuration."
+        }
+      }
+    },
     "serviceAccountName": {
       "type": "string"
     },

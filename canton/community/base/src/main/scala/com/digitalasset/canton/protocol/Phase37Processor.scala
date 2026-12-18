@@ -3,20 +3,15 @@
 
 package com.digitalasset.canton.protocol
 
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.protocol.Phase37Processor.PublishUpdateViaRecordOrderPublisher
 import com.digitalasset.canton.protocol.messages.*
 import com.digitalasset.canton.sequencing.HandlerResult
-import com.digitalasset.canton.sequencing.protocol.{
-  Deliver,
-  MediatorGroupRecipient,
-  SignedContent,
-  WithOpeningErrors,
-}
+import com.digitalasset.canton.sequencing.protocol.{MediatorGroupRecipient, OpenEnvelope}
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.{RequestCounter, SequencerCounter}
+import com.digitalasset.nonempty.NonEmpty
 
 /** @tparam Event
   *   Type variable for the events to be published to the indexer.
@@ -54,8 +49,10 @@ trait Phase37Processor[RequestBatch, Event] {
   /** Processes a result message, commits the changes or rolls them back and emits events via the
     * `publishUpdate` of the corresponding [[processRequest]] call.
     *
-    * @param event
-    *   The signed result batch to process. The batch must contain exactly one message.
+    * @param resultTs
+    *   The timestamp of the Deliver event containing the confirmation result message
+    * @param resultEnvelope
+    *   The envelope containing the confirmation result message
     * @return
     *   The [[com.digitalasset.canton.sequencing.HandlerResult]] completes when the request has
     *   reached the state
@@ -66,7 +63,8 @@ trait Phase37Processor[RequestBatch, Event] {
     */
   def processResult(
       counter: SequencerCounter,
-      event: WithOpeningErrors[SignedContent[Deliver[DefaultOpenEnvelope]]],
+      resultTs: CantonTimestamp,
+      resultEnvelope: OpenEnvelope[SignedProtocolMessage[ConfirmationResultMessage]],
   )(implicit
       traceContext: TraceContext
   ): HandlerResult
@@ -79,7 +77,9 @@ object Phase37Processor {
   trait PublishUpdateViaRecordOrderPublisher[-Event] extends (Option[Event] => Unit)
 
   object PublishUpdateViaRecordOrderPublisher {
-    val Noop: PublishUpdateViaRecordOrderPublisher[Any] = _ => ()
+    object Noop extends PublishUpdateViaRecordOrderPublisher[Any] {
+      override def apply(event: Option[Any]): Unit = ()
+    }
     def noop[Event]: PublishUpdateViaRecordOrderPublisher[Event] = Noop
   }
 }

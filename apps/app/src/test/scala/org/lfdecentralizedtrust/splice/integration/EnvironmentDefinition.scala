@@ -4,6 +4,7 @@ import better.files.{File, Resource, *}
 import com.digitalasset.canton.admin.api.client.data.User
 import com.digitalasset.canton.config.{
   ClockConfig,
+  NonNegativeDuration,
   NonNegativeFiniteDuration,
   TestingConfigInternal,
 }
@@ -21,7 +22,10 @@ import com.typesafe.config.ConfigFactory
 import monocle.macros.syntax.lens.*
 import org.lfdecentralizedtrust.splice.config.{ConfigTransforms, SpliceConfig}
 import org.lfdecentralizedtrust.splice.console.{
+  AppBackendReference,
+  AppReference,
   ParticipantClientReference,
+  SvAppBackendReference,
   ValidatorAppBackendReference,
 }
 import org.lfdecentralizedtrust.splice.environment.{
@@ -40,6 +44,8 @@ import org.lfdecentralizedtrust.splice.util.CommonAppInstanceReferences
 import org.lfdecentralizedtrust.splice.validator.config.ValidatorCantonIdentifierConfig
 import org.scalatest.{Inside, Inspectors, OptionValues}
 import org.scalatest.matchers.should.Matchers
+
+import scala.concurrent.duration.DurationInt
 
 /** Analogue to Canton's CommunityEnvironmentDefinition. */
 case class EnvironmentDefinition(
@@ -68,12 +74,8 @@ case class EnvironmentDefinition(
     with Inside {
 
   override def loggerFactory: SuppressingLogger = SuppressingLogger(getClass)
-  override val configTransforms: Seq[SpliceConfig => SpliceConfig] = {
-    // add the BFT sequencers config transform to the front if enabled to ensure that it modifies the ports before any other transforms updates the ports
-    if (ConfigTransforms.IsTheCantonSequencerBFTEnabled)
-      ConfigTransforms.withBftSequencers() +: this.configTransformsWithContext(context)
-    else configTransformsWithContext(context)
-  }
+  override val configTransforms: Seq[SpliceConfig => SpliceConfig] =
+    this.configTransformsWithContext(context)
   def updateTestingConfig(
       update: TestingConfigInternal => TestingConfigInternal
   ): EnvironmentDefinition =
@@ -87,16 +89,16 @@ case class EnvironmentDefinition(
       .copy(setup = _ => ())
   }
 
-  def withStandardSetup: EnvironmentDefinition =
-    this
+  def withStandardSetup: EnvironmentDefinition = {
+    val definition = this
       .withAllocatedUsers()
       .withInitializedNodes()
       .withMultiSyncFeatureFlag()
       .withTrafficTopupsEnabled
       .withInitialPackageVersions
-      .withProtocolVersion(ProtocolVersion.v35)
-      .withProtocolVersionFromEnv
       .withEagerAppActivityMarkerConversion
+    EnvironmentDefinition.protocolVersionUnderTest.fold(definition)(definition.withProtocolVersion)
+  }
 
   def withAllocatedUsers(
       extraIgnoredSvPrefixes: Seq[String] = Seq.empty,
@@ -105,7 +107,25 @@ case class EnvironmentDefinition(
     copy(preSetup = env => {
       import env.*
       this.preSetup(env)
-      svs.local.foreach(sv => {
+      def allocateValidatorUsers(): Unit =
+        validators.local.foreach(validator => {
+          if (
+            !validator.name.startsWith("sv") && !validator.name
+              .endsWith("Local") && !extraIgnoredValidatorPrefixes.exists(validator.name.startsWith)
+          ) {
+            EnvironmentDefinition.withAllocatedValidatorUser(validator)
+          }
+        })
+      // The apps are already running unless they are started manually, and the SV apps wait for their user.
+      // Under simtime, we let the SV nodes initialize one at a time, see `EnvironmentDefinition.startNodes`.
+      // TODO(#9051): Initialize the SV nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
+      val startSvsSequentially =
+        EnvironmentDefinition.isSimTime(env) && !environment.config.parameters.manualStart
+      // Validators other than the SVs' are onboarded through sv1 and don't need sv2-sv4, so we allocate their
+      // users first: otherwise they wait for all SV nodes, close to their wait-for-user retry limit.
+      allocateValidatorUsers()
+      val sortedSvs = svs.local.sortBy(_.name)
+      sortedSvs.foreach(sv => {
         if (
           !sv.name.endsWith("Onboarded") && !sv.name.endsWith("Local") && !extraIgnoredSvPrefixes
             .exists(sv.name.startsWith)
@@ -114,14 +134,10 @@ case class EnvironmentDefinition(
             sv.config.ledgerApiUser,
             sv.participantClientWithAdminToken,
           )
-        }
-      })
-      validators.local.foreach(validator => {
-        if (
-          !validator.name.startsWith("sv") && !validator.name
-            .endsWith("Local") && !extraIgnoredValidatorPrefixes.exists(validator.name.startsWith)
-        ) {
-          EnvironmentDefinition.withAllocatedValidatorUser(validator)
+          if (startSvsSequentially)
+            EnvironmentDefinition.waitForInitialization(
+              EnvironmentDefinition.svNodeApps(sv, amuletNodes.local)
+            )
         }
       })
     })
@@ -171,17 +187,10 @@ case class EnvironmentDefinition(
         )(config),
     )
 
-  def withProtocolVersionFromEnv: EnvironmentDefinition = {
-    val protocolVersionO = sys.env.get("PROTOCOL_VERSION").filter(_ != "")
-    protocolVersionO.fold(this)(pv => withProtocolVersion(ProtocolVersion.tryCreate(pv)))
-  }
-
   def withProtocolVersion(protocolVersion: ProtocolVersion): EnvironmentDefinition =
     addConfigTransforms((_, config) =>
-      ConfigTransforms.updateAllSvAppConfigs_(
-        updateAllSynchronizerNodeConfigs(
-          _.focus(_.protocolVersion).replace(protocolVersion)
-        )
+      ConfigTransforms.updateAllSvAppFoundDsoConfigs_(
+        _.focus(_.initialProtocolVersion).replace(protocolVersion)
       )(config)
     )
 
@@ -248,6 +257,7 @@ case class EnvironmentDefinition(
     copy(
       preAppStart = implicit env => {
         participants(env).foreach { p =>
+          p.synchronizers.reconnect_all(ignoreFailures = false)
           p.synchronizers.list_connected().foreach { connected =>
             val currentVettedPackages = p.topology.vetted_packages.list(
               store = Some(TopologyStoreId.Synchronizer(connected.synchronizerId)),
@@ -355,30 +365,6 @@ case class EnvironmentDefinition(
           .focus(_.domains.global.url)
           .replace(Some(s"http://localhost:${5108 + sequencerPortBump}"))
       )(config)
-    )
-
-  def withBftSequencers(namePredicate: String => Boolean = _ => true): EnvironmentDefinition =
-    addConfigTransformToFront((_, config) =>
-      ConfigTransforms.withBftSequencers(namePredicate)(config)
-    )
-
-  def withBftSequencersSuccessor: EnvironmentDefinition =
-    addConfigTransform((_, config) => ConfigTransforms.withBftSequencersSuccessor()(config))
-
-  def withSvBftSequencerConnectionDisabled(): EnvironmentDefinition =
-    addConfigTransforms(
-      (_, config) =>
-        ConfigTransforms.updateAllSvAppConfigs_(
-          _.copy(bftSequencerConnection = false)
-        )(config),
-      (_, config) =>
-        ConfigTransforms.updateAllValidatorConfigs_ { validatorConfig =>
-          if (validatorConfig.svValidator)
-            validatorConfig.copy(
-              disableSvValidatorBftSequencerConnection = true
-            )
-          else validatorConfig
-        }(config),
     )
 
   def withEagerAppActivityMarkerConversion: EnvironmentDefinition =
@@ -585,6 +571,12 @@ case class EnvironmentDefinition(
 
 object EnvironmentDefinition extends CommonAppInstanceReferences {
 
+  lazy val protocolVersionUnderTest: Option[ProtocolVersion] =
+    sys.env
+      .get("PROTOCOL_VERSION")
+      .filter(_.nonEmpty)
+      .map(ProtocolVersion.tryCreate)
+
   // Prefer this to `4Svs` for better test performance (unless your really need >1 SV of course).
   def simpleTopology1Sv(testName: String): EnvironmentDefinition = {
     fromResources(Seq("simple-topology-1sv.conf"), testName).withStandardSetup
@@ -617,6 +609,8 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
 
   def simpleTopology4SvsWithSimTime(testName: String): EnvironmentDefinition =
     simpleTopology4Svs(testName).withSimTime
+      // Switch to the local sequencer without advancing simulated time.
+      .unsafeWithSequencerAvailabilityDelay(NonNegativeFiniteDuration.Zero)
 
   def preflightTopology(testName: String): EnvironmentDefinition = {
     fromResource("preflight-topology.conf", testName).clearConfigTransforms()
@@ -640,19 +634,84 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
 
   private def loadConfigFromResources(paths: String*): SpliceConfig = {
     val rawConfig = ConfigFactory.parseString(paths.map(Resource.getAsString(_)).mkString("\n"))
-    SpliceConfig.loadOrThrow(rawConfig)
+    withConsolePreviewAndRepairCommands(SpliceConfig.loadOrThrow(rawConfig))
   }
 
   def fromFiles(testName: String, files: File*): EnvironmentDefinition = {
     val config = SpliceConfig.parseAndLoadOrThrow(files.map(_.toJava))
-    EnvironmentDefinition(baseConfig = config, context = testName)
+    EnvironmentDefinition(
+      baseConfig = withConsolePreviewAndRepairCommands(config),
+      context = testName,
+    )
   }
+
+  private def withConsolePreviewAndRepairCommands(config: SpliceConfig): SpliceConfig =
+    config
+      .focus(_.features.enablePreviewCommands)
+      .replace(true)
+      .focus(_.features.enableRepairCommands)
+      .replace(true)
 
   def empty(testName: String): EnvironmentDefinition =
     EnvironmentDefinition(SpliceConfig.empty, context = testName)
 
+  // TODO(DACH-NY/cn-test-failures#12105): This is a workaround. An SV takes about 4 minutes to initialize in these
+  // tests on a normal runner, and longer on a slow runner or when sequencing is slow. Shorten this once SV
+  // initialization is fast again.
+  private val nodeInitializationTimeout = 10.minutes
+
+  def waitForInitialization(nodes: Seq[AppReference]): Unit = {
+    val deadline = nodeInitializationTimeout.fromNow
+    nodes.foreach(node =>
+      node.waitForInitialization(timeout =
+        NonNegativeDuration.tryFromDuration(deadline.timeLeft.max(1.second))
+      )
+    )
+  }
+
   def waitForNodeInitialization(env: SpliceConsoleEnvironment): Unit =
-    env.amuletNodes.local.foreach(_.waitForInitialization())
+    waitForInitialization(env.amuletNodes.local)
+
+  private def isSimTime(env: SpliceConsoleEnvironment): Boolean =
+    env.environment.config.parameters.clock match {
+      case _: ClockConfig.RemoteClock => true
+      case _: ClockConfig.WallClock => false
+      case ClockConfig.SimClock =>
+        sys.error(
+          "Unexpected clock mode: use remote-clock for simulated time and wall-clock for normal execution"
+        )
+    }
+
+  /** The SV app together with its scan and validator apps, as far as they are among `nodes`. */
+  private def svNodeApps[N <: AppReference](sv: SvAppBackendReference, nodes: Seq[N]): Seq[N] = {
+    val names = Set("", "Scan", "Validator")
+      .map(suffix => "^(.*?)(Local)?$".r.replaceFirstIn(sv.name, s"$$1$suffix$$2"))
+    nodes.filter(n => names(n.name))
+  }
+
+  /** Starts the given nodes without waiting for their initialization. Under simulated time, or with
+    * `startSvsSequentially`, the SV nodes are an exception: the apps of one SV (SV, scan and validator app) are
+    * started together, and the next SV only after they have initialized. The remaining nodes are started last. When
+    * several BFT sequencers are onboarded at once, the existing sequencers reject or lose submissions: under
+    * simulated time these are never retried (DACH-NY/cn-test-failures#11255), and under wall-clock time a sequencer
+    * can be added after the SV onboarding triggers gave up waiting for it (DACH-NY/cn-test-failures#12414).
+    */
+  // TODO(#9051): Start all nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
+  def startNodes(nodes: Seq[AppBackendReference], startSvsSequentially: Boolean = false): Unit = {
+    val svNodes = nodes
+      .collect {
+        case sv: SvAppBackendReference
+            if startSvsSequentially || isSimTime(sv.spliceConsoleEnvironment) =>
+          sv
+      }
+      .sortBy(_.name)
+      .map(svNodeApps(_, nodes))
+    svNodes.foreach { apps =>
+      apps.foreach(_.start())
+      waitForInitialization(apps)
+    }
+    nodes.filterNot(svNodes.flatten.contains).foreach(_.start())
+  }
 
   def allocateParty(participant: ParticipantClientReference, hint: String) =
     participant.ledger_api.parties.allocate(hint).party

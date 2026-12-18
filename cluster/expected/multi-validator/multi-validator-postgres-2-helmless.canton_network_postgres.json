@@ -1,0 +1,9 @@
+{
+  "custom": false,
+  "id": "",
+  "inputs": {},
+  "name": "multi-validator-postgres-2-helmless",
+  "provider": "",
+  "transforms": [],
+  "type": "canton:network:postgres"
+}

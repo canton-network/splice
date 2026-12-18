@@ -3,9 +3,11 @@
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import {
+  ansDomainPrefix,
   Auth0Client,
   BootstrappingDumpConfig,
   CLUSTER_BASENAME,
+  CLUSTER_HOSTNAME,
   CnChartVersion,
   CnInput,
   config,
@@ -14,7 +16,7 @@ import {
   failOnAppVersionMismatch,
   fetchAndInstallParticipantBootstrapDump,
   getAdditionalJvmOptions,
-  getValidatorAppApiAudience,
+  getApiAudience,
   installSpliceHelmChart,
   installValidatorOnboardingSecret,
   installValidatorSecrets,
@@ -166,6 +168,7 @@ export async function installValidatorApp(
       minBalanceUSD: config.sweep.minBalance,
       receiver: config.sweep.toParty,
       useTransferPreapproval: config.sweep.useTransferPreapproval,
+      useTokenStandardTransfer: config.sweep.useTokenStandardTransfer,
     },
   };
 
@@ -225,10 +228,7 @@ export async function installValidatorApp(
       auth: config.disableAuth
         ? undefined
         : {
-            audience: getValidatorAppApiAudience(
-              config.auth0Client.getCfg(),
-              config.xns.logicalName
-            ),
+            audience: getApiAudience('validatorApi', config.xns.logicalName),
             jwksUrl: `https://${config.auth0Client.getCfg().auth0Domain}/.well-known/jwks.json`,
           },
       walletSweep,
@@ -238,7 +238,15 @@ export async function installValidatorApp(
       participantPruningSchedule: config.participantPruningConfig,
       deduplicationDuration: config.deduplicationDuration,
       maxVettingDelay: networkWideConfig?.maxVettingDelay,
-      disableAuth: baseConfig.disableAuth || false,
+      disableAuth: config.disableAuth || false,
+      allowedOrigins: config.disableAuth
+        ? [
+            `https://wallet.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
+            `https://${ansDomainPrefix}.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
+            // The Portfolio UI calls the validator API with the Wallet Gateway's tokens
+            `https://portfolio.${config.xns.logicalName}.${CLUSTER_HOSTNAME}`,
+          ]
+        : undefined,
       logLevel: config.logLevel,
       apiRequestLogLevel: config.apiRequestLogLevel,
       logAsyncFlush: config.logAsync,

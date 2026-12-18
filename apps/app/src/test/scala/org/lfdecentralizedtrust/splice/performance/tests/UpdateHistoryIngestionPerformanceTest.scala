@@ -1,20 +1,28 @@
 package org.lfdecentralizedtrust.splice.performance.tests
 
+import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
+import com.digitalasset.canton.time.WallClock
+
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.config.{ProcessingTimeout, StorageConfig}
-import com.digitalasset.canton.logging.NamedLoggerFactory
+import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory}
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.tracing.TraceContext
 import com.typesafe.config.Config
 import org.apache.pekko.actor.ActorSystem
 import org.lfdecentralizedtrust.splice.config.{IngestionConfig, SpliceConfig}
+import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
+import org.lfdecentralizedtrust.splice.store.db.InternedStringStore
 import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, UpdateHistory}
 import pureconfig.ConfigReader
 import pureconfig.generic.semiauto.deriveReader
 
 import java.nio.file.Path
-import scala.concurrent.ExecutionContext
+import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.duration.FiniteDuration
 
 class UpdateHistoryIngestionPerformanceTest(
     dsoParty: PartyId,
@@ -40,19 +48,38 @@ class UpdateHistoryIngestionPerformanceTest(
     "update_history_exercises",
   )
 
-  override protected def mkStore(storage: DbStorage): UpdateHistory = {
-    new UpdateHistory(
-      storage = storage,
-      domainMigrationId = migrationId,
-      storeName = this.getClass.getName,
-      participantId = mkParticipantId(this.getClass.getSimpleName),
-      updateStreamParty = dsoParty,
-      backfillingRequired = UpdateHistory.BackfillingRequirement.BackfillingNotRequired,
-      loggerFactory = loggerFactory,
-      enableissue12777Workaround = true,
-      enableImportUpdateBackfill = false,
-      metrics = HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
-    )
+  override protected def mkStore(storage: DbStorage): Future[UpdateHistory] = {
+    implicit val initTc: TraceContext = TraceContext.empty
+    implicit val elc: ErrorLoggingContext = ErrorLoggingContext.fromTracedLogger(logger)
+    for {
+      kvStore <- ScanKeyValueStore(
+        dsoParty,
+        mkParticipantId(this.getClass.getSimpleName),
+        storage,
+        loggerFactory,
+      )
+      updateHistory <- UpdateHistory.create(
+        storage = storage,
+        domainMigrationId = migrationId,
+        storeName = this.getClass.getName,
+        participantId = StoreMemberId(mkParticipantId(this.getClass.getSimpleName)),
+        updateStreamParty = dsoParty,
+        backfillingRequired = UpdateHistory.BackfillingRequirement.BackfillingNotRequired,
+        internedStringStore = InternedStringStore.createWithoutWarmup(
+          storage,
+          10_000L,
+          FiniteDuration(1, "hour"),
+          loggerFactory,
+          NoOpMetricsFactory,
+        ),
+        keyValueStore = kvStore,
+        analyzableTimeWindowDuration = AnalyzableTimeWindowConfig.UnlimitedAtw,
+        loggerFactory = loggerFactory,
+        enableImportUpdateBackfill = false,
+        metrics = HistoryMetrics.apply(NoOpMetricsFactory, migrationId),
+        new WallClock(timeouts, loggerFactory),
+      )
+    } yield updateHistory
   }
 
 }

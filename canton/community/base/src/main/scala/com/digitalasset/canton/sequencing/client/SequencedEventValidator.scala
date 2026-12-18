@@ -5,11 +5,8 @@ package com.digitalasset.canton.sequencing.client
 
 import cats.data.EitherT
 import cats.syntax.either.*
-import cats.syntax.flatMap.*
 import cats.syntax.foldable.*
-import cats.syntax.functor.*
 import cats.syntax.traverse.*
-import com.daml.nonempty.NonEmpty
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.config.RequireTypes.NonNegativeInt
 import com.digitalasset.canton.crypto.{
@@ -20,6 +17,7 @@ import com.digitalasset.canton.crypto.{
 }
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.error.CantonError
+import com.digitalasset.canton.lifecycle.FutureUnlessShutdownImpl.*
 import com.digitalasset.canton.lifecycle.{
   CloseContext,
   FlagCloseable,
@@ -35,25 +33,40 @@ import com.digitalasset.canton.logging.{
   NamedLogging,
   NamedLoggingContext,
 }
-import com.digitalasset.canton.protocol.DynamicSynchronizerParametersWithValidity
+import com.digitalasset.canton.protocol.{
+  DynamicSynchronizerParametersWithValidity,
+  SynchronizerLimits,
+}
 import com.digitalasset.canton.sequencing.client.SequencedEventValidationError.UpstreamSubscriptionError
-import com.digitalasset.canton.sequencing.protocol.{ClosedEnvelope, SequencedEvent}
+import com.digitalasset.canton.sequencing.client.SequencedEventValidator.decompressEvent
+import com.digitalasset.canton.sequencing.protocol.DecompressionPolicy.Cumulative
+import com.digitalasset.canton.sequencing.protocol.{
+  Batch,
+  ClosedEnvelope,
+  DecompressedSequencedEvent,
+  DecompressionPolicy,
+  SequencedEvent,
+}
 import com.digitalasset.canton.sequencing.{
+  ConnectionSerializedEvent,
+  MaybeCompressedSerializedEvent,
   OrdinarySerializedEvent,
   ProcessingSerializedEvent,
   SequencedSerializedEvent,
 }
 import com.digitalasset.canton.store.SequencedEventStore.{
+  ConnectionSequencedEvent,
   IgnoredSequencedEvent,
   SequencedEventWithTraceContext,
 }
 import com.digitalasset.canton.time.NonNegativeFiniteDuration
 import com.digitalasset.canton.topology.{PhysicalSynchronizerId, SequencerId}
 import com.digitalasset.canton.tracing.TraceContext
-import com.digitalasset.canton.util.ErrorUtil
 import com.digitalasset.canton.util.PekkoUtil.WithKillSwitch
 import com.digitalasset.canton.util.PekkoUtil.syntax.*
-import com.google.common.annotations.VisibleForTesting
+import com.digitalasset.canton.util.{ErrorUtil, MaxBytesToDecompress}
+import com.digitalasset.canton.version.ProtocolVersionValidation
+import com.digitalasset.nonempty.NonEmpty
 
 import scala.concurrent.ExecutionContext
 
@@ -96,8 +109,8 @@ object SequencedEventValidationError {
   }
   final case class ForkHappened(
       sequencingTimestamp: CantonTimestamp,
-      suppliedEvent: SequencedEvent[ClosedEnvelope],
-      expectedEvent: Option[SequencedEvent[ClosedEnvelope]],
+      suppliedEvent: DecompressedSequencedEvent[ClosedEnvelope],
+      expectedEvent: Option[DecompressedSequencedEvent[ClosedEnvelope]],
   )(implicit
       val loggingContext: ErrorLoggingContext
   ) extends CantonError.Impl(
@@ -143,6 +156,15 @@ object SequencedEventValidationError {
       param("decalred signing key timestamp", _.declaredSigningKeyTimestamp),
     )
   }
+  final case class DecompressionFailed(
+      sequencedTimestamp: CantonTimestamp,
+      reason: String,
+  ) extends SequencedEventValidationError[Nothing] {
+    override protected def pretty: Pretty[DecompressionFailed] = prettyOfClass(
+      param("sequenced timestamp", _.sequencedTimestamp),
+      param("reason", _.reason.unquoted),
+    )
+  }
 }
 
 /** Validate whether a received event is valid for processing. */
@@ -153,25 +175,41 @@ trait SequencedEventValidator extends AutoCloseable {
     * be validated against. We currently assume this is safe to do as if the event fails to be
     * handled by the application then the sequencer client will halt and will need recreating to
     * restart event processing.
+    *
+    * @return
+    *   the validated event with its batch decompressed (decompression is deferred to here, where
+    *   the topology snapshot used for validation provides the bound).
     */
   def validate(
       priorEvent: Option[ProcessingSerializedEvent],
-      event: SequencedSerializedEvent,
+      event: MaybeCompressedSerializedEvent,
       sequencerId: SequencerId,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit]
+  ): EitherT[
+    FutureUnlessShutdown,
+    SequencedEventValidationError[Nothing],
+    ConnectionSerializedEvent,
+  ]
 
   /** Validates a sequenced event when we reconnect against the prior event supplied to
     * [[SequencedEventValidatorFactory.create]]
+    *
+    * @return
+    *   the validated event with its batch decompressed (decompression is deferred to here, where
+    *   the topology snapshot used for validation provides the bound).
     */
   def validateOnReconnect(
       priorEvent: Option[ProcessingSerializedEvent],
-      reconnectEvent: SequencedSerializedEvent,
+      reconnectEvent: MaybeCompressedSerializedEvent,
       sequencerId: SequencerId,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit]
+  ): EitherT[
+    FutureUnlessShutdown,
+    SequencedEventValidationError[Nothing],
+    ConnectionSerializedEvent,
+  ]
 
   /** Add event validation to the given
     * [[com.digitalasset.canton.sequencing.client.SequencerSubscriptionPekko]]. Stuttering is
@@ -196,25 +234,64 @@ trait SequencedEventValidator extends AutoCloseable {
 
 object SequencedEventValidator extends HasLoggerName {
 
-  /** Do not validate sequenced events */
-  private case object NoValidation extends SequencedEventValidator {
+  /** Supplies the [[com.digitalasset.canton.sequencing.protocol.DecompressionPolicy]] used to
+    * decompress an event, e.g. derived from the current synchronizer parameters.
+    */
+  type DecompressionPolicyProvider = TraceContext => FutureUnlessShutdown[DecompressionPolicy]
+
+  object DecompressionPolicyProvider {
+
+    /** Always yields the given policy. */
+    def fixed(policy: DecompressionPolicy): DecompressionPolicyProvider =
+      _ => FutureUnlessShutdown.pure(policy)
+  }
+
+  /** Skips signature and ordering checks. Events that arrive compressed are still decompressed
+    * within the limit from `decompressionPolicyProvider`.
+    */
+  private final class NoValidation(decompressionPolicyProvider: DecompressionPolicyProvider)(
+      implicit ec: ExecutionContext
+  ) extends SequencedEventValidator {
+    @SuppressWarnings(Array("com.digitalasset.canton.NoProtocolVersionValidation"))
     override def validate(
         priorEvent: Option[ProcessingSerializedEvent],
-        event: SequencedSerializedEvent,
+        event: MaybeCompressedSerializedEvent,
         sequencerId: SequencerId,
     )(implicit
         traceContext: TraceContext
-    ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit] =
-      EitherT(FutureUnlessShutdown.pure(Either.unit))
+    ): EitherT[
+      FutureUnlessShutdown,
+      SequencedEventValidationError[Nothing],
+      ConnectionSerializedEvent,
+    ] =
+      // Decompress within the limit; an event exceeding it fails with DecompressionFailed.
+      EitherT
+        .right[SequencedEventValidationError[Nothing]](decompressionPolicyProvider(traceContext))
+        .subflatMap { decompressionPolicy =>
+          decompressEvent(
+            event,
+            ProtocolVersionValidation.NoValidation,
+            decompressionPolicy,
+            SynchronizerLimits.default,
+          )
+        }
+
     override def validateOnReconnect(
         priorEvent: Option[ProcessingSerializedEvent],
-        reconnectEvent: SequencedSerializedEvent,
+        reconnectEvent: MaybeCompressedSerializedEvent,
         sequencerId: SequencerId,
     )(implicit
         traceContext: TraceContext
-    ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit] =
+    ): EitherT[
+      FutureUnlessShutdown,
+      SequencedEventValidationError[Nothing],
+      ConnectionSerializedEvent,
+    ] =
       validate(priorEvent, reconnectEvent, sequencerId)
 
+    // No size limit here: Pekko subscriptions deliver events that are already decoded. In
+    // production only the sequencer uses them, to read its own store, and every envelope in that
+    // store was checked against `maxRequestSize` before it was written.
     override def validatePekko[E: Pretty](
         subscription: SequencerSubscriptionPekko[E],
         priorReconnectEvent: Option[SequencedSerializedEvent],
@@ -230,24 +307,45 @@ object SequencedEventValidator extends HasLoggerName {
     override def close(): Unit = ()
   }
 
-  /** Do not validate sequenced events. Only use it in case of a programming error and the need to
-    * unblock a deployment or if you blindly trust the sequencer.
+  /** Decompresses the batch of a (possibly still compressed) serialized event using the given
+    * bound, yielding a fully decompressed [[ConnectionSerializedEvent]]. Decompression failure
+    * (e.g. the batch exceeds `maxBytesToDecompress`) is reported as a validation error.
+    */
+  private[client] def decompressEvent(
+      event: MaybeCompressedSerializedEvent,
+      pvv: ProtocolVersionValidation,
+      decompressionPolicy: DecompressionPolicy,
+      synchronizerLimits: SynchronizerLimits,
+  ): Either[SequencedEventValidationError[Nothing], ConnectionSerializedEvent] =
+    event.signedEvent
+      .traverse(SequencedEvent.decompress(_, pvv, decompressionPolicy, synchronizerLimits))
+      .bimap(
+        err => SequencedEventValidationError.DecompressionFailed(event.timestamp, err.toString),
+        signedEvent => ConnectionSequencedEvent(signedEvent)(event.traceContext),
+      )
+
+  /** Do not validate sequenced events (signatures, ordering). Only use it in case of a programming
+    * error and the need to unblock a deployment or if you blindly trust the sequencer.
     *
+    * @param decompressionPolicyProvider
+    *   limits the decompression of events that arrive compressed.
     * @param warn
     *   whether to log a warning when used
     */
   def noValidation(
       synchronizerId: PhysicalSynchronizerId,
+      decompressionPolicyProvider: DecompressionPolicyProvider,
       warn: Boolean = true,
   )(implicit
-      loggingContext: NamedLoggingContext
+      loggingContext: NamedLoggingContext,
+      ec: ExecutionContext,
   ): SequencedEventValidator = {
     if (warn) {
       loggingContext.warn(
         s"You have opted to skip event validation for synchronizer $synchronizerId. You should not do this unless you know what you are doing."
       )
     }
-    NoValidation
+    new NoValidation(decompressionPolicyProvider)
   }
 
   /** Validates the requested topology timestamp against the sequencing timestamp and the
@@ -359,23 +457,23 @@ trait SequencedEventValidatorFactory {
 
 object SequencedEventValidatorFactory {
 
-  /** Do not validate sequenced events. Only use it in case of a programming error and the need to
-    * unblock a deployment or if you blindly trust the sequencer.
-    *
-    * @param warn
-    *   whether to log a warning
+  /** Factory for [[SequencedEventValidator.noValidation]]; see there for when to use it and for the
+    * parameters.
     */
   def noValidation(
       synchronizerId: PhysicalSynchronizerId,
+      decompressionPolicyProvider: SequencedEventValidator.DecompressionPolicyProvider,
       warn: Boolean = true,
-  ): SequencedEventValidatorFactory = new SequencedEventValidatorFactory {
-    override def create(loggerFactory: NamedLoggerFactory)(implicit
-        traceContext: TraceContext
-    ): SequencedEventValidator =
-      SequencedEventValidator.noValidation(synchronizerId, warn)(
-        NamedLoggingContext(loggerFactory, traceContext)
-      )
-  }
+  )(implicit ec: ExecutionContext): SequencedEventValidatorFactory =
+    new SequencedEventValidatorFactory {
+      override def create(loggerFactory: NamedLoggerFactory)(implicit
+          traceContext: TraceContext
+      ): SequencedEventValidator =
+        SequencedEventValidator.noValidation(synchronizerId, decompressionPolicyProvider, warn)(
+          NamedLoggingContext(loggerFactory, traceContext),
+          ec,
+        )
+    }
 }
 
 /** Validate whether a received event is valid for processing. */
@@ -404,11 +502,13 @@ class SequencedEventValidatorImpl(
     */
   override def validate(
       priorEventO: Option[ProcessingSerializedEvent],
-      event: SequencedSerializedEvent,
+      event: MaybeCompressedSerializedEvent,
       sequencerId: SequencerId,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit] = {
+  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[
+    Nothing
+  ], ConnectionSerializedEvent] = {
     val expectedPreviousTimestamp = priorEventO.map(_.timestamp).orElse(None)
     val newTimestamp = event.timestamp
 
@@ -439,7 +539,8 @@ class SequencedEventValidatorImpl(
 
     // TODO(M99): dishonest sequencer: Check that the node is listed as a recipient on all envelopes in the batch
 
-    logger.debug(s"Validating event:\n$event\nagainst prior event:\n$priorEventO")
+    logger.debug(s"Validating event:\n$event\nagainst prior event from ${priorEventO
+        .map(c => (c.timestamp, c.traceContext))}")
 
     for {
       _ <- EitherT.fromEither[FutureUnlessShutdown](
@@ -455,22 +556,19 @@ class SequencedEventValidatorImpl(
         s"Successfully checked synchronizer id (${event.signedEvent.content.synchronizerId}), " +
           s"and increasing timestamp (old = ${priorEventO.map(_.timestamp)}, new = $newTimestamp)"
       )
-      // Verify the signature only if we know of a prior event.
-      // Otherwise, this is a fresh subscription and we will get the topology state with the first transaction
-      // TODO(#4933) Upon a fresh subscription, retrieve the keys via the topology API and validate immediately or
-      //  validate the signature after processing the initial event
-      _ <- verifySignature(priorEventO, event, sequencerId)
-      _ = logger.debug("Successfully verified signature")
-    } yield ()
+      decompressed <- verifySignatureAndDecompress(priorEventO, event, sequencerId)
+    } yield decompressed
   }
 
   override def validateOnReconnect(
       priorEvent0: Option[ProcessingSerializedEvent],
-      reconnectEvent: SequencedSerializedEvent,
+      reconnectEvent: MaybeCompressedSerializedEvent,
       sequencerId: SequencerId,
   )(implicit
       traceContext: TraceContext
-  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit] = {
+  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[
+    Nothing
+  ], ConnectionSerializedEvent] = {
     implicit val traceContext: TraceContext = reconnectEvent.traceContext
     val priorEvent = priorEvent0.getOrElse(
       ErrorUtil.internalError(
@@ -479,61 +577,56 @@ class SequencedEventValidatorImpl(
         )
       )
     )
-    def checkFork: Either[SequencedEventValidationError[Nothing], Unit] = priorEvent match {
-      case SequencedEventWithTraceContext(signedEvent) =>
-        val oldSequencedEvent = signedEvent.content
-        val newSequencedEvent = reconnectEvent.signedEvent.content
-        // We compare the contents of the `SequencedEvent` rather than their serialization
-        // because the SequencerReader serializes the `SequencedEvent` afresh upon each resubscription
-        // and the serialization may therefore differ from time to time. This is fine for auditability
-        // because the sequencer also delivers a new signature on the new serialization.
+
+    // The fork check compares the decompressed `SequencedEvent` contents against the prior event.
+    def checkFork(
+        decompressed: ConnectionSerializedEvent
+    ): Either[SequencedEventValidationError[Nothing], Unit] = {
+      val newSequencedEvent = decompressed.signedEvent.content
+      // We compare the contents of the `SequencedEvent` rather than their serialization
+      // because the SequencerReader serializes the `SequencedEvent` afresh upon each resubscription
+      // and the serialization may therefore differ from time to time. This is fine for auditability
+      // because the sequencer also delivers a new signature on the new serialization.
+      def checkSameContent(
+          oldSequencedEvent: SequencedEvent[Batch[ClosedEnvelope]]
+      ): Either[SequencedEventValidationError[Nothing], Unit] =
         Either.cond(
           oldSequencedEvent == newSequencedEvent,
           (),
           ForkHappened(oldSequencedEvent.timestamp, newSequencedEvent, Some(oldSequencedEvent)),
         )
-      case ordinaryPrior: OrdinarySerializedEvent =>
-        val oldSequencedEvent = ordinaryPrior.signedEvent.content
-        val newSequencedEvent = reconnectEvent.signedEvent.content
-        // We compare the contents of the `SequencedEvent` rather than their serialization
-        // because the SequencerReader serializes the `SequencedEvent` afresh upon each resubscription
-        // and the serialization may therefore differ from time to time. This is fine for auditability
-        // because the sequencer also delivers a new signature on the new serialization.
-        Either.cond(
-          oldSequencedEvent == newSequencedEvent,
-          (),
-          ForkHappened(oldSequencedEvent.timestamp, newSequencedEvent, Some(oldSequencedEvent)),
-        )
-      case ignored: IgnoredSequencedEvent[ClosedEnvelope] =>
-        // If the event should be ignored, we nevertheless check the timestamp
-        Either.cond(
-          ignored.timestamp == reconnectEvent.timestamp,
-          (),
-          ForkHappened(
-            ignored.timestamp,
-            reconnectEvent.signedEvent.content,
-            ignored.underlying.map(_.content),
-          ),
-        )
+      priorEvent match {
+        case ConnectionSequencedEvent(signedEvent) => checkSameContent(signedEvent.content)
+        case SequencedEventWithTraceContext(signedEvent) => checkSameContent(signedEvent.content)
+        case ordinaryPrior: OrdinarySerializedEvent =>
+          checkSameContent(ordinaryPrior.signedEvent.content)
+        case ignored: IgnoredSequencedEvent[Batch[ClosedEnvelope]] =>
+          // If the event should be ignored, we nevertheless check the timestamp
+          Either.cond(
+            ignored.timestamp == reconnectEvent.timestamp,
+            (),
+            ForkHappened(
+              ignored.timestamp,
+              newSequencedEvent,
+              ignored.underlying.map(_.content),
+            ),
+          )
+      }
     }
 
     for {
       _ <- EitherT.fromEither[FutureUnlessShutdown](
         checkSynchronizerId(reconnectEvent)
       )
+      decompressed <- verifySignatureAndDecompress(Some(priorEvent), reconnectEvent, sequencerId)
       _ <- EitherT.fromEither[FutureUnlessShutdown](
-        checkFork
+        checkFork(decompressed)
       )
-      _ <- verifySignature(
-        Some(priorEvent),
-        reconnectEvent,
-        sequencerId,
-      )
-    } yield ()
+    } yield decompressed
     // do not update the priorEvent because if it was ignored, then it was ignored for a reason.
   }
 
-  private def checkSynchronizerId(event: SequencedSerializedEvent): ValidationResult = {
+  private def checkSynchronizerId(event: MaybeCompressedSerializedEvent): ValidationResult = {
     val receivedSynchronizerId = event.signedEvent.content.synchronizerId
     Either.cond(
       receivedSynchronizerId == psid,
@@ -542,52 +635,127 @@ class SequencedEventValidatorImpl(
     )
   }
 
-  @VisibleForTesting
-  protected def verifySignature(
+  /** Resolves and validates the topology snapshot at the event's topology timestamp. Only used for
+    * non-fresh subscriptions, where a prior event tells us the latest topology client timestamp.
+    */
+  private def resolveTopologySnapshot(
       priorEventO: Option[ProcessingSerializedEvent],
-      event: SequencedSerializedEvent,
+      event: MaybeCompressedSerializedEvent,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], SyncCryptoApi] = {
+    val signingTs = event.signedEvent.content.timestampOfSigningKey
+    for {
+      _ <- EitherT.fromEither[FutureUnlessShutdown](checkNoTimestampOfSigningKey(event))
+      _ = logger.debug("Successfully checked that there's no timestamp of signing key")
+      snapshot <- SequencedEventValidator
+        .validateTopologyTimestamp(
+          syncCryptoApi,
+          signingTs,
+          event.timestamp,
+          lastTopologyClientTimestamp(priorEventO),
+          warnIfApproximate = priorEventO.nonEmpty,
+          _.sequencerTopologyTimestampTolerance,
+        )
+        .leftMap[SequencedEventValidationError[Nothing]](
+          InvalidTopologyTimestamp(event.timestamp, signingTs, _)
+        )
+      _ = logger.debug(s"Successfully validated the event topology timestamp ${event.timestamp}")
+    } yield snapshot
+  }
+
+  /** Verifies the event signature against the given topology snapshot. */
+  protected def verifySignature(
+      snapshot: SyncCryptoApi,
+      event: MaybeCompressedSerializedEvent,
       sequencerId: SequencerId,
+  )(implicit
+      traceContext: TraceContext
   ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[Nothing], Unit] = {
-    implicit val traceContext: TraceContext = event.traceContext
+    val signingTs = event.signedEvent.content.timestampOfSigningKey
+    event.signedEvent
+      .verifySignature(snapshot, sequencerId, HashPurpose.SequencedEventSignature)
+      .leftMap[SequencedEventValidationError[Nothing]](
+        SignatureInvalid(event.timestamp, signingTs, _)
+      )
+  }
+
+  /** Derives the [[com.digitalasset.canton.sequencing.protocol.DecompressionPolicy]] to use when
+    * decompressing the event's batch.
+    */
+  private def decompressionPolicy(
+      snapshot: SyncCryptoApi
+  )(implicit traceContext: TraceContext): FutureUnlessShutdown[DecompressionPolicy] =
+    // Guard with the validator's close context: an in-flight lookup is drained before close, and a
+    // later one short-circuits to AbortedDueToShutdown instead of racing the closing storage layer.
+    synchronizeWithClosing("decompression-bound")(
+      snapshot.ipsSnapshot
+        .findDynamicSynchronizerParametersOrDefault(psid.protocolVersion)
+        .map(parameters => Cumulative(MaxBytesToDecompress(parameters.maxRequestSize.value)))
+    )
+
+  /** Verifies the event's signature against the resolved topology snapshot and decompresses its
+    * batch within the [[com.digitalasset.canton.sequencing.protocol.DecompressionPolicy]] derived
+    * from that snapshot. On a fresh subscription (no prior event yet) there is no topology snapshot
+    * available, so signature verification is skipped and the batch is decompressed within the
+    * [[com.digitalasset.canton.sequencing.protocol.DecompressionPolicy.HardcodedDefault]] policy.
+    */
+  private def verifySignatureAndDecompress(
+      priorEventO: Option[ProcessingSerializedEvent],
+      event: MaybeCompressedSerializedEvent,
+      sequencerId: SequencerId,
+  )(implicit
+      traceContext: TraceContext
+  ): EitherT[FutureUnlessShutdown, SequencedEventValidationError[
+    Nothing
+  ], ConnectionSerializedEvent] =
     if (event.previousTimestamp.isEmpty) {
       // TODO(#4933) This is a fresh subscription. Either fetch the synchronizer keys via a future sequencer API and validate the signature
       //  or wait until the topology processor has processed the topology information in the first message and then validate the signature.
+      // On a fresh subscription we get the topology state with the first transaction, so we skip
+      // signature verification and decompress with the hardcoded bound.
       logger.info(
         s"Skipping signature verification of the first sequenced event due to a fresh subscription from $sequencerId"
       )
       // The first sequenced event addressed to a member must not specify a signing key timestamp because
       // the member will only be able to compute snapshots for the current topology state and later.
-      EitherT.fromEither[FutureUnlessShutdown](checkNoTimestampOfSigningKey(event))
-    } else {
-      val signingTs = event.signedEvent.content.timestampOfSigningKey
+      EitherT
+        .fromEither[FutureUnlessShutdown](checkNoTimestampOfSigningKey(event))
+        .flatMap(_ =>
+          EitherT.fromEither[FutureUnlessShutdown](
+            decompressEvent(
+              event,
+              ProtocolVersionValidation.PV(psid.protocolVersion),
+              DecompressionPolicy.HardcodedDefault,
+              syncCryptoApi.pureCrypto.staticSynchronizerParameters.synchronizerLimits,
+            )
+          )
+        )
+    } else
       for {
-        _ <- EitherT.fromEither[FutureUnlessShutdown](checkNoTimestampOfSigningKey(event))
-        _ = logger.debug("Successfully checked that there's no timestamp of signing key")
-        snapshot <- SequencedEventValidator
-          .validateTopologyTimestamp(
-            syncCryptoApi,
-            signingTs,
-            event.timestamp,
-            lastTopologyClientTimestamp(priorEventO),
-            warnIfApproximate = priorEventO.nonEmpty,
-            _.sequencerTopologyTimestampTolerance,
+        snapshot <- resolveTopologySnapshot(priorEventO, event)
+        _ <- verifySignature(snapshot, event, sequencerId)
+        _ = logger.debug("Successfully verified signature")
+        maxBytesToDecompress <- EitherT.right[SequencedEventValidationError[Nothing]](
+          decompressionPolicy(snapshot)
+        )
+        decompressed <- EitherT.fromEither[FutureUnlessShutdown](
+          decompressEvent(
+            event,
+            ProtocolVersionValidation.PV(psid.protocolVersion),
+            maxBytesToDecompress,
+            snapshot.pureCrypto.staticSynchronizerParameters.synchronizerLimits,
           )
-          .leftMap(InvalidTopologyTimestamp(event.timestamp, signingTs, _))
-        _ = logger.debug(s"Successfully validated the event topology timestamp ${event.timestamp}")
-        _ <- event.signedEvent
-          .verifySignature(snapshot, sequencerId, HashPurpose.SequencedEventSignature)
-          .leftMap[SequencedEventValidationError[Nothing]](
-            SignatureInvalid(event.timestamp, signingTs, _)
-          )
-      } yield ()
-    }
-  }
+        )
+      } yield decompressed
 
   /** The timestamp of signing key is always derived from the timestamps in the
     * [[com.digitalasset.canton.sequencing.protocol.SequencedEvent]], so it must never be set as
     * [[com.digitalasset.canton.sequencing.protocol.SignedContent.timestampOfSigningKey]]
     */
-  private def checkNoTimestampOfSigningKey(event: SequencedSerializedEvent): ValidationResult =
+  private def checkNoTimestampOfSigningKey(
+      event: MaybeCompressedSerializedEvent
+  ): ValidationResult =
     event.signedEvent.timestampOfSigningKey
       .toLeft(())
       .leftMap(TimestampOfSigningKeyNotAllowed(event.timestamp, _))
@@ -600,10 +768,10 @@ class SequencedEventValidatorImpl(
       traceContext: TraceContext
   ): SequencerSubscriptionPekko[SequencedEventValidationError[E]] = {
     def performValidation(
-        rememberedAndCurrent: NonEmpty[Seq[WithKillSwitch[Either[E, SequencedSerializedEvent]]]]
+        rememberedAndCurrent: NonEmpty[Seq[WithKillSwitch[Either[E, ConnectionSerializedEvent]]]]
     ): FutureUnlessShutdown[WithKillSwitch[
       // None if the element should not be emitted
-      Option[Either[SequencedEventValidationError[E], SequencedSerializedEvent]]
+      Option[Either[SequencedEventValidationError[E], ConnectionSerializedEvent]]
     ]] =
       rememberedAndCurrent.last1.traverse {
         case Left(err) => FutureUnlessShutdown.pure(Some(Left(UpstreamSubscriptionError(err))))
@@ -611,7 +779,7 @@ class SequencedEventValidatorImpl(
           val validationEF =
             if (rememberedAndCurrent.sizeIs <= 1)
               validateOnReconnect(priorReconnectEvent, current, sequencerId).value.map(
-                _.traverse((_: Unit) => None)
+                _.traverse((_: ConnectionSerializedEvent) => None)
               )
             else {
               val previousEvent = rememberedAndCurrent.head1.value.valueOr { previousErr =>
@@ -626,10 +794,10 @@ class SequencedEventValidatorImpl(
               val stutter = previousEventId == currentEventId
               if (stutter)
                 validateOnReconnect(Some(previousEvent), current, sequencerId).value
-                  .map(_.traverse((_: Unit) => None))
+                  .map(_.traverse((_: ConnectionSerializedEvent) => None))
               else
                 validate(Some(previousEvent), current, sequencerId).value
-                  .map(_.traverse((_: Unit) => Option(current)))
+                  .map(_.traverse(validated => Option(validated)))
             }
           validationEF
       }

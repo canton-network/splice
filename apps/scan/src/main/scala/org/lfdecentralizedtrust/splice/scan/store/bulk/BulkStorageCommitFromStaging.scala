@@ -3,12 +3,17 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
+import cats.instances.future.*
+import cats.syntax.foldable.*
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.FutureInstances.parallelFuture
+import com.digitalasset.canton.util.MonadUtil
 import org.apache.pekko.NotUsed
-import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.stream.scaladsl.{Flow, Source}
-import org.lfdecentralizedtrust.splice.admin.http.HttpErrorWithHttpCode
+import org.lfdecentralizedtrust.splice.http.HttpRequestLimits
+import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.BftOutcome
 import org.lfdecentralizedtrust.splice.scan.config.BulkStorageConfig
 import org.lfdecentralizedtrust.splice.scan.util.PeerBftScanConnection
 import org.lfdecentralizedtrust.splice.store.S3BucketConnection
@@ -21,47 +26,57 @@ import scala.concurrent.{ExecutionContextExecutor, Future}
 class BulkStorageCommitFromStaging[T](
     stagingS3Connection: S3BucketConnection,
     committedS3Connection: S3BucketConnection,
+    kind: BulkObjectKind,
     getObjects: T => Future[Seq[ObjectKeyAndChecksum]],
+    getRequiredCatchupTimestamp: T => CantonTimestamp,
     appConfig: BulkStorageConfig,
     scanConnection: PeerBftScanConnection,
     override val loggerFactory: NamedLoggerFactory,
     onObjectCommitted: Seq[ObjectKeyAndChecksum] => Unit = _ => (),
+    checksumsPerRequest: Int = HttpRequestLimits.MaxRequestArrayItems,
 )(implicit
     tc: TraceContext,
     ec: ExecutionContextExecutor,
 ) extends NamedLogging {
 
   private def checkBftForObjects(
-      objects: Seq[ObjectKeyAndChecksum]
+      requiredCatchupTimestamp: CantonTimestamp,
+      objects: Seq[ObjectKeyAndChecksum],
+  ): Future[Boolean] =
+    if (objects.isEmpty) checkBftForBatch(requiredCatchupTimestamp, objects)
+    else
+      objects
+        .grouped(checksumsPerRequest)
+        .toList
+        .forallM(batch => checkBftForBatch(requiredCatchupTimestamp, batch))
+
+  private def checkBftForBatch(
+      requiredCatchupTimestamp: CantonTimestamp,
+      objects: Seq[ObjectKeyAndChecksum],
   ): Future[Boolean] = {
     logger.debug(
-      s"Checking BFT agreement for objects: ${objects.map(_.key).mkString(", ")}"
+      s"Checking BFT agreement for objects: ${objects.map(_.key).mkString(", ")} (requires catchup to $requiredCatchupTimestamp)"
     )
     if (appConfig.bftCheckEnabled) {
       for {
         connection <- scanConnection.connection
-        bft <- connection.getBulkObjectChecksums(objects.map(_.key)).map(Some(_)).recoverWith {
-          case ex @ HttpErrorWithHttpCode(code, _) =>
-            if (code == StatusCodes.BadGateway) {
-              logger.debug(
-                s"Consensus on checksums for objects ${objects.map(_.key).mkString(", ")} not reached. Assuming that this is because not all peers have processed the objects yet."
-              )
-              Future.successful(None)
-            } else {
-              throw ex
-            }
-        }
+        outcome <- connection.getBulkObjectChecksumsOutcome(
+          requiredCatchupTimestamp,
+          kind,
+          objects.map(_.key),
+        )
       } yield {
-        bft match {
-          case Some(bftChecksums) =>
+        outcome match {
+          case BftOutcome.Agreed(bftChecksums, _) =>
+            // Consensus achieved from peers, comparing the consensus checksums to mine.
             val consensusChecksums = bftChecksums.checksums.filter(_.value.isDefined)
             logger.debug(
               s"Consensus achieved on ${consensusChecksums.length} out of ${objects.length} objects"
             )
 
             if (consensusChecksums.length < objects.length) {
-              logger.debug(
-                s"Not all objects are known to the BFT peers yet. Will retry after delay."
+              logger.error(
+                s"Not all objects are known to the BFT peers, despite them indicating that they have caught up to the required timestamp. This indicates that different peers have different data, and must be investigated."
               )
               false
             } else {
@@ -128,7 +143,21 @@ class BulkStorageCommitFromStaging[T](
                 true
               }
             }
-          case None =>
+          case _: BftOutcome.NotYetAvailable =>
+            logger.debug("Not enough scans have the data yet, will retry after delay")
+            false
+          case _: BftOutcome.NeverAvailable =>
+            logger.info(
+              s"No peer will ever hold objects ${objects.map(_.key).mkString(", ")}, committing them on this Scan's own checksums"
+            )
+            true
+          case disagreement: BftOutcome.Disagreement[?] =>
+            logger.error(
+              s"Could not reach consensus on checksums for objects. This indicates that different peers have different data, and must be investigated. ${disagreement.message}"
+            )
+            false
+          case notEnough: BftOutcome.NotEnoughScans =>
+            logger.debug(s"${notEnough.message} Will retry after delay")
             false
         }
       }
@@ -138,30 +167,36 @@ class BulkStorageCommitFromStaging[T](
     }
   }
 
+  private def bftChecksWithoutAgreement(
+      t: T,
+      obj: Seq[ObjectKeyAndChecksum],
+  ): Source[Unit, NotUsed] =
+    Source.unfoldAsync(())(_ =>
+      checkBftForObjects(getRequiredCatchupTimestamp(t), obj).map(agreed =>
+        Option.when(!agreed)(() -> ())
+      )
+    )
+
   private def waitForBftAgreement: Flow[
     (T, Seq[ObjectKeyAndChecksum]),
     (T, Seq[ObjectKeyAndChecksum]),
     NotUsed,
   ] = {
     Flow[(T, Seq[ObjectKeyAndChecksum])].flatMapConcat { case (t, obj) =>
-      Source
-        .repeat(obj)
-        .mapAsync(parallelism = 1)(obj => checkBftForObjects(obj).map(result => (obj, result)))
-        .flatMapConcat {
-          case (obj, true) =>
-            logger.debug(
-              s"BFT agreement reached for the objects of $t. Proceeding with commit."
-            )
-            Source.single((obj, true))
-
-          case (obj, false) =>
-            logger.debug(
-              s"BFT agreement not yet reached for the objects at $t. Will retry after delay."
-            )
-            Source.single((obj, false)).delay(appConfig.bftRetryInterval.underlying)
+      bftChecksWithoutAgreement(t, obj)
+        .flatMapConcat { _ =>
+          logger.debug(
+            s"BFT agreement not yet reached for the objects at $t. Will retry after delay."
+          )
+          Source.single(()).delay(appConfig.bftRetryInterval.underlying)
         }
-        .takeWhile({ case (_, bftReached) => !bftReached }, inclusive = true)
-        .collect { case (o, true) => (t, o) }
+        .fold(())((_, _) => ())
+        .map { _ =>
+          logger.debug(
+            s"BFT agreement reached for the objects of $t. Proceeding with commit."
+          )
+          (t, obj)
+        }
     }
   }
 
@@ -200,8 +235,10 @@ class BulkStorageCommitFromStaging[T](
         logger.debug(
           s"Copying ${objs.size} objects from staging to committed storage for timestamp $ts"
         )
-        Future
-          .sequence(objs.map(copyObjectToCommitted(stagingS3Connection, committedS3Connection)))
+        MonadUtil
+          .parTraverseWithLimit(appConfig.maxParallelObjectCopy)(objs)(obj =>
+            copyObjectToCommitted(stagingS3Connection, committedS3Connection)(obj)
+          )
           .map { _ =>
             onObjectCommitted(objs)
             (ts, objs)
@@ -218,15 +255,13 @@ class BulkStorageCommitFromStaging[T](
         logger.debug(
           s"Deleting ${objs.size} objects from staging storage for timestamp $ts"
         )
-        Future
-          .sequence(
-            objs.map(obj => {
-              logger.debug(s"Deleting object ${obj.key} from staging storage")
-              stagingS3Connection
-                .deleteObject(obj.key)
-                .map(_ => logger.debug(s"Deleted object ${obj.key} from staging storage"))
-            })
-          )
+        MonadUtil
+          .parTraverseWithLimit(appConfig.maxParallelObjectDelete)(objs) { obj =>
+            logger.debug(s"Deleting object ${obj.key} from staging storage")
+            stagingS3Connection
+              .deleteObject(obj.key)
+              .map(_ => logger.debug(s"Deleted object ${obj.key} from staging storage"))
+          }
           .map(_ => ts)
       }
       .wireTap(ts => logger.debug(s"Successfully deleted objects from staging for timestamp $ts"))
@@ -237,14 +272,16 @@ class BulkStorageCommitFromStaging[T](
       .via(waitForBftAgreement)
       .via(copyToCommitted)
       .via(deleteFromStaging)
-      .wireTap(ts => logger.debug(s"Successfully committed objects for timestamp $ts"))
+      .wireTap(ts => logger.info(s"Successfully committed objects for timestamp $ts"))
 }
 
 object BulkStorageCommitFromStaging {
   def apply[T](
       stagingS3Connection: S3BucketConnection,
       committedS3Connection: S3BucketConnection,
+      kind: BulkObjectKind,
       getStagingObjects: T => Future[Seq[ObjectKeyAndChecksum]],
+      getRequiredCatchupTimestamp: T => CantonTimestamp,
       appConfig: BulkStorageConfig,
       scanConnection: PeerBftScanConnection,
       loggerFactory: NamedLoggerFactory,
@@ -256,7 +293,9 @@ object BulkStorageCommitFromStaging {
     new BulkStorageCommitFromStaging[T](
       stagingS3Connection,
       committedS3Connection,
+      kind,
       getStagingObjects,
+      getRequiredCatchupTimestamp,
       appConfig,
       scanConnection,
       loggerFactory,

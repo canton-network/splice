@@ -17,6 +17,8 @@ import scala.concurrent.duration.*
   *   default finite processing timeout
   * @param network
   *   timeout for things related to networking
+  * @param networkSendRequest
+  *   network timeout specific to sending requests to a sequencer
   * @param shutdownProcessing
   *   timeout used for shutdown of some processing where we'd like to keep the result (long)
   * @param shutdownNetwork
@@ -49,12 +51,15 @@ import scala.concurrent.duration.*
   * @param dynamicStateConsistencyTimeout
   *   Timeout for dynamic state consistency checks. When we apply some state changes, we sometimes
   *   need to wait until they are applied to the entire node.
+  * @param adminStreamOpenBound
+  *   maximum time an admin API streaming call may remain open
   */
 final case class ProcessingTimeout(
     unbounded: NonNegativeDuration = DefaultProcessingTimeouts.unbounded,
     io: NonNegativeDuration = DefaultProcessingTimeouts.io,
     default: NonNegativeDuration = DefaultProcessingTimeouts.default,
     network: NonNegativeDuration = DefaultProcessingTimeouts.network,
+    networkSendRequest: NonNegativeDuration = DefaultProcessingTimeouts.networkSendRequest,
     shutdownProcessing: NonNegativeDuration = DefaultProcessingTimeouts.shutdownProcessing,
     shutdownNetwork: NonNegativeDuration = DefaultProcessingTimeouts.shutdownNetwork,
     shutdownShort: NonNegativeDuration = DefaultProcessingTimeouts.shutdownShort,
@@ -71,6 +76,7 @@ final case class ProcessingTimeout(
     sequencedEventProcessingBound: NonNegativeDuration =
       DefaultProcessingTimeouts.sequencedEventProcessingBound,
     dynamicStateConsistencyTimeout: NonNegativeDuration = NonNegativeDuration.ofSeconds(60),
+    adminStreamOpenBound: NonNegativeDuration = DefaultProcessingTimeouts.adminStreamOpenBound,
 )
 
 /** Reasonable default timeouts */
@@ -85,6 +91,8 @@ object DefaultProcessingTimeouts {
   val default: NonNegativeDuration = NonNegativeDuration.tryFromDuration(1.minute)
 
   val network: NonNegativeDuration = NonNegativeDuration.tryFromDuration(2.minute)
+
+  val networkSendRequest: NonNegativeDuration = NonNegativeDuration.tryFromDuration(15.seconds)
 
   val shutdownNetwork: NonNegativeDuration = NonNegativeDuration.tryFromDuration(9.seconds)
 
@@ -112,6 +120,8 @@ object DefaultProcessingTimeouts {
 
   val sequencedEventProcessingBound: NonNegativeDuration =
     NonNegativeDuration.tryFromDuration(1.day)
+
+  val adminStreamOpenBound: NonNegativeDuration = NonNegativeDuration.tryFromDuration(2.hours)
 
   @VisibleForTesting
   lazy val testing: ProcessingTimeout = ProcessingTimeout()

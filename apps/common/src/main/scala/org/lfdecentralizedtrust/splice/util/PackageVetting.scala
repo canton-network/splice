@@ -31,7 +31,6 @@ class PackageVetting(
     participantAdminConnection: ParticipantAdminConnection,
     override val loggerFactory: NamedLoggerFactory,
     latestPackagesOnly: Boolean,
-    enableUnsupportedDarsUnvetting: Boolean,
 )(implicit ec: ExecutionContext, tracer: Tracer)
     extends NamedLogging
     with Spanning {
@@ -40,16 +39,18 @@ class PackageVetting(
       domainId: SynchronizerId,
       amuletRules: Contract[AmuletRules.ContractId, AmuletRules],
       additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]],
+      retryFor: RetryFor = RetryFor.Automation,
   )(implicit tc: TraceContext): Future[Unit] = {
     val schedule = AmuletConfigSchedule(amuletRules)
     val currentPackageConfig = schedule.getConfigAsOf(clock.now).packageConfig
-    vetCurrentPackages(domainId, currentPackageConfig, additionalPackagesToUnvet)
+    vetCurrentPackages(domainId, currentPackageConfig, additionalPackagesToUnvet, retryFor)
   }
 
   def vetCurrentPackages(
       domainId: SynchronizerId,
       currentPackageConfig: PackageConfig,
       additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]],
+      retryFor: RetryFor,
   )(implicit tc: TraceContext): Future[Unit] = {
     val currentRequiredPackages =
       packages.map(pkg => pkg -> PackageIdResolver.readPackageVersion(currentPackageConfig, pkg))
@@ -58,16 +59,18 @@ class PackageVetting(
         .getRequiredPackageVersions(
           pkg.packageName,
           packageVersion,
-          enableUnsupportedDarsUnvetting,
           additionalPackagesToUnvet = additionalPackagesToUnvet,
         )
         .map(versionToVet => pkg -> versionToVet.metadata.version)
-    // Stores filter by interfaces contained in this package, including the interface id in the GetUpdates request.
-    // Said request will fail if the package is not present. Thus, we upload and vet all token standard packages.
+    // Stores filter by interfaces contained in the `splice-api-*` packages, including the interface id in the GetUpdates request.
+    // Said request will fail if the package is not present. Thus, we upload and vet all `splice-api-*` interface packages.
     // Since interfaces are not upgradeable, there's no gain in coordinating it via package config.
     // An interface itself also does nothing, only the implementations do, so it's OK from a vetting perspective.
+    //
+    // Only add interface packages here. Packages with templates or choices must be vetted via the package config,
+    // e.g., by making one of the packages in the package config depend on them.
     } ++
-      Seq(
+      (Seq(
         // Token Standard V1
         PackageIdResolver.Package.TokenStandard.SpliceApiTokenMetadataV1,
         PackageIdResolver.Package.TokenStandard.SpliceApiTokenHoldingV1,
@@ -82,26 +85,32 @@ class PackageVetting(
         PackageIdResolver.Package.TokenStandard.SpliceApiTokenAllocationRequestV2,
         PackageIdResolver.Package.TokenStandard.SpliceApiTokenAllocationInstructionV2,
         PackageIdResolver.Package.TokenStandard.SpliceApiTokenTransferEventsV2,
-        PackageIdResolver.Package.TokenStandard.SpliceTokenStandardUtils,
-        PackageIdResolver.Package.TokenStandard.SpliceUtilTokenStandardWallet,
-        PackageIdResolver.Package.SpliceUtilBatchedMarkers,
         PackageIdResolver.Package.SpliceApiRewardAssignmentV1,
-      ).flatMap(pkg =>
+      ).map(pkg => pkg -> PackageIdResolver.readPackageVersion(currentPackageConfig, pkg)) ++
+        // Not interface packages: pinned to the last versions released before `splice-wallet` depended on them,
+        // so that validators keep vetting them until a `splice-wallet` version that depends on them is voted in.
+        // TODO(#8637): remove once `splice-wallet` 0.1.27 or later is voted in on all networks.
+        Seq(
+          PackageIdResolver.Package.TokenStandard.SpliceUtilTokenStandardWallet ->
+            PackageVersion.assertFromString("1.1.2"),
+          PackageIdResolver.Package.SpliceUtilBatchedMarkers ->
+            PackageVersion.assertFromString("1.0.5"),
+        )).flatMap { case (pkg, packageVersion) =>
         DarResourcesUtil
           .getRequiredPackageVersions(
             pkg.packageName,
-            PackageIdResolver.readPackageVersion(currentPackageConfig, pkg),
-            enableUnsupportedDarsUnvetting,
+            packageVersion,
             additionalPackagesToUnvet = additionalPackagesToUnvet,
           )
           .map(versionToVet => pkg -> versionToVet.metadata.version)
-      )
+      }
 
     vetPackages(
       domainId,
       packagesToVet,
       None,
       maxVettingDelay = None,
+      retryFor,
     )
   }
 
@@ -148,6 +157,7 @@ class PackageVetting(
           packages.toSeq,
           Some(validFrom),
           maxVettingDelay.map(adjustMaxVettingDelay(validFrom, _)),
+          RetryFor.Automation,
         )
       }
       .map(_ => ())
@@ -157,6 +167,7 @@ class PackageVetting(
       domainId: SynchronizerId,
       additionalPackagesToUnvet: Map[PackageName, Set[PackageVersion]],
       currentPackageConfig: PackageConfig,
+      pendingPackageConfigs: Seq[PackageConfig],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
   )(implicit tc: TraceContext): Future[Unit] = {
     for {
@@ -169,10 +180,9 @@ class PackageVetting(
       vettedPackageIds = vettedPackages.flatMap(_.mapping.packages).map(_.packageId)
       unsupportedPackages = DarResourcesUtil.filterUnsupportedPackageVersions(
         vettedPackageIds,
-        enableUnsupportedDarsUnvetting,
         latestPackagesOnly,
         additionalPackagesToUnvet,
-        PackageIdResolver.toPackageConfigMap(currentPackageConfig),
+        (currentPackageConfig +: pendingPackageConfigs).map(PackageIdResolver.toPackageConfigMap),
       )
       _ <- unvetPackages(
         domainId,
@@ -203,6 +213,7 @@ class PackageVetting(
       packages: Seq[(PackageIdResolver.Package, PackageVersion)],
       validFrom: Option[Instant],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor,
   )(implicit tc: TraceContext): Future[Unit] = {
     val packagesToProcess = if (latestPackagesOnly) {
       packages
@@ -220,11 +231,11 @@ class PackageVetting(
         .toSeq
     } else packages
     if (latestPackagesOnly) {
-      logger.debug(
+      logger.info(
         s"Vetting only the latest packages: ${packagesToProcess.mkString(", ")} on $domainId valid from $validFrom"
       )
     } else {
-      logger.debug(
+      logger.info(
         s"Vetting packages: ${packages.mkString(", ")} on $domainId valid from $validFrom"
       )
     }
@@ -252,6 +263,7 @@ class PackageVetting(
       validFrom = validFrom,
       resources,
       maxVettingDelay,
+      retryFor,
     )
   }
 
@@ -260,6 +272,7 @@ class PackageVetting(
       validFrom: Option[Instant],
       resources: Seq[DarResource],
       maxVettingDelay: Option[(Clock, NonNegativeFiniteDuration)],
+      retryFor: RetryFor,
   )(implicit tc: TraceContext) = {
     for {
       _ <- withSpan("upload_dars") { implicit tc => _ =>
@@ -267,7 +280,7 @@ class PackageVetting(
           resources.map(
             UploadablePackage.fromResource
           ),
-          RetryFor.Automation,
+          retryFor,
         )
       }
       _ <- withSpan("vet_dars") { implicit tc => _ =>
@@ -276,6 +289,7 @@ class PackageVetting(
           resources,
           fromDate = validFrom,
           maxVettingDelay = maxVettingDelay,
+          retryFor = retryFor,
         )
       }
     } yield {}
@@ -298,7 +312,6 @@ class PackageVetting(
               .getRequiredPackageVersions(
                 pkg.packageName,
                 configPackageVersion,
-                enableUnsupportedDarsUnvetting,
                 additionalPackagesToUnvet = additionalPackagesToUnvet,
               )
               .map(_.metadata.version)

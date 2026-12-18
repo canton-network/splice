@@ -14,6 +14,7 @@ module Splice.Testing.Utils
     FailureStatusCheck(..),
     submitMustFail'',
     submitWithDisclosuresMustFail'',
+    actionMustFail,
     expectErrorId,
     expectMessageContains,
     expectUnmetRequirement,
@@ -27,7 +28,14 @@ module Splice.Testing.Utils
     withExtraDisclosures,
 
     -- * Simpler party allocation
-    allocatePartyExact
+    allocatePartyExact,
+
+    -- * Traffic purchases
+    trafficPurchaseMemoPrefix,
+
+    -- * CIP-112 burns
+    cip112NoOwnerParty,
+    cip112BurnMemoTag
   ) where
 
 import qualified DA.Map as Map
@@ -38,6 +46,20 @@ import Splice.Api.Token.MetadataV1 as Api.Token.MetadataV1
 
 import Daml.Script
 import DA.Fail
+
+-- | Defined separately from the implementation's prefix so that the tests also check its value.
+trafficPurchaseMemoPrefix : Text
+trafficPurchaseMemoPrefix = "splice/memo:"
+
+-- | The CIP-112 special-account stub party, defined separately from the implementation so that the tests also check its value.
+cip112NoOwnerParty : Party
+cip112NoOwnerParty =
+  let Some party = partyFromText "cip-112_no-owner::1220000000000000000000000000000000000000000000000000000000000000abcd"
+  in party
+
+-- | The CIP-112 burn memo, defined separately from the implementation so that the tests also check its value.
+cip112BurnMemoTag : Text
+cip112BurnMemoTag = "cip-112/memo:receiver.id=cip-112/burn"
 
 -- | Use this to construct an empty 'ExtraArgs' record.
 emptyExtraArgs : ExtraArgs
@@ -135,6 +157,16 @@ submitMustFail''
   -> Script ()
 submitMustFail'' check options cmds = do
   result <- trySubmit options cmds
+  checkSubmitFailure check result
+
+-- | Use this to check whether a submitting script fails with the expected 'FailureStatus'
+actionMustFail
+  : Show a
+  => FailureStatusCheck
+  -> Script (Either SubmitError a)
+  -> Script ()
+actionMustFail check action = do
+  result <- action
   checkSubmitFailure check result
 
 -- | Internal helper to validate that a submission failed with the expected 'FailureStatus'.
