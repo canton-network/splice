@@ -112,6 +112,11 @@ You are using an unreleased and unstable version of damml3. This will break with
 curl.*The requested URL returned error
 WARNING: Failed to fetch secret, retrying in 10 seconds
 
+# Workaround: a registry request times out while pulling a compose image. start.sh retries (#8724) and the test
+# still fails when every attempt fails (DACH-NY/cn-test-failures/12439)
+Image \S+ Error failed to resolve reference .*: i/o timeout
+Error response from daemon: failed to resolve reference .*: i/o timeout
+
 # This is actually not a warning
 .*No want/action statements, nothing to do
 
