@@ -228,6 +228,9 @@ class BulkStorageBackfilling(
             case PeerListing.NoPeerWillHold =>
               noPeerHolds(lastRequested, ts, s"the snapshot at $ts")
             case PeerListing.Available(None) =>
+              // Safe to skip: the BFT call only asks peers whose committed snapshot progress has reached this time,
+              // so no snapshot will appear there later.
+              logger.warn(s"The peers have no ACS snapshot at $ts, skipping it")
               skipSnapshot(ts)
             case PeerListing.Available(Some(snapshot)) if cursor.exists(_ >= snapshot.recordTime) =>
               nothingNewer(s"The peers have no snapshot after ${snapshot.recordTime}")

@@ -325,20 +325,28 @@ class BulkStorageBackfillingTest
       val copier = new RecordingCopier
       val withGap = Seq(folders(0), folders(1), folder(5, 6) -> objects(folder(5, 6), 1))
       val snapshotsAroundGap = Seq(snapshotAt(2), snapshotAt(3), snapshotAt(6))
-      service(
-        progress,
-        copier,
-        new FakeListing(() => withGap, () => snapshotsAroundGap),
-        new SequenceBound(BackfillEnd.CopyUpTo(ts(6))),
-        pageSize = 10,
-      ).mksrc().completionTimeout(5.seconds).runWith(Sink.seq).map { steps =>
-        steps.collect { case s: BulkStorageBackfilling.SnapshotSkipped => s.at } shouldBe
-          Seq(ts(4), ts(5))
-        steps.collect { case s: BulkStorageBackfilling.SnapshotCopied => s.at } shouldBe
-          Seq(ts(2), ts(3), ts(6))
-        progress.snapshots.get() shouldBe Some(ts(6))
-        progress.complete.get() shouldBe 1
-      }
+      loggerFactory
+        .assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          service(
+            progress,
+            copier,
+            new FakeListing(() => withGap, () => snapshotsAroundGap),
+            new SequenceBound(BackfillEnd.CopyUpTo(ts(6))),
+            pageSize = 10,
+          ).mksrc().completionTimeout(5.seconds).runWith(Sink.seq),
+          logEntries =>
+            logEntries.map(_.warningMessage) shouldBe Seq(ts(4), ts(5)).map(at =>
+              s"The peers have no ACS snapshot at $at, skipping it"
+            ),
+        )
+        .map { steps =>
+          steps.collect { case s: BulkStorageBackfilling.SnapshotSkipped => s.at } shouldBe
+            Seq(ts(4), ts(5))
+          steps.collect { case s: BulkStorageBackfilling.SnapshotCopied => s.at } shouldBe
+            Seq(ts(2), ts(3), ts(6))
+          progress.snapshots.get() shouldBe Some(ts(6))
+          progress.complete.get() shouldBe 1
+        }
     }
 
     "advance the update cursor over an empty segment" in {
