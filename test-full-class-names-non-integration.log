@@ -103,6 +103,7 @@ org.lfdecentralizedtrust.splice.util.UploadablePackageTest
 org.lfdecentralizedtrust.splice.util.ValueJsonCodecCodegenTest
 org.lfdecentralizedtrust.splice.util.ValueJsonCodecProtobufTest
 org.lfdecentralizedtrust.splice.util.ValueJsonCodecTranscodeTest
+org.lfdecentralizedtrust.splice.validator.admin.http.HttpScanProxyHandlerTest
 org.lfdecentralizedtrust.splice.validator.domain.SynchronizerConnectorTest
 org.lfdecentralizedtrust.splice.validator.store.DbValidatorConfigProviderTest
 org.lfdecentralizedtrust.splice.validator.store.DbValidatorStoreTest

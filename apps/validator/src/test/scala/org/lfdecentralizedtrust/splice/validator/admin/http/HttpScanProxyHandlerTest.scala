@@ -39,7 +39,8 @@ class HttpScanProxyHandlerTest extends AnyWordSpec with BaseTest {
       tracer,
     ).listSvRightsOwnersByParty(ScanproxyResource.ListSvRightsOwnersByPartyResponse)(
       party.toProtoPrimitive
-    )(AuthenticatedRequest("user", TraceContext.empty)).futureValue
+    )(AuthenticatedRequest("user", TraceContext.empty))
+      .futureValue
   }
 
   "SV rights owner lookup" should {
