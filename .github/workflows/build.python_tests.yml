@@ -12,6 +12,15 @@ jobs:
     container:
       image: us-central1-docker.pkg.dev/da-cn-shared/ghcr/digital-asset/decentralized-canton-sync-dev/docker/splice-test-ci:0.3.12
 
+    # For cluster/helm/splice-util-lib/tests/test_pg_init.py
+    services:
+      postgres:
+        image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+        env:
+          POSTGRES_PASSWORD: postgres
+    env:
+      PG_INIT_TEST_DSN: postgresql://postgres:postgres@postgres:5432/postgres
+
     steps:
 
       - name: Check out repository code

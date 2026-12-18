@@ -375,7 +375,7 @@ Admin pg-init: connect as persistence.adminUser and, idempotently,
   7. copy the GRANTs in the default privileges of the previous owners to the role, so that roles such as a
      replication user keep getting access to new tables (REVOKEs in default privileges are not copied),
   8. restrict CONNECT to the role, the admin and the roles that hold a privilege in the database.
-Verified against postgres:18 with a superuser admin and a CREATEDB/CREATEROLE non-superuser admin.
+Tested against Postgres in tests/test_pg_init.py, with a superuser and a Cloud-SQL-like CREATEROLE/CREATEDB admin.
 */}}
 {{- define "splice-util-lib.pg-init-admin-script" -}}
 set -euo pipefail
