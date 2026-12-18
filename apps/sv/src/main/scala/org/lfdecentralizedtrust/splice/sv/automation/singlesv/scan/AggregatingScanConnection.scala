@@ -7,6 +7,7 @@ import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.MonadUtil
+import io.grpc.Status
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.config.{NetworkAppClientConfig, UpgradesConfig}
 import org.lfdecentralizedtrust.splice.environment.RetryProvider
@@ -42,7 +43,7 @@ class AggregatingScanConnection(
     } yield result
   }
 
-  private def getScanUrls(
+  protected def getScanUrls(
       includeSelf: Boolean
   )(implicit tc: TraceContext): Future[Seq[String]] = {
     for {
@@ -78,9 +79,16 @@ class AggregatingScanConnection(
       retryProvider,
       loggerFactory,
     )
-    f(
-      connection
-    ).andThen(_ => connection.close())
+    retryProvider
+      .waitUnlessShutdown(f(connection))
+      .failOnShutdownTo {
+        Status.UNAVAILABLE
+          .withDescription(
+            s"Aborted call to scan $url, as RetryProvider(${retryProvider.loggerFactory.properties}) is shutting down"
+          )
+          .asRuntimeException()
+      }
+      .andThen(_ => connection.close())
   }
 
 }
