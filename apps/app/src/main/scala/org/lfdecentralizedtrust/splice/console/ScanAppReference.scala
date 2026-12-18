@@ -891,7 +891,7 @@ abstract class ScanAppReference(
   def listBulkAcsSnapshotObjects(
       timestamp: CantonTimestamp,
       damlValueEncoding: Option[definitions.DamlValueEncoding],
-  ): definitions.ListBulkAcsSnapshotObjectsResponse =
+  ): Option[definitions.ListBulkAcsSnapshotObjectsResponse] =
     consoleEnvironment.run {
       httpCommand(
         HttpScanAppClient.ListBulkAcsSnapshotObjects(timestamp, damlValueEncoding)
