@@ -197,6 +197,16 @@ abstract class UserWalletStoreTest extends TransferInputStoreTest with HasExecut
         }
       }
 
+      "return an entry whose tracking id does not fit into an index entry" in {
+        for {
+          store <- mkStore(user1)
+          _ <- dummyDomain.ingest(
+            mkTransferOfferTx(_, tooLargeForIndexEntry, user1, user2, nextCid())
+          )(store.multiDomainAcsStore)
+          result <- store.getLatestTransferOfferEventByTrackingId(tooLargeForIndexEntry)
+        } yield result.value.map(_.trackingId) should be(Some(tooLargeForIndexEntry))
+      }
+
       "return None after ingesting unrelated entries only" in {
         def mkUnrelatedEntry()(offset: Long) = {
           mintTransaction(user1, 11.0, 1L, 1.0)(offset)
@@ -307,6 +317,19 @@ abstract class UserWalletStoreTest extends TransferInputStoreTest with HasExecut
           offset: Long
       ) = {
         mkCancelTrafficRequestTx(offset, trackingId, user1, reason, cid)
+      }
+
+      "return an entry whose tracking id does not fit into an index entry" in {
+        for {
+          store <- mkStore(user1)
+          _ <- dummyDomain.ingest(
+            mkBuyTrafficRequest(
+              tooLargeForIndexEntry,
+              new trafficRequestCodegen.BuyTrafficRequest.ContractId(nextCid()),
+            )
+          )(store.multiDomainAcsStore)
+          result <- store.getLatestBuyTrafficRequestEventByTrackingId(tooLargeForIndexEntry)
+        } yield result.value.map(_.trackingId) should be(Some(tooLargeForIndexEntry))
       }
 
       "return the latest entry" in {

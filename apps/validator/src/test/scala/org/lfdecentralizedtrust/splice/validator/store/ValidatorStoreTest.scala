@@ -58,6 +58,24 @@ abstract class ValidatorStoreTest extends StoreTestBase with HasExecutionContext
       }
     }
 
+    "lookupInstallByName and lookupWalletInstallByNameWithOffset" should {
+
+      "find an install whose user name does not fit into an index entry" in {
+        val install = walletInstall(user1, tooLargeForIndexEntry)
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(install, createdEventSignatories = Seq(dsoParty, validator))(
+            store.multiDomainAcsStore
+          )
+          byName <- store.lookupInstallByName(tooLargeForIndexEntry)
+          withOffset <- store.lookupWalletInstallByNameWithOffset(tooLargeForIndexEntry)
+        } yield {
+          byName.map(_.contractId) should be(Some(install.contractId))
+          withOffset.value.map(_.contractId) should be(Some(install.contractId))
+        }
+      }
+    }
+
     "lookupValidatorLicenseWithOffset" should {
 
       "return correct results" in {
