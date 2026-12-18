@@ -12,7 +12,7 @@ import {
 import { SvConfig } from '@canton-network/splice-pulumi-common-sv/src/config';
 import { installValidatorApp } from '@canton-network/splice-pulumi-common-validator/src/validator';
 import { spliceConfig } from '@canton-network/splice-pulumi-common/src/config/config';
-import { Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
+import { Postgres, PostgresUser } from '@canton-network/splice-pulumi-common/src/postgres';
 import { Resource } from '@pulumi/pulumi';
 
 import { svParticipantKeyDownloadEnabled } from './participant';
@@ -26,7 +26,8 @@ export async function installValidator(
   backupConfigSecret: Resource | undefined,
   sv: SynchronizerNodes,
   svApp: Resource,
-  scan: Resource
+  scan: Resource,
+  appDbUser?: PostgresUser
 ): Promise<Resource> {
   checkKeyDownloadForPeriodicBackups(svConfig.nodeName, {
     usesKms: svConfig.participant?.kms !== undefined,
@@ -52,7 +53,7 @@ export async function installValidator(
             secret: backupConfigSecret,
           }
         : undefined,
-    persistenceConfig: persistenceConfig(postgres, validatorDbName),
+    persistenceConfig: persistenceConfig(postgres, validatorDbName, appDbUser),
     extraDependsOn: spliceConfig.pulumiProjectConfig.interAppsDependencies
       ? [svApp, postgres, scan]
       : [postgres],

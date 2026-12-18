@@ -175,12 +175,14 @@
         },
         "permissionedSynchronizer": false,
         "persistence": {
+          "adminSecretName": "cn-apps-pg-secrets",
+          "adminUser": "cnadmin",
           "databaseName": "sv_sv_1",
           "port": 5432,
           "postgresName": "cn-apps-pg",
           "schema": "sv_sv_1",
-          "secretName": "cn-apps-pg-secrets",
-          "user": "cnadmin"
+          "secretName": "pg-cn-apps-pg-sv-app-secrets",
+          "user": "sv_app"
         },
         "pvc": {
           "volumeName": "sv-app-global-domain-migration-hd-pvc",

@@ -79,12 +79,14 @@
       },
       "participantAddress": "participant",
       "persistence": {
+        "adminSecretName": "cn-apps-pg-secrets",
+        "adminUser": "cnadmin",
         "databaseName": "scan_sv_1",
         "port": 5432,
         "postgresName": "cn-apps-pg",
         "schema": "scan_sv_1",
-        "secretName": "cn-apps-pg-secrets",
-        "user": "cnadmin"
+        "secretName": "pg-cn-apps-pg-scan-app-secrets",
+        "user": "scan_app"
       },
       "publicUrl": "https://scan.sv-2.mock.global.canton.network.digitalasset.com",
       "resources": {

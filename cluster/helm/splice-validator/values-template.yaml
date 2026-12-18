@@ -32,10 +32,16 @@ persistence:
   port: 5432
   user: cnadmin
   secretName: "postgres-secrets"
-  # Postgres role the charts connect as, including the pg-init containers (default cnadmin)
-  # user: cnadmin
-  # Database the pg-init container connects to in order to CREATE the target database (default cantonnet)
-  # bootstrapDatabaseName: cantonnet
+  # Database the pg-init container connects to in order to create the target database (default cantonnet)
+  bootstrapDatabaseName: cantonnet
+  # Optional: an administrative Postgres role and the k8s secret (key postgresPassword) holding its password.
+  # When set, the pg-init container connects as this role and provisions `user` as a least-privilege owner of
+  # `databaseName`: it creates or updates the role (LOGIN, NOCREATEDB, NOCREATEROLE, and NOSUPERUSER when the
+  # admin is a superuser; password from `secretName`), creates the database owned by the role or transfers
+  # ownership of an existing one, and revokes the default public CONNECT privilege on it (roles that hold a
+  # privilege in it keep CONNECT). Safe to re-run; this is also the migration path from a shared `cnadmin` setup.
+  adminUser: ""
+  adminSecretName: ""
   enablePgInitContainer: true
   initImageName: "postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
   # Optional: Provide raw strings to override the default Kubernetes secret injection.

@@ -18,7 +18,7 @@ import {
   SynchronizerNodes,
 } from '@canton-network/splice-pulumi-common-sv';
 import { SvConfig, svsConfig } from '@canton-network/splice-pulumi-common-sv/src/config';
-import { Postgres } from '@canton-network/splice-pulumi-common/src/postgres';
+import { Postgres, PostgresUser } from '@canton-network/splice-pulumi-common/src/postgres';
 import { installRateLimits } from '@canton-network/splice-pulumi-common/src/ratelimit/rateLimit';
 import { scanRateLimitEnvVars } from '@canton-network/splice-pulumi-common/src/ratelimit/spliceRateLimits';
 import { Resource } from '@pulumi/pulumi';
@@ -30,7 +30,8 @@ export function installScan(
   config: SvConfig,
   dependsOn: CnInput<Resource>[],
   synchronizerNodes: SynchronizerNodes,
-  postgres: Postgres
+  postgres: Postgres,
+  appDbUser?: PostgresUser
 ): InstalledHelmChart {
   const { active, participant } = synchronizerNodes;
   const scanDbName = `scan_${sanitizedForPostgres(config.nodeName)}`;
@@ -77,7 +78,7 @@ export function installScan(
       enable: true,
     },
     isFirstSv: config.isFirstSv,
-    persistence: persistenceConfig(postgres, scanDbName),
+    persistence: persistenceConfig(postgres, scanDbName, appDbUser),
     additionalJvmOptions: getAdditionalJvmOptions(config.scanApp?.additionalJvmOptions),
     failOnAppVersionMismatch: failOnAppVersionMismatch,
     participantAddress: participant.internalClusterAddress,
