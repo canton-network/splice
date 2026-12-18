@@ -124,6 +124,19 @@ class PgFixture(unittest.TestCase):
         cls.port = url.port or 5432
         cls.superuser = unquote(url.username or "postgres")
         cls.superuser_password = unquote(url.password or "")
+        # The password tests need a server that checks passwords. initdb, and so the postgres image,
+        # trusts connections from 127.0.0.1 unless it is run with --auth-host.
+        wrong_password = subprocess.run(
+            ["psql", "-qAt", "-h", cls.host, "-p", str(cls.port), "-U", cls.superuser, "-d", "postgres",
+             "-c", "select 1"],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PGPASSWORD": f"not-{cls.superuser_password}", "PGPASSFILE": os.devnull},
+        )
+        if wrong_password.returncode == 0:
+            raise AssertionError(
+                f"Postgres at {cls.host}:{cls.port} accepts a wrong password; initialize it with"
+                " POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256"
+            )
 
     @override
     def setUp(self) -> None:

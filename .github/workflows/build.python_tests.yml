@@ -18,6 +18,8 @@ jobs:
         image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
         env:
           POSTGRES_PASSWORD: postgres
+          # The job reaches it over 127.0.0.1, which initdb trusts by default; the tests need password checks
+          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
 
     steps:
 
