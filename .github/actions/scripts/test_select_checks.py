@@ -29,7 +29,15 @@ class StaticTest(unittest.TestCase):
     def test_scala_only(self) -> None:
         out = select("static", modified("apps/scan/src/main/scala/A.scala"), no_file)
         self.assertEqual(out["sbt_cmd"], "lintStaticFormat headerCheck")
-        groups = ("python", "daml", "gha", "grafana", "base_images", "npm_names")
+        groups = (
+            "python",
+            "daml",
+            "gha",
+            "grafana",
+            "base_images",
+            "npm_names",
+            "split_tests_bundle",
+        )
         self.assertEqual([g for g in groups if out[g] == "true"], [])
 
     def test_docs_only_skips_sbt(self) -> None:
@@ -50,6 +58,18 @@ class StaticTest(unittest.TestCase):
         out = select("static", modified("apps/package.json"), no_file)
         self.assertEqual(out["npm_names"], "true")
         self.assertEqual(out["sbt_cmd"], "syncpackCheck")
+
+    def test_split_tests_bundle(self) -> None:
+        for path in (
+            ".github/actions/tests/split_tests/dist/index.js",
+            ".github/actions/tests/split_tests/src/split_tests.ts",
+            ".github/actions/tests/split_tests/package-lock.json",
+            "scripts/check-split-tests-bundle.py",
+        ):
+            out = select("static", modified(path), no_file)
+            self.assertEqual(out["split_tests_bundle"], "true", path)
+        out = select("static", modified(".github/actions/tests/scala_test/action.yml"), no_file)
+        self.assertEqual(out["split_tests_bundle"], "false")
 
     def test_extensionless_shell_script(self) -> None:
         first_lines = {"build-tools/cncluster": "#!/usr/bin/env bash\n"}
