@@ -34,7 +34,7 @@ import org.scalatest.wordspec.AsyncWordSpec
 import org.slf4j.event.Level
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
-import scala.concurrent.Future
+import scala.concurrent.{Future, Promise}
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
@@ -83,6 +83,7 @@ class VotesStoreBackfillingTest
       firstIngested: Option[CantonTimestamp],
       initialCursor: Option[VotesBackfillCursor] = None,
       initiallyComplete: Boolean = false,
+      override val initialized: Future[Unit] = Future.unit,
   ) extends VotesBackfillingStore {
     val cursorRef = new AtomicReference(initialCursor)
     val completions = new AtomicInteger(if (initiallyComplete) 1 else 0)
@@ -383,6 +384,24 @@ class VotesStoreBackfillingTest
         store.completions.get() shouldBe 1
         peers.calls.get() shouldBe empty
         local.calls.get() shouldBe empty
+      }
+    }
+
+    "not read the state of the store before it is initialized" in {
+      // A store that is complete until it is reset, which happens while it initializes.
+      val initializing = Promise[Unit]()
+      val store = new FakeStore(
+        Some(ts(100)),
+        initiallyComplete = true,
+        initialized = initializing.future,
+      )
+      val peers = new ScriptedPeers(Success(Seq(vote(90))))
+      val steps = service(store, peers).mksrc().take(2).runWith(Sink.seq)
+      // Reading the completion flag now would stop backfilling for good
+      store.completions.set(0)
+      initializing.success(())
+      steps.map { emitted =>
+        emitted shouldBe Seq(Started(cursor(100)), PeerPageBackfilled(1, cursor(90)))
       }
     }
 

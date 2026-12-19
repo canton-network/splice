@@ -152,6 +152,18 @@ spec:
           value: |
             canton.scan-apps.scan-app.tx-log-store-descriptor-user-version = {{ . }}
         {{- end }}
+        {{- with .Values.storeReset }}
+        - name: ADDITIONAL_CONFIG_STORE_RESET
+          value: |
+            canton.scan-apps.scan-app {
+              {{- with .votesStoreResetToken }}
+              votes-store-reset-token = {{ . | quote }}
+              {{- end }}
+              {{- with .dsoRulesStoreResetToken }}
+              dso-rules-store-reset-token = {{ . | quote }}
+              {{- end }}
+            }
+        {{- end }}
         {{- with .Values.bulkStorage }}
         - name: ADDITIONAL_CONFIG_BULK_STORAGE
           value: |

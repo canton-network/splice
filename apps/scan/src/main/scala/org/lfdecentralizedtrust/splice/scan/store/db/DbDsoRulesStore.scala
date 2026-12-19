@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.{CreatedEvent, Transaction}
 import com.digitalasset.canton.config.CantonRequireTypes.{String2066, String256M}
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.pretty.Pretty
@@ -19,6 +20,8 @@ import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, DbKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.{
   AdditionalIngestionSink,
   KeyValueStore,
+  LimitHelpers,
+  PageLimit,
   PreparedIngestionAction,
   SetFirstIngestedRecordTime,
 }
@@ -33,7 +36,7 @@ import slick.dbio.DBIO
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile}
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
 
@@ -51,10 +54,12 @@ class DbDsoRulesStore private (
     storage: DbStorage,
     val storeId: Int,
     kvStore: DbKeyValueStore,
+    override val initialized: Future[Unit],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
     with DsoRulesBackfillingStore
+    with LimitHelpers
     with NamedLogging {
 
   import DbDsoRulesStore.*
@@ -123,6 +128,49 @@ class DbDsoRulesStore private (
       )
     ).map(_ => ())
   }
+
+  /** Inserts DsoRules backfilled from peers as they served them, and persists `cursor`
+    * in the same transaction, so that backfilling never inserts the same page twice.
+    * DsoRules that are in the store already are left as they are.
+    */
+  override def insertPeerDsoRules(
+      rows: Seq[HistoricalDsoRules],
+      cursor: DsoRulesBackfillCursor,
+  )(implicit tc: TraceContext): Future[Unit] = {
+    import ScanKeyValueProvider.dsoRulesBackfillCursorCodec
+    import profile.api.jdbcActionExtensionMethods
+    futureUnlessShutdownToFuture(
+      storage.queryAndUpdate(
+        DBIO
+          .seq(rows.map(toInsert(_, storeId).action)*)
+          .andThen(kvStore.setValueAction(backfillCursorKey(storeId), cursor))
+          .transactionally,
+        "DbDsoRulesStore.insertPeerDsoRules",
+      )
+    ).map(_ => ())
+  }
+
+  /** Serves [[DsoRulesStoreBackfilling]] running on a peer: a page of this store's own rows, strictly
+    * before `before`, ordered backwards by `(record_time, event_number, contract_id)`.
+    */
+  def listBackfillPage(
+      before: DsoRulesBackfillCursor,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[HistoricalDsoRules]] =
+    futureUnlessShutdownToFuture(
+      storage.query(
+        sql"""select #$columns
+              from #$table
+              where store_id = $storeId
+                and (record_time, event_number, contract_id) <
+                    (${before.recordTime.toMicros}, ${before.eventNumber}, ${lengthLimited(
+            before.contractId
+          )})
+              order by record_time desc, event_number desc, contract_id desc
+              limit ${sqlLimit(limit)}""".as[HistoricalDsoRules],
+        "DbDsoRulesStore.listBackfillPage",
+      )
+    )
 }
 
 object DbDsoRulesStore {
@@ -132,9 +180,10 @@ object DbDsoRulesStore {
       storeId: Int,
       storage: DbStorage,
       kvStore: DbKeyValueStore,
+      initialized: Future[Unit],
       loggerFactory: NamedLoggerFactory,
   )(implicit ec: ExecutionContext, cc: CloseContext): DbDsoRulesStore =
-    new DbDsoRulesStore(storage, storeId, kvStore, loggerFactory)
+    new DbDsoRulesStore(storage, storeId, kvStore, initialized, loggerFactory)
 
   val table = "dso_rules_store"
 
@@ -145,6 +194,31 @@ object DbDsoRulesStore {
     s"dso_rules_store_backfill_cursor_$storeId"
   def backfillCompleteKey(storeId: Int): String =
     s"dso_rules_store_backfill_complete_$storeId"
+  def resetTokenKey(storeId: Int): String =
+    s"dso_rules_store_reset_token_$storeId"
+
+  /** Empties this store, see [[BackfilledStoreReset]]. */
+  private[db] def reset(
+      storage: DbStorage,
+      kvStore: DbKeyValueStore,
+      storeId: Int,
+      loggerFactory: NamedLoggerFactory,
+  )(implicit ec: ExecutionContext, cc: CloseContext): BackfilledStoreReset =
+    new BackfilledStoreReset(
+      storage,
+      kvStore,
+      storeName = "DsoRules store",
+      configKey = "dso-rules-store-reset-token",
+      tokenKey = resetTokenKey(storeId),
+      stateKeys = Seq(
+        firstIngestedRecordTimeKey(storeId),
+        backfillCursorKey(storeId),
+        backfillCompleteKey(storeId),
+      ),
+      // Scoped to this store: several scan apps share one database in tests.
+      deleteRows = sqlu"delete from #$table where store_id = $storeId",
+      loggerFactory,
+    )
 
   /** Where [[DsoRulesStoreBackfilling]] should resume: every DsoRules at or after
     * `(recordTime, eventNumber, contractId)` in this order is in the store already, and backfilling
@@ -220,14 +294,33 @@ object DbDsoRulesStore {
     * TxLog store as the store id, like [[DbVotesStore.IngestionSink]].
     */
   class IngestionSink(
+      storage: DbStorage,
       kvStore: DbKeyValueStore,
+      resetToken: Option[String],
       override protected val loggerFactory: NamedLoggerFactory,
-  ) extends AdditionalIngestionSink
+  )(implicit ec: ExecutionContext, cc: CloseContext)
+      extends AdditionalIngestionSink
       with NamedLogging {
 
     @SuppressWarnings(Array("org.wartremover.warts.Var"))
     @volatile
     private var ingestionStateInitialized: Boolean = false
+
+    private val initializedPromise = Promise[Unit]()
+
+    /** See [[DbVotesStore.IngestionSink.initialized]]. */
+    val initialized: Future[Unit] = initializedPromise.future
+
+    override def initialize(
+        txLogStoreId: TxLogStoreId
+    )(implicit tc: TraceContext): Future[Unit] = {
+      // See DbVotesStore.IngestionSink.initialize: a reset deletes the first ingested record
+      // time, which `prepareBatch` only writes while this is false.
+      ingestionStateInitialized = false
+      reset(storage, kvStore, TxLogStoreId.unwrap(txLogStoreId), loggerFactory)
+        .resetIfRequested(resetToken)
+        .map { _ => initializedPromise.trySuccess(()).discard }
+    }
 
     override def prepareBatch(
         txLogStoreId: TxLogStoreId,
@@ -314,6 +407,20 @@ object DbDsoRulesStore {
   }
 
   private val MaxErrorLength = 1000
+
+  private def toInsert(row: HistoricalDsoRules, storeId: Int): InsertDsoRules =
+    InsertDsoRules(
+      storeId = storeId,
+      recordTime = row.recordTime.toMicros,
+      synchronizerId = String2066.tryCreate(row.synchronizerId),
+      updateId = String2066.tryCreate(row.updateId),
+      eventNumber = row.eventNumber,
+      contractId = String2066.tryCreate(row.contractId),
+      packageId = String2066.tryCreate(row.packageId),
+      payloadFormat = row.payloadFormat,
+      payload = String256M.tryCreate(row.payload),
+      error = row.error,
+    )
 
   final case class InsertDsoRules(
       storeId: Int,

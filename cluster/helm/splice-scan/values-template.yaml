@@ -42,6 +42,14 @@ persistence:
   # txLogStoreDescriptorUserVersion:
 
 
+# Empties a store of this scan, so that it is ingested and backfilled from scratch. Only ever set
+# this to recover a store whose contents are wrong, and only after reading the token out of the log
+# of this very scan: configuring anything else logs the token that resets it, and resets nothing.
+# A token works once. Remove these again once the reset is done.
+# storeReset:
+#   votesStoreResetToken:
+#   dsoRulesStoreResetToken:
+
 failOnAppVersionMismatch: true
 
 spliceInstanceNames:

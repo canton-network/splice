@@ -178,17 +178,21 @@ case class ScanAppBackendConfig(
     // if that starts with the founding transaction of the network and is at most this much history to read.
     votesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
+    // Empties the votes store, so that it is backfilled from peers again. One-off recovery for a
+    // store whose contents are wrong; see BackfilledStoreReset for how the token is obtained.
+    votesStoreResetToken: Option[String] = None,
     dsoRulesStoreBackfillingEnabled: Boolean = true,
     dsoRulesStoreBackfillingPollingInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofSeconds(10),
     dsoRulesStoreBackfillingPageSize: Int = 100,
-    // Like votesStoreBackfillingMaxLocalHistory, for the scan of the founding SV until its update history
-    // backfilling is marked complete, which happens once the founding transaction is found in the update history.
+    // Like votesStoreBackfillingMaxLocalHistory, but for the DsoRules store.
     dsoRulesStoreBackfillingMaxLocalHistory: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofDays(30),
     // How much of the partitioned update history to read at once to look for DsoRules, as it has no index on
     // the template.
     dsoRulesStoreBackfillingWindow: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofDays(1),
+    // Like votesStoreResetToken, for the DsoRules store.
+    dsoRulesStoreResetToken: Option[String] = None,
     cache: ScanCacheConfig = ScanCacheConfig(),
     acsStoreDescriptorUserVersion: Option[Long] = None,
     txLogStoreDescriptorUserVersion: Option[Long] = None,

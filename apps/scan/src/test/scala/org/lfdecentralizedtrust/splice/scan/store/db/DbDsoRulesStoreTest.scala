@@ -34,7 +34,13 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
 }
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import org.lfdecentralizedtrust.splice.store.db.{DbKeyValueStore, SplicePostgresTest}
-import org.lfdecentralizedtrust.splice.store.{HardLimit, KeyValueStore, Limit, StoreTestBase}
+import org.lfdecentralizedtrust.splice.store.{
+  HardLimit,
+  KeyValueStore,
+  Limit,
+  PageLimit,
+  StoreTestBase,
+}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.lfdecentralizedtrust.splice.util.{
   Contract,
@@ -220,6 +226,90 @@ class DbDsoRulesStoreTest
       }
     }
 
+    "serve its DsoRules to peers backwards, ordered by record time, event number and contract id" in {
+      // Two DsoRules with the same record time and event number, like the ones imported with a hard
+      // synchronizer migration, and two DsoRules created in the same transaction
+      val sameTime = Seq(dsoRules(1), dsoRules(2))
+      val sameTx = Seq(dsoRules(3), dsoRules(4))
+      val txs = sameTime.map(rules => createTx(t1, Seq(rules))(nextOffset())) :+
+        createTx(t2, sameTx)(nextOffset())
+      val start =
+        DbDsoRulesStore.DsoRulesBackfillCursor(CantonTimestamp.assertFromInstant(t3), 0, "")
+      def pages(
+          store: DbDsoRulesStore,
+          before: DbDsoRulesStore.DsoRulesBackfillCursor,
+      ): Future[Seq[Seq[DbDsoRulesStore.HistoricalDsoRules]]] =
+        store.listBackfillPage(before, PageLimit.tryCreate(3)).flatMap { page =>
+          page.lastOption match {
+            case None => Future.successful(Seq.empty)
+            case Some(last) =>
+              pages(
+                store,
+                DbDsoRulesStore
+                  .DsoRulesBackfillCursor(last.recordTime, last.eventNumber, last.contractId),
+              ).map(page +: _)
+          }
+        }
+      for {
+        stores <- mkStores()
+        store = stores.dsoRulesStore
+        _ <- store.insertBackfilledDsoRules(txs, start)
+        served <- pages(store, start)
+      } yield {
+        val expected = (sameTime.map(rules => (t1, 0, rules.contractId.contractId)) ++
+          sameTx.zipWithIndex.map { case (rules, i) =>
+            (t2, i, rules.contractId.contractId)
+          }).sortBy { case (t, eventNumber, contractId) => (t, eventNumber, contractId) }.reverse
+        served.map(_.size) shouldBe Seq(3, 1)
+        served.flatten.map(row =>
+          (row.recordTime.toInstant, row.eventNumber, row.contractId)
+        ) shouldBe
+          expected
+      }
+    }
+
+    "insert the DsoRules from peers, and keep track of the progress" in {
+      val first = dsoRules(1)
+      val second = dsoRules(2)
+      def fromPeer(rules: Contract[DsoRules.ContractId, DsoRules], at: Instant) =
+        DbDsoRulesStore.HistoricalDsoRules(
+          CantonTimestamp.assertFromInstant(at),
+          dummyDomain.toProtoPrimitive,
+          s"peer-update-${rules.payload.epoch}",
+          0,
+          rules.contractId.contractId,
+          DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID.getPackageId,
+          DbDsoRulesStore.PayloadFormat.Transcode,
+          ValueJsonCodecTranscode
+            .serializableContractPayload(created(rules))
+            .valueOrFail("encode the payload"),
+          None,
+        )
+      val cursor =
+        DbDsoRulesStore.DsoRulesBackfillCursor(
+          CantonTimestamp.assertFromInstant(t1),
+          0,
+          first.contractId.contractId,
+        )
+      for {
+        stores <- mkStores()
+        store = stores.dsoRulesStore
+        ingested <- ingest(stores, createTx(t2, Seq(second)))
+        // The DsoRules that the ingestion has stored already are left as they are
+        _ <- store.insertPeerDsoRules(Seq(fromPeer(second, t2), fromPeer(first, t1)), cursor)
+        cursorAfter <- store.getBackfillingCursor()
+        rows <- listAllRows()
+      } yield {
+        cursorAfter shouldBe Some(cursor)
+        rows.map(row => (row.contractId, row.updateId)) shouldBe Seq(
+          first.contractId.contractId -> s"peer-update-${first.payload.epoch}",
+          second.contractId.contractId -> ingested.getUpdateId,
+        )
+        forEvery(rows)(row => row.payloadFormat shouldBe DbDsoRulesStore.PayloadFormat.Transcode)
+        DsoRules.fromJson(rows.headOption.value.payload) shouldBe first.payload
+      }
+    }
+
     "keep the DsoRules and the first ingested record time across a restart" in {
       val r1 = dsoRules(1)
       val r2 = dsoRules(2)
@@ -260,6 +350,68 @@ class DbDsoRulesStoreTest
         afterFirst shouldBe Some(CantonTimestamp.assertFromInstant(t1))
         afterSecond shouldBe afterFirst
         votesKey shouldBe None
+      }
+    }
+
+    "not be reset by a token that does not match, which logs the token of this store" in {
+      for {
+        stores <- mkStores()
+        _ <- ingest(stores, createTx(t1, Seq(dsoRules(1))))
+        _ <- stores.dsoRulesStore.markBackfillingComplete()
+        _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          mkStoresWith(stores.kvStore, resetToken = Some("not-the-token")),
+          entries =>
+            forExactly(1, entries)(
+              _.errorMessage should include("does not reset the DsoRules store of this app")
+            ),
+        )
+        first <- stores.dsoRulesStore.getFirstIngestedRecordTime()
+        complete <- stores.dsoRulesStore.isBackfillingComplete()
+        rows <- listAllRows()
+      } yield {
+        first shouldBe Some(CantonTimestamp.assertFromInstant(t1))
+        complete shouldBe true
+        rows should have size 1
+      }
+    }
+
+    "be emptied by the token of this store, which is then replaced" in {
+      def readToken(stores: Stores): Future[Option[String]] =
+        stores.kvStore
+          .readValueAndLogOnDecodingFailure[String](
+            DbDsoRulesStore.resetTokenKey(stores.dsoRulesStore.storeId)
+          )
+          .value
+
+      for {
+        stores <- mkStores()
+        _ <- ingest(stores, createTx(t1, Seq(dsoRules(1))))
+        _ <- stores.dsoRulesStore.markBackfillingComplete()
+        // An operator learns the token of this store by configuring anything else
+        _ <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          mkStoresWith(stores.kvStore, resetToken = Some("not-the-token")),
+          _ => succeed,
+        )
+        token <- readToken(stores)
+        reset <- loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          mkStoresWith(stores.kvStore, resetToken = Some(token.value)),
+          entries =>
+            forExactly(1, entries)(
+              _.warningMessage should include("Reset the DsoRules store of this app")
+            ),
+        )
+        first <- reset.dsoRulesStore.getFirstIngestedRecordTime()
+        cursor <- reset.dsoRulesStore.getBackfillingCursor()
+        complete <- reset.dsoRulesStore.isBackfillingComplete()
+        rows <- listAllRows()
+        newToken <- readToken(reset)
+      } yield {
+        reset.dsoRulesStore.storeId shouldBe stores.dsoRulesStore.storeId
+        first shouldBe empty
+        cursor shouldBe empty
+        complete shouldBe false
+        rows shouldBe empty
+        newToken.value should not be token.value
       }
     }
 
@@ -424,6 +576,7 @@ class DbDsoRulesStoreTest
   private def mkStoresWith(
       kvStore: DbKeyValueStore,
       participantName: String = participantName,
+      resetToken: Option[String] = None,
   ): Future[Stores] = {
     val packageSignatures =
       ResourceTemplateDecoder.loadPackageSignaturesFromResources(
@@ -435,6 +588,8 @@ class DbDsoRulesStoreTest
       new ResourceTemplateDecoder(packageSignatures, loggerFactory)
 
     val participantId = mkParticipantId(participantName)
+    val ingestionSink =
+      new DbDsoRulesStore.IngestionSink(storage, kvStore, resetToken, loggerFactory)
     for {
       scanStore <- DbScanStore.create(
         key = ScanStore.Key(dsoParty),
@@ -449,12 +604,13 @@ class DbDsoRulesStoreTest
         defaultLimit = HardLimit.tryCreate(Limit.DefaultMaxPageSize),
         None,
         None,
-        additionalIngestionSinks = Seq(new DbDsoRulesStore.IngestionSink(kvStore, loggerFactory)),
+        additionalIngestionSinks = Seq(ingestionSink),
       )(parallelExecutionContext, implicitly, implicitly, implicitly)
       dsoRulesStore = DbDsoRulesStore(
         TxLogStoreId.unwrap(scanStore.txLogStoreId),
         storage,
         kvStore,
+        ingestionSink.initialized,
         loggerFactory,
       )
       initializeResult <- scanStore.multiDomainAcsStore.testIngestionSink.initialize(

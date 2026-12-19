@@ -52,6 +52,26 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].env[?(@.name=='SPLICE_APP_SCAN_SEQUENCER_ADDRESS')].value
           pattern: 'current-sequencer-address'
+  - it: "sets the store reset tokens"
+    set:
+      # Things we need just to pass the schema
+      sequencerAddress: "current-sequencer-address"
+      mediatorAddress: "current-mediator-address"
+      auth:
+        jwksUrl: "https://mock.com/.well-known/jwks.json"
+        targetAudience: "mock_audience"
+      # set for this test
+      storeReset:
+        votesStoreResetToken: "0123456789abcdef0123456789abcdef"
+        dsoRulesStoreResetToken: "fedcba9876543210fedcba9876543210"
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_STORE_RESET')].value
+          pattern: 'votes-store-reset-token = "0123456789abcdef0123456789abcdef"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=='ADDITIONAL_CONFIG_STORE_RESET')].value
+          pattern: 'dso-rules-store-reset-token = "fedcba9876543210fedcba9876543210"'
   - it: "sets analyzable time window (atw)"
     set:
       # Things we need just to pass the schema

@@ -71,15 +71,17 @@ class VotesStoreBackfilling(
     mksrc().concat(Source.never)
 
   private[votesbackfilling] def mksrc()(implicit tc: TraceContext): Source[Step, NotUsed] =
-    Source.future(votesStore.isBackfillingComplete()).flatMapConcat { complete =>
-      if (complete) {
-        logger.info("Vote store backfilling is already complete, nothing to do")
-        Source.empty
-      } else {
-        logger.info("Starting vote store backfilling")
-        walk[State](NotStarted)(step)
+    Source
+      .future(votesStore.initialized.flatMap(_ => votesStore.isBackfillingComplete()))
+      .flatMapConcat { complete =>
+        if (complete) {
+          logger.info("Vote store backfilling is already complete, nothing to do")
+          Source.empty
+        } else {
+          logger.info("Starting vote store backfilling")
+          walk[State](NotStarted)(step)
+        }
       }
-    }
 
   private def step(state: State)(implicit tc: TraceContext): Future[Emitted[State]] =
     state match {
