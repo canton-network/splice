@@ -487,6 +487,16 @@ abstract class StoreTestBase
     )
   }
 
+  /** A text value that exceeds the maximum size of a btree index entry (about 2.7 kB).
+    * Storing it in a column that is indexed by its raw value fails; the columns indexed
+    * by `splice_text_hash` or `splice_jsonb_hash` must accept it.
+    *
+    * Postgres compresses large index entries before checking their size, so the value must not
+    * be compressible. It is random, but seeded to keep the tests deterministic.
+    */
+  protected val tooLargeForIndexEntry: String =
+    new scala.util.Random(42).alphanumeric.take(10000).mkString
+
   protected def governanceLock(
       owner: PartyId,
       amount: BigDecimal,

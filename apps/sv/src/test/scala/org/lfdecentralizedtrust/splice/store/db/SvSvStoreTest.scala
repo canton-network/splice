@@ -24,6 +24,27 @@ abstract class SvSvStoreTest extends StoreTestBase with HasExecutionContext {
 
   "SvSvStore" should {
 
+    "find a ValidatorOnboarding and a UsedSecret whose secret does not fit into an index entry" in {
+      val onboarding = validatorOnboarding(tooLargeForIndexEntry)
+      val used = usedSecret(tooLargeForIndexEntry)
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(onboarding, createdEventSignatories = Seq(storeSvParty))(
+          store.multiDomainAcsStore
+        )
+        _ <- dummyDomain.create(used, createdEventSignatories = Seq(storeSvParty))(
+          store.multiDomainAcsStore
+        )
+        onboardingResult <- store.lookupValidatorOnboardingBySecretWithOffset(
+          tooLargeForIndexEntry
+        )
+        usedResult <- store.lookupUsedSecretWithOffset(tooLargeForIndexEntry)
+      } yield {
+        onboardingResult.value should be(Some(onboarding))
+        usedResult.value should be(Some(used))
+      }
+    }
+
     "lookupValidatorOnboardingBySecretWithOffset" should {
 
       "find a ValidatorOnboarding by secret" in {
