@@ -17,7 +17,9 @@ object UnclaimedRewardsUtil {
 
   final case class Shortfall(amount: BigDecimal)
 
-  private val UnclaimedRewardsLimit = PageLimit.tryCreate(100)
+  // Note: we assume that unclaimed rewards are merged eagerly enough to
+  // not hit this limit, which should be true in practice.
+  private val UnclaimedRewardsLimit = PageLimit.tryCreate(200)
 
   def getAvailableUnclaimedRewardsAmount(store: SvDsoStore)(implicit
       tc: TraceContext,
