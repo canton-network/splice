@@ -7,6 +7,7 @@ import com.daml.ledger.api.v2.TraceContextOuterClass
 import com.daml.ledger.javaapi.data.Transaction
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.data.CantonTimestamp.MinValue
 import com.digitalasset.canton.topology.SynchronizerId
 import com.digitalasset.canton.tracing.TraceContext
 import com.google.protobuf.ByteString
@@ -19,7 +20,11 @@ import org.lfdecentralizedtrust.splice.scan.store.backfilling.FoundingSvHistory.
   Use,
   WaitFor,
 }
-import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore.DsoRulesBackfillCursor
+import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore.{
+  DsoRulesBackfillCursor,
+  HistoricalDsoRules,
+  PayloadFormat,
+}
 import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.DsoRulesStoreBackfilling.*
 import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.LocalDsoRulesSource.{
   Complete,
@@ -34,6 +39,7 @@ import org.scalatest.wordspec.AsyncWordSpec
 import java.time.Instant
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import scala.concurrent.Future
+import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
 class DsoRulesStoreBackfillingTest
@@ -72,6 +78,8 @@ class DsoRulesStoreBackfillingTest
     val completions = new AtomicInteger(if (initiallyComplete) 1 else 0)
     val inserted =
       new AtomicReference(Vector.empty[(Seq[Transaction], DsoRulesBackfillCursor)])
+    val insertedFromPeers =
+      new AtomicReference(Vector.empty[(Seq[HistoricalDsoRules], DsoRulesBackfillCursor)])
 
     override def getFirstIngestedRecordTime()(implicit tc: TraceContext) =
       Future.successful(firstIngested)
@@ -82,6 +90,14 @@ class DsoRulesStoreBackfillingTest
         cursor: DsoRulesBackfillCursor,
     )(implicit tc: TraceContext) = {
       inserted.updateAndGet(_ :+ (transactions -> cursor))
+      cursorRef.set(Some(cursor))
+      Future.unit
+    }
+    override def insertPeerDsoRules(
+        rows: Seq[HistoricalDsoRules],
+        cursor: DsoRulesBackfillCursor,
+    )(implicit tc: TraceContext) = {
+      insertedFromPeers.updateAndGet(_ :+ (rows -> cursor))
       cursorRef.set(Some(cursor))
       Future.unit
     }
@@ -102,6 +118,9 @@ class DsoRulesStoreBackfillingTest
     FoundingSvHistory.FromGenesis(0, synchronizerId, ts(foundingSeconds), ingestedUpTo.map(ts))
 
   private def incomplete(start: FoundingSvHistory.HistoryStart): LocalHistory = Incomplete(start)
+
+  /** An update history that the DsoRules cannot be copied from, e.g., because it is loaded from bulk storage. */
+  private val bulkLoaded = Some(incomplete(fromGenesis(10, ingestedUpTo = Some(100))))
 
   /** Answers `history` in order, staying at the last answer, the pages and the import updates in order.
     * `None` is an update history that is not ready.
@@ -137,16 +156,53 @@ class DsoRulesStoreBackfillingTest
     }
   }
 
+  /** Answers `dsoRulesBefore` in order with the given pages, and fails once they are used up. */
+  private class ScriptedPeers(pages: Try[Seq[HistoricalDsoRules]]*) extends PeerDsoRulesSource {
+    private val remaining = new AtomicReference(pages.toList)
+    val calls = new AtomicReference(Vector.empty[(DsoRulesBackfillCursor, Int)])
+
+    override def dsoRulesBefore(cursor: DsoRulesBackfillCursor, count: Int)(implicit
+        tc: TraceContext
+    ) = {
+      calls.updateAndGet(_ :+ (cursor -> count))
+      remaining.getAndUpdate(_.drop(1)).headOption match {
+        case Some(response) => Future.fromTry(response)
+        case None => Future.failed(new IllegalStateException("no more peer pages scripted"))
+      }
+    }
+  }
+
+  private val noPeers = new ScriptedPeers()
+
+  private def peerRow(seconds: Int, eventNumber: Int = 0, contractId: String = "") =
+    HistoricalDsoRules(
+      ts(seconds),
+      "synchronizer",
+      s"update-$seconds",
+      eventNumber,
+      if (contractId.isEmpty) s"dso-rules-$seconds-$eventNumber" else contractId,
+      "package",
+      PayloadFormat.Transcode,
+      "{}",
+      None,
+    )
+
   private def page(coveredDownToSeconds: Int, transactions: Transaction*) =
     Success(Page(transactions, ts(coveredDownToSeconds)))
 
-  private def service(store: FakeStore, local: LocalDsoRulesSource, isFoundingSv: Boolean = false) =
+  private def service(
+      store: FakeStore,
+      local: LocalDsoRulesSource,
+      peers: PeerDsoRulesSource = noPeers,
+      isFoundingSv: Boolean = false,
+  ) =
     new DsoRulesStoreBackfilling(
       NonNegativeFiniteDuration.ofMillis(10),
       2,
       isFoundingSv,
       NonNegativeFiniteDuration.ofSeconds(1000),
       local,
+      peers,
       store,
       loggerFactory,
     )
@@ -238,31 +294,93 @@ class DsoRulesStoreBackfillingTest
       }
     }
 
-    "do nothing if the DsoRules have to come from peers" in {
+    "backfill from peers page by page if the update history does not have all DsoRules" in {
       val store = new FakeStore(Some(ts(100)))
-      // E.g., an update history that is loaded from bulk storage
-      val local =
-        new ScriptedLocal(Seq(Some(incomplete(fromGenesis(10, ingestedUpTo = Some(100))))))()
-      service(store, local).mksrc().take(3).runWith(Sink.seq).map { steps =>
-        steps shouldBe Seq.fill(3)(WaitingForUpdateHistory)
+      val local = new ScriptedLocal(Seq(bulkLoaded))()
+      // The DsoRules imported with hard synchronizer migrations have the same record time and event number
+      val imported =
+        Seq("b", "a").map(cid => peerRow(0, contractId = cid).copy(recordTime = MinValue))
+      val peers = new ScriptedPeers(
+        Success(Seq(peerRow(90), peerRow(70, eventNumber = 1), peerRow(70))),
+        Success(Seq(peerRow(30)) ++ imported),
+        Success(Seq.empty),
+      )
+      service(store, local, peers).mksrc().runWith(Sink.seq).map { steps =>
+        val at70 = DsoRulesBackfillCursor(ts(70), 0, "dso-rules-70-0")
+        val atImport = DsoRulesBackfillCursor(MinValue, 0, "a")
+        steps shouldBe Seq(
+          Started(cursor(100)),
+          PeerPageBackfilled(3, at70),
+          PeerPageBackfilled(3, atImport),
+          Completed,
+        )
+        peers.calls.get() shouldBe Vector(cursor(100) -> 2, at70 -> 2, atImport -> 2)
+        store.insertedFromPeers.get().map(_._2) shouldBe Vector(at70, atImport)
+        store.completions.get() shouldBe 1
         local.calls.get() shouldBe empty
         local.importCalls.get() shouldBe 0
-        store.inserted.get() shouldBe empty
-        store.completions.get() shouldBe 0
       }
     }
 
-    "not copy from an update history that no longer starts with the founding transaction" in {
+    "retry from the persisted cursor if peers cannot serve the page yet" in {
+      val store = new FakeStore(Some(ts(100)))
+      val local = new ScriptedLocal(Seq(bulkLoaded))()
+      val peers = new ScriptedPeers(
+        Failure(new IllegalStateException("not enough peers have the data yet")),
+        Success(Seq(peerRow(90))),
+        Success(Seq.empty),
+      )
+      service(store, local, peers).mksrc().runWith(Sink.seq).map { steps =>
+        val at90 = DsoRulesBackfillCursor(ts(90), 0, "dso-rules-90-0")
+        steps shouldBe Seq(
+          Started(cursor(100)),
+          WaitingForPeers(cursor(100)),
+          Started(cursor(100)),
+          PeerPageBackfilled(1, at90),
+          Completed,
+        )
+        peers.calls.get().map(_._1) shouldBe Vector(cursor(100), cursor(100), at90)
+      }
+    }
+
+    "switch to the update history once it is complete, reading the record time of the peer cursor again" in {
+      val store = new FakeStore(Some(ts(100)))
+      val local = new ScriptedLocal(
+        Seq(bulkLoaded, Some(complete(10, ingestedUpTo = Some(100)))),
+        page(10, tx(60)),
+      )(Success(Seq(tx(0))))
+      val peers = new ScriptedPeers(
+        Success(Seq(peerRow(60, eventNumber = 1))),
+        Failure(new IllegalStateException("peers are unavailable")),
+      )
+      service(store, local, peers).mksrc().runWith(Sink.seq).map { steps =>
+        val at60 = DsoRulesBackfillCursor(ts(60), 1, "dso-rules-60-1")
+        steps shouldBe Seq(
+          Started(cursor(100)),
+          PeerPageBackfilled(1, at60),
+          WaitingForPeers(at60),
+          Resumed(at60),
+          LocalPageBackfilled(1, cursor(10)),
+          Completed,
+        )
+        // The DsoRules created at the same record time before the peer cursor are not skipped
+        local.calls.get() shouldBe Vector(ts(60).immediateSuccessor -> 2)
+        store.completions.get() shouldBe 1
+      }
+    }
+
+    "backfill from peers if the update history no longer starts with the founding transaction" in {
       Future
         .traverse(Seq(false, true)) { isFoundingSv =>
           val store = new FakeStore(Some(ts(100)))
           val local = new ScriptedLocal(Seq(Some(Truncated)))()
-          service(store, local, isFoundingSv).mksrc().take(3).runWith(Sink.seq).map { steps =>
-            // Backfilling from peers is not implemented yet
-            steps shouldBe Seq.fill(3)(WaitingForUpdateHistory)
+          val peers = new ScriptedPeers(Success(Seq(peerRow(30))), Success(Seq.empty))
+          service(store, local, peers, isFoundingSv).mksrc().runWith(Sink.seq).map { steps =>
+            val at30 = DsoRulesBackfillCursor(ts(30), 0, "dso-rules-30-0")
+            steps shouldBe Seq(Started(cursor(100)), PeerPageBackfilled(1, at30), Completed)
+            store.completions.get() shouldBe 1
             local.calls.get() shouldBe empty
             local.importCalls.get() shouldBe 0
-            store.completions.get() shouldBe 0
           }
         }
         .map(_ => succeed)
@@ -321,6 +439,20 @@ class DsoRulesStoreBackfillingTest
         local.calls.get() shouldBe empty
         local.importCalls.get() shouldBe 0
       }
+    }
+
+    "keep the service stream open after completion, so the retrying service does not restart it" in {
+      val store = new FakeStore(Some(ts(100)))
+      val local = new ScriptedLocal(Seq(bulkLoaded))()
+      service(store, local, new ScriptedPeers(Success(Seq.empty)))
+        .serviceSource()
+        .completionTimeout(300.millis)
+        .runWith(Sink.ignore)
+        .failed
+        .map { failure =>
+          failure shouldBe a[java.util.concurrent.TimeoutException]
+          store.completions.get() shouldBe 1
+        }
     }
   }
 
