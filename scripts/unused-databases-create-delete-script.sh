@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # To clean up dbs in a cluster run the following commands in the cluster directory:
 # ./../../../scripts/unused-databases-create-delete-script.sh <migration_id>

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { UseQueryResult } from '@tanstack/react-query';
 import React, { useCallback, useEffect, useRef } from 'react';
 import { AnsEntry } from '@canton-network/scan-openapi';
@@ -67,7 +66,7 @@ export const BaseAnsField: React.FC<BaseAnsFieldProps> = propas => {
     }
   }, [ansEntryParty, notifyPartyChanged]);
 
-  const onInputChange = async (_: React.SyntheticEvent, newValue: string, reason: string) => {
+  const onInputChange = (_: React.SyntheticEvent, newValue: string, reason: string) => {
     if (reason === 'reset') {
       return;
     }
@@ -80,7 +79,7 @@ export const BaseAnsField: React.FC<BaseAnsFieldProps> = propas => {
     notifyPartyChanged(newValue);
   };
 
-  const onItemSelected = async (_: React.SyntheticEvent, item: AnsEntry | string | null) => {
+  const onItemSelected = (_: React.SyntheticEvent, item: AnsEntry | string | null) => {
     if (item === null || typeof item === 'string') {
       return;
     }

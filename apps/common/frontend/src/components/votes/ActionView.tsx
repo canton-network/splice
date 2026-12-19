@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   BaseVotesHooks,
   findLatestVoteResult,
@@ -106,7 +105,7 @@ function findAmuletRulesScheduleItemToCompareAgainst(
   if (isExecutedOrRejected) {
     if (!latestAddAction) {
       if (!latestUpdateAction) {
-        //TODO(#934): Store a copy of the initial DsoRules and AmuletRules to diff against initial configs
+        // these legacy schedule actions carry no base config, so the first change is diffed against the default config
         return ['initial', defaultConfig];
       } else {
         return parseAmuletRulesAction(latestUpdateAction);

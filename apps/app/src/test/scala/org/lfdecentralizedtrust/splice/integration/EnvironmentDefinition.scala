@@ -689,16 +689,21 @@ object EnvironmentDefinition extends CommonAppInstanceReferences {
     nodes.filter(n => names(n.name))
   }
 
-  /** Starts the given nodes without waiting for their initialization. Under simulated time, the SV nodes are an
-    * exception: the apps of one SV (SV, scan and validator app) are started together, and the next SV only after
-    * they have initialized. The remaining nodes are started last. When several BFT sequencers are onboarded at once,
-    * the existing sequencers reject or lose submissions, and under simulated time these are never retried
-    * (DACH-NY/cn-test-failures#11255).
+  /** Starts the given nodes without waiting for their initialization. Under simulated time, or with
+    * `startSvsSequentially`, the SV nodes are an exception: the apps of one SV (SV, scan and validator app) are
+    * started together, and the next SV only after they have initialized. The remaining nodes are started last. When
+    * several BFT sequencers are onboarded at once, the existing sequencers reject or lose submissions: under
+    * simulated time these are never retried (DACH-NY/cn-test-failures#11255), and under wall-clock time a sequencer
+    * can be added after the SV onboarding triggers gave up waiting for it (DACH-NY/cn-test-failures#12414).
     */
   // TODO(#9051): Start all nodes concurrently again once concurrent BFT sequencer onboarding is reliable.
-  def startNodes(nodes: Seq[AppBackendReference]): Unit = {
+  def startNodes(nodes: Seq[AppBackendReference], startSvsSequentially: Boolean = false): Unit = {
     val svNodes = nodes
-      .collect { case sv: SvAppBackendReference if isSimTime(sv.spliceConsoleEnvironment) => sv }
+      .collect {
+        case sv: SvAppBackendReference
+            if startSvsSequentially || isSimTime(sv.spliceConsoleEnvironment) =>
+          sv
+      }
       .sortBy(_.name)
       .map(svNodeApps(_, nodes))
     svNodes.foreach { apps =>

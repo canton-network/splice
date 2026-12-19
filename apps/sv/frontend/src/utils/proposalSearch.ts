@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 /** MSW mock CIDs use this length with non-ledger prefixes (`10…`, `99…`). */
 const MOCK_TEST_CONTRACT_ID_LENGTH = 138;

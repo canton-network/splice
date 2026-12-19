@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 // happy-dom@20 doesn't lowercase header names during iteration as the Fetch
 // spec requires; the openapi clients read `headers["content-type"]`, so without

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { onAuthExpired } from '@canton-network/splice-common-frontend-utils';
 import { User } from 'oidc-client-ts';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -21,7 +20,7 @@ interface UserState {
   isAuthenticated: boolean;
   oidcAuthState?: AuthState;
 
-  loginWithSst: (id: string, secret: string, audience: string, scope?: string) => void;
+  loginWithSst: (id: string, secret: string, audience: string, scope?: string) => Promise<void>;
   loginWithOidc: () => void;
   logout: () => void;
 }

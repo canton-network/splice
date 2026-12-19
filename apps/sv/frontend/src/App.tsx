@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import { useMemo, useState } from 'react';
 import {
@@ -76,7 +75,7 @@ const OperatorProviders: React.FC<React.PropsWithChildren> = ({ children }) => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <AuthProvider authConf={auth} redirect={(path: string) => navigate(path)}>
+      <AuthProvider authConf={auth} redirect={(path: string) => void navigate(path)}>
         <QueryClientProvider client={queryClient}>
           <QueryDevtools />
           <UserProvider authConf={auth} testAuthConf={testAuth}>

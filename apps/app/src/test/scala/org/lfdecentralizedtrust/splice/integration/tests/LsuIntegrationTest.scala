@@ -256,7 +256,7 @@ class LsuIntegrationTest
   }
 
   "cancel a scheduled logical synchronizer upgrade" in { implicit env =>
-    initDso(includeLocal = false)
+    initDso(includeLocal = false, startSvsSequentially = true)
     startAllSync(aliceValidatorBackend, splitwellValidatorBackend)
 
     val topologyFreezeTime = CantonTimestamp.now()
@@ -420,7 +420,7 @@ class LsuIntegrationTest
       )
       // restart to clear any caches
       allNodes.par.foreach(_.stop())
-      initDso(includeLocal = false)
+      initDso(includeLocal = false, startSvsSequentially = true)
       startAllSync(aliceValidatorBackend, splitwellValidatorBackend)
       actAndCheck("Create some transaction history", sv1WalletClient.tap(1337))(
         "Wallet balance is updated",

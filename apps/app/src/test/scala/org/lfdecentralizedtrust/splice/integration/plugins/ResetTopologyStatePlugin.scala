@@ -27,16 +27,18 @@ abstract class ResetTopologyStatePlugin extends SpliceEnvironmentSetupPlugin wit
   ): Unit = {
 
     // Stop all nodes to stop them from submitting topology TXs.
-    env.stopAll()
-
     try {
-      attemptToResetTopologyState(env)
-    } catch {
-      case NonFatal(e) =>
-        val msg = s"Resetting $topologyType failed with: $e, giving up"
-        logger.error(msg)
-        System.err.println(msg)
-        sys.exit(1)
+      env.stopAll()
+    } finally {
+      try {
+        attemptToResetTopologyState(env)
+      } catch {
+        case NonFatal(e) =>
+          val msg = s"Resetting $topologyType failed with: $e, giving up"
+          logger.error(msg)
+          System.err.println(msg)
+          sys.exit(1)
+      }
     }
   }
 

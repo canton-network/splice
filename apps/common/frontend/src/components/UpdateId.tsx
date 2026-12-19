@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import React from 'react';
 
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -21,7 +20,13 @@ export const UpdateId: React.FC<{ updateId: string }> = ({ updateId }) => (
       readOnly
       value={updateId}
       endAdornment={
-        <IconButton onClick={() => navigator.clipboard.writeText(updateId)}>
+        <IconButton
+          onClick={() => {
+            navigator.clipboard
+              .writeText(updateId)
+              .catch(err => console.warn('Failed to copy to clipboard', err));
+          }}
+        >
           <ContentCopyIcon fontSize={'small'} />
         </IconButton>
       }

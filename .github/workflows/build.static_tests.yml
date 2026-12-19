@@ -169,6 +169,12 @@ jobs:
         with:
           cmd: ./scripts/check-npm-package-names.py
 
+      - name: Check that the split_tests action bundle matches its sources
+        if: steps.changes.outputs.split_tests_bundle == 'true'
+        uses: ./.github/actions/nix/run
+        with:
+          cmd: ./scripts/check-split-tests-bundle.py
+
       - name: SBT-based static checks
         if: steps.changes.outputs.sbt_cmd != ''
         uses: ./.github/actions/sbt/execute_sbt_command

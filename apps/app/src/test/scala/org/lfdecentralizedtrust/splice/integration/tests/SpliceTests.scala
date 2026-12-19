@@ -1,6 +1,8 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
+import com.digitalasset.canton.console.CantonInternalError
+import com.digitalasset.canton.util.StackTraceUtil
 import com.digitalasset.canton.util.FutureInstances.parallelFuture
 import com.digitalasset.canton.util.MonadUtil
 import com.daml.ledger.javaapi.data.Identifier
@@ -321,16 +323,31 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     val retryProvider: RetryProvider = testRetryProvider
 
+    // TODO(DACH-NY/cn-test-failures#12301): remove once the stalled environment thread is understood.
+    override def clue[T](message: String)(expr: => T): T =
+      super.clue(message) {
+        try expr
+        catch {
+          case ex: CantonInternalError =>
+            logger.info(
+              s"Threads of the environment execution contexts when clue '$message' failed:\n" +
+                StackTraceUtil.formatStackTrace(_.getName.contains("-env-ec-"))
+            )
+            throw ex
+        }
+      }
+
     protected def testEntryName(implicit env: SpliceTestConsoleEnvironment): String =
       s"mycoolentry.unverified.$ansAcronym"
     protected val testEntryUrl = "https://ans-dir-url.com"
     protected val testEntryDescription = "Sample ANS Entry Description"
 
     protected def initDso(
-        includeLocal: Boolean = true
+        includeLocal: Boolean = true,
+        startSvsSequentially: Boolean = false,
     )(implicit env: SpliceTestConsoleEnvironment): Unit = {
       val apps = env.fullDsoApps.local.filter(a => !a.name.endsWith("Local") || includeLocal)
-      EnvironmentDefinition.startNodes(apps)
+      EnvironmentDefinition.startNodes(apps, startSvsSequentially)
       EnvironmentDefinition.waitForInitialization(apps)
     }
 

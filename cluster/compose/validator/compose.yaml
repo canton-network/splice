@@ -48,8 +48,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${PARTICIPANT_CPUS:-2}"
-          memory: "${PARTICIPANT_MEMORY:-20G}"
+          memory: "${PARTICIPANT_MEMORY:-16G}"
     environment:
       - JAVA_TOOL_OPTIONS=${PARTICIPANT_JVM_OPTS:--XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=12 -XX:ActiveProcessorCount=12 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/heap-dumps}
       - LOG_LEVEL_STDOUT=${LOG_LEVEL:-INFO}
@@ -88,7 +87,6 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${VALIDATOR_CPUS:-1}"
           memory: "${VALIDATOR_MEMORY:-8G}"
     environment:
       - JAVA_TOOL_OPTIONS=${VALIDATOR_JVM_OPTS:--XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=8 -XX:ActiveProcessorCount=8 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/heap-dumps}

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 from prometheus_client import start_http_server, Gauge
 import time

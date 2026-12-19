@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.validator.domain
 
@@ -85,10 +84,9 @@ class SynchronizerConnector(
     val alias = config.domains.global.alias
     config.domains.global.url match {
       case None =>
-        psidForSync(alias)
-          .flatMap {
-            case Some(psid) => Future.successful(psid.serial)
-            case None =>
+        psidForSync(alias).flatMap { psid =>
+          psid
+            .fold {
               logger.info("No registered physical synchronizer id, using active id from scan")
               retryProvider
                 .getValueWithRetries(
@@ -99,9 +97,10 @@ class SynchronizerConnector(
                     .getActivePhysicalSynchronizerSerial(),
                   logger,
                 )
-          }
-          .flatMap(waitForSequencerConnectionsFromScan(clock, _))
-          .flatMap(buildSynchronizerConfig(alias, _))
+            }(psid => Future.successful(psid.serial))
+            .flatMap(waitForSequencerConnectionsFromScan(clock, _))
+            .map(synchronizerConfig(alias, _, psid))
+        }
       case Some(url) =>
         buildSynchronizerConfig(
           alias,
@@ -182,17 +181,22 @@ class SynchronizerConnector(
       alias: SynchronizerAlias,
       sequencerConnections: SequencerConnections,
   )(implicit tc: TraceContext): Future[SynchronizerConnectionConfig] =
-    psidForSync(alias).map { psid =>
-      SynchronizerConnectionConfig(
-        alias,
-        sequencerConnections,
-        psid = psid,
-        timeTracker = SynchronizerTimeTrackerConfig(
-          minObservationDuration = config.timeTrackerMinObservationDuration,
-          observationLatency = config.timeTrackerObservationLatency,
-        ),
-      )
-    }
+    psidForSync(alias).map(synchronizerConfig(alias, sequencerConnections, _))
+
+  private def synchronizerConfig(
+      alias: SynchronizerAlias,
+      sequencerConnections: SequencerConnections,
+      psid: Option[PhysicalSynchronizerId],
+  ): SynchronizerConnectionConfig =
+    SynchronizerConnectionConfig(
+      alias,
+      sequencerConnections,
+      psid = psid,
+      timeTracker = SynchronizerTimeTrackerConfig(
+        minObservationDuration = config.timeTrackerMinObservationDuration,
+        observationLatency = config.timeTrackerObservationLatency,
+      ),
+    )
 
   private def waitForSequencerConnectionsFromScan(clock: Clock, synchronizerSerial: NonNegativeInt)(
       implicit tc: TraceContext

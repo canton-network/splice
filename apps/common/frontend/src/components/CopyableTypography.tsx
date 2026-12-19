@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -13,7 +12,11 @@ export type CopyableTypographyProps = {
 
 const CopyableTypography: React.FC<CopyableTypographyProps> = props => {
   const { text, maxWidth, ...typographyProps } = props;
-  const handleClick = () => navigator.clipboard.writeText(text);
+  const handleClick = () => {
+    navigator.clipboard
+      .writeText(text)
+      .catch(err => console.warn('Failed to copy to clipboard', err));
+  };
 
   return (
     <div style={{ display: 'flex', alignItems: 'center' }}>
