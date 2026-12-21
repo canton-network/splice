@@ -15,6 +15,7 @@ export const useAvailableUnclaimedRewardsAmount = (): UseQueryResult<BigNumber> 
       return new BigNumber(amount);
     },
     enabled: !!svAdminClient,
+    refetchInterval: 10 * 60 * 1000,
     retry: retryOnRateLimit,
   });
 };
