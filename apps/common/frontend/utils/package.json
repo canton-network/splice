@@ -23,7 +23,7 @@
     "jsondiffpatch": "^0.7.7",
     "msw": "^3.0.10",
     "uuid": "^14.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -32,7 +32,7 @@
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "10.2.0",
     "prettier": "3.10.2",
     "typescript": "6.0.3",
