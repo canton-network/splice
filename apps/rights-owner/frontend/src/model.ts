@@ -48,6 +48,11 @@ export type Draft = z.infer<typeof draftSchema>;
 
 const scale = 10n ** 10n;
 
+export function formatBasisPoints(weight: bigint): string {
+  const digits = weight.toString().padStart(5, '0');
+  return `${digits.slice(0, -4)}_${digits.slice(-4)}`;
+}
+
 function decimal(value: bigint, places: number): string {
   const digits = value.toString().padStart(places + 1, '0');
   const fraction = digits.slice(-places).replace(/0+$/, '');

@@ -5,7 +5,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import { changes, createDraft, Draft, Owner, summarize, totalPercent } from './model';
+import {
+  changes,
+  createDraft,
+  Draft,
+  formatBasisPoints,
+  Owner,
+  summarize,
+  totalPercent,
+} from './model';
 import { Review } from './Review';
 import { createScanProxy } from './scanProxy';
 import {
@@ -24,6 +32,16 @@ vi.mock('@canton-network/dapp-sdk', () => ({
   },
   RemoteAdapter: class {},
 }));
+
+it.each([
+  [0n, '0_0000'],
+  [3n, '0_0003'],
+  [120000n, '12_0000'],
+  [123456n, '12_3456'],
+  [9007199254740993n, '900719925474_0993'],
+])('formats reward weight %s with four digits after the underscore', (weight, expected) => {
+  expect(formatBasisPoints(weight)).toBe(expected);
+});
 
 it('restores a fresh browser session without requesting status from an unconnected SDK', async () => {
   await expect(restore()).resolves.toBeNull();

@@ -9,6 +9,7 @@ import {
   Draft,
   draftSchema,
   draftStorageKey,
+  formatBasisPoints,
   isParty,
   Owner,
   totalPercent,
@@ -72,7 +73,7 @@ export function Editor({
           <dl className="metadata">
             <div>
               <dt>SV reward weight</dt>
-              <dd>{BigInt(metadata.rewardWeight).toLocaleString()}</dd>
+              <dd>{formatBasisPoints(BigInt(metadata.rewardWeight))}</dd>
             </div>
             <div>
               <dt>Escrow beneficiaries</dt>
@@ -81,7 +82,7 @@ export function Editor({
                   <ul>
                     {metadata.escrowBeneficiaries.map((row, i) => (
                       <li key={i}>
-                        {row.beneficiary} · {BigInt(row.rewardWeight).toLocaleString()}
+                        {row.beneficiary} · {formatBasisPoints(BigInt(row.rewardWeight))}
                       </li>
                     ))}
                   </ul>

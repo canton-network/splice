@@ -4,7 +4,15 @@
 import { type JSX, useEffect, useState } from 'react';
 
 import { Editor } from './Editor';
-import { changes, Draft, draftStorageKey, errorMessage, Owner, summarize } from './model';
+import {
+  changes,
+  Draft,
+  draftStorageKey,
+  errorMessage,
+  formatBasisPoints,
+  Owner,
+  summarize,
+} from './model';
 import { Review } from './Review';
 import { useScanProxy } from './ScanProxyContext';
 import * as wallet from './walletGateway';
@@ -218,7 +226,7 @@ export function Workspace({
                     </section>
                     <section className="panel metric">
                       <span>Total reward weight</span>
-                      <strong>{summary.weight.toLocaleString()}</strong>
+                      <strong>{formatBasisPoints(summary.weight)}</strong>
                     </section>
                     <section className="panel metric">
                       <span>Rewards allocated to beneficiaries</span>
