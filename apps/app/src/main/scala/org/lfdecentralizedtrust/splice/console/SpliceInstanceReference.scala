@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.console
 
@@ -299,8 +298,7 @@ class ParticipantClientReference(
     override val config: RemoteParticipantConfig,
 ) extends RemoteParticipantReference(consoleEnvironment, name) {
 
-  // TODO(DACH-NY/canton-network-node#5141) Consider removing this once Canton no longer explodes
-  // when uploading the same DAR twice.
+  // Canton fails when uploading the same DAR twice.
   def upload_dar_unless_exists(
       path: String
   ): String = {

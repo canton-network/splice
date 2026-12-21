@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 set -eou pipefail
 
@@ -177,7 +176,7 @@ tmux new-session -d -s "${tmux_session}"
 
 # Numbers chosen such that we don't run out of memory and CI runs are not measurably slower.
 # Feel free to bump if you encounter issues but make sure the nodes don't run out of memory.
-JAVA_TOOL_OPTIONS="-Xms6g -Xmx8g -Dlogback.configurationFile=./scripts/canton-logback.xml ${ADDITIONAL_JAVA_TOOLS_OPTIONS:-}"
+JAVA_TOOL_OPTIONS="-Xms6g -Xmx8g -Dlogback.configurationFile=./scripts/canton-logback.xml ${CI:+-XX:+PerfDisableSharedMem} ${ADDITIONAL_JAVA_TOOLS_OPTIONS:-}"
 
 config_overrides=""
 config_overrides_simtime=""
@@ -194,7 +193,7 @@ tmux_cmd_canton() {
   consoleLogFile="log/${logFileHint}.out"
   tmux_cmd "$windowName" \
     "LOG_LEVEL_API_REQUEST=DEBUG \
-     CANTON_PROTOCOL_VERSION=${CANTON_PROTOCOL_VERSION:-37} CANTON_TOKEN_FILENAME=$tokensFile CANTON_PARTICIPANTS_FILENAME=$participantsFile JAVA_TOOL_OPTIONS=\"$JAVA_TOOL_OPTIONS\" $CANTON \
+     CANTON_PROTOCOL_VERSION=${CANTON_PROTOCOL_VERSION:-38} CANTON_TOKEN_FILENAME=$tokensFile CANTON_PARTICIPANTS_FILENAME=$participantsFile JAVA_TOOL_OPTIONS=\"$JAVA_TOOL_OPTIONS\" $CANTON \
       -c $baseConfig $confOverrides \
       --log-level-canton=DEBUG \
       --log-encoder json \

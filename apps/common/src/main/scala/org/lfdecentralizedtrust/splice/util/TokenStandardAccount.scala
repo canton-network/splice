@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.util
 
@@ -16,5 +15,8 @@ object TokenStandardAccount {
       )
     )
   }
+
+  def accountOwnerForV1(account: holdingv2.Account): String =
+    account.owner.toScala.getOrElse(TokenStandardMetadata.specialAccountOwnerStubV1)
 
 }

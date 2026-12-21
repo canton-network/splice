@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
@@ -210,6 +209,7 @@ class FeaturedAppActivityMarkerTrigger(
       task.informees,
       // ignoring a party would mean their featured app activity markers do not get converted into rewards
       ignoreUnresponsiveParties = false,
+      unprocessed = task.markers.size,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
   }
 

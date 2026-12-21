@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.environment
 
@@ -56,7 +55,6 @@ object TrafficBalanceService {
       //
       // This is why we translate the NOT_FOUND into a None here and just ignore the traffic balance
       // check in this case.
-      // TODO(DACH-NY/canton-network-node#6644): Revisit this once Canton initializes the traffic state on sequencer connection.
       participantAdminConnection
         .getParticipantTrafficState(synchronizerId: SynchronizerId)
         .transform {

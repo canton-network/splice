@@ -10,5 +10,6 @@
   },
   "name": "scan_verdict_store-prod-schema-fix-routine",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/routine:Routine"
 }

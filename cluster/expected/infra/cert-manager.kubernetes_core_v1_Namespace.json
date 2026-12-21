@@ -10,5 +10,6 @@
   },
   "name": "cert-manager",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:core/v1:Namespace"
 }

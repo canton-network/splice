@@ -26,5 +26,6 @@
   },
   "name": "splice-node-active-base",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:source.toolkit.fluxcd.io/v1:GitRepository"
 }

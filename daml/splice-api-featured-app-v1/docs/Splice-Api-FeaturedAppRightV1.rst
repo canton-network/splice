@@ -1,3 +1,6 @@
+..
+   Copyright © Splice contributors
+
 .. _module-splice-api-featuredapprightv1-64680:
 
 Splice.Api.FeaturedAppRightV1

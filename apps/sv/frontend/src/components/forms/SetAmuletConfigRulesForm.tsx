@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import {
   ActionRequiringConfirmation,
@@ -331,6 +330,7 @@ export const SetAmuletConfigRulesForm: () => JSX.Element = () => {
               title="Amulet switch-over times"
               effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
               currentEntries={defaultValues.switchOverTimes.entries}
+              readOnly={false}
             />
 
             <JsonDiffAccordion variant="form">{jsonDiffContent}</JsonDiffAccordion>

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { clusterYamlConfig } from '@canton-network/splice-pulumi-common/src/config/config';
 import { z } from 'zod';
 
@@ -8,6 +7,7 @@ import {
   defaultPostgresImage,
   EnvVarConfigSchema,
   LogLevelSchema,
+  PurgeObsoleteTopologyConfigSchema,
   SplicePostgresSchema,
 } from '.';
 import { K8sResourceSchema } from './configSchema';
@@ -23,6 +23,7 @@ export const MultiValidatorConfigSchema = z.object({
       requiresOnboardingSecret: z.boolean().default(false),
       extraValidatorEnvVars: z.array(EnvVarConfigSchema).default([]),
       extraParticipantEnvVars: z.array(EnvVarConfigSchema).default([]),
+      purgeObsoleteTopology: PurgeObsoleteTopologyConfigSchema,
       logLevel: LogLevelSchema.optional().default('INFO'),
       apiRequestLogLevel: LogLevelSchema.optional().default('DEBUG'),
       resources: z

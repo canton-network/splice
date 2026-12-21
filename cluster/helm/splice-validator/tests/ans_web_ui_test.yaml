@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 suite: "ANS Web UI"
 templates:
@@ -103,3 +102,12 @@ tests:
       - equal:
           path: spec.template.spec.containers[?(@.name=='ans-web-ui')].securityContext.allowPrivilegeEscalation
           value: true
+
+  - it: "renders SPLICE_APP_UI_POLL_INTERVAL as a string when uiPollInterval is unset"
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name=="ans-web-ui")].env[?(@.name=="SPLICE_APP_UI_POLL_INTERVAL")].value
+          value: ""

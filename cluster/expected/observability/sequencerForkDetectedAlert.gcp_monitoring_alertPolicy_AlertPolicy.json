@@ -37,5 +37,6 @@
   },
   "name": "sequencerForkDetectedAlert",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/alertPolicy:AlertPolicy"
 }

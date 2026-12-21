@@ -1,15 +1,17 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { List } from '@daml/types';
 import { DsoRules_CloseVoteRequestResult } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules/module';
 import { InfiniteData, useInfiniteQuery, UseInfiniteQueryResult } from '@tanstack/react-query';
 
-import { useGovernanceReadClient } from '../contexts/GovernanceReadClientContext';
+import {
+  useGovernanceReadClient,
+  VoteResultsPageToken,
+} from '../contexts/GovernanceReadClientContext';
 
 export interface VoteRequestResultsPage {
   results: DsoRules_CloseVoteRequestResult[];
-  nextPageToken: number | undefined;
+  nextPageToken: VoteResultsPageToken | undefined;
 }
 
 const PAGE_SIZE = 20;
@@ -38,7 +40,7 @@ export const useInfiniteVoteRequestResults = (): UseInfiniteQueryResult<
         nextPageToken: response.next_page_token,
       };
     },
-    initialPageParam: null as number | null,
+    initialPageParam: null as VoteResultsPageToken | null,
     getNextPageParam: lastPage => lastPage?.nextPageToken ?? null,
   });
 };

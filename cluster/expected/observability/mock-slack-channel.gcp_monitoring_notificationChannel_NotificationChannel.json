@@ -13,5 +13,6 @@
   },
   "name": "mock-slack-channel",
   "provider": "",
+  "transforms": [],
   "type": "gcp:monitoring/notificationChannel:NotificationChannel"
 }

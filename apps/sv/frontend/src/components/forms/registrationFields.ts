@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import type { DedicatedSynchronizerConfig } from '@daml.js/splice-amulet/lib/Splice/Amulet/DedicatedSynchronizer';
 import type { ConfigChange } from '../../utils/types';

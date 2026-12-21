@@ -1,6 +1,8 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
+import com.digitalasset.canton.console.CantonInternalError
+import com.digitalasset.canton.util.StackTraceUtil
 import com.digitalasset.canton.util.FutureInstances.parallelFuture
 import com.digitalasset.canton.util.MonadUtil
 import com.daml.ledger.javaapi.data.Identifier
@@ -50,6 +52,7 @@ import scala.concurrent.{ExecutionContext, Future}
 import scala.concurrent.duration.*
 import scala.language.implicitConversions
 import scala.util.{Failure, Success, Try}
+import scala.util.control.NonFatal
 
 /** Analogue to Canton's CommunityTests */
 object SpliceTests extends LazyLogging with HasRetryProvider {
@@ -65,6 +68,16 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
   type IsolatedSpliceEnvironments =
     BaseIsolatedEnvironments[SpliceConfig, SpliceEnvironment]
 
+  private def closeEnvironmentIfDestroyFails(
+      environment: SpliceTestConsoleEnvironment
+  )(destroy: () => Unit): Unit =
+    try destroy()
+    catch {
+      case NonFatal(e) =>
+        Try(environment.close()).failed.foreach(e.addSuppressed)
+        throw e
+    }
+
   trait IntegrationTestWithIsolatedEnvironment
       extends BaseIntegrationTest[SpliceConfig, SpliceEnvironment]
       with IsolatedSpliceEnvironments
@@ -73,6 +86,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     override def environmentFactory: EnvironmentFactory[SpliceConfig, SpliceEnvironment] =
       SpliceEnvironmentFactory
+
+    override protected def manualDestroyEnvironment(
+        environment: SpliceTestConsoleEnvironment
+    ): Unit =
+      closeEnvironmentIfDestroyFails(environment)(() => super.manualDestroyEnvironment(environment))
 
     type SpliceEnvironmentDefinition =
       BaseEnvironmentDefinition[SpliceConfig, SpliceEnvironment]
@@ -141,6 +159,11 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     override def environmentFactory: EnvironmentFactory[SpliceConfig, SpliceEnvironment] =
       SpliceEnvironmentFactory
+
+    override protected def manualDestroyEnvironment(
+        environment: SpliceTestConsoleEnvironment
+    ): Unit =
+      closeEnvironmentIfDestroyFails(environment)(() => super.manualDestroyEnvironment(environment))
 
     type SpliceEnvironmentDefinition =
       BaseEnvironmentDefinition[SpliceConfig, SpliceEnvironment]
@@ -300,16 +323,31 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
 
     val retryProvider: RetryProvider = testRetryProvider
 
+    // TODO(DACH-NY/cn-test-failures#12301): remove once the stalled environment thread is understood.
+    override def clue[T](message: String)(expr: => T): T =
+      super.clue(message) {
+        try expr
+        catch {
+          case ex: CantonInternalError =>
+            logger.info(
+              s"Threads of the environment execution contexts when clue '$message' failed:\n" +
+                StackTraceUtil.formatStackTrace(_.getName.contains("-env-ec-"))
+            )
+            throw ex
+        }
+      }
+
     protected def testEntryName(implicit env: SpliceTestConsoleEnvironment): String =
       s"mycoolentry.unverified.$ansAcronym"
     protected val testEntryUrl = "https://ans-dir-url.com"
     protected val testEntryDescription = "Sample ANS Entry Description"
 
     protected def initDso(
-        includeLocal: Boolean = true
+        includeLocal: Boolean = true,
+        startSvsSequentially: Boolean = false,
     )(implicit env: SpliceTestConsoleEnvironment): Unit = {
       val apps = env.fullDsoApps.local.filter(a => !a.name.endsWith("Local") || includeLocal)
-      apps.foreach(_.start())
+      EnvironmentDefinition.startNodes(apps, startSvsSequentially)
       EnvironmentDefinition.waitForInitialization(apps)
     }
 
@@ -444,7 +482,7 @@ object SpliceTests extends LazyLogging with HasRetryProvider {
       LfContractId.assertFromString(cid.contractId)
 
     protected def startAllSync(nodes: AppBackendReference*): Unit = {
-      nodes.foreach(_.start())
+      EnvironmentDefinition.startNodes(nodes)
       EnvironmentDefinition.waitForInitialization(nodes)
     }
 

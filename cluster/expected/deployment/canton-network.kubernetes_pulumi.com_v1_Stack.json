@@ -107,6 +107,7 @@
           "name": "splice-node-active"
         }
       },
+      "maxUpdateFailures": 20,
       "retryMaxBackoffDurationSeconds": 900,
       "retryOnUpdateConflict": true,
       "serviceAccountName": "canton-network-sa",
@@ -225,5 +226,6 @@
   },
   "name": "canton-network",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

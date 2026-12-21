@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.bulk
 
@@ -58,6 +57,12 @@ class BulkStorageReader(
       objects
     }
   }
+
+  def getCommittedObjectsForAcsSnapshotAt(
+      timestamp: CantonTimestamp,
+      storageEncodings: NonEmptyList[ScanStorageConfig.Encoding],
+  ): Future[AcsSnapshotObjects] =
+    getAcsSnapshotObjects(timestamp, committedS3Connection, storageConfig, storageEncodings)
 
   def getTimestampOfStagingAcsSnapshotAfter(
       afterTimestamp: CantonTimestamp
@@ -135,6 +140,45 @@ class BulkStorageReader(
       committedS3Connection,
       updateHistoryCommittedProgress.readLatestProcessedSegment,
       storageEncodings,
+    )
+
+  /** The earliest committed update segment that ends after `after`, or None
+    * while the committed segment progress has not reached such a segment.
+    * Segments without objects have no folder, so this may skip empty segments.
+    */
+  def getCommittedSegmentAfter(after: CantonTimestamp): Future[Option[UpdatesSegment]] =
+    updateHistoryCommittedProgress.readLatestProcessedSegment.flatMap {
+      case None => Future.successful(None)
+      case Some(committed) if committed.toTimestamp <= after => Future.successful(None)
+      case Some(committed) =>
+        def segmentOf(folder: String): UpdatesSegment =
+          storageConfig.getStartAndEndTimestampsForFolder(folder) match {
+            case Left(err) =>
+              throw Status.INTERNAL.withDescription(err).asRuntimeException()
+            case Right((from, to)) => UpdatesSegment(from, to)
+          }
+        committedS3Connection
+          .listFolders(
+            folder => {
+              val segment = segmentOf(folder)
+              segment.toTimestamp > after && segment.toTimestamp <= committed.toTimestamp
+            },
+            PageLimit.Max,
+          )
+          .map(_.map(segmentOf).minByOption(_.fromTimestamp))
+    }
+
+  /** The keys of the objects of a committed update segment in the given
+    * encoding.
+    */
+  def getCommittedUpdateObjectsInSegment(
+      segment: UpdatesSegment,
+      encoding: ScanStorageConfig.Encoding,
+  ): Future[Seq[String]] =
+    committedS3Connection.listObjects(
+      prefix = storageConfig.getSegmentFolder(segment.fromTimestamp, Some(segment.toTimestamp)),
+      keyMatchesStorageEncodings("updates", NonEmptyList.one(encoding)),
+      HardLimit.tryCreate(Limit.DefaultMaxPageSize),
     )
 
   def getStagingSegmentStartingAt(

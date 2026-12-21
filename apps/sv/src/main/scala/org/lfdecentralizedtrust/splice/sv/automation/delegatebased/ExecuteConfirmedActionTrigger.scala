@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
@@ -135,7 +134,7 @@ class ExecuteConfirmedActionTrigger(
                             java.util.Optional.of(amuletRulesId),
                             uniqueConfirmations
                               .map(_.contractId)
-                              .asJava, // TODO(DACH-NY/canton-network-node##3300) report duplicated and add test cases to make sure no duplicated confirmations here
+                              .asJava,
                             Optional.of(controller),
                           )
                         )

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import {
   AmountDisplay,
@@ -116,7 +115,7 @@ const TransactionHistory: React.FC = () => {
               ? 'Load More'
               : 'Nothing more to load'
         }
-        loadMore={() => txQuery.fetchNextPage()}
+        loadMore={() => void txQuery.fetchNextPage()}
         disabled={!txQuery.hasNextPage}
         idSuffix="transactions"
       />

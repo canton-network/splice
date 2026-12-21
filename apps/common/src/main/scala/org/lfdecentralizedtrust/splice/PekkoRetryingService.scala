@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice
 
@@ -26,6 +25,7 @@ trait PekkoRetryableService[S] {
 }
 
 class PekkoRetryingService[S](
+    // The source must not complete: a completed stream is restarted as an unexpected close.
     source: Source[S, ?],
     // Note that the killSwitch for termination will be placed between the source and the sink.
     sink: Sink[Any, Future[Done]],

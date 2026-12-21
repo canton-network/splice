@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   ensureInterfaceViewIsPresent,
   getEventsOfContract,
@@ -505,7 +504,7 @@ export class V1TransactionParser {
       },
     };
 
-    let result: ParsedKnownExercisedEvent | null = null;
+    let result: ParsedKnownExercisedEvent | null;
     switch (exercisedEvent.exerciseResult.output.tag) {
       case "TransferInstructionResult_Failed":
       case "TransferInstructionResult_Pending":

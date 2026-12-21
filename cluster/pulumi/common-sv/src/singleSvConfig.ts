@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as pulumi from '@pulumi/pulumi';
 import * as _ from 'lodash';
 import {
@@ -8,6 +7,7 @@ import {
   KmsConfigSchema,
   LogLevelSchema,
   K8sResourceSchema,
+  PurgeObsoleteTopologyConfigSchema,
   TopologyKeyMonitorConfigSchema,
 } from '@canton-network/splice-pulumi-common';
 import { ValidatorAppConfigSchema } from '@canton-network/splice-pulumi-common-validator/src/config';
@@ -42,13 +42,12 @@ const CantonPruningSchema = z
 const SvParticipantConfigSchema = z
   .object({
     kms: KmsConfigSchema.optional(),
-    bftSequencerConnection: z.boolean().optional(),
     enableKeyDownload: z.boolean().optional(),
     additionalEnvVars: z.array(EnvVarConfigSchema).default([]),
     additionalJvmOptions: z.string().optional(),
     cloudSql: CloudSqlWithOverrideConfigSchema,
     resources: K8sResourceSchema,
-    disableParticipantAdminApiAuth: z.boolean().optional(),
+    purgeObsoleteTopology: PurgeObsoleteTopologyConfigSchema,
   })
   .strict();
 const Auth0ConfigSchema = z
@@ -75,9 +74,34 @@ const SvAppConfigSchema = z
     resources: K8sResourceSchema,
   })
   .strict();
-const BulkStorageConfigSchema = z.object({
-  enabled: z.boolean(),
-});
+const BulkStorageConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    // copy the bulk storage objects before the Scan's history start from
+    // other SVs
+    backfilling: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+    // load the update history before the Scan's history start from its bulk
+    // storage
+    updateHistoryLoad: z
+      .object({
+        enabled: z.boolean(),
+      })
+      .optional(),
+  })
+  .refine(c => c.enabled || !c.updateHistoryLoad?.enabled, {
+    message: 'updateHistoryLoad.enabled needs bulk storage enabled',
+  })
+  .refine(
+    c => !c.enabled || c.backfilling?.enabled !== false || c.updateHistoryLoad?.enabled === false,
+    {
+      message:
+        'updateHistoryLoad.enabled needs backfilling.enabled: to turn backfilling off, set updateHistoryLoad.enabled to false too',
+    }
+  );
 
 export type BulkStorageConfig = z.infer<typeof BulkStorageConfigSchema>;
 

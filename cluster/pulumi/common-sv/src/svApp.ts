@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   CLUSTER_HOSTNAME,
   DecentralizedSynchronizerMigrationConfig,
@@ -40,16 +39,6 @@ export function valuesForSvApp(
   pvc: object;
   permissionedSynchronizer?: boolean;
 } {
-  const bftSequencerConnectionEnvVars =
-    !config.participant || config.participant.bftSequencerConnection
-      ? []
-      : [
-          {
-            name: 'ADDITIONAL_CONFIG_NO_BFT_SEQUENCER_CONNECTION',
-            value: 'canton.sv-apps.sv.bft-sequencer-connection = false',
-          },
-        ];
-
   const mediatorPruningConfig = config.pruning?.mediator?.enabled
     ? [
         {
@@ -90,7 +79,6 @@ export function valuesForSvApp(
         ]
       : [];
   const additionalEnvVars = (config.svApp?.additionalEnvVars || [])
-    .concat(bftSequencerConnectionEnvVars)
     .concat(mediatorPruningConfig)
     .concat(cantonBftPruningConfig)
     .concat(additionalPackagesToUnvetConfig)

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import * as grafana from '@pulumiverse/grafana';
@@ -214,7 +213,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           enabled: false,
         },
         kubeDns: {
-          enabled: true,
+          enabled: false,
         },
         kubeProxy: {
           enabled: false,
@@ -310,7 +309,7 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           },
         },
         coreDns: {
-          enabled: false,
+          enabled: true,
         },
         prometheusOperator: {
           logFormat: 'json',
@@ -331,6 +330,8 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
             serviceMonitorSelector: {
               matchLabels: null,
             },
+            // On clusters with lots of data, the default startup probe kills prometheus before it finishes recovering from an unclean shutdown
+            containers: [{ name: 'prometheus', startupProbe: { failureThreshold: 960 } }], // 4h
             enableFeatures: ['memory-snapshot-on-shutdown', 'promql-experimental-functions'],
             enableRemoteWriteReceiver: true,
             retention: prometheusConfig.retentionDuration,
@@ -664,6 +665,12 @@ export function configureObservability(namespace: ExactNamespace): pulumi.Resour
           namespace: namespaceName,
           additionalLabels: { release: 'prometheus-grafana-monitoring' },
         },
+        persistentVolume: {
+          enabled: true,
+          size: '4Gi',
+          storageClass: infraStandardStorageClassName,
+        },
+        extraArgs: ['--persistence.file=/data/pushgateway.data'],
         ...infraKubernetesScheduling,
       },
       maxHistory: HELM_MAX_HISTORY_SIZE,
@@ -1068,6 +1075,7 @@ function createGrafanaAlerting(namespace: Input<string>) {
                 monitoringConfig.alerting.alerts.acsSnapshots.updateLatencyThresholdSeconds.toString()
               ),
             'update_history_alerts.yaml': readGrafanaAlertingFile('update_history_alerts.yaml'),
+            'votes_store_alerts.yaml': readGrafanaAlertingFile('votes_store_alerts.yaml'),
             'sv-status-report_alerts.yaml': readAndSetAlertRulesGrafanaAlertingFile(
               'sv-status-report_alerts.yaml',
               [
@@ -1130,6 +1138,9 @@ function createGrafanaAlerting(namespace: Input<string>) {
               ),
             'sequencer_connection_pool_alerts.yaml': readGrafanaAlertingFile(
               'sequencer_connection_pool_alerts.yaml'
+            ),
+            'unavailable_parties_alerts.yaml': readGrafanaAlertingFile(
+              'unavailable_parties_alerts.yaml'
             ),
             'dso_missed_confirmations_alerts.yaml': substituteDsoMissedConfirmationsAlerts(
               readGrafanaAlertingFile('dso_missed_confirmations_alerts.yaml')

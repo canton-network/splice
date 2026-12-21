@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 imageRepo: "ghcr.io/digital-asset/decentralized-canton-sync/docker"
 imageName: "canton-participant"
@@ -12,13 +11,13 @@ pod:
   annotations: {}
   labels: {}
 
-defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=12 -XX:ActiveProcessorCount=12 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof -XX:-UseBASE64Intrinsics
+defaultJvmOptions: -XX:+UseG1GC -XX:+UseStringDeduplication -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -Dscala.concurrent.context.numThreads=12 -XX:ActiveProcessorCount=12 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/persistent-data/heap-dump-CURRENT_DATE.hprof
 resources:
   limits:
-    memory: 32Gi
+    memory: 16Gi
   requests:
     cpu: "2"
-    memory: 16Gi
+    memory: 10Gi
 
 participantAdminUserNameFrom:
   secretKeyRef:
@@ -93,8 +92,8 @@ securityContexts:
     persistence:
       security_context_profile: persistent_security_context
 
-# TODO(DACH-NY/canton-network-internal#8256): remove this when we're ready to enable admin API auth by default
 adminApi:
-  disableAuth: true
+  # set to true to disable authentication for the admin API (not recommended)
+  disableAuth: false
 
 enableTopologyKeyMonitorAccess: false

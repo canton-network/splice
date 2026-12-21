@@ -56,7 +56,7 @@
         "day": 2,
         "hour": 8
       },
-      "tier": "sequencer-override-tier",
+      "tier": "db-custom-2-7680",
       "userLabels": {
         "cluster": "mock",
         "migration_id": "7"
@@ -65,5 +65,6 @@
   },
   "name": "sv-sequencer-bft-7-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

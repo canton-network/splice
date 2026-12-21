@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.admin.http
 
@@ -2149,31 +2148,38 @@ class HttpScanHandler(
     )
 
   /** Unlike `/v0/admin/sv/voteresults`, which serves the txlog, the endpoints served from the votes
-    * store return nothing until it holds every vote result since the start of the network.
+    * store return nothing until it holds every vote result since the start of the network,
+    * and all of them are in the same JSON format (see [[DbVotesStore.ChoiceResultFormat]]).
     */
   private def confirmVotesBackfillingIsCompleteThen[T](
       body: => Future[T]
-  )(implicit tc: TraceContext): Future[T] =
-    votesStore.isBackfillingComplete().flatMap {
-      case true => body
-      case false =>
-        Future.failed(
-          Status.UNAVAILABLE
-            .withDescription(
-              "This scan instance has not yet replicated all vote results. " +
-                "Wait until replication is complete, or connect to a different scan instance."
-            )
-            .asRuntimeException()
-        )
-    }
+  )(implicit tc: TraceContext): Future[T] = {
+    def unavailable(reason: String) =
+      Future.failed(
+        Status.UNAVAILABLE
+          .withDescription(
+            s"This scan instance has not yet $reason. " +
+              "Wait until it is done, or connect to a different scan instance."
+          )
+          .asRuntimeException()
+      )
+    for {
+      backfilled <- votesStore.isBackfillingComplete()
+      transcoded <- votesStore.isTranscodingComplete()
+      result <-
+        if (!backfilled) unavailable("replicated all vote results")
+        else if (!transcoded) unavailable("converted all vote results to the current format")
+        else body
+    } yield result
+  }
 
-  override def listVoteRequestResultsV1(
-      respond: ScanResource.ListVoteRequestResultsV1Response.type
+  override def listVoteResultsV1(
+      respond: ScanResource.ListVoteResultsV1Response.type
   )(
       body: definitions.ListVoteResultsRequestV1
-  )(extracted: TraceContext): Future[ScanResource.ListVoteRequestResultsV1Response] = {
+  )(extracted: TraceContext): Future[ScanResource.ListVoteResultsV1Response] = {
     implicit val tc: TraceContext = extracted
-    withSpan(s"$workflowId.listVoteRequestResultsV1") { _ => _ =>
+    withSpan(s"$workflowId.listVoteResultsV1") { _ => _ =>
       confirmVotesBackfillingIsCompleteThen {
         votesStore
           .listVoteResults(
@@ -2182,7 +2188,7 @@ class HttpScanHandler(
             body.pageToken.map(DbVotesStore.VoteResultsPageToken.tryDecodeFromBase64),
           )
           .map { page =>
-            ScanResource.ListVoteRequestResultsV1Response.OK(
+            ScanResource.ListVoteResultsV1Response.OK(
               definitions.ListVoteResultsResponseV1(
                 page.resultsInPage.map(encodeVoteResultV1).toVector,
                 page.nextPageToken.map(_.encodeToBase64),
@@ -2208,31 +2214,49 @@ class HttpScanHandler(
           .asRuntimeException()
       ),
       // Passed on as stored, without decoding it with the codegen of this app.
-      voteResult = io.circe.parser
-        .parse(row.choiceResult)
-        .valueOr(err =>
-          throw Status.INTERNAL
+      voteResult = row.choiceResultFormat match {
+        case DbVotesStore.ChoiceResultFormat.Transcode => parseStoredVoteResult(row)
+        // Readers can rely on every served vote result being in the documented encoding, so a vote result
+        // that could not be converted fails the request. As logs of other SVs are hard to get to,
+        // the error has everything needed to investigate it, including the vote result as stored.
+        case DbVotesStore.ChoiceResultFormat.Codegen |
+            DbVotesStore.ChoiceResultFormat.LedgerApiValue =>
+          throw Status.UNAVAILABLE
             .withDescription(
-              s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+              s"This scan instance could not convert the vote result in update ${row.updateId} at record time " +
+                s"${row.recordTime} with event number ${row.eventNumber}, which is a bug. " +
+                "Connect to a different scan instance. " +
+                s"Error: ${row.error.getOrElse("The vote result has not been converted yet")}. " +
+                s"Vote result as stored, in format ${row.choiceResultFormat}: ${row.choiceResult}"
             )
             .asRuntimeException()
-        ),
-      // TODO(#8080): include the DsoRules at the time of the vote
-      dsoRules = None,
+      },
+      // TODO(#8077): add the DsoRules at the time of the vote, as a new optional field
     )
 
-  override def countVoteRequestResultsV1(
-      respond: ScanResource.CountVoteRequestResultsV1Response.type
+  private def parseStoredVoteResult(row: DbVotesStore.ServedVoteResult): io.circe.Json =
+    io.circe.parser
+      .parse(row.choiceResult)
+      .valueOr(err =>
+        throw Status.INTERNAL
+          .withDescription(
+            s"The stored vote result in update ${row.updateId} at ${row.recordTime} is not valid JSON: $err"
+          )
+          .asRuntimeException()
+      )
+
+  override def countVoteResultsV1(
+      respond: ScanResource.CountVoteResultsV1Response.type
   )(
       body: definitions.VoteResultsFiltersV1
-  )(extracted: TraceContext): Future[ScanResource.CountVoteRequestResultsV1Response] = {
+  )(extracted: TraceContext): Future[ScanResource.CountVoteResultsV1Response] = {
     implicit val tc: TraceContext = extracted
-    withSpan(s"$workflowId.countVoteRequestResultsV1") { _ => _ =>
+    withSpan(s"$workflowId.countVoteResultsV1") { _ => _ =>
       confirmVotesBackfillingIsCompleteThen {
         votesStore
           .countVoteResults(voteResultsFiltersV1(body))
           .map(count =>
-            ScanResource.CountVoteRequestResultsV1Response.OK(
+            ScanResource.CountVoteResultsV1Response.OK(
               definitions.CountVoteResultsResponseV1(count)
             )
           )
@@ -2621,17 +2645,23 @@ class HttpScanHandler(
     * complete (for the votes before its first ingested one), and its ingestion must have reached
     * `before` (for the votes after it). The votes are ingested together with the ACS store, so
     * it is the progress of that store that counts, not the progress of the update history.
+    * Its vote results must also all be converted to [[DbVotesStore.ChoiceResultFormat.Transcode]],
+    * so that all Scans serve them in the same format and agree on them.
     */
   private def votesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[definitions.VotesAvailability] =
-    votesStore.isBackfillingComplete().map {
-      case false => definitions.VotesAvailability.Backfilling
-      case true =>
-        val acsStore = store.multiDomainAcsStore
-        if (acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before))
-          definitions.VotesAvailability.Available
-        else definitions.VotesAvailability.Ingesting
+    for {
+      backfilled <- votesStore.isBackfillingComplete()
+      transcoded <- votesStore.isTranscodingComplete()
+    } yield {
+      val acsStore = store.multiDomainAcsStore
+      if (!backfilled) definitions.VotesAvailability.Backfilling
+      else if (
+        transcoded &&
+        acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before)
+      ) definitions.VotesAvailability.Available
+      else definitions.VotesAvailability.Ingesting
     }
 
   override def getVotesBackfillingStatus(
@@ -2685,7 +2715,14 @@ class HttpScanHandler(
 
   private def encodeVoteResultForBackfilling(
       row: DbVotesStore.ServedVoteResult
-  ): definitions.VoteResultForBackfilling =
+  ): definitions.VoteResultForBackfilling = {
+    // All Scans must serve the same format to agree, see votesAvailability. Rows that could not be
+    // converted remain even after the conversion is complete.
+    if (row.choiceResultFormat != DbVotesStore.ChoiceResultFormat.Transcode)
+      throw new IllegalStateException(
+        s"The stored vote result at ${row.recordTime} is in format ${row.choiceResultFormat}, not converted" +
+          row.error.fold("")(error => s": $error")
+      )
     definitions.VoteResultForBackfilling(
       recordTime = row.recordTime.toInstant.atOffset(ZoneOffset.UTC),
       synchronizerId = row.synchronizerId,
@@ -2707,6 +2744,7 @@ class HttpScanHandler(
           identity,
         ),
     )
+  }
 
   override def featureSupport(respond: ScanResource.FeatureSupportResponse.type)()(
       extracted: TraceContext

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import BuildUtil.runCommand
 import Dependencies.*
@@ -46,15 +45,6 @@ inThisBuild(
     resolvers += ("Canton snapshots" at "artifactregistry://europe-maven.pkg.dev/da-images/public-maven-unstable"),
   )
 )
-
-// relativize semantic DB target root which is part of the scalac options
-// https://github.com/sbt/sbt/issues/6027#issuecomment-717064450
-Seq(Compile, Test).flatMap { c =>
-  (c / semanticdbTargetRoot) := {
-    val old = (c / semanticdbTargetRoot).value.toPath
-    (LocalRootProject / baseDirectory).value.toPath.relativize(old).toFile
-  }
-}
 
 val allDarsFilter = ScopeFilter(inAnyProject, inConfigurations(Compile), inTasks(damlBuild))
 
@@ -201,7 +191,7 @@ lazy val `build-tools-dar-lock-checker` = project
       CantonDependencies.daml_lf_archive_reader,
       Dependencies.scalatest % Test,
     ),
-    Headers.ApacheDAHeaderSettings,
+    Headers.ScalaDamlHeaderSettings,
   )
 
 lazy val `tools` = project
@@ -209,7 +199,7 @@ lazy val `tools` = project
   .dependsOn(`apps-app` % "compile->test")
   .settings(
     libraryDependencies += auth0,
-    Headers.ApacheDAHeaderSettings,
+    Headers.ScalaDamlHeaderSettings,
     excludeTranscodeConflictingDependencies,
   )
 
@@ -329,7 +319,7 @@ lazy val docs = project
     },
     cleanFiles += baseDirectory.value / "html",
     cleanFiles += sourceDirectory.value / "app_dev" / "api",
-    Headers.ApacheDAHeaderSettings,
+    Headers.ScalaDamlHeaderSettings,
   )
 
 // Shared token standard code
@@ -369,7 +359,9 @@ lazy val `splice-api-token-metadata-v1-daml`: Project =
         baseDirectory.value / "openapi-ts-client" / "package.json"
       ),
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value / "openapi-ts-client",
+      // The client is not an npm workspace: token-standard/generated-packages.json lists it and
+      // the install in token-standard compiles and links it.
+      npmRootDir := baseDirectory.value / "..",
     )
 
 lazy val `splice-api-token-holding-v1-daml` =
@@ -738,10 +730,15 @@ lazy val `token-standard-cli` =
         ),
       ),
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / ".." / "package.json",
+        baseDirectory.value / ".." / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ damlTsCodegen.value ++ (`splice-api-token-metadata-v1-daml` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
-      npmRootDir := baseDirectory.value,
+      // Install from the workspace root: an install started in the cli workspace skips the
+      // root's own dependencies, which the generated OpenAPI clients need.
+      npmRootDir := baseDirectory.value / "..",
       npmTest := {
         val log = streams.value.log
         (Test / compile).value
@@ -750,7 +747,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "test:sbt"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmFix := {
@@ -760,7 +757,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "fix"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       npmLint := {
@@ -770,7 +767,7 @@ lazy val `token-standard-cli` =
           Seq("npm", "run", "check"),
           log,
           None,
-          Some(npmRootDir.value),
+          Some(baseDirectory.value),
         )
       },
       Compile / compile := {
@@ -800,8 +797,12 @@ lazy val `party-allocator` =
           false,
         ),
       ),
+      // The generated OpenAPI client is not an npm dependency: generated-packages.json lists it and
+      // the install links it. The token-standard install compiles it and provides its dependencies.
       npmInstallDeps := Seq(
-        baseDirectory.value / "package.json"
+        baseDirectory.value / "package.json",
+        baseDirectory.value / "generated-packages.json",
+        (ThisBuild / baseDirectory).value / "apps" / "scripts" / "link-generated-packages.mjs",
       ) ++ (`token-standard-cli` / Compile / npmInstall).value,
       npmInstall := BuildCommon.npmInstallTask.value,
       npmRootDir := baseDirectory.value,
@@ -1203,14 +1204,14 @@ lazy val `canton-fork-community-common-test` =
         CantonDependencies.canton_community_common,
         CantonDependencies.pekko_stream_testkit,
       ),
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `canton-fork-base` =
   project
     .in(file("canton-fork/base"))
     .dependsOn(`canton-community-base`)
-    .settings(Headers.ApacheDAHeaderSettings)
+    .settings(Headers.ScalaDamlHeaderSettings)
 
 lazy val `canton-fork-common` =
   project
@@ -1218,7 +1219,7 @@ lazy val `canton-fork-common` =
     .dependsOn(`canton-community-base`)
     .settings(
       libraryDependencies += CantonDependencies.canton_community_common,
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `canton-fork-testing` =
@@ -1227,7 +1228,7 @@ lazy val `canton-fork-testing` =
     .dependsOn(`canton-community-testing`)
     .settings(
       scalacOptions --= JvmRulesPlugin.scalacOptionsToDisableForTests,
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `canton-fork-app-base` =
@@ -1235,7 +1236,7 @@ lazy val `canton-fork-app-base` =
     .in(file("canton-fork/app-base"))
     .dependsOn(`canton-community-app-base`)
     .settings(
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
       CantonDependencies.excludeTranscodeConflictingDependencies,
     )
 
@@ -1718,6 +1719,9 @@ lazy val `apps-common-frontend` = {
       npmLint := {
         val log = streams.value.log
         npmInstall.value
+        // Type-aware lint rules need the type declarations of the openapi clients and common libs.
+        // Without them, imports from those packages resolve to `any` and the rules silently skip them.
+        bundle.value
         runCommand(
           Seq("npm-run-parallel", "check"),
           log,
@@ -1866,7 +1870,7 @@ lazy val `apps-frontends` = {
       `apps-splitwell-frontend`,
     )
     .settings(
-      Headers.ApacheDAHeaderSettings
+      Headers.ScalaDamlHeaderSettings
     )
 }
 
@@ -1973,7 +1977,7 @@ lazy val pulumi =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2014,7 +2018,7 @@ lazy val `load-tester` =
         val cacheDir = s.cacheDirectory
         val buildDir = (ThisBuild / baseDirectory).value
         val npmInstall = buildDir / "build-tools" / "npm-install.sh"
-        val cache = FileFunction.cached(cacheDir / "npmInstall", FileInfo.hash) { _ =>
+        val cache = PortableFileFunction.cached(cacheDir / "npmInstall", buildDir) { _ =>
           runCommand(Seq(npmInstall.absolutePath), log, None, Some(npmRootDir.value))
           Set(npmRootDir.value / "node_modules")
         }
@@ -2373,7 +2377,7 @@ lazy val `apps-metrics-docs` =
     )
     .settings(
       excludeTranscodeConflictingDependencies,
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
     )
 
 lazy val `apps-dar-resources-generator` =
@@ -2411,7 +2415,7 @@ lazy val `apps-dar-resources-generator` =
       `splice-util-batched-markers-daml`,
     )
     .settings(
-      Headers.ApacheDAHeaderSettings,
+      Headers.ScalaDamlHeaderSettings,
       libraryDependencies ++= Seq(
         Dependencies.better_files,
         CantonDependencies.canton_util_external,
@@ -2553,8 +2557,17 @@ updateTestConfigForParallelRuns := {
     ).exists(name.contains)
   def isDockerComposeBasedTest(name: String): Boolean =
     name contains "DockerCompose"
+  // Bulk storage tests that need neither S3 nor Canton
+  val bulkStorageTestsWithoutS3 = Seq(
+    "BulkStorageBackfillingTest",
+    "BulkStorageUpdateDecoderTest",
+    "BulkStorageWritersGateTest",
+    "UpdateHistoryLoadFromBulkStorageTest",
+  )
+  def isBulkStorageTestWithS3(name: String): Boolean =
+    name.contains("BulkStorage") && !bulkStorageTestsWithoutS3.exists(t => name.endsWith(s".$t"))
   def isWithDockerWithoutCantonTest(name: String): Boolean =
-    name.contains("LocalNet") || name.contains("BulkStorage") || name.contains("S3Upload")
+    name.contains("LocalNet") || isBulkStorageTestWithS3(name) || name.contains("S3Upload")
   def isWithDockerWithSimtimeCantonTest(name: String): Boolean =
     Seq("ScanTimeBasedIntegrationTest", "ScanNewNetworkBackfillingTimeBasedIntegrationTest")
       .exists(name.contains)

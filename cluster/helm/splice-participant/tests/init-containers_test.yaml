@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # yaml-language-server: $schema=https://raw.githubusercontent.com/helm-unittest/helm-unittest/main/schema/helm-testsuite.json
 suite: "init containers"
@@ -14,6 +13,11 @@ set:
   auth:
     jwksUrl: "https://mock.com/.well-known/jwks.json"
     targetAudience: "mock_audience"
+  adminApi:
+    auth:
+      jwksUrl: "https://mock.com/.well-known/jwks.json"
+      targetAudience: "mock_admin_api_audience"
+      user: "mock-user@clients"
 tests:
   - it: "has only the pg-init container by default"
     documentSelector:

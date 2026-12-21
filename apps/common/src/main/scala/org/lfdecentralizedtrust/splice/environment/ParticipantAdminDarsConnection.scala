@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.environment
 
@@ -309,7 +308,6 @@ trait ParticipantAdminDarsConnection {
           logger.warn(
             s"Vetted state contains multiple entries on domain $domain for $participantId: $other. Will use the last entry"
           )
-          // TODO(DACH-NY/canton-network-node#18175) - remove once canton can handle this and fixed the issue
           Some(other.maxBy(_.base.serial))
       }
     }

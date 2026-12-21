@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 import contextlib
 import io
@@ -29,7 +28,15 @@ class StaticTest(unittest.TestCase):
     def test_scala_only(self) -> None:
         out = select("static", modified("apps/scan/src/main/scala/A.scala"), no_file)
         self.assertEqual(out["sbt_cmd"], "lintStaticFormat headerCheck")
-        groups = ("python", "daml", "gha", "grafana", "base_images", "npm_names")
+        groups = (
+            "python",
+            "daml",
+            "gha",
+            "grafana",
+            "base_images",
+            "npm_names",
+            "split_tests_bundle",
+        )
         self.assertEqual([g for g in groups if out[g] == "true"], [])
 
     def test_docs_only_skips_sbt(self) -> None:
@@ -50,6 +57,18 @@ class StaticTest(unittest.TestCase):
         out = select("static", modified("apps/package.json"), no_file)
         self.assertEqual(out["npm_names"], "true")
         self.assertEqual(out["sbt_cmd"], "syncpackCheck")
+
+    def test_split_tests_bundle(self) -> None:
+        for path in (
+            ".github/actions/tests/split_tests/dist/index.js",
+            ".github/actions/tests/split_tests/src/split_tests.ts",
+            ".github/actions/tests/split_tests/package-lock.json",
+            "scripts/check-split-tests-bundle.py",
+        ):
+            out = select("static", modified(path), no_file)
+            self.assertEqual(out["split_tests_bundle"], "true", path)
+        out = select("static", modified(".github/actions/tests/scala_test/action.yml"), no_file)
+        self.assertEqual(out["split_tests_bundle"], "false")
 
     def test_extensionless_shell_script(self) -> None:
         first_lines = {"build-tools/cncluster": "#!/usr/bin/env bash\n"}
@@ -126,10 +145,11 @@ class BuildTest(unittest.TestCase):
 
     def test_npm_lint_root_json_runs_all(self) -> None:
         out = select("build", modified("package.json"), no_file)
-        self.assertEqual(
-            out["npm_lint"],
-            " apps-frontends/npmLint pulumi/npmLint load-tester/npmLint party-allocator/npmLint",
-        )
+        self.assertEqual(out["npm_lint"], ALL_LINTS)
+
+    def test_npm_lint_token_standard(self) -> None:
+        out = select("build", modified("token-standard/cli/.eslintrc.json"), no_file)
+        self.assertEqual(out["npm_lint"], " apps-frontends/npmLint token-standard-cli/npmLint")
 
 
 class TestDefinitionTest(unittest.TestCase):
@@ -157,7 +177,10 @@ class TestDefinitionTest(unittest.TestCase):
         self.assertEqual(self.build(None), "true")
 
 
-ALL_LINTS = " apps-frontends/npmLint pulumi/npmLint load-tester/npmLint party-allocator/npmLint"
+ALL_LINTS = (
+    " apps-frontends/npmLint pulumi/npmLint load-tester/npmLint party-allocator/npmLint"
+    " token-standard-cli/npmLint"
+)
 
 
 class UnknownAndDirectoryTest(unittest.TestCase):

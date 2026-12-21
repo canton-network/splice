@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as postgres from '@canton-network/splice-pulumi-common/src/postgres';
 import * as pulumi from '@pulumi/pulumi';
 import {
@@ -126,12 +125,6 @@ export async function installSplitwell(
       apiRequestLogLevel: splitwellConfig.logging?.apiRequestLogLevel,
       logAsyncFlush: splitwellConfig.logging?.async,
       pvc: persistentHeapDumpsPvc(),
-      participantClient: {
-        adminApi: {
-          // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-          disableAuth: splitwellConfig?.participant?.disableParticipantAdminApiAuth ?? false,
-        },
-      },
     },
     activeVersion,
     { dependsOn: extraDependsOn }
@@ -194,9 +187,6 @@ export async function installSplitwell(
     logLevel: splitwellConfig.logging?.level,
     logAsync: splitwellConfig.logging?.async,
     version: activeVersion,
-    participant: {
-      disableParticipantAdminApiAuth: splitwellConfig?.participant?.disableParticipantAdminApiAuth,
-    },
   });
 }
 

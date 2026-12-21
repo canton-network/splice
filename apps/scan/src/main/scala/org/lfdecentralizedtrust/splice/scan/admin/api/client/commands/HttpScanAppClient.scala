@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.admin.api.client.commands
 
@@ -3070,7 +3069,7 @@ object HttpScanAppClient {
     }
   }
 
-  /** A vote result as served by `/v1/admin/sv/voteresults`. */
+  /** A vote result as served by `/v1/vote-results`. */
   final case class VoteResultV1(
       recordTime: CantonTimestamp,
       synchronizerId: String,
@@ -3078,7 +3077,7 @@ object HttpScanAppClient {
       eventNumber: Int,
       dsoRulesContractId: DsoRules.ContractId,
       voteResult: DsoRules_CloseVoteRequestResult,
-      // TODO(#8080): decode the DsoRules once they are served
+      // TODO(#8077): decode the DsoRules once they are served
   )
 
   private def toHttpFilters(filters: VoteResultsFilters): definitions.VoteResultsFiltersV1 =
@@ -3090,20 +3089,20 @@ object HttpScanAppClient {
       effectiveTo = filters.effectiveTo.map(java.time.OffsetDateTime.parse),
     )
 
-  case class ListVoteRequestResultsV1(
+  case class ListVoteResultsV1(
       filters: VoteResultsFilters,
       pageSize: Int,
       pageToken: Option[String] = None,
   ) extends InternalBaseCommand[
-        http.ListVoteRequestResultsV1Response,
+        http.ListVoteResultsV1Response,
         (Seq[VoteResultV1], Option[String]),
       ] {
 
     override def submitRequest(
         client: ScanClient,
         headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListVoteRequestResultsV1Response] =
-      client.listVoteRequestResultsV1(
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListVoteResultsV1Response] =
+      client.listVoteResultsV1(
         body = definitions.ListVoteResultsRequestV1(
           filters = Some(toHttpFilters(filters)),
           pageSize = pageSize,
@@ -3114,7 +3113,7 @@ object HttpScanAppClient {
 
     override def handleOk()(implicit
         decoder: TemplateJsonDecoder
-    ) = { case http.ListVoteRequestResultsV1Response.OK(response) =>
+    ) = { case http.ListVoteResultsV1Response.OK(response) =>
       Right(
         (
           response.voteResults.map { r =>
@@ -3138,19 +3137,19 @@ object HttpScanAppClient {
     }
   }
 
-  case class CountVoteRequestResultsV1(
+  case class CountVoteResultsV1(
       filters: VoteResultsFilters
-  ) extends InternalBaseCommand[http.CountVoteRequestResultsV1Response, Long] {
+  ) extends InternalBaseCommand[http.CountVoteResultsV1Response, Long] {
 
     override def submitRequest(
         client: ScanClient,
         headers: List[HttpHeader],
-    ): EitherT[Future, Either[Throwable, HttpResponse], http.CountVoteRequestResultsV1Response] =
-      client.countVoteRequestResultsV1(body = toHttpFilters(filters), headers = headers)
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.CountVoteResultsV1Response] =
+      client.countVoteResultsV1(body = toHttpFilters(filters), headers = headers)
 
     override def handleOk()(implicit
         decoder: TemplateJsonDecoder
-    ) = { case http.CountVoteRequestResultsV1Response.OK(response) =>
+    ) = { case http.CountVoteResultsV1Response.OK(response) =>
       Right(response.count)
     }
   }
@@ -3378,7 +3377,7 @@ object HttpScanAppClient {
       damlValueEncoding: Option[definitions.DamlValueEncoding],
   ) extends InternalBaseCommand[
         http.ListBulkAcsSnapshotObjectsResponse,
-        definitions.ListBulkAcsSnapshotObjectsResponse,
+        Option[definitions.ListBulkAcsSnapshotObjectsResponse],
       ] {
     override def submitRequest(
         client: Client,
@@ -3394,12 +3393,12 @@ object HttpScanAppClient {
         decoder: TemplateJsonDecoder
     ): PartialFunction[ListBulkAcsSnapshotObjectsResponse, Either[
       String,
-      definitions.ListBulkAcsSnapshotObjectsResponse,
+      Option[definitions.ListBulkAcsSnapshotObjectsResponse],
     ]] = {
       case http.ListBulkAcsSnapshotObjectsResponse.OK(response) =>
-        Right(response)
-      case http.ListBulkAcsSnapshotObjectsResponse.NotFound(err) =>
-        Left(err.error)
+        Right(Some(response))
+      case http.ListBulkAcsSnapshotObjectsResponse.NotFound(_) =>
+        Right(None)
       case http.ListBulkAcsSnapshotObjectsResponse.NotImplemented(err) =>
         Left(err.error)
 

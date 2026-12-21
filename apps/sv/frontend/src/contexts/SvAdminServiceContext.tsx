@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as openapi from '@canton-network/sv-openapi';
 import { useUserState } from '@canton-network/splice-common-frontend';
 import {
@@ -278,6 +277,10 @@ export const SvAdminClientProvider: React.FC<React.PropsWithChildren<SvAdminProp
 
   return <SvAdminContext.Provider value={friendlyClient}>{children}</SvAdminContext.Provider>;
 };
+
+// Undefined in dApp mode, where there is no SV app to talk to.
+export const useOptionalSvAdminClient: () => SvAdminClient | undefined = () =>
+  useContext<SvAdminClient | undefined>(SvAdminContext);
 
 export const useSvAdminClient: () => SvAdminClient = () => {
   const client = useContext<SvAdminClient | undefined>(SvAdminContext);

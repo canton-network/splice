@@ -18,5 +18,6 @@
   },
   "name": "istio-access-policy-deny-all",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:security.istio.io/v1beta1:AuthorizationPolicy"
 }

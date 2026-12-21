@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.db
 
@@ -174,9 +173,9 @@ object DbScanStore {
   // WARNING: Do not change the txlog store descriptor.
   //
   // The TxLog store id identifies the ingestion sinks that store historical data and must witness
-  // every single update: the TxLog and the votes store. Unlike the ACS, their content cannot be rebuilt
-  // from the current state of the ledger. A new descriptor yields a new store id, and the history
-  // ingested under the old one is lost.
+  // every single update: the TxLog, the votes store and the DsoRules store. Unlike the ACS, their
+  // content cannot be rebuilt from the current state of the ledger. A new descriptor yields a new
+  // store id, and the history ingested under the old one is lost.
   def txLogStoreDescriptor(
       key: ScanStore.Key,
       participantId: ParticipantId,

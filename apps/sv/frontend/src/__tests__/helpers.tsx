@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import {
   AuthProvider,
@@ -40,7 +39,7 @@ const WrapperProviders: React.FC<{ children: React.ReactNode }> = ({ children })
 
   return (
     <ThemeProvider theme={theme}>
-      <AuthProvider authConf={auth} redirect={(path: string) => navigate(path)}>
+      <AuthProvider authConf={auth} redirect={(path: string) => void navigate(path)}>
         <QueryClientProvider client={testQueryClient}>
           <UserProvider authConf={auth} testAuthConf={testAuth}>
             <SvClientProvider url={services.sv.url}>
@@ -76,7 +75,8 @@ export async function navigateToGovernancePage(user: UserEvent): Promise<void> {
   await user.click(screen.getByTestId('navlink-governance'));
 }
 
-export const renderDappApp: (initialPath?: string) => void = (initialPath = '/') => {
+// Switches the config to dApp mode for the rest of the current test.
+export const enableDappMode: () => void = () => {
   // Mutate in place: the common config reader captures the window.splice_config object at module
   // load, so assigning a new object would not be seen by SvConfigProvider.
   const config = window.splice_config as typeof window.splice_config & { dappMode?: unknown };
@@ -90,6 +90,10 @@ export const renderDappApp: (initialPath?: string) => void = (initialPath = '/')
       delete config.dappMode;
     }
   });
+};
+
+export const renderDappApp: (initialPath?: string) => void = (initialPath = '/') => {
+  enableDappMode();
   window.history.pushState({}, '', initialPath);
   render(
     <SvConfigProvider>

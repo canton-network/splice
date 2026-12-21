@@ -63,5 +63,6 @@
   },
   "name": "sv-apps-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

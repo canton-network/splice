@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 imageRepo: "ghcr.io/digital-asset/decentralized-canton-sync/docker"
 imageName: "canton"
@@ -9,7 +8,8 @@ participant:
   adminApiPort: 5002
   # Required by the Canton remote participant config but not used by the monitor
   ledgerApiPort: 5001
-  disableAdminApiAuth: true
+  # set to true if participant admin API auth is disabled
+  disableAdminApiAuth: false
 
 # Key fingerprints to track (required)
 keys: []
@@ -19,7 +19,7 @@ pollIntervalSeconds: 60
 slowQueryThresholdSeconds: 5
 missingSynchronizerGracePeriodSeconds: 600
 
-defaultJvmOptions: -XX:+UseG1GC -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -XX:-UseBASE64Intrinsics
+defaultJvmOptions: -XX:+UseG1GC -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75
 additionalJvmOptions: ""
 
 resources:

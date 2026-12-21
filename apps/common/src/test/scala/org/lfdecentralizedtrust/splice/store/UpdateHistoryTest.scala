@@ -16,6 +16,7 @@ import com.digitalasset.canton.util.{HexString, MonadUtil}
 import com.digitalasset.daml.lf.data.Bytes
 import com.google.rpc.status.Status
 import com.google.rpc.status.Status.toJavaProto
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet as amuletCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.Amulet
 import com.digitalasset.canton.time.SimClock
 import org.lfdecentralizedtrust.splice.environment.ledger.api.{
@@ -23,7 +24,7 @@ import org.lfdecentralizedtrust.splice.environment.ledger.api.{
   TransactionTreeUpdate,
   TreeUpdateOrOffsetCheckpoint,
 }
-import org.lfdecentralizedtrust.splice.util.DomainRecordTimeRange
+import org.lfdecentralizedtrust.splice.util.{DomainRecordTimeRange, PackageQualifiedName}
 import com.daml.ledger.javaapi.data.Transaction
 
 import java.time.{Instant, LocalDate, ZoneOffset}
@@ -67,6 +68,218 @@ class UpdateHistoryTest extends UpdateHistoryTestBase {
           _ <- create(domain1, cid1, offset1, party1, store, time(10))
           result <- updates(store)
         } yield result should have size 1
+      }
+    }
+
+    "ensurePartitionsFor" should {
+
+      "create the missing partitions of the days in a range, also before the ingested ones" in {
+        def daysAfter(days: Long) = CantonTimestamp.Epoch.plus(java.time.Duration.ofDays(days))
+        val day0 = LocalDate.ofInstant(CantonTimestamp.Epoch.toInstant, ZoneOffset.UTC)
+        val store = mkStore()
+        for {
+          _ <- initStore(store, timeStart = daysAfter(10), partitionRunwayDays = 1)
+          _ <- store.ensurePartitionsFor(daysAfter(3).plusSeconds(3600), daysAfter(5))
+          // A range whose days all have partitions already
+          _ <- store.ensurePartitionsFor(daysAfter(4), daysAfter(5).plusSeconds(3600))
+          days <- store.listDatesWithAllPartitions()
+        } yield days.filterNot(_.isBefore(day0)) shouldBe Set(3L, 4L, 5L, 10L).map(day0.plusDays)
+      }
+    }
+
+    "getBackfillingState" should {
+
+      "treat the import updates as backfilled on a store with legacy update history" in {
+        val store = mkStore()
+        for {
+          _ <- initStore(store)
+          tx <- create(domain1, validContractId(1), validOffset(1), party1, store, time(1))
+          _ <- store.initializeBackfilling(migration1, domain1, tx.getUpdateId, complete = false)
+          _ <- store.destinationHistory.markBackfillingComplete()
+          before <- store.getBackfillingState()
+          _ <- moveToLegacyTables(store.historyId, time(2))
+          _ <- forgetLastLegacyRecordTime(store.historyId)
+          legacyStore = mkStore()
+          after <- legacyStore.getBackfillingState()
+        } yield {
+          legacyStore.lastLegacyRecordTime shouldBe Some(time(1))
+          before shouldBe UpdateHistory.BackfillingState.InProgress(
+            updatesComplete = true,
+            importUpdatesComplete = false,
+          )
+          after shouldBe UpdateHistory.BackfillingState.Complete
+        }
+      }
+    }
+
+    "getUpdatesCreating" should {
+      val coupon =
+        PackageQualifiedName.fromJavaCodegenCompanion(amuletCodegen.AppRewardCoupon.COMPANION)
+      val otherTemplate =
+        PackageQualifiedName.fromJavaCodegenCompanion(amuletCodegen.ValidatorRewardCoupon.COMPANION)
+      def updateIds(updates: Seq[TreeUpdateWithMigrationId]) =
+        updates.map(_.update.update.updateId)
+
+      "find the updates that created a contract of the template in a window, newest first" in {
+        val store = mkStore()
+        for {
+          _ <- initStore(store)
+          tx1 <- create(domain1, validContractId(1), validOffset(1), party1, store, time(1))
+          tx2 <- create(domain1, validContractId(2), validOffset(2), party1, store, time(2))
+          tx3 <- create(domain1, validContractId(3), validOffset(3), party1, store, time(3))
+          all <- store.getUpdatesCreating(coupon, time(1), time(4), PageLimit.tryCreate(10))
+          window <- store.getUpdatesCreating(coupon, time(2), time(3), PageLimit.tryCreate(10))
+          limited <- store.getUpdatesCreating(coupon, time(1), time(4), PageLimit.tryCreate(2))
+          other <- store.getUpdatesCreating(
+            otherTemplate,
+            time(1),
+            time(4),
+            PageLimit.tryCreate(10),
+          )
+        } yield {
+          updateIds(all) shouldBe Seq(tx3, tx2, tx1).map(_.getUpdateId)
+          updateIds(window) shouldBe Seq(tx2.getUpdateId)
+          updateIds(limited) shouldBe Seq(tx3, tx2).map(_.getUpdateId)
+          other shouldBe empty
+        }
+      }
+
+      "count the updates towards the limit, not the creates" in {
+        val store = mkStore()
+        for {
+          _ <- initStore(store)
+          tx1 <- create(domain1, validContractId(1), validOffset(1), party1, store, time(1))
+          // One update that creates two contracts of the template
+          tx2 = mkTx(
+            validOffset(2),
+            Seq(2, 3).map(i =>
+              toCreatedEvent(
+                appRewardCoupon(round = 0, provider = party1, contractId = validContractId(i)),
+                Seq(party1),
+              )
+            ),
+            domain1,
+            effectiveAt = time(2).toInstant,
+            recordTime = time(2).toInstant,
+          )
+          _ <- store.testIngestionSink.ingestUpdate(domain1, TransactionTreeUpdate(tx2))
+          tx3 <- create(domain1, validContractId(4), validOffset(4), party1, store, time(3))
+          // Four creates in three updates: a full page of three updates
+          page <- store.getUpdatesCreating(coupon, time(1), time(4), PageLimit.tryCreate(3))
+        } yield {
+          tx2.getEventsById.size shouldBe 2
+          updateIds(page) shouldBe Seq(tx3, tx2, tx1).map(_.getUpdateId)
+        }
+      }
+
+      "read the legacy and the partitioned tables, and skip import updates" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        for {
+          _ <- initStore(store1)
+          tx1 <- create(domain1, validContractId(1), validOffset(1), party1, store1, time(1))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx1, validOffset(1), store2)
+          tx2 <- create(domain1, validContractId(2), validOffset(2), party1, store2, time(2))
+          tx3 <- create(domain1, validContractId(3), validOffset(3), party1, store2, time(3))
+          _ <- moveToLegacyTables(store2.historyId, time(3))
+          _ <- forgetLastLegacyRecordTime(store2.historyId)
+          legacyStore = mkStore(party1, migration2, participant1)
+          all <- legacyStore.getUpdatesCreating(coupon, time(1), time(4), PageLimit.tryCreate(10))
+          onlyLegacy <- legacyStore.getUpdatesCreating(
+            coupon,
+            time(1),
+            time(3),
+            PageLimit.tryCreate(10),
+          )
+          onlyPartitioned <- legacyStore.getUpdatesCreating(
+            coupon,
+            time(3),
+            time(4),
+            PageLimit.tryCreate(10),
+          )
+        } yield {
+          legacyStore.lastLegacyRecordTime shouldBe defined
+          // The import update at the minimum record time is not included
+          updateIds(all) shouldBe Seq(tx3, tx2, tx1).map(_.getUpdateId)
+          updateIds(onlyLegacy) shouldBe Seq(tx2, tx1).map(_.getUpdateId)
+          updateIds(onlyPartitioned) shouldBe Seq(tx3.getUpdateId)
+        }
+      }
+    }
+
+    "getImportUpdatesCreating" should {
+      val coupon =
+        PackageQualifiedName.fromJavaCodegenCompanion(amuletCodegen.AppRewardCoupon.COMPANION)
+
+      "return the rewritten import updates that created a contract of the template" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        for {
+          _ <- initStore(store1)
+          tx1 <- create(domain1, validContractId(1), validOffset(1), party1, store1, time(1))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx1, validOffset(1), store2)
+          _ <- create(domain1, validContractId(2), validOffset(2), party1, store2, time(2))
+          imports <- store2.getImportUpdatesCreating(coupon)
+          legacyFree = imports.map(i => (i.migrationId, i.update.update.updateId))
+        } yield {
+          // The update id of an import update is the contract id
+          legacyFree shouldBe Seq((migration2, validContractId(1)))
+        }
+      }
+    }
+
+    "getLastImportUpdateId" should {
+
+      "serve no import updates when loading from bulk storage, unless with legacy update history" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        def loading() = mkStore(party1, migration2, participant1, loadedFromBulkStorage = true)
+        for {
+          _ <- initStore(store1)
+          tx1 <- create(domain1, "c1", validOffset(1), party1, store1, time(1))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx1, validOffset(1), store2)
+          _ <- create(domain1, "c2", validOffset(2), party1, store2, time(2))
+          withoutLegacy <- loading().getLastImportUpdateId(migration2)
+          _ <- moveToLegacyTables(store2.historyId, time(2))
+          _ <- forgetLastLegacyRecordTime(store2.historyId)
+          legacyStore = loading()
+          withLegacy <- legacyStore.getLastImportUpdateId(migration2)
+        } yield {
+          legacyStore.lastLegacyRecordTime shouldBe defined
+          withoutLegacy shouldBe None
+          withLegacy shouldBe Some("c1")
+        }
+      }
+    }
+
+    "getEarliestUpdateAfter and deleteEarlierUpdates" should {
+
+      "find the earliest update in an earlier migration, and keep the import updates of later ones" in {
+        val store1 = mkStore(party1, migration1, participant1)
+        val store2 = mkStore(party1, migration2, participant1)
+        for {
+          _ <- initStore(store1)
+          _ <- create(domain1, "c1", validOffset(1), party1, store1, time(1))
+          tx2 <- create(domain1, "c2", validOffset(2), party1, store1, time(3))
+          _ <- initStore(store2)
+          _ <- importUpdate(tx2, validOffset(1), store2)
+          _ <- create(domain1, "c3", validOffset(2), party1, store2, time(5))
+          earliest <- store2.getEarliestUpdateAfter(time(2))
+          noneLater <- store2.getEarliestUpdateAfter(time(5))
+          _ <- store2.deleteEarlierUpdates(earliest.value)
+          remaining <- store2.getAllUpdates(None, PageLimit.tryCreate(1000))
+        } yield {
+          earliest shouldBe Some(TimestampWithMigrationId(time(3), migration1))
+          noneLater shouldBe None
+          remaining.map(u => (u.migrationId, u.update.update.recordTime)) shouldBe Seq(
+            (migration1, time(3)),
+            (migration2, importUpdateRecordTime),
+            (migration2, time(5)),
+          )
+        }
       }
     }
 

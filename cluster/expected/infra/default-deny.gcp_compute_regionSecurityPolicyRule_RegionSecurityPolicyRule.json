@@ -18,5 +18,6 @@
   },
   "name": "default-deny",
   "provider": "",
+  "transforms": [],
   "type": "gcp:compute/regionSecurityPolicyRule:RegionSecurityPolicyRule"
 }

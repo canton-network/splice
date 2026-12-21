@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as crypto from "node:crypto";
 import {
   mkdir,
@@ -10,7 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 
-export type KeyPair = crypto.KeyPairSyncResult<Buffer, string>;
+export type KeyPair = { publicKey: Buffer; privateKey: string };
 
 export class PartyStoreError extends Error {
   constructor(operation: string, cause: unknown) {

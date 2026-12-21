@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 set -euo pipefail
 
@@ -30,6 +29,7 @@ esac
 
 FETCH_TIMEOUT_SECONDS=${FETCH_TIMEOUT_SECONDS:-300}
 git_fetch() {
+  # full-history-ok: depth_args bounds the history unless FETCH_GIT_REFS is none, in which case nothing is fetched
   timeout --kill-after=30 "$FETCH_TIMEOUT_SECONDS" git fetch --no-tags --force "${depth_args[@]}" "$@"
 }
 

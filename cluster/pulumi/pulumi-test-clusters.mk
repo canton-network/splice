@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # dump-config writes every resource to its own file under test-output.
 # Type checking is skipped as it dominates memory usage and is already done by `sbt lint`

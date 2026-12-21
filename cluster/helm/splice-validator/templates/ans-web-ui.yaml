@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 {{ if .Values.ansWebUi.enabled }}
 {{- $ansWebUiLabel := .Values.appLabels.ansWebUi | default "ans-web-ui" }}
@@ -62,7 +61,7 @@ spec:
         - name: SPLICE_APP_UI_NAME_SERVICE_NAME_ACRONYM
           value: {{ .Values.spliceInstanceNames.nameServiceNameAcronym | quote }}
         - name: SPLICE_APP_UI_POLL_INTERVAL
-          value: {{ .Values.uiPollInterval | quote }}
+          value: {{ .Values.uiPollInterval | default "" | quote }}
         {{- if .Values.disableAuth }}
         - name: SPLICE_APP_UI_UNSAFE
           value: "true"

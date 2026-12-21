@@ -87,8 +87,9 @@ jobs:
           base_branch="$BASE_BRANCH"
           new_branch="automation/backport-$commit_sha-$base_branch"
           echo "Backporting commit $commit_sha to branch $base_branch (using branch $new_branch)"
-          git fetch origin "$base_branch"
-          git fetch origin --recurse-submodules=no "$commit_sha"
+          git fetch --depth=1 origin "$base_branch"
+          # cherry-pick needs the commit and its parent
+          git fetch --depth=2 origin --recurse-submodules=no "$commit_sha"
           git config user.email "splice-maintainers@digitalasset.com"
           git config user.name "DA Automation"
           git checkout -b "$new_branch" "origin/$base_branch"
@@ -118,17 +119,6 @@ jobs:
             fi
             source .envrc.vars
             git status
-            # TODO(#4366) Remove the npm install steps when the makefile dependencies work properly
-            cd cluster/pulumi
-            echo "Running npm ci in $(pwd)"
-            npm ci
-            cd ../..
-            if [ -d splice ]; then
-              cd splice/cluster/pulumi
-              echo "Running npm ci in $(pwd)"
-              npm ci
-              cd ../../..
-            fi
             make update-expected -j4
             if git status --porcelain | grep -q -E "$EXPECTED_FILE_REGEX|$RESOLVED_CONFIG_FILE_REGEX"; then
               git add -A cluster/expected

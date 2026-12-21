@@ -63,5 +63,6 @@
   },
   "name": "splitwell-sw-pg",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/databaseInstance:DatabaseInstance"
 }

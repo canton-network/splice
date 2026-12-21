@@ -1,11 +1,11 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   DeployValidatorRunbook,
   EnvVarConfigSchema,
   K8sResourceSchema,
   KmsConfigSchema,
   LogLevelSchema,
+  PurgeObsoleteTopologyConfigSchema,
 } from '@canton-network/splice-pulumi-common/src/config';
 import { clusterSubConfig } from '@canton-network/splice-pulumi-common/src/config/config';
 import { CnChartVersionSchema } from '@canton-network/splice-pulumi-common/src/config/versionSchema';
@@ -87,7 +87,7 @@ export const ParticipantConfigSchema = z.object({
       memory: '8Gi',
     },
   }),
-  disableParticipantAdminApiAuth: z.boolean().optional(),
+  purgeObsoleteTopology: PurgeObsoleteTopologyConfigSchema,
 });
 
 export const WalletGatewayConfigSchema = z.object({

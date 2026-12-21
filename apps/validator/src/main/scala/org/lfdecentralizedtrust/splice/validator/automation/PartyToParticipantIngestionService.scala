@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.validator.automation
 
@@ -63,7 +62,7 @@ class PartyToParticipantIngestionService(
         .topologyTransactions(subscribeFrom)
         .filter(_.synchronizerId == synchronizerId)
         .batch(config.ingestion.maxBatchSize.toLong, Vector(_))(_ :+ _),
-      map = store.ingest,
+      map = updates => store.ingest(updates),
       retryProvider = retryProvider,
       loggerFactory = baseLoggerFactory.append("subsClient", this.getClass.getSimpleName),
     )

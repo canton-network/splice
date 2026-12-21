@@ -1,8 +1,6 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   checkKeyDownloadForPeriodicBackups,
-  DecentralizedSynchronizerMigrationConfig,
   ExactNamespace,
   sanitizedForPostgres,
   svUserIds,
@@ -24,7 +22,6 @@ import { internalScanUrl } from './scan';
 export async function installValidator(
   postgres: Postgres,
   xns: ExactNamespace,
-  decentralizedSynchronizerMigrationConfig: DecentralizedSynchronizerMigrationConfig,
   svConfig: SvConfig,
   backupConfigSecret: Resource | undefined,
   sv: SynchronizerNodes,
@@ -37,10 +34,7 @@ export async function installValidator(
     periodicBackups: svConfig.periodicBackupConfig !== undefined,
   });
   const validatorDbName = `validator_${sanitizedForPostgres(svConfig.nodeName)}`;
-  const commonValidatorAppValues = valuesForSvValidatorApp(
-    decentralizedSynchronizerMigrationConfig,
-    svConfig
-  );
+  const commonValidatorAppValues = valuesForSvValidatorApp(svConfig);
 
   return await installValidatorApp({
     xns,
@@ -75,8 +69,5 @@ export async function installValidator(
     additionalJvmOptions: svConfig.validatorApp?.additionalJvmOptions || '',
     resources: svConfig.validatorApp?.resources,
     version: svConfig.version,
-    participant: {
-      disableParticipantAdminApiAuth: svConfig.participant?.disableParticipantAdminApiAuth,
-    },
   });
 }

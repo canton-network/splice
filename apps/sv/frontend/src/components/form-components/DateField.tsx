@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { useMemo } from 'react';
 import { KeyboardArrowDown } from '@mui/icons-material';
@@ -22,10 +21,11 @@ export interface DateFieldProps {
   description?: string;
   minDate?: Dayjs | null;
   id: string;
+  disabled?: boolean;
 }
 
 export const DateField: React.FC<DateFieldProps> = props => {
-  const { title, description, minDate, id } = props;
+  const { title, description, minDate, id, disabled } = props;
   const field = useFieldContext<string>();
 
   const dateValue = useMemo(() => dayjs(field.state.value), [field.state.value]);
@@ -50,6 +50,7 @@ export const DateField: React.FC<DateFieldProps> = props => {
           format={dateTimeFormatISO}
           minDateTime={minDate === null ? undefined : (minDate ?? dayjs())}
           ampm={false}
+          disabled={disabled}
           onClose={() => field.handleBlur()}
           onChange={newDate => field.handleChange(newDate?.format(dateTimeFormatISO)!)}
           slots={{

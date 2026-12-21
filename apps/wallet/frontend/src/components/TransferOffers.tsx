@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import {
   AmountDisplay,
@@ -43,10 +42,7 @@ export const TransferOffers: React.FC = () => {
   const primaryPartyId = usePrimaryParty();
 
   const toWalletTransferOffer = useCallback(
-    async (
-      items: Array<PartialWalletTransferOffer>,
-      amuletPrice: BigNumber
-    ): Promise<WalletTransferOffer[]> => {
+    (items: Array<PartialWalletTransferOffer>, amuletPrice: BigNumber): WalletTransferOffer[] => {
       return items
         .filter(item => item.sender !== primaryPartyId)
         .map(item => {
@@ -100,7 +96,7 @@ export const TransferOffers: React.FC = () => {
             return item;
           })
         );
-      toWalletTransferOffer(allTransfers, amuletPrice).then(setOffers);
+      setOffers(toWalletTransferOffer(allTransfers, amuletPrice));
     }
   }, [amuletPrice, toWalletTransferOffer, transferOfferContracts, tokenStandardTransferContracts]);
 

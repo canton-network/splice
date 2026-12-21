@@ -1,8 +1,7 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import { useQuery } from '@tanstack/react-query';
-import { useSvAdminClient } from '../contexts/SvAdminServiceContext';
+import { useGovernanceReadClient } from '../contexts/GovernanceReadClientContext';
 import { useListDsoRulesVoteRequests } from './useListVoteRequests';
 import { validatePartyId } from '../components/forms/formValidators';
 import { extractInFlightOpsParties } from '../utils/governance';
@@ -23,13 +22,13 @@ export const useFeaturedAppGrantWarnings = (
   provider: string,
   opsParties: string[]
 ): FeaturedAppGrantWarnings => {
-  const svAdminClient = useSvAdminClient();
+  const readClient = useGovernanceReadClient();
   const providerIsValid = validatePartyId(provider) === false;
 
   const rightsQuery = useQuery({
     queryKey: ['featuredAppRightsByProvider', provider],
     enabled: providerIsValid,
-    queryFn: () => svAdminClient.listFeaturedAppRightsByProvider(provider),
+    queryFn: () => readClient.listFeaturedAppRightsByProvider(provider),
   });
 
   const providerHasRightWarning =

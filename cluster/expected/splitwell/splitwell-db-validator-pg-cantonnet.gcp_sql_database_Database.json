@@ -6,5 +6,6 @@
   },
   "name": "splitwell-db-validator-pg-cantonnet",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/database:Database"
 }

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
@@ -22,6 +21,12 @@ export type BulkStorageBuckets = {
   committed: BulkStorageBucket;
 };
 
+const committedSoftDeleteRetentionSeconds = 90 * 24 * 60 * 60;
+
+export function committedBulkStorageBucketName(namespace: string): string {
+  return `${ClusterBasename}-${namespace}-bulk-committed`;
+}
+
 export function installScanBulkStorage(
   xns: ExactNamespace,
   bulkStorageConfig: BulkStorageConfig,
@@ -32,7 +37,7 @@ export function installScanBulkStorage(
   }
 
   const stagingBucketName = `${ClusterBasename}-${xns.logicalName}-bulk-staging`;
-  const committedBucketName = `${ClusterBasename}-${xns.logicalName}-bulk-committed`;
+  const committedBucketName = committedBulkStorageBucketName(xns.logicalName);
   const saName = `${ClusterBasename}-${xns.logicalName}-bulk-sa`;
 
   // TODO(#3429): review other bucket configs
@@ -65,7 +70,9 @@ export function installScanBulkStorage(
   const committed = new gcp.storage.Bucket(committedBucketName, {
     name: committedBucketName,
     location: GcpRegion,
-    ...(forceDestroy ? { forceDestroy: true } : {}),
+    ...(forceDestroy
+      ? { forceDestroy: true }
+      : { softDeletePolicy: { retentionDurationSeconds: committedSoftDeleteRetentionSeconds } }),
   });
   new gcp.storage.BucketIAMMember(
     `${committedBucketName}-sa-role-creator`,
@@ -122,7 +129,10 @@ export function installScanBulkStorage(
   };
 }
 
-export function scanBulkStorageValues(buckets: BulkStorageBuckets | undefined): ChartValues {
+export function scanBulkStorageValues(
+  buckets: BulkStorageBuckets | undefined,
+  bulkStorage?: Pick<BulkStorageConfig, 'backfilling' | 'updateHistoryLoad'>
+): ChartValues {
   if (!buckets) {
     return {};
   }
@@ -136,6 +146,10 @@ export function scanBulkStorageValues(buckets: BulkStorageBuckets | undefined): 
     bulkStorage: {
       staging: values(buckets.staging),
       committed: values(buckets.committed),
+      ...(bulkStorage?.backfilling ? { backfilling: bulkStorage.backfilling } : {}),
+      ...(bulkStorage?.updateHistoryLoad
+        ? { updateHistoryLoad: bulkStorage.updateHistoryLoad }
+        : {}),
     },
   };
 }

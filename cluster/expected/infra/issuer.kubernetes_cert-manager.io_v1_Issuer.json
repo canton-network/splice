@@ -34,5 +34,6 @@
   },
   "name": "issuer",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:cert-manager.io/v1:Issuer"
 }

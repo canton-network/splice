@@ -53,5 +53,6 @@
   },
   "name": "docs-docs",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

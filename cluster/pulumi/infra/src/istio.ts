@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
@@ -78,6 +77,8 @@ function configureIstiod(
     autoscaleMax: 30,
     ...infraKubernetesScheduling,
     global: {
+      // TODO(#9027) should be safe to remove this again on istio 1.31 or higher
+      hub: 'docker.io/istio',
       istioNamespace: ingressNs.metadata.name,
       logAsJson: true,
       proxy: {

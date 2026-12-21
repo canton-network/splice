@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.automation
 
@@ -46,12 +45,14 @@ abstract class AutomationService(
   protected final lazy val automationMetrics: AutomationMetrics =
     new AutomationMetrics(retryProvider.metricsFactory)(metricsContext)
 
+  private lazy val pollingClock: WallClock = new WallClock(timeouts, loggerFactory)
+
   /** Shared parameters for instantiating triggers. */
   protected def triggerContext: TriggerContext =
     TriggerContext(
       automationConfig,
       clock = clock,
-      pollingClock = new WallClock(timeouts, loggerFactory),
+      pollingClock = pollingClock,
       triggerEnabledSync = TriggerEnabledSynchronization.fromDomainTime(
         domainTimeSync
       ),
@@ -152,6 +153,10 @@ abstract class AutomationService(
       SyncCloseable(
         "Orchestrated services",
         LifeCycle.close(backgroundServices.get()*)(logger),
+      ),
+      SyncCloseable(
+        "Polling clock",
+        LifeCycle.close(pollingClock)(logger),
       ),
       SyncCloseable(
         "Automation metrics",

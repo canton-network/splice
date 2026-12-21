@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as postgres from '@canton-network/splice-pulumi-common/src/postgres';
 import * as pulumi from '@pulumi/pulumi';
 import {
@@ -136,9 +135,6 @@ export async function installValidator1(
     disableAuth: validator1Config?.disableAuth,
     version: activeVersion,
     additionalEnvVars: validator1Config?.validatorApp?.additionalEnvVars,
-    participant: {
-      disableParticipantAdminApiAuth: validator1Config?.participant?.disableParticipantAdminApiAuth,
-    },
   });
   const walletGatewayConfig = validator1Config.walletGateway;
   if (walletGatewayConfig.enabled) {

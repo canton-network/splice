@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import {
@@ -23,8 +22,8 @@ const secretName = (
 ).metadata.name;
 
 // If the operator version is updated the crd version might need to be upgraded as well, check the release notes https://github.com/pulumi/pulumi-kubernetes-operator/releases
-const operatorVersion = '2.10.0';
-const operatorCrdVersion = '2.10.0';
+const operatorVersion = '2.11.0';
+const operatorCrdVersion = '2.11.0';
 
 export const operator = new k8s.helm.v3.Release(
   'pulumi-kubernetes-operator',
@@ -68,7 +67,7 @@ export const operator = new k8s.helm.v3.Release(
 );
 
 const path = commandScriptPath('cluster/pulumi/operator/pulumi-operator-crd-update.sh');
-new local.Command(
+export const operatorCrdUpdate = new local.Command(
   `update-pulumi-operator-crd-${operatorCrdVersion}`,
   {
     create: `bash ${path} ${operatorCrdVersion}`,

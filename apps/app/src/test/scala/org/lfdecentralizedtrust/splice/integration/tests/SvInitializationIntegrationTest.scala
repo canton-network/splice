@@ -79,7 +79,7 @@ class SvInitializationIntegrationTest extends SvIntegrationTestBase {
 
     clue("sv will connect to all domains during initialization.") {
       sv4Backend.startSync()
-      // The validator may briefly disconnect while it adds further sequencers, so poll.
+      // The participant may briefly disconnect while it switches to its own sequencer, so poll.
       eventually() {
         inside(sv4Backend.participantClient.synchronizers.list_connected()) {
           case Seq(listConnectedDomainsResult) =>

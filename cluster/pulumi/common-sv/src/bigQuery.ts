@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as command from '@pulumi/command';
 import * as gcp from '@pulumi/gcp';
 import * as k8s from '@pulumi/kubernetes';
@@ -29,7 +28,7 @@ import {
   commandScriptPath,
 } from '@canton-network/splice-pulumi-common/src/utils';
 
-import { legacyMaxStalenessErrorTag } from './bigQueryAlerts';
+import { appendRoutineId, legacyMaxStalenessErrorTag } from './bigQueryAlerts';
 import { type FlywayMigrationToWaitFor } from './bigQueryFlywayMigration';
 import {
   type AppendMode,
@@ -889,7 +888,7 @@ CALL ${checkRoutineName}(${prodSchemaRoutineArgs(namespace, tableName, tableConf
         });
       });
 
-    const routineId = `sp_append_${tableName}`;
+    const routineId = appendRoutineId(tableName);
 
     const appendRoutine = new gcp.bigquery.Routine(
       `${tableName}-append-routine`,

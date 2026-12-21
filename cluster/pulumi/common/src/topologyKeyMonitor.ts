@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import * as tls from '@pulumi/tls';
@@ -21,7 +20,6 @@ export function installTopologyKeyMonitor(
   config: TopologyKeyMonitorConfig,
   version: CnChartVersion,
   serviceAccountName?: string,
-  disableParticipantAdminApiAuth?: boolean,
   opts?: SpliceCustomResourceOptions
 ): InstalledHelmChart | undefined {
   if (!config.enable) {
@@ -41,7 +39,6 @@ export function installTopologyKeyMonitor(
     {
       participant: {
         address: participantAddress,
-        disableAdminApiAuth: disableParticipantAdminApiAuth ?? false,
       },
       keys: config.keys,
       expectedSynchronizerAliases: config.expectedSynchronizerAliases,

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import React from 'react';
 
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -27,7 +26,13 @@ const PartyId: React.FC<PartyIdProps> = ({ className, id, partyId, noCopy }) => 
       inputProps={{ 'data-testid': `${id}-input` }}
       endAdornment={
         !noCopy && (
-          <IconButton onClick={() => navigator.clipboard.writeText(partyId)}>
+          <IconButton
+            onClick={() => {
+              navigator.clipboard
+                .writeText(partyId)
+                .catch(err => console.warn('Failed to copy to clipboard', err));
+            }}
+          >
             <ContentCopyIcon fontSize={'small'} />
           </IconButton>
         )

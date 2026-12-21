@@ -10,5 +10,6 @@
   },
   "name": "scan_verdict_transaction_view_store-purge-routine",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/routine:Routine"
 }

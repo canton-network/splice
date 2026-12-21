@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.config
 
@@ -15,6 +14,7 @@ import org.lfdecentralizedtrust.splice.scan.config.{
   AnalyzableTimeWindowConfig,
   BulkStorageBackfillingConfig,
   BulkStorageConfig,
+  UpdateHistoryLoadConfig,
   CantonBftPeerConfig,
   MediatorVerdictIngestionConfig,
   ScanAppBackendConfig,
@@ -70,6 +70,7 @@ import com.digitalasset.canton.config.NonNegativeFiniteDurationAccess.*
 import com.digitalasset.canton.config.PositiveFiniteDurationAccess.*
 import com.digitalasset.canton.config.{PerClientIpRateLimitConfig as _, RateLimitersConfig as _, *}
 import com.digitalasset.canton.config.RequireTypes.NonNegativeNumeric
+import com.digitalasset.canton.crypto.SignatureFormat
 import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, TracedLogger}
 import com.digitalasset.canton.participant.config.RemoteParticipantConfig
@@ -537,15 +538,28 @@ object SpliceConfig {
       deriveReader[TokenStandardConfig.SettlementConfig]
     implicit val bulkStorageBackfillingConfigReader: ConfigReader[BulkStorageBackfillingConfig] =
       deriveReader[BulkStorageBackfillingConfig]
+    implicit val updateHistoryLoadConfigReader: ConfigReader[UpdateHistoryLoadConfig] =
+      deriveReader[UpdateHistoryLoadConfig]
     implicit val bulkStorageConfigReader: ConfigReader[BulkStorageConfig] =
       deriveReader[BulkStorageConfig].emap { conf =>
-        Either.cond(
-          conf.dbReadChunkSize > 0,
-          conf,
-          ConfigValidationFailed(
-            s"dbReadChunkSize must be positive, but was ${conf.dbReadChunkSize}"
-          ),
-        )
+        NonEmpty
+          .from(
+            Seq(
+              Option.when(conf.dbReadChunkSize <= 0)(
+                s"dbReadChunkSize must be positive, but was ${conf.dbReadChunkSize}"
+              ),
+              // A joining Scan's own segments start after its history
+              // start, so the earlier ones come only from its peers, and
+              // update history backfilling from peers is off with the load.
+              // On an SV with history from genesis, backfilling copies
+              // nothing. Without bulk storage, neither runs.
+              Option.when(conf.loadsUpdateHistory && !conf.backfilling.enabled)(
+                "update-history-load.enabled needs backfilling.enabled, to copy the update history before this Scan's own segments from peers; to turn backfilling off, turn update-history-load off too"
+              ),
+            ).flatten
+          )
+          .map(failures => ConfigValidationFailed(failures.mkString("\n")))
+          .toLeft(conf)
       }
     implicit val S3ConfigReader: ConfigReader[S3Config] =
       deriveReader[S3Config]
@@ -692,6 +706,23 @@ object SpliceConfig {
       deriveReader[BftOrdererLimits]
     implicit val synchronizerLimitsReader: ConfigReader[SynchronizerLimits] =
       deriveReader[SynchronizerLimits]
+    implicit val staticSynchronizerParametersOverridesReader
+        : ConfigReader[StaticSynchronizerParametersOverrides] = {
+      import cantonConfigReaders.Crypto.*
+      import com.digitalasset.nonempty.NonEmptyUtil.instances.*
+      @nowarn("msg=Raw in object SignatureFormat is deprecated")
+      implicit val signatureFormatReader: ConfigReader[SignatureFormat] =
+        deriveEnumerationReader[SignatureFormat]
+      // A mistyped key would otherwise silently leave the parameter at its default.
+      implicit val hint: ProductHint[StaticSynchronizerParametersOverrides] =
+        ProductHint[StaticSynchronizerParametersOverrides](allowUnknownKeys = false)
+      deriveReader[StaticSynchronizerParametersOverrides].emap { overrides =>
+        overrides
+          .validate(SvSynchronizerNodeConfig.staticParametersCryptoConfig)
+          .leftMap(ConfigValidationFailed(_))
+          .map(_ => overrides)
+      }
+    }
     implicit val svSynchronizerNodeConfig: ConfigReader[SvSynchronizerNodeConfig] =
       deriveReader[SvSynchronizerNodeConfig]
     implicit val svSynchronizerNodesConfig: ConfigReader[SvSynchronizerNodesConfig] =
@@ -750,9 +781,6 @@ object SpliceConfig {
             case _: SvOnboardingConfig.JoinWithKey => true
             case _: SvOnboardingConfig.RollForwardLsu => true
           }
-        // SV1 only ever connects to its own sequencer so the url is specified in the localSynchronizerNode config
-        val sv1NodeHasNoSequencerUrl =
-          checkFoundDsoConfig((conf, _) => conf.domains.global.url.isEmpty)
         val initialPackageConfigExists =
           checkFoundDsoConfig((_, foundDsoConf) =>
             doesInitialPackageConfigExists(foundDsoConf.initialPackageConfig)
@@ -762,11 +790,6 @@ object SpliceConfig {
             validateInitialPackageConfigDependencies(foundDsoConf.initialPackageConfig)
           )
         for {
-          _ <- Either.cond(
-            sv1NodeHasNoSequencerUrl,
-            (),
-            ConfigValidationFailed("SV1 must not specify domains.global.url"),
-          )
           _ <- Either.cond(
             initialPackageConfigExists,
             (),
@@ -923,29 +946,6 @@ object SpliceConfig {
             (),
             ConfigValidationFailed(
               s"topup interval ${conf.domains.global.buyExtraTraffic.minTopupInterval} must not be smaller than the polling interval ${conf.automation.pollingInterval}"
-            ),
-          )
-
-          _ <- Either.cond(
-            !conf.disableSvValidatorBftSequencerConnection || conf.svValidator,
-            (),
-            ConfigValidationFailed(
-              s"disableSvValidatorBftSequencerConnection must not be set for non-sv validators"
-            ),
-          )
-
-          _ <- Either.cond(
-            !(conf.disableSvValidatorBftSequencerConnection && conf.domains.global.url.isEmpty),
-            (),
-            ConfigValidationFailed(
-              s"disableSvValidatorBftSequencerConnection must be set together with domains.global.url"
-            ),
-          )
-          _ <- Either.cond(
-            !(!conf.disableSvValidatorBftSequencerConnection && conf.svValidator && conf.domains.global.url.isDefined),
-            (),
-            ConfigValidationFailed(
-              s"domains.global.url must not be set for an SV unless disableSvValidatorBftSequencerConnection is also set"
             ),
           )
           _ <- conf.rewardSharingConfigByParty.foldLeft(
@@ -1158,6 +1158,8 @@ object SpliceConfig {
       deriveWriter[TokenStandardConfig.SettlementConfig]
     implicit val bulkStorageBackfillingConfigWriter: ConfigWriter[BulkStorageBackfillingConfig] =
       deriveWriter[BulkStorageBackfillingConfig]
+    implicit val updateHistoryLoadConfigWriter: ConfigWriter[UpdateHistoryLoadConfig] =
+      deriveWriter[UpdateHistoryLoadConfig]
     implicit val BulkStorageConfigWriter: ConfigWriter[BulkStorageConfig] =
       deriveWriter[BulkStorageConfig]
     implicit val S3ConfigWriter: ConfigWriter[S3Config] =
@@ -1260,6 +1262,15 @@ object SpliceConfig {
       deriveWriter[BftOrdererLimits]
     implicit val synchronizerLimitsWriter: ConfigWriter[SynchronizerLimits] =
       deriveWriter[SynchronizerLimits]
+    implicit val staticSynchronizerParametersOverridesWriter
+        : ConfigWriter[StaticSynchronizerParametersOverrides] = {
+      import writers.Crypto.*
+      import com.digitalasset.nonempty.NonEmptyUtil.instances.*
+      @nowarn("msg=Raw in object SignatureFormat is deprecated")
+      implicit val signatureFormatWriter: ConfigWriter[SignatureFormat] =
+        deriveEnumerationWriter[SignatureFormat]
+      deriveWriter[StaticSynchronizerParametersOverrides]
+    }
     implicit val svSynchronizerNodeConfig: ConfigWriter[SvSynchronizerNodeConfig] =
       deriveWriter[SvSynchronizerNodeConfig]
     implicit val svSynchronizerNodesConfig: ConfigWriter[SvSynchronizerNodesConfig] =

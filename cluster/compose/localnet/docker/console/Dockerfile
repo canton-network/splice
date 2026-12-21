@@ -1,5 +1,5 @@
-# Copyright (c) 2025, Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: 0BSD
+# Copyright © Splice contributors
+
 ARG BASE_IMAGE
 
 FROM sgaunet/jwt-cli:latest AS jwtcli

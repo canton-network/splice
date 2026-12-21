@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.store.db
 
@@ -89,7 +88,7 @@ trait AcsQueries extends Queries with AcsJdbcTypes {
        """ ++ orderLimit).toActionBuilder.as[AcsQueries.SelectFromAcsTableResult]
   }
 
-  /** Same as [[selectFromAcsTable]], but joins with the store_descriptors and store_last_ingested_offsets table to get the last_ingested_offset.
+  /** Same as [[selectFromAcsTable]], but joins with the store_last_ingested_offsets table to get the last_ingested_offset.
     * This guarantees that the fetched contracts exist in the given offset,
     * whereas two separate queries (one to fetch the contract and one to fetch the offset) don't guarantee that.
     */
@@ -116,16 +115,14 @@ trait AcsQueries extends Queries with AcsJdbcTypes {
          created_event_blob,
          created_at,
          contract_expires_at
-       from store_descriptors sd
-           left join store_last_ingested_offsets o
-               on sd.id = o.store_id
+       from store_last_ingested_offsets o
            left join #$tableName acs
                on o.store_id = acs.store_id
                and o.migration_id = acs.migration_id
                and acs.package_name = ${packageQualifiedName.packageName}
                and acs.template_id_qualified_name = ${packageQualifiedName.qualifiedName}
                and (""" ++ where ++ sql""")
-       where sd.id = $storeId and o.migration_id = $migrationId
+       where o.store_id = $storeId and o.migration_id = $migrationId
        """ ++ orderLimit).toActionBuilder
       .as[AcsQueries.SelectFromAcsTableResultWithOffset]
   }

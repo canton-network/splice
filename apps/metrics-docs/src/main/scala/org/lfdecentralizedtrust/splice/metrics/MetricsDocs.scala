@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.metrics
 
@@ -17,6 +16,7 @@ import org.lfdecentralizedtrust.splice.scan.metrics.{
   RewardAccountingPruningMetrics,
   RewardComputationMetrics,
   ScanMediatorVerdictIngestionMetrics,
+  VotesStoreConversionMetrics,
 }
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SequencerPruningMetrics
 import org.lfdecentralizedtrust.splice.sv.automation.{
@@ -25,6 +25,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.{
   RewardMetricsTrigger,
   VoteRequestMetricsTrigger,
 }
+import org.lfdecentralizedtrust.splice.sv.metrics.UnavailablePartiesMetrics
 import org.lfdecentralizedtrust.splice.sv.store.db.DbSvDsoStoreMetrics
 import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreMetrics}
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.{
@@ -44,9 +45,7 @@ final case class GeneratedMetrics(
   def render(): String =
     Seq(
       s"""|..
-          |   Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-          |..
-          |   SPDX-License-Identifier: Apache-2.0
+          |   Copyright © Splice contributors
           |
           |.. _metrics-reference:
           |
@@ -131,6 +130,7 @@ object MetricsDocs {
     new ProcessRewardsTriggerBase.ProcessRewardsMetrics(generator, true)
     new CalculateRewardsTriggerBase.CalculateRewardsMetrics(generator, true)
     new SummarizingMiningRoundTrigger.SummarizingMiningRoundMetrics(generator)
+    new UnavailablePartiesMetrics(generator)
     val svMetrics = generator.getAll()
     generator.reset()
     // scan
@@ -142,6 +142,7 @@ object MetricsDocs {
     new ScanMediatorVerdictIngestionMetrics(generator)
     new RewardComputationMetrics(generator)(MetricsContext.Empty)
     new RewardAccountingPruningMetrics(generator)(MetricsContext.Empty)
+    new VotesStoreConversionMetrics(generator)(MetricsContext.Empty)
     val scanMetrics = generator.getAll()
     generator.reset()
     GeneratedMetrics(

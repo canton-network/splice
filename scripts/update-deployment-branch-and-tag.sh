@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 # For each cluster, we maintain a tag called deployment-<cluster_name>
 # that tracks the latest commit deployed to that cluster and a deployment branch
@@ -58,6 +57,7 @@ if [ "${CI-}" ==  true ]; then
   git remote set-url origin "https://${GH_USER}:${GH_TOKEN}@github.com/DACH-NY/canton-network-node.git"
 fi
 
+# full-history-ok: resolves an arbitrary, possibly abbreviated revision below; no in-repo CI caller
 git fetch origin --recurse-submodules=no
 git_commit=$(git rev-parse --verify "${git_revision}")
 echo "updating deployment branch for cluster ${cluster_name} to ${git_commit}"

@@ -1,12 +1,13 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.store
 
 import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.Transaction
-import com.digitalasset.canton.logging.pretty.PrettyPrinting
+import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.tracing.TraceContext
+import org.lfdecentralizedtrust.splice.store.db.DbKeyValueStore
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import slick.dbio.{DBIOAction, Effect, NoStream}
 
@@ -15,6 +16,26 @@ import slick.dbio.{DBIOAction, Effect, NoStream}
   */
 trait PreparedIngestionAction extends PrettyPrinting {
   def action: DBIOAction[?, NoStream, Effect.Read & Effect.Write]
+}
+
+/** Records the record time of the first transaction that an [[AdditionalIngestionSink]] has seen under `key`,
+  * unless it is already set. Runs in the same SQL transaction as the rest of the ingestion of the batch,
+  * so the value is recorded if and only if the data of the batch is.
+  */
+final case class SetFirstIngestedRecordTime(
+    kvStore: DbKeyValueStore,
+    key: String,
+    recordTime: CantonTimestamp,
+) extends PreparedIngestionAction {
+  import KeyValueStore.timestampCodec
+
+  override def action = kvStore.setValueIfNotExistsAction(key, recordTime)
+
+  override def pretty: Pretty[this.type] =
+    prettyOfClass(
+      param("key", _.key.unquoted),
+      param("recordTime", _.recordTime),
+    )
 }
 
 /** Ingests data derived from the transactions seen by a [[MultiDomainAcsStore]]'s ingestion,

@@ -92,5 +92,6 @@
   },
   "name": "sv-da-1-info",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

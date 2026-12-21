@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.admin.http
 
@@ -196,7 +195,7 @@ class HttpTokenStandardTransferInstructionHandler(
         )
         dsoRules <- store.getDsoRules()
         optDedicatedSynchronizer <- lookupTrafficPurchaseRegistration(
-          TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.receiver),
+          TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver),
           transferInstr.transfer.meta,
         )
         result <- buildTransferFactory(
@@ -204,7 +203,7 @@ class HttpTokenStandardTransferInstructionHandler(
             TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.sender)
           ),
           PartyId.tryFromProtoPrimitive(
-            TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.receiver)
+            TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver)
           ),
           body.excludeDebugFields.getOrElse(false),
         )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules) => {

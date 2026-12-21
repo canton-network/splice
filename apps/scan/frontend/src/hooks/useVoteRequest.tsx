@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { Contract } from '@canton-network/splice-common-frontend-utils';
 import { useScanClient } from '@canton-network/splice-common-frontend/scan-api';
 import { useQuery, UseQueryResult } from '@tanstack/react-query';
@@ -10,11 +9,11 @@ import { ContractId } from '@daml/types';
 export const useVoteRequest = (
   contractId: ContractId<VoteRequest>
 ): UseQueryResult<Contract<VoteRequest>> => {
-  const { lookupDsoRulesVoteRequest } = useScanClient();
+  const scanClient = useScanClient();
   return useQuery({
     queryKey: ['listDsoRulesVoteRequests', contractId],
     queryFn: async () => {
-      const request = await lookupDsoRulesVoteRequest(contractId);
+      const request = await scanClient.lookupDsoRulesVoteRequest(contractId);
       return Contract.decodeOpenAPI(request.dso_rules_vote_request, VoteRequest);
     },
   });

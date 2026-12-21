@@ -46,6 +46,7 @@
           }
         }
       },
+      "apiRequestLogLevel": "DEBUG",
       "bulkStorage": {
         "committed": {
           "bucketName": "mock-sv-bulk-committed",
@@ -62,15 +63,11 @@
       },
       "enablePostgresMetrics": true,
       "imageRepo": "us-central1-docker.pkg.dev/da-cn-shared/ghcr/digital-asset/decentralized-canton-sync-dev/docker",
+      "logLevel": "WARN",
       "metrics": {
         "enable": true
       },
       "participantAddress": "participant",
-      "participantClient": {
-        "adminApi": {
-          "disableAuth": false
-        }
-      },
       "persistence": {
         "postgresName": "apps-pg",
         "secretName": "apps-pg-secret"
@@ -128,5 +125,6 @@
   },
   "name": "scan",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

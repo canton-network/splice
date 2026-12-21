@@ -113,6 +113,7 @@
           "name": "splice-node-active"
         }
       },
+      "maxUpdateFailures": 20,
       "retryMaxBackoffDurationSeconds": 900,
       "retryOnUpdateConflict": true,
       "serviceAccountName": "sv.sv-da-1-sa",
@@ -231,5 +232,6 @@
   },
   "name": "sv.sv-da-1",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:pulumi.com/v1:Stack"
 }

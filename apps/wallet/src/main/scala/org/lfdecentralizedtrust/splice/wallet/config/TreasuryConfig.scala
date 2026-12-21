@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.wallet.config
 
@@ -28,7 +27,6 @@ case class TreasuryConfig(
       * This is used to set the deadline for grpc calls to the participant.
       * If the call takes longer than this, it will be cancelled and retried.
       * This is only intended for testing purposes.
-      * TODO(DACH-NY/canton-network-node#11501) block and unblock submissions on domain reconnect
       */
     grpcDeadline: Option[NonNegativeFiniteDuration] = None,
 )

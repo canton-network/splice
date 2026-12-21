@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -131,4 +130,16 @@ test('Fees with value greater than 0 are shown', async () => {
   expect(
     await screen.findByText(`${BigNumber(amuletConfig.transferConfig.lockHolderFee.fee)} USD`)
   ).toBeDefined();
+});
+
+test('vote request dialog shows the vote request', async () => {
+  const user = userEvent.setup();
+  render(<AppWithConfig />);
+  await user.click(await screen.findByText('Governance'));
+
+  const table = await screen.findByTestId('sv-voting-in-progress-table-body');
+  await user.click(await within(table).findByText('SRARC_OffboardSv'));
+
+  expect(await screen.findByText('Action Name')).toBeDefined();
+  expect(screen.queryByText('Error, something went wrong.')).toBeNull();
 });

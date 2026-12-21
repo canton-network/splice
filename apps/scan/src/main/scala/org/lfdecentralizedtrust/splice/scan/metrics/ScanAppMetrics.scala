@@ -1,8 +1,8 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.metrics
 
+import com.daml.metrics.api.MetricsContext
 import com.daml.metrics.api.MetricHandle.LabeledMetricsFactory
 import com.digitalasset.canton.config.ProcessingTimeout
 import com.digitalasset.canton.logging.NamedLoggerFactory
@@ -23,4 +23,5 @@ class ScanAppMetrics(
   val dbScanStore = new DbScanStoreMetrics(metricsFactory, loggerFactory, timeouts)
   val verdictIngestion = new ScanMediatorVerdictIngestionMetrics(metricsFactory)
   val httpApi = new ScanHttpApiMetrics(metricsFactory)
+  val votesStoreConversion = new VotesStoreConversionMetrics(metricsFactory)(MetricsContext.Empty)
 }

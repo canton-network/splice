@@ -140,11 +140,15 @@ class BulkStorageCommitFromStagingTest
       triggerCopyFlowAndAssertCompletion(flow)
 
       assertObjectsMoved(stagingS3Connection, committedS3Connection, objsWithDigests)
+      withClue("checksum requests per scan, no check after the agreement: ") {
+        mockScanConnections.checksumRequestsPerScan.filter(_ > 1) shouldBe empty
+      }
     }
 
     "check more objects than one request may carry in batches, and commit them all" in {
+      val checksumsPerRequest = 10
       val (stagingS3Connection, committedS3Connection, objsWithDigests) =
-        setupTest(HttpRequestLimits.MaxRequestArrayItems + 1, bucketPrefix = "batched-")
+        setupTest(checksumsPerRequest + 1, bucketPrefix = "batched-")
 
       val mockScanConnections = new MockScanConnections(objsWithDigests)
       mockScanConnections.scansAgreeOnRequestedKeys()
@@ -154,12 +158,13 @@ class BulkStorageCommitFromStagingTest
         committedS3Connection,
         objsWithDigests,
         mockScanConnections,
+        checksumsPerRequest = checksumsPerRequest,
       )
 
-      triggerCopyFlowAndAssertCompletion(flow, completionTimeout = 20.seconds)
+      triggerCopyFlowAndAssertCompletion(flow)
 
       withClue(s"largest checksums request for ${objsWithDigests.size} objects: ") {
-        mockScanConnections.largestRequest.get() shouldBe HttpRequestLimits.MaxRequestArrayItems
+        mockScanConnections.largestRequest.get() shouldBe checksumsPerRequest
       }
       clue("Staging is empty and every object is in committed with its checksum") {
         stagingS3Connection.listObjects.futureValue.contents().asScala shouldBe empty
@@ -412,6 +417,9 @@ class BulkStorageCommitFromStagingTest
       private val answerForRequestedKeys = new AtomicBoolean(false)
       private val checksumByKey = objsWithDigests.map(obj => obj.key -> obj.checksum).toMap
       val largestRequest = new AtomicInteger(0)
+      private val checksumRequests: Seq[AtomicInteger] =
+        Seq.fill(nrResponses)(new AtomicInteger(0))
+      def checksumRequestsPerScan: Seq[Int] = checksumRequests.map(_.get())
 
       private val singleScanConnections: Seq[SingleScanConnection] =
         Seq.range(0, nrResponses).map { i =>
@@ -433,6 +441,7 @@ class BulkStorageCommitFromStagingTest
             )
           ).thenAnswer { (_: CantonTimestamp, _: BulkObjectKind, keys: Seq[String]) =>
             largestRequest.accumulateAndGet(keys.size, math.max).discard
+            checksumRequests(i).incrementAndGet().discard
             responses(i).get() match {
               case Some((false, _)) =>
                 Future.failed[GetBulkObjectChecksumsResponse](
@@ -561,6 +570,7 @@ class BulkStorageCommitFromStagingTest
         objsWithDigests: Seq[ObjectKeyAndChecksum],
         mockScanConnections: MockScanConnections,
         config: BulkStorageConfig = appConfig,
+        checksumsPerRequest: Int = HttpRequestLimits.MaxRequestArrayItems,
     ) = {
       new BulkStorageCommitFromStaging[String](
         stagingS3Connection,
@@ -571,13 +581,13 @@ class BulkStorageCommitFromStagingTest
         config,
         mockScanConnections.peerBftConnection,
         loggerFactory,
+        checksumsPerRequest = checksumsPerRequest,
       ).getFlow
     }
   }
 
   private def triggerCopyFlowAndAssertCompletion(
-      flow: Flow[String, String, NotUsed],
-      completionTimeout: FiniteDuration = 3.seconds,
+      flow: Flow[String, String, NotUsed]
   ) = {
     val (pub, sub) = TestSource
       .probe[String]
@@ -588,7 +598,7 @@ class BulkStorageCommitFromStagingTest
     try {
       sub.request(1)
       pub.sendNext("go")
-      sub.expectNext(completionTimeout, "go")
+      sub.expectNext(3.seconds, "go")
       pub.sendComplete()
       sub.expectComplete()
     } catch {

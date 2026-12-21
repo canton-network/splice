@@ -8,6 +8,11 @@ on:
         required: true
         type: string
 
+      canton_version:
+        description: "Canton version, e.g. 3.5"
+        required: true
+        type: string
+
       month:
         description: "Month in YYYY-MM format, e.g. 2026-08"
         required: true
@@ -23,6 +28,12 @@ on:
         description: "Only create/update dev events"
         required: true
         default: false
+        type: boolean
+
+      review_final:
+        description: "Review the final calendar: create only missing/deviating events in staging and list final events to delete"
+        required: true
+        default: true
         type: boolean
 
 permissions:
@@ -48,14 +59,18 @@ jobs:
           MONDAY_API_TOKEN: ${{ secrets.MONDAY_API_TOKEN }}
           MONDAY_BOARD_ID: ${{ secrets.MONDAY_BOARD_ID }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CANTON_VERSION: ${{ inputs.canton_version }}
           INPUT_MONTH: ${{ inputs.month }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_DEV_ONLY: ${{ inputs.dev_only }}
+          INPUT_REVIEW_FINAL: ${{ inputs.review_final }}
+          MONDAY_FINAL_BOARD_ID: ${{ secrets.MONDAY_FINAL_BOARD_ID }}
           MONDAY_REFRESH_STAGING_CALENDAR: ${{ secrets.MONDAY_REFRESH_STAGING_CALENDAR }}
         shell: bash
         run: |
           ARGS=(
             "$INPUT_VERSION"
+            "$INPUT_CANTON_VERSION"
             "$INPUT_MONTH"
           )
 
@@ -65,6 +80,10 @@ jobs:
 
           if [[ "$INPUT_DEV_ONLY" == "true" ]]; then
             ARGS+=("--dev-only")
+          fi
+
+          if [[ "$INPUT_REVIEW_FINAL" == "true" ]]; then
+            ARGS+=("--review-final")
           fi
 
           python3 scripts/monthly-schedule.py "${ARGS[@]}"

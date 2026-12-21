@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   CLUSTER_HOSTNAME,
   CnInput,
@@ -94,15 +93,9 @@ export function installScan(
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: config.scanApp?.resources,
-    ...scanBulkStorageValues(config.bulkStorageBuckets),
+    ...scanBulkStorageValues(config.bulkStorageBuckets, config.scanApp?.bulkStorage),
     publicUrl: publicScanUrl(config),
     pvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: config.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   if (svsConfig?.scan?.externalRateLimits) {

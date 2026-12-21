@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as pulumi from '@pulumi/pulumi';
 import * as fs from 'fs';
 import {
@@ -308,12 +307,6 @@ async function installSvAndValidator(
     additionalJvmOptions: getAdditionalJvmOptions(svConfig.svApp?.additionalJvmOptions),
     resources: svConfig.svApp?.resources,
     persistentDataPvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const svValuesWithSpecifiedAud: ChartValues = {
@@ -411,14 +404,10 @@ async function installSvAndValidator(
       .concat([envoyClientIpHeaderEnvVar('canton.scan-apps.scan-app')])
       .concat(scanRateLimitEnvVars()),
     resources: svConfig.scanApp?.resources,
-    ...scanBulkStorageValues(bulkStorageBuckets),
+    logLevel: svConfig.logging?.appsLogLevel,
+    apiRequestLogLevel: svConfig.logging?.apiRequestLogLevel,
+    ...scanBulkStorageValues(bulkStorageBuckets, svConfig.scanApp?.bulkStorage),
     pvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const scanValuesWithFixedTokens = {
@@ -444,10 +433,7 @@ async function installSvAndValidator(
 
   installInfoEndpoint(xns, decentralizedSynchronizerMigrationConfig, scan);
 
-  const commonValidatorAppValues = valuesForSvValidatorApp(
-    decentralizedSynchronizerMigrationConfig,
-    svConfig
-  );
+  const commonValidatorAppValues = valuesForSvValidatorApp(svConfig);
 
   const validatorValues = {
     ...loadYamlFromFile(`${SPLICE_ROOT}/apps/app/src/pack/examples/sv-helm/validator-values.yaml`, {
@@ -478,12 +464,6 @@ async function installSvAndValidator(
     maxVettingDelay: networkWideConfig?.maxVettingDelay,
     resources: svConfig.validatorApp?.resources,
     persistentDataPvc: persistentHeapDumpsPvc(),
-    participantClient: {
-      adminApi: {
-        // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-        disableAuth: svConfig.participant?.disableParticipantAdminApiAuth ?? false,
-      },
-    },
   };
 
   const validatorValuesWithSpecifiedAud: ChartValues = {

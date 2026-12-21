@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   activeVersion,
   Auth0Client,
@@ -43,11 +42,9 @@ export async function installNode(sv: string, auth0Client: Auth0Client): Promise
   }
   const backupConfig = await readBackupConfig();
   const version = config.versionOverride ?? activeVersion;
-  const secrets =
-    !(config.participant?.disableParticipantAdminApiAuth ?? false) &&
-    config.topologyKeyMonitor?.enable
-      ? installTopologyKeyMonitorAdminApiTokenSecrets(xns)
-      : undefined;
+  const secrets = config.topologyKeyMonitor?.enable
+    ? installTopologyKeyMonitorAdminApiTokenSecrets(xns)
+    : undefined;
   const participant = await installParticipant(
     {
       xns,
@@ -72,7 +69,6 @@ export async function installNode(sv: string, auth0Client: Auth0Client): Promise
       config.topologyKeyMonitor,
       version,
       serviceAccountName,
-      config.participant?.disableParticipantAdminApiAuth,
       { dependsOn: [...imagePullDeps, participant.chart, ...(secrets ?? [])] }
     );
   }

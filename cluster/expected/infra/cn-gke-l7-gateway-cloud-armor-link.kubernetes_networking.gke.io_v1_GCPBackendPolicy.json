@@ -18,7 +18,7 @@
           "sampleRate": 1000000
         },
         "securityPolicy": "waf-whitelist-throttle-ban-mock",
-        "timeoutSec": 3600
+        "timeoutSec": 7200
       },
       "targetRef": {
         "group": "",
@@ -30,5 +30,6 @@
   },
   "name": "cn-gke-l7-gateway-cloud-armor-link",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:networking.gke.io/v1:GCPBackendPolicy"
 }

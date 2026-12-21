@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as postgres from '@canton-network/splice-pulumi-common/src/postgres';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
@@ -217,7 +216,7 @@ function selfSignedAuth(): GatewayAuth {
   return {
     idp: { id: 'idp-self-signed', type: 'self_signed', issuer },
     // The client ID is only the login form's default: users log in with their ledger API user ID
-    userAuth: { ...tokens, clientId: 'wallet-user' },
+    userAuth: { ...tokens, clientId: 'ledger-api-user' },
     adminAuth: { ...tokens, clientId: 'ledger-api-user' },
     oauthSecrets: {},
   };

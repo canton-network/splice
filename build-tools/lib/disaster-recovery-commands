@@ -110,8 +110,6 @@ function subcmd_disaster_recovery_test() {
     date --date "$acs_time" "+%s" >> "$tmpdir/acs_times"
   done
 
-  # TODO(DACH-NY/canton-network-node#11099): we cannot stop the sequencers here because they are currently needed for the data dumps, so for now we do it after taking the dumps
-
   earliest=$(sort -n "$tmpdir/acs_times" | head -1)
   dump_timestamp=$(echo "$earliest" | xargs -I '&' date -d '@&' "$sortableDateFormat")
   _info "Decided on timestamp for dumps: $dump_timestamp"

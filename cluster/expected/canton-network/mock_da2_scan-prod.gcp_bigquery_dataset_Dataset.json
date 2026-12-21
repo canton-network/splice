@@ -12,5 +12,6 @@
   },
   "name": "mock_da2_scan-prod",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataset:Dataset"
 }

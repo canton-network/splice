@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 export interface Auth0ClientSecret {
   client_id: string;
   client_secret: string;
@@ -29,7 +28,7 @@ export type Auth0NamespaceUiClientIds = {
 };
 
 export type Auth0NamespaceConfig = {
-  // TODO(#2873): This is replaced by getApiAudience. Remove after getApiAudience is deemed reliable.
+  // audiences outputs are used by some scripts. In Pulumi IaC we should always prefer using getApiAudience.
   audiences: Auth0NamespaceAudiences;
   backendClientIds: Auth0NamespaceBackendClientIds;
   uiClientIds: Auth0NamespaceUiClientIds;
@@ -43,8 +42,6 @@ export type Auth0Config = {
   auth0Domain: string;
   auth0MgtClientId: string;
   auth0MgtClientSecret: string;
-  // TODO(#2873): This is no longer read from the stack output.
-  fixedTokenCacheName: string;
 };
 
 export interface Auth0ClientAccessToken {

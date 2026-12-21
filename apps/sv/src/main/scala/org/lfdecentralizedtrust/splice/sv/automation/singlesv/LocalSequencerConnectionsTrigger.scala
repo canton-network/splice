@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.sv.automation.singlesv
 
@@ -7,6 +6,7 @@ import cats.syntax.either.*
 import com.digitalasset.nonempty.NonEmpty
 import com.digitalasset.canton.{SequencerAlias, SynchronizerAlias}
 import com.digitalasset.canton.config.RequireTypes.{NonNegativeInt, PositiveInt}
+import com.digitalasset.canton.config.SynchronizerTimeTrackerConfig
 import com.digitalasset.canton.participant.synchronizer.SynchronizerConnectionConfig
 import com.digitalasset.canton.sequencing.{
   GrpcSequencerConnection,
@@ -41,6 +41,7 @@ class LocalSequencerConnectionsTrigger(
     sequencerRequestAmplification: SubmissionRequestAmplification,
     sequencerConnectionPoolDelays: SequencerConnectionPoolDelays,
     subscriptionLivenessLimits: SubscriptionLivenessLimits,
+    timeTracker: SynchronizerTimeTrackerConfig,
     reconnectOnSynchronizerConfigurationChange: Boolean,
     useInternalSequencerApi: Boolean,
 )(implicit
@@ -137,19 +138,21 @@ class LocalSequencerConnectionsTrigger(
           if (
             ParticipantAdminConnection.dropSequencerId(
               conf.sequencerConnections
-            ) == ParticipantAdminConnection.dropSequencerId(newConnections)
+            ) == ParticipantAdminConnection.dropSequencerId(newConnections) &&
+            conf.timeTracker == timeTracker
           ) {
             logger.trace(
-              "already set SynchronizerConnectionConfig.sequencerConnections to the local sequencer only."
+              "already set the local sequencer connection and time tracker configuration."
             )
             None
           } else {
             logger.info(
-              "setting SynchronizerConnectionConfig.sequencerConnections to the local sequencer only."
+              "setting the local sequencer connection and time tracker configuration."
             )
             Some(
               conf.copy(
-                sequencerConnections = newConnections
+                sequencerConnections = newConnections,
+                timeTracker = timeTracker,
               )
             )
           }

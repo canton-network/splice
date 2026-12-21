@@ -9,12 +9,19 @@ import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
   ConfigurableApp,
   updateAutomationConfig,
 }
+import org.lfdecentralizedtrust.splice.console.ScanAppBackendReference
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTestWithIsolatedEnvironment
-import org.lfdecentralizedtrust.splice.scan.config.{BulkStorageBackfillingConfig, BulkStorageConfig}
+import org.lfdecentralizedtrust.splice.scan.admin.http.ScanHttpEncodings
+import org.lfdecentralizedtrust.splice.scan.config.{
+  BulkStorageBackfillingConfig,
+  BulkStorageConfig,
+  ScanStorageConfig,
+  UpdateHistoryLoadConfig,
+}
 import org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfigs.scanStorageConfigV1
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryStart
-import org.lfdecentralizedtrust.splice.store.{HasS3Mock, S3BucketConnectionForTests}
+import org.lfdecentralizedtrust.splice.store.{HasS3Mock, PageLimit, S3BucketConnectionForTests}
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.{
   CalculateRewardsTrigger,
   SummarizingMiningRoundTrigger,
@@ -67,17 +74,20 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
       .addConfigTransforms((_, config) =>
         ConfigTransforms.updateAllScanAppConfigs((name, scanConfig) =>
           scanConfig.copy(
-            updateHistoryBackfillEnabled =
-              if (name == "sv2Scan") false else scanConfig.updateHistoryBackfillEnabled,
             bulkStorage = BulkStorageConfig(
               snapshotPollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
               updatesPollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
               bftRetryInterval = NonNegativeFiniteDuration.ofSeconds(1),
               staging = Some(s3ConfigMock(bucket(name, "staging"))),
               committed = Some(s3ConfigMock(bucket(name, "committed"))),
+              // sv2 joins after genesis, so it turns update history
+              // backfilling from peers off by itself. sv1, the founder, has
+              // nothing to copy or load.
               backfilling = BulkStorageBackfillingConfig(
-                enabled = true,
-                pollingInterval = NonNegativeFiniteDuration.ofSeconds(5),
+                pollingInterval = NonNegativeFiniteDuration.ofSeconds(5)
+              ),
+              updateHistoryLoad = UpdateHistoryLoadConfig(
+                pollingInterval = NonNegativeFiniteDuration.ofSeconds(5)
               ),
             ),
             publicUrl = Some(Uri(s"http://${name.toLowerCase}.example.com")),
@@ -121,27 +131,40 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         startAllSync(sv1ScanBackend, sv1Backend, sv1ValidatorBackend)
       }
 
-      clue("sv1 records genesis as its history start and completes its backfill without copying") {
+      clue(
+        "sv1 records genesis as its history start, and completes its backfill and its update history load without copying or loading"
+      ) {
         eventually() {
           sv1ScanBackend.appState.historyStart.get.futureValue shouldBe Some(HistoryStart.Genesis)
-          sv1ScanBackend.appState.bulkStorage.value.backfillingProgress.isComplete.futureValue shouldBe true
+          val bulkStorage = sv1ScanBackend.appState.bulkStorage.value
+          bulkStorage.backfillingProgress.isComplete.futureValue shouldBe true
+          bulkStorage.updateHistoryLoadProgress.isLoadComplete().futureValue shouldBe true
+          bulkStorage.updateHistoryLoadProgress.readLastLoadedSegment().futureValue shouldBe None
         }
       }
 
-      clue("Start sv2, without update history backfilling") {
+      clue("Start sv2, loading its update history from bulk storage") {
         sv2Backend.startSync()
         sv2ScanBackend.startSync()
       }
 
-      val firstOwnSegmentStart =
+      val sv2HistoryStart =
         clue("sv2 records the DSO party hosting time as its history start") {
           eventually() {
             inside(sv2ScanBackend.appState.historyStart.get.futureValue) {
-              case Some(start @ HistoryStart.From(_)) =>
-                start.firstOwnSegmentStart(scanStorageConfigV1)
+              case Some(start @ HistoryStart.From(_)) => start
             }
           }
         }
+      val firstOwnSegmentStart = sv2HistoryStart.firstOwnSegmentStart(scanStorageConfigV1)
+
+      def sv2UpdateHistoryLoaded: Boolean =
+        sv2ScanBackend.appState.bulkStorage.value.updateHistoryLoadProgress
+          .isLoadComplete()
+          .futureValue
+
+      sv2UpdateHistoryLoaded shouldBe false withClue
+        "sv2's update history load is not complete before sv1 commits the segments to load"
 
       def advanceHourlyTo(target: CantonTimestamp): Unit = {
         val hours = Duration.between(getLedgerTime.toInstant, target.toInstant).toHours + 1
@@ -224,5 +247,105 @@ class ScanNewNetworkBackfillingTimeBasedIntegrationTest
         }
         crossing shouldBe empty
       }
+
+      clue(
+        s"sv2 loads the update history up to its history start ${sv2HistoryStart.recordTime} " +
+          "from bulk storage, equal to sv1's"
+      ) {
+        eventually() {
+          val sv1Updates = encodedUpdatesUpTo(sv1ScanBackend, sv2HistoryStart.recordTime)
+          sv1Updates should not be empty withClue "sv1Updates"
+          encodedUpdatesUpTo(sv2ScanBackend, sv2HistoryStart.recordTime) shouldBe sv1Updates
+        }
+      }
+
+      clue("sv2 records its update history load as complete") {
+        eventually() {
+          sv2UpdateHistoryLoaded shouldBe true
+        }
+      }
+
+      val sv2OwnWhenLoaded = ownUpdatesIn(bucket("sv2Scan", "committed"))
+      val nextSegmentEnd = scanStorageConfigV1.computeBulkSnapshotTimeAfter(firstOwnSegmentEnd)
+
+      clue(s"Advance past the end of sv2's next segment $nextSegmentEnd") {
+        advanceHourlyTo(nextSegmentEnd.plus(Duration.ofHours(1)))
+      }
+
+      clue("sv2 commits further own segments, and keeps those committed before") {
+        eventually() {
+          val sv2Own = ownUpdatesIn(bucket("sv2Scan", "committed"))
+          sv2Own.keySet should not be sv2OwnWhenLoaded.keySet
+          sv2Own.view.filterKeys(sv2OwnWhenLoaded.contains).toMap shouldBe sv2OwnWhenLoaded
+        }
+      }
+
+      clue(
+        s"sv2 builds its ACS snapshots from genesis out of the loaded update history, at the same record times and with the same contracts as sv1's up to $firstOwnSegmentEnd"
+      ) {
+        eventually(timeUntilSuccess = 2.minutes) {
+          val sv1Times = snapshotTimesUpTo(sv1ScanBackend, firstOwnSegmentEnd)
+          sv1Times.lastOption shouldBe Some(firstOwnSegmentEnd)
+          snapshotTimesUpTo(sv2ScanBackend, firstOwnSegmentEnd) shouldBe sv1Times
+          forAll(sv1Times) { time =>
+            val sv1Acs = acsAt(sv1ScanBackend, time)
+            sv1Acs should not be empty
+            acsAt(sv2ScanBackend, time) shouldBe sv1Acs
+          }
+        }
+      }
+  }
+
+  private def migrationId(scan: ScanAppBackendReference): Long =
+    scan.appState.automation.updateHistory.domainMigrationId
+
+  private def snapshotTimesUpTo(
+      scan: ScanAppBackendReference,
+      upTo: CantonTimestamp,
+  ): Seq[CantonTimestamp] =
+    Seq.unfold(CantonTimestamp.MinValue) { after =>
+      scan
+        .getDateOfFirstSnapshotAfter(after, migrationId(scan))
+        .map(time => CantonTimestamp.assertFromInstant(time.toInstant))
+        .filter(_ <= upTo)
+        .map(time => (time, time))
+    }
+
+  private def acsAt(scan: ScanAppBackendReference, time: CantonTimestamp) = {
+    val fromTheFirstPage: Option[Option[String]] = Some(None)
+    Seq
+      .unfold(fromTheFirstPage) {
+        case None => None
+        case Some(after) =>
+          val page = scan
+            .getAcsSnapshotAtV2(
+              time,
+              migrationId(scan),
+              after = after,
+              pageSize = 1000,
+              damlValueEncoding = Some(ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding),
+            )
+            .getOrElse(fail(s"${scan.name} has no ACS snapshot at $time"))
+          Some((page.createdEvents, page.nextPageToken.map(Option(_))))
+      }
+      .flatten
+  }
+
+  /** The updates of a Scan up to and including `recordTime`, encoded as bulk
+    * storage encodes them, which leaves out what differs between participants.
+    */
+  // TODO(#8799): read through the update history API once sv2 serves it
+  private def encodedUpdatesUpTo(scan: ScanAppBackendReference, recordTime: CantonTimestamp) = {
+    scan.appState.automation.updateHistory
+      .getAllUpdates(None, PageLimit.tryCreate(1000))
+      .futureValue
+      .filter(_.update.update.recordTime <= recordTime)
+      .map(
+        ScanHttpEncodings.encodeUpdateV2(
+          _,
+          ScanStorageConfig.Encoding.ProtobufJson.damlValueEncoding,
+          ScanHttpEncodings.V1,
+        )
+      )
   }
 }

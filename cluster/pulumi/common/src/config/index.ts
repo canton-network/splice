@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { z } from 'zod';
 
 import { spliceEnvConfig } from './envConfig';
@@ -7,6 +6,7 @@ import { spliceEnvConfig } from './envConfig';
 export * from './configSchema';
 export * from './kms';
 export * from './database';
+export * from './purgeObsoleteTopology';
 export { spliceEnvConfig as config } from './envConfig';
 
 export const DeploySvRunbook = spliceEnvConfig.envFlag('SPLICE_DEPLOY_SV_RUNBOOK', false);

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store
 
@@ -117,6 +116,11 @@ object ScanHistoryBackfilling {
     *
     * Note: The first transaction in the network is submitted by the founding SV node, and contains two root events:
     * A create event for the `DsoBootstrap` contract, and an exercise event for the `DsoBootstrap_Bootstrap` choice.
+    *
+    * The DSO party must be a signatory of the `DsoBootstrap` contract: anyone can create a contract of a template
+    * with the same name that has the DSO party as an observer, but only the DSO party can sign one. Creates stored
+    * before the update history stored signatories, which only exist on clusters started before MainNet launch,
+    * have no signatories; they are accepted, as every contract that was created since has at least one.
     */
   def isFoundingTransactionTreeUpdate(
       treeUpdate: UpdateHistoryResponse,
@@ -132,9 +136,11 @@ object ScanHistoryBackfilling {
               firstField <- created.getArguments.getFields.asScala.headOption
               fieldPartyValue <- firstField.getValue.asParty().toScala
             } yield fieldPartyValue.getValue
+            val signatories = created.getSignatories.asScala
             created.getTemplateId.getModuleName == "Splice.DsoBootstrap" &&
             created.getTemplateId.getEntityName == "DsoBootstrap" &&
-            dsoPartyField.contains(dsoParty)
+            dsoPartyField.contains(dsoParty) &&
+            (signatories.isEmpty || signatories.contains(dsoParty))
           case _ => false
         }
       case _ => false

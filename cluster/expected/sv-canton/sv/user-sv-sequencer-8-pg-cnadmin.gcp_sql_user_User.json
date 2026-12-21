@@ -10,5 +10,6 @@
   },
   "name": "user-sv-sequencer-8-pg-cnadmin",
   "provider": "",
+  "transforms": [],
   "type": "gcp:sql/user:User"
 }

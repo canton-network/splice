@@ -30,7 +30,7 @@
       }
     ],
     "cursorSync": "Crosshair",
-    "description": "CI test result metrics pushed from CircleCI via Prometheus Pushgateway",
+    "description": "CI test result metrics pushed from GitHub Actions via the Prometheus Pushgateway",
     "editable": true,
     "elements": {
       "panel-1": {
@@ -38,7 +38,7 @@
         "spec": {
           "id": 1,
           "title": "Consecutive Failures by Test & Cluster",
-          "description": "Current number of consecutive failures for each test/cluster combination",
+          "description": "Consecutive failed runs per flow. post_merge_ci is red at the first failure, as a broken main needs a fix at once; the periodic flows are yellow at 1 and red at 3.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -57,7 +57,7 @@
                       "spec": {
                         "expr": "ci_result_test_consecutive_failures{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}",
                         "instant": true,
-                        "legendFormat": "post_merge_ci / {{cluster}}"
+                        "legendFormat": "post_merge_ci / {{cluster}} (cimain deploys, weekdays)"
                       }
                     },
                     "refId": "A",
@@ -77,7 +77,7 @@
                       "spec": {
                         "expr": "ci_result_test_consecutive_failures{cluster=~\"$cluster\", test_name=\"upgrade\"}",
                         "instant": true,
-                        "legendFormat": "upgrade / {{cluster}}"
+                        "legendFormat": "upgrade / {{cluster}} (weekdays 10:00, 18:00 UTC)"
                       }
                     },
                     "refId": "B",
@@ -97,7 +97,7 @@
                       "spec": {
                         "expr": "ci_result_test_consecutive_failures{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}",
                         "instant": true,
-                        "legendFormat": "sv_reonboard / {{cluster}}"
+                        "legendFormat": "sv_reonboard / {{cluster}} (weekdays 08:00, 16:00 UTC)"
                       }
                     },
                     "refId": "C",
@@ -117,7 +117,7 @@
                       "spec": {
                         "expr": "ci_result_test_consecutive_failures{cluster=~\"$cluster\", test_name=\"LSU\"}",
                         "instant": true,
-                        "legendFormat": "LSU / {{cluster}}"
+                        "legendFormat": "LSU / {{cluster}} (Tue-Sat 00:00 UTC)"
                       }
                     },
                     "refId": "D",
@@ -172,7 +172,32 @@
                     "mode": "thresholds"
                   }
                 },
-                "overrides": []
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "A"
+                    },
+                    "properties": [
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "green"
+                            },
+                            {
+                              "value": 1,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -182,8 +207,8 @@
         "kind": "Panel",
         "spec": {
           "id": 2,
-          "title": "Last Success Time",
-          "description": "Absolute timestamp of last successful test run",
+          "title": "Time Since Last Success (weekends not counted)",
+          "description": "Time since the last successful run, not counting Saturday and Sunday. Red when a flow is overdue: after 10 h for post_merge_ci (cimain deploys follow merges to main, so quiet nights take up to about 10 h), after 20 h for upgrade and sv_reonboard (about one missed run), after 28 h for LSU.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -200,9 +225,9 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"post_merge_ci\"}) != bool 6), 0)",
                         "instant": true,
-                        "legendFormat": "post_merge_ci / {{cluster}}"
+                        "legendFormat": "post_merge_ci / {{cluster}} (cimain deploys, weekdays)"
                       }
                     },
                     "refId": "A",
@@ -220,9 +245,9 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"upgrade\"}) != bool 6), 0)",
                         "instant": true,
-                        "legendFormat": "upgrade / {{cluster}}"
+                        "legendFormat": "upgrade / {{cluster}} (weekdays 10:00, 18:00 UTC)"
                       }
                     },
                     "refId": "B",
@@ -240,9 +265,9 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"sv_reonboard\"}) != bool 6), 0)",
                         "instant": true,
-                        "legendFormat": "sv_reonboard / {{cluster}}"
+                        "legendFormat": "sv_reonboard / {{cluster}} (weekdays 08:00, 16:00 UTC)"
                       }
                     },
                     "refId": "C",
@@ -260,9 +285,9 @@
                         "name": "prometheus"
                       },
                       "spec": {
-                        "expr": "time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"}",
+                        "expr": "clamp_min(time() - ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"} - 172800 * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"}) > bool scalar(day_of_week())) - scalar(day_of_week() == bool 6) * scalar(hour() * 3600 + minute() * 60) * (day_of_week(ci_result_last_success{cluster=~\"$cluster\", test_name=\"LSU\"}) != bool 6), 0)",
                         "instant": true,
-                        "legendFormat": "LSU / {{cluster}}"
+                        "legendFormat": "LSU / {{cluster}} (Tue-Sat 00:00 UTC)"
                       }
                     },
                     "refId": "D",
@@ -276,10 +301,13 @@
           },
           "vizConfig": {
             "kind": "VizConfig",
-            "group": "gauge",
+            "group": "stat",
             "version": "",
             "spec": {
               "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
                 "orientation": "auto",
                 "reduceOptions": {
                   "calcs": [
@@ -288,15 +316,13 @@
                   "fields": "",
                   "values": false
                 },
-                "showThresholdLabels": false,
-                "showThresholdMarkers": true,
-                "textMode": "auto"
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
               },
               "fieldConfig": {
                 "defaults": {
                   "unit": "s",
-                  "min": 0,
-                  "max": 86400,
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
@@ -305,20 +331,114 @@
                         "color": "green"
                       },
                       {
-                        "value": 3600,
-                        "color": "yellow"
-                      },
-                      {
-                        "value": 14400,
+                        "value": 72000,
                         "color": "red"
                       }
                     ]
                   },
                   "color": {
                     "mode": "thresholds"
-                  }
+                  },
+                  "decimals": 1
                 },
-                "overrides": []
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "A"
+                    },
+                    "properties": [
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "green"
+                            },
+                            {
+                              "value": 36000,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "B"
+                    },
+                    "properties": [
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "green"
+                            },
+                            {
+                              "value": 72000,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "C"
+                    },
+                    "properties": [
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "green"
+                            },
+                            {
+                              "value": 72000,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "D"
+                    },
+                    "properties": [
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "green"
+                            },
+                            {
+                              "value": 100800,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }

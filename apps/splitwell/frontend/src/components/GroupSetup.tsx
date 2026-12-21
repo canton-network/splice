@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import {
   DisableConditionally,
   ErrorDisplay,
@@ -57,7 +56,7 @@ const GroupSetup: React.FC<GroupSetupProps> = ({
     originalText: '',
   });
   const requestGroup = useRequestGroup(party, provider, dso, domainId, newGroupRules);
-  const onCreateGroup = async () => {
+  const onCreateGroup = () => {
     requestGroup.mutate(groupId);
   };
 
@@ -95,7 +94,7 @@ const GroupSetup: React.FC<GroupSetupProps> = ({
 
   const joinGroup = useJoinGroup();
 
-  const onJoinGroup = async () => {
+  const onJoinGroup = () => {
     // otherwise this callback shouldn't have been called
     if (groupInvite.type === 'good') {
       const {
@@ -113,8 +112,10 @@ const GroupSetup: React.FC<GroupSetupProps> = ({
     }
   };
 
-  const copyToClipboard = async (text: string) => {
-    await navigator.clipboard.writeText(text);
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard
+      .writeText(text)
+      .catch(err => console.warn('Failed to copy to clipboard', err));
   };
 
   if (groupInvites.isPending) {

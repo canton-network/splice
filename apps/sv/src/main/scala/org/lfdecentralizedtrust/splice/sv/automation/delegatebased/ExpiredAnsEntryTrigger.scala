@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
@@ -51,6 +50,7 @@ class ExpiredAnsEntryTrigger(
     completeWithVettedAmuletVersion(
       getStakeholders(task.work.payload).toSet,
       Seq(task.work.contractId.contractId),
+      ignoreVettingFailures = true,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
 
   private def completeExpiryTaskAsDsoDelegate(

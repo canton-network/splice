@@ -23,7 +23,7 @@
         "hour": 8
       },
       "protected": true,
-      "tier": "cantonbft-tier-sv-1"
+      "tier": "db-custom-2-7680"
     },
     "defaultUserName": "cnadmin",
     "deletionProtection": true,
@@ -55,5 +55,6 @@
   },
   "name": "sv-1-sequencer-bft-8-pg",
   "provider": "",
+  "transforms": [],
   "type": "canton:cloud:postgres"
 }

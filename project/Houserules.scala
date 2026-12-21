@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 import sbt.Keys._
 import sbt._
@@ -14,6 +13,9 @@ object JvmRulesPlugin extends AutoPlugin {
 
   override def projectSettings =
     Seq(
+      incOptions ~= (o =>
+        o.withIgnoredScalacOptions(o.ignoredScalacOptions :+ "-P:semanticdb:targetroot:.*")
+      ),
       javacOptions ++= Seq("-encoding", "UTF-8", "-Werror"),
       scalacOptions ++= Seq("-encoding", "UTF-8", "-language:postfixOps"),
       scalacOptions ++= {

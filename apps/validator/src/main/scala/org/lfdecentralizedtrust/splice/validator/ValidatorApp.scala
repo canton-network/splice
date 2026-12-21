@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.validator
 
@@ -77,6 +76,7 @@ import org.lfdecentralizedtrust.splice.validator.store.{
   ValidatorInternalStore,
   ValidatorStore,
 }
+import org.lfdecentralizedtrust.splice.validator.store.db.DbPartyToParticipantStore
 import org.lfdecentralizedtrust.splice.validator.util.{ValidatorScanConnection, ValidatorUtil}
 import org.lfdecentralizedtrust.splice.wallet.admin.http.{
   HttpExternalWalletHandler,
@@ -223,7 +223,7 @@ class ValidatorApp(
             // For now this seems acceptable.
             initialSynchronizerTime = Option.when(!domainAlreadyRegistered)(now)
             _ <-
-              if (config.svValidator && config.disableSvValidatorBftSequencerConnection)
+              if (config.svValidator)
                 appInitStep("Ensuring decentralized synchronizer already registered") {
                   domainConnector.waitForDecentralizedSynchronizerIsRegisteredAndConnected()
                 }
@@ -685,6 +685,23 @@ class ValidatorApp(
         config.parameters.defaultLimit,
         config.acsStoreDescriptorUserVersion,
       )
+      partyToParticipantStoreOpt <-
+        if (config.automation.topologyMetricsPollingInterval.isDefined)
+          appInitStep("Initialize party to participant store") {
+            DbPartyToParticipantStore
+              .create(
+                DbPartyToParticipantStore.storeDescriptor(
+                  validatorParty,
+                  participantId,
+                  config.partyToParticipantStoreDescriptorUserVersion,
+                ),
+                domainMigrationId,
+                storage,
+                loggerFactory,
+              )
+              .map(Some(_))
+          }
+        else Future.successful(None)
       domainTimeAutomationService = new DomainTimeAutomationService(
         config.domains.global.alias,
         participantAdminConnection,
@@ -771,13 +788,14 @@ class ValidatorApp(
         validatorTopupConfig,
         config.domains.global.buyExtraTraffic.grpcDeadline,
         config.transferPreapproval,
-        config.domains.global.url.isEmpty && !(config.svValidator && config.disableSvValidatorBftSequencerConnection),
+        config.domains.global.url.isEmpty && !config.svValidator,
         config.svValidator,
         clock,
         domainTimeAutomationService.domainTimeSync,
         walletManagerOpt,
         store,
         storage,
+        partyToParticipantStoreOpt,
         scanConnection,
         ledgerClient,
         participantAdminConnection,

@@ -1,5 +1,4 @@
-# Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright © Splice contributors
 
 suite: "participant db conflict check"
 templates:
@@ -14,6 +13,11 @@ set:
   auth:
     jwksUrl: "https://mock.com/.well-known/jwks.json"
     targetAudience: "mock_audience"
+  adminApi:
+    auth:
+      jwksUrl: "https://mock.com/.well-known/jwks.json"
+      targetAudience: "mock_admin_api_audience"
+      user: "mock-user@clients"
 tests:
   - it: "includes the participant db conflict check in the pg-init container by default"
     documentSelector:

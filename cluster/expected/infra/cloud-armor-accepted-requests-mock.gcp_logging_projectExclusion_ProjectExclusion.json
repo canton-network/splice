@@ -8,5 +8,6 @@
   },
   "name": "cloud-armor-accepted-requests-mock",
   "provider": "",
+  "transforms": [],
   "type": "gcp:logging/projectExclusion:ProjectExclusion"
 }

@@ -150,5 +150,6 @@
   },
   "name": "mock-sv-1-stag-production-datastream",
   "provider": "",
+  "transforms": [],
   "type": "gcp:datastream/stream:Stream"
 }

@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as React from 'react';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { useMemo, useState } from 'react';
@@ -223,16 +222,14 @@ export const Governance: React.FC = () => {
       <PageHeader
         title="Governance"
         actionElement={
-          votesHooks.isReadOnly ? undefined : (
-            <Button
-              id="initiate-proposal-button"
-              variant="pill"
-              component={RouterLink}
-              to={`/governance/proposals/create`}
-            >
-              Initiate Proposal
-            </Button>
-          )
+          <Button
+            id="initiate-proposal-button"
+            variant="pill"
+            component={RouterLink}
+            to={`/governance/proposals/create`}
+          >
+            Initiate Proposal
+          </Button>
         }
         data-testid="governance-page-header"
       />
@@ -295,7 +292,9 @@ export const Governance: React.FC = () => {
             showStatus
             showVoteStats
             showYourVote={hasViewer}
-            fetchNextPage={hasSearch ? undefined : voteResultsInfiniteQuery.fetchNextPage}
+            fetchNextPage={
+              hasSearch ? undefined : () => void voteResultsInfiniteQuery.fetchNextPage()
+            }
             hasNextPage={hasSearch ? false : (voteResultsInfiniteQuery.hasNextPage ?? false)}
             isFetchingNextPage={hasSearch ? false : voteResultsInfiniteQuery.isFetchingNextPage}
             pageCount={

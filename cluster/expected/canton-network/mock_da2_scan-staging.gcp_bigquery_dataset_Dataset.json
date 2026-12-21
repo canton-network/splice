@@ -13,5 +13,6 @@
   },
   "name": "mock_da2_scan-staging",
   "provider": "",
+  "transforms": [],
   "type": "gcp:bigquery/dataset:Dataset"
 }

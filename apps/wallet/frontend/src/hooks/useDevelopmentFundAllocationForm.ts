@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import { useState, useMemo } from 'react';
 import { useMutation, useQueryClient, UseMutationResult } from '@tanstack/react-query';
 import { extractApiErrorMessage, parseBigNumber } from '@canton-network/splice-common-frontend';
@@ -150,7 +149,7 @@ export const useDevelopmentFundAllocationForm = (): UseDevelopmentFundAllocation
     },
     onSuccess: () => {
       resetForm();
-      invalidateAllDevelopmentFundQueries(queryClient);
+      void invalidateAllDevelopmentFundQueries(queryClient);
     },
     onError: err => {
       console.error('Failed to allocate development fund coupon', err);

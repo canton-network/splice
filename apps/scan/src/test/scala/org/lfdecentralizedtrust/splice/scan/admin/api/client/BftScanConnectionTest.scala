@@ -50,6 +50,7 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   RewardAccountingRootHashCannotProvide,
   RewardAccountingRootHashOk,
   RewardAccountingRootHashUndetermined,
+  VotesAvailability,
 }
 
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.{
@@ -58,6 +59,10 @@ import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.{
 }
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftScanConnection.Bft
 import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkObjectKind
+import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.{
+  EncodedPeerVoteResult,
+  VotesBackfillCursor,
+}
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.{
   BulkStorageObjects,
   DomainScans,
@@ -1133,6 +1138,59 @@ class BftScanConnectionTest
           never should contain theSameElementsAs connections.map(_.url)
         }
       }
+    }
+  }
+
+  "BftScanConnection for votes backfilling" should {
+
+    def mockVotes(
+        connections: Seq[SingleScanConnection],
+        firstPeer: Future[Seq[EncodedPeerVoteResult]],
+    ): Unit = {
+      connections.foreach { connection =>
+        when(connection.getVotesAvailability(any[CantonTimestamp])(any[TraceContext]))
+          .thenReturn(Future.successful(VotesAvailability.Available))
+      }
+      when(connections(0).getVotesBefore(any[VotesBackfillCursor], any[Int])(any[TraceContext]))
+        .thenReturn(firstPeer)
+      connections.drop(1).foreach { connection =>
+        when(connection.getVotesBefore(any[VotesBackfillCursor], any[Int])(any[TraceContext]))
+          .thenReturn(Future.successful(Seq.empty))
+      }
+    }
+
+    "log a peer without a response at INFO when the other peers agree" in {
+      val connections = getMockedConnections(n = 4)
+      mockVotes(connections, Future.failed(new RuntimeException("Connection refused")))
+
+      loggerFactory
+        .assertEventuallyLogsSeq(SuppressionRule.LevelAndAbove(Level.INFO))(
+          getBft(connections).getVotesBefore(VotesBackfillCursor(ctime(1), 0), 10),
+          logs => {
+            val disagreements = logs.filter(_.message.contains("disagreed with consensus"))
+            disagreements should not be empty
+            forAll(disagreements)(_.level shouldBe Level.INFO)
+          },
+        )
+        .map(_ shouldBe empty)
+    }
+
+    "log a peer that answers differently at WARN when the other peers agree" in {
+      val connections = getMockedConnections(n = 4)
+      val differentVote =
+        EncodedPeerVoteResult(ctime(0), "synchronizer", "update", 0, "contract", "{}")
+      mockVotes(connections, Future.successful(Seq(differentVote)))
+
+      loggerFactory
+        .assertEventuallyLogsSeq(SuppressionRule.LevelAndAbove(Level.INFO))(
+          getBft(connections).getVotesBefore(VotesBackfillCursor(ctime(1), 0), 10),
+          logs => {
+            val disagreements = logs.filter(_.message.contains("disagreed with consensus"))
+            disagreements should not be empty
+            forAll(disagreements)(_.level shouldBe Level.WARN)
+          },
+        )
+        .map(_ shouldBe empty)
     }
   }
 

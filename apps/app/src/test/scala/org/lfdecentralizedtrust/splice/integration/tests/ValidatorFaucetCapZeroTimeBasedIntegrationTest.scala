@@ -16,8 +16,6 @@ import org.lfdecentralizedtrust.splice.util.{DisclosedContracts, TimeTestUtil, W
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
-// TODO(canton-network/splice#3461): Remove once MainNet has adopted the Daml versions from 0.5.16 or later
-@org.lfdecentralizedtrust.splice.util.scalatesttags.NoDamlCompatibilityCheck
 class ValidatorFaucetCapZeroTimeBasedIntegrationTest
     extends IntegrationTestWithIsolatedEnvironment
     with WalletTestUtil
@@ -26,8 +24,6 @@ class ValidatorFaucetCapZeroTimeBasedIntegrationTest
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
       .simpleTopology1SvWithSimTime(this.getClass.getSimpleName)
-      // TODO(canton-network/splice#3461): Remove once MainNet has adopted the Daml versions from 0.5.16 or later
-      .withNoVettedPackages(implicit env => env.validators.local.map(_.participantClient))
       .addConfigTransform((_, config) => ConfigTransforms.withValidatorFaucetCap(0)(config))
 
   "system works with optValidatorFaucetCap=0 and handles stale liveness records" in {

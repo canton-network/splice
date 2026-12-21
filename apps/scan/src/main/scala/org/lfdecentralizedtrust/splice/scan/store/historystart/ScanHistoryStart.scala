@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.scan.store.historystart
 
@@ -45,7 +44,11 @@ object KvHistoryStartStore {
   implicit val historyStartCodec: Codec[HistoryStart] = deriveCodec[HistoryStart]
 }
 
-class ScanHistoryStart(
+/** The history start of this Scan, recorded once it is determined. Made by
+  * [[ScanHistoryStart.create]], which forgets a recorded history start first
+  * if asked, so nothing reads it before.
+  */
+class ScanHistoryStart private (
     store: HistoryStartStore,
     sources: HistoryStartSources,
     override val loggerFactory: NamedLoggerFactory,
@@ -68,7 +71,7 @@ class ScanHistoryStart(
         }
     }
 
-  def forgetRecorded()(implicit tc: TraceContext): Future[Unit] =
+  private def forgetRecorded()(implicit tc: TraceContext): Future[Unit] =
     store.reset().map { _ =>
       logger.warn(
         "Forgot the recorded history start of this Scan, it is determined again from the current data"
@@ -84,4 +87,20 @@ class ScanHistoryStart(
         case Some(false) if sources.historyBackfillEnabled => Future.successful(None)
         case Some(false) => sources.dsoPartyHostedSince.map(_.map(HistoryStart.From(_)))
       }
+}
+
+object ScanHistoryStart {
+
+  /** @param forgetRecorded whether to forget the recorded history start, so
+    *   it is determined again from the current data
+    */
+  private[scan] def create(
+      store: HistoryStartStore,
+      sources: HistoryStartSources,
+      forgetRecorded: Boolean,
+      loggerFactory: NamedLoggerFactory,
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[ScanHistoryStart] = {
+    val historyStart = new ScanHistoryStart(store, sources, loggerFactory)
+    (if (forgetRecorded) historyStart.forgetRecorded() else Future.unit).map(_ => historyStart)
+  }
 }

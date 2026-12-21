@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.store
 
@@ -10,8 +9,10 @@ import scala.concurrent.{ExecutionContext, Future}
 
 trait UnavailablePartiesStore {
 
-  // Adds or updates parties as of now
-  def addParties(parties: Seq[PartyId])(implicit tc: TraceContext): Future[Set[PartyId]]
+  // Add parties to the unavailable parties store. Returns the number of parties that were added.
+  def addParties(parties: Seq[PartyId])(implicit
+      tc: TraceContext
+  ): Future[UnavailablePartiesStore.Added]
 
   // Removes specific parties from the store, returning the parties that were actually removed
   def removeParties(parties: Seq[PartyId])(implicit tc: TraceContext): Future[Seq[PartyId]]
@@ -22,6 +23,8 @@ trait UnavailablePartiesStore {
 }
 
 object UnavailablePartiesStore {
+
+  final case class Added(toIgnore: Set[PartyId], affected: Int)
 
   def listParties(
       store: Option[UnavailablePartiesStore]

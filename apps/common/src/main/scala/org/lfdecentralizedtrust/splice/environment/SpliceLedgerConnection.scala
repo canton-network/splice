@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 
 package org.lfdecentralizedtrust.splice.environment
 
@@ -1128,7 +1127,6 @@ class SpliceLedgerConnection(
                completionOffsetCallback(offset).map(_ => ())
              )
            } else {
-             // TODO(DACH-NY/canton-network-node#14568) Once we ingest data for external parties, block on the offset in all cases
              FutureUnlessShutdown.unit
            }).map(_ => completion.updateId)
         }

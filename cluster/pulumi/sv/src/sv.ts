@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as postgres from '@canton-network/splice-pulumi-common/src/postgres';
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
@@ -235,7 +234,6 @@ export async function installSvApps(
   const validatorApp = await installValidator(
     appsPostgres,
     xns,
-    DecentralizedSynchronizerUpgradeConfig,
     config,
     backupConfigSecret,
     canton,

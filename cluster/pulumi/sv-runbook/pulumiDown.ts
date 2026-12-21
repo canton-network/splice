@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as automation from '@pulumi/pulumi/automation';
 import { runSvProjectForSvs } from '@canton-network/splice-pulumi-sv/pulumi';
 
@@ -18,9 +17,14 @@ export async function downSvRunbookStacks(
   };
   let operations: Operation[] = [];
   const svRunbookStack = await stack('sv-runbook', 'sv-runbook', true, {});
-  operations.push(operation(`down-${svRunbookStack.name}`, down(svRunbookStack)));
+  const svRunbookDown = down(svRunbookStack);
+  operations.push(operation(`down-${svRunbookStack.name}`, svRunbookDown));
   const cantonStacks = runSvCantonForSvs(['sv'], 'down', down, false);
-  const svStacks = runSvProjectForSvs(['sv'], 'down', false, down);
+  // The `sv` stack owns the namespace the sv-runbook releases live in, so it must wait for the sv-runbook
+  const svStacks = runSvProjectForSvs(['sv'], 'down', false, async stack => {
+    await svRunbookDown.catch(() => undefined);
+    return down(stack);
+  });
   operations = operations.concat(cantonStacks).concat(svStacks);
   await awaitAllOrThrowAllExceptions(operations);
   return stacks;

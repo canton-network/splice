@@ -78,11 +78,6 @@
         "enable": true
       },
       "participantAddress": "participant",
-      "participantClient": {
-        "adminApi": {
-          "disableAuth": false
-        }
-      },
       "persistence": {
         "databaseName": "scan_sv_da_1",
         "port": 5432,
@@ -145,5 +140,6 @@
   },
   "name": "sv-da-1-scan",
   "provider": "",
+  "transforms": [],
   "type": "kubernetes:helm.sh/v3:Release"
 }

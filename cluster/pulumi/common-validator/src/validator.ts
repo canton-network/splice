@@ -1,5 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// Copyright © Splice contributors
 import * as k8s from '@pulumi/kubernetes';
 import * as pulumi from '@pulumi/pulumi';
 import {
@@ -88,9 +87,6 @@ type BasicValidatorConfig = {
     // note that this doesn't currently cover all use cases
     connectionType: string;
     url: string;
-  };
-  participant?: {
-    disableParticipantAdminApiAuth?: boolean;
   };
 };
 
@@ -260,14 +256,6 @@ export async function installValidatorApp(
         volumeName: `domain-migration-validator-${pvcSuffix}`,
       },
       persistentDataPvc: persistentHeapDumpsPvc(),
-      participantClient: {
-        adminApi: {
-          // TODO(DACH-NY/canton-network-internal#8256): remove this once we remove the separate admin API auth flag
-          disableAuth:
-            (config.disableAuth ?? false) ||
-            (config.participant?.disableParticipantAdminApiAuth ?? false),
-        },
-      },
     },
     config.version,
     { dependsOn }
