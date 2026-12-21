@@ -7,6 +7,7 @@ import com.digitalasset.canton.tracing.TraceContext
 
 import org.lfdecentralizedtrust.splice.store.db.DbMultiDomainAcsStore
 
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.votedelegation.VoteDelegation
 import org.lfdecentralizedtrust.splice.codegen.java.splice.validatoronboarding.{
   UsedSecret,
   ValidatorOnboarding,
@@ -15,7 +16,7 @@ import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
 import org.lfdecentralizedtrust.splice.store.db.StoreDescriptor
 import org.lfdecentralizedtrust.splice.store.db.{AcsQueries, AcsTables, DbAppStore}
-import org.lfdecentralizedtrust.splice.store.{Limit, MultiDomainAcsStore, StoreErrors}
+import org.lfdecentralizedtrust.splice.store.{Limit, LimitHelpers, MultiDomainAcsStore, StoreErrors}
 import org.lfdecentralizedtrust.splice.sv.store.{SvStore, SvSvStore}
 import org.lfdecentralizedtrust.splice.util.{Contract, TemplateJsonDecoder}
 import com.digitalasset.canton.lifecycle.CloseContext
@@ -60,6 +61,7 @@ class DbSvSvStore private (
     with AcsTables
     with AcsQueries
     with StoreErrors
+    with LimitHelpers
     with NamedLogging {
 
   import multiDomainAcsStore.waitUntilAcsIngested
@@ -119,6 +121,33 @@ class DbSvSvStore private (
         resultWithOffset.offset,
         resultWithOffset.row.map(contractFromRow(UsedSecret.COMPANION)(_)),
       )).getOrRaise(offsetExpectedError())
+    }
+
+  override def listVoteDelegationsWithOffset(limit: Limit = defaultLimit)(implicit
+      tc: TraceContext
+  ): Future[
+    MultiDomainAcsStore.QueryResult[Seq[Contract[VoteDelegation.ContractId, VoteDelegation]]]
+  ] =
+    waitUntilAcsIngested {
+      for {
+        // One row per contract, or a single row without a contract that still carries the offset.
+        rows <- storage
+          .query(
+            selectFromAcsTableWithOffset(
+              DbSvSvStore.tableName,
+              acsStoreId,
+              domainMigrationId,
+              VoteDelegation.COMPANION,
+              orderLimit = sql"""order by event_number limit ${sqlLimit(limit)}""",
+            ),
+            "listVoteDelegationsWithOffset",
+          )
+      } yield {
+        val offset = rows.headOption.map(_.offset).getOrElse(throw offsetExpectedError())
+        val contracts =
+          rows.flatMap(_.row.toList).map(contractFromRow(VoteDelegation.COMPANION)(_))
+        QueryResult(offset, applyLimit("listVoteDelegationsWithOffset", limit, contracts))
+      }
     }
 }
 

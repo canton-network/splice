@@ -533,6 +533,10 @@ case class SvAppBackendConfig(
     // If set, automatically copies governance votes (VoteRequests) from the named SV.
     // The value is the SV name as it appears in DsoRules.svs (e.g. "Digital-Asset-2").
     copyVotesFrom: Option[String] = None,
+    // If set, the SV delegates its governance votes to this party: the SV app keeps one VoteDelegation
+    // contract for it, and archives the SV's delegations to any other party (all of them if unset).
+    // The party must be distinct from the SV party and the DSO party.
+    voterParty: Option[PartyId] = None,
     // If true, we check that topology on mediator and sequencer is the same after
     // a migration. This can be a useful assertion but is very slow so should not be enabled on clusters with large topology state.
     validateTopologyAfterMigration: Boolean = false,

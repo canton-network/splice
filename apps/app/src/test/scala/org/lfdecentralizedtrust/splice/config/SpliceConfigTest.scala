@@ -495,6 +495,32 @@ class SpliceConfigTest extends AsyncWordSpec with BaseTest {
     }
   }
 
+  "voterParty" should {
+    def voterPartyOf(cfg: SpliceConfig) = cfg.svApps.values.headOption.value.voterParty
+
+    def withVoterParty(voterParty: String) =
+      SpliceConfig.loadAndValidate(
+        CantonConfig.mergeConfigs(
+          config,
+          Seq(ConfigFactory.parseString(s"""canton.sv-apps.sv1.voter-party = "$voterParty"""")),
+        )
+      )
+
+    "default to none" in {
+      voterPartyOf(SpliceConfig.loadAndValidate(config).value) shouldBe None
+    }
+
+    "be parsed from the sv app config" in {
+      voterPartyOf(withVoterParty("voter::1220abc").value) shouldBe Some(
+        PartyId.tryFromProtoPrimitive("voter::1220abc")
+      )
+    }
+
+    "be rejected if it is not a party id" in {
+      withVoterParty("voter").left.value.toString should include("PartyId")
+    }
+  }
+
   "static-parameters-overrides" should {
     def withOverrides(overrides: String) =
       SpliceConfig.loadAndValidate(

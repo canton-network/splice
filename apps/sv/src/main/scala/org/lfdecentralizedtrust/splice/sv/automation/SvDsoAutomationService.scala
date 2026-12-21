@@ -638,6 +638,19 @@ class SvDsoAutomationService(
         )
       )
     }
+
+    // Registered without a voter party as well, so that removing it from the config archives the delegation.
+    registerTrigger(
+      new ReconcileVoteDelegationTrigger(
+        triggerContext,
+        svStore,
+        connection(SpliceLedgerConnectionPriority.Low),
+        participantAdminConnection,
+        packageVersionSupport,
+        synchronizerId,
+        config.voterParty,
+      )
+    )
   }
 
   private val localSequencerClientContext: Option[LocalSequencerClientContext] =
@@ -762,6 +775,7 @@ object SvDsoAutomationService extends AutomationServiceCompanion {
       aTrigger[SvBftSequencerPeerOnboardingTrigger],
       aTrigger[FollowAmuletConversionRateFeedTrigger],
       aTrigger[CopyVotesTrigger],
+      aTrigger[ReconcileVoteDelegationTrigger],
       aTrigger[AmuletPriceMetricsTrigger],
       aTrigger[VoteRequestMetricsTrigger],
       aTrigger[RewardMetricsTrigger],

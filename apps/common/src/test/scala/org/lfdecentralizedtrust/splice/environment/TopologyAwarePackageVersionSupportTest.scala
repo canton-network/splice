@@ -131,5 +131,12 @@ class TopologyAwarePackageVersionSupportTest extends BaseTest with AnyWordSpecLi
       },
       extraPackageNames = Seq(DarResources.amulet_0_1_8.metadata.name),
     )
+
+    testFeatureSupport(
+      "VoteDelegation",
+      DarResources.dsoGovernance_0_1_33,
+      { case (parties, at) => packageVersionSupport.supportsVoteDelegation(parties, at) },
+      extraPackageNames = Seq.empty,
+    )
   }
 }
