@@ -1,6 +1,4 @@
-// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
-
+// Copyright © Splice contributors
 import { Alert, Typography } from '@mui/material';
 import BigNumber from 'bignumber.js';
 import { useAvailableUnclaimedRewardsAmount } from '../../hooks/useAvailableUnclaimedRewardsAmount';
