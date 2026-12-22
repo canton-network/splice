@@ -208,6 +208,11 @@ export async function installSvApps(
 
   const appsPostgres = await installAppsPostgres(xns, config);
 
+  const perAppDbUsers = config.appsPg ? config.appsPg.perAppDbUsers : false;
+  const svAppDbUser = perAppDbUsers ? appsPostgres.addUser('sv_app') : undefined;
+  const scanDbUser = perAppDbUsers ? appsPostgres.addUser('scan_app') : undefined;
+  const validatorDbUser = perAppDbUsers ? appsPostgres.addUser('validator_app') : undefined;
+
   const canton = new SynchronizerNodes(DecentralizedSynchronizerUpgradeConfig, config.ingressName);
 
   const svApp = installSvApp(
@@ -216,10 +221,11 @@ export async function installSvApps(
     xns,
     dependsOn,
     appsPostgres,
-    canton
+    canton,
+    svAppDbUser
   );
 
-  const scan = installScan(xns, config, dependsOn, canton, appsPostgres);
+  const scan = installScan(xns, config, dependsOn, canton, appsPostgres, scanDbUser);
 
   installInfo(
     xns,
@@ -238,7 +244,8 @@ export async function installSvApps(
     backupConfigSecret,
     canton,
     svApp,
-    scan
+    scan,
+    validatorDbUser
   );
 
   const ingress = installSpliceHelmChart(

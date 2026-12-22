@@ -85,12 +85,14 @@
           }
         },
         "persistence": {
+          "adminSecretName": "cn-apps-pg-secrets",
+          "adminUser": "cnadmin",
           "databaseName": "validator_sv_1",
           "port": 5432,
           "postgresName": "cn-apps-pg",
           "schema": "validator_sv_1",
-          "secretName": "cn-apps-pg-secrets",
-          "user": "cnadmin"
+          "secretName": "pg-cn-apps-pg-validator-app-secrets",
+          "user": "validator_app"
         },
         "pvc": {
           "volumeName": "domain-migration-validator-hd-pvc",
