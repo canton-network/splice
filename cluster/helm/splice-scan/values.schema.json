@@ -307,6 +307,18 @@
             "type": "integer"
           }
         },
+        "storeReset": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "votesStoreResetToken": {
+              "type": "string"
+            },
+            "dsoRulesStoreResetToken": {
+              "type": "string"
+            }
+          }
+        },
         "participantAddress": {
           "type": "string"
         },

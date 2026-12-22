@@ -33,6 +33,21 @@
       A Scan with only one of the two bulk storage buckets configured runs without bulk storage, and logs a warning.
     - The bulk storage progress metrics (`splice_history_bulk_storage_latest_*`) now show the stored progress soon
       after a Scan restart, instead of staying at the minimum timestamp until the next segment or snapshot is written.
+    - Scan's vote results and its historical `DsoRules` can now be rebuilt from scratch, for a Scan whose copies
+      of them are incomplete. This empties the store, so that Scan ingests and backfills it from its peers again,
+      as it would on a freshly onboarded SV. Only use it if asked to: it is a recovery tool, not routine
+      maintenance, and while the store is being backfilled again Scan serves none of its data. For the vote
+      results that means the vote history endpoints return `UNAVAILABLE`; rebuilding the historical `DsoRules`
+      takes considerably longer than the vote results.
+
+      To rebuild a store, set `storeReset.votesStoreResetToken` (or `storeReset.dsoRulesStoreResetToken`) in the
+      Scan Helm chart to any value and restart Scan. Nothing is reset, and Scan logs an error naming the token
+      that does reset this store. Set that token, restart Scan again, and it rebuilds the store. Then remove the
+      value from the configuration; leaving it does no harm, as resetting a store replaces its token.
+
+      The token is specific to one store of one Scan, and is only ever written to the log of the Scan it resets,
+      so a value copied between nodes or left in a shared configuration template resets nothing. It is not a
+      credential and does not need to be protected; it only makes it hard to reset a store by accident.
 
 ## Upcoming for next minor release (template):
 

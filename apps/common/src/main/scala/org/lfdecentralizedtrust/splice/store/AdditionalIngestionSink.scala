@@ -11,6 +11,9 @@ import org.lfdecentralizedtrust.splice.store.db.DbKeyValueStore
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
 import slick.dbio.{DBIOAction, Effect, NoStream}
 
+import scala.annotation.unused
+import scala.concurrent.Future
+
 /** Represents a DBIOAction with all parameters already encoded in their
   * native JDBC format. Wrapping the action in a named class simplifies debugging.
   */
@@ -45,6 +48,20 @@ final case class SetFirstIngestedRecordTime(
   * See `DbMultiDomainAcsStore.ingestionSink.initialize`.
   */
 trait AdditionalIngestionSink {
+
+  /** Called before any batch is prepared, and again whenever the ingestion loop restarts,
+    * so this must be idempotent and must not assume that no batch has been ingested yet.
+    *
+    * Runs before the ingestion of the first batch, which lets a sink put its state in order
+    * while nothing else writes it. Ingestion does not start until the returned future completes,
+    * and fails if it fails.
+    *
+    * @param txLogStoreId The id of the TxLog store, which the state of a sink is tied to.
+    */
+  def initialize(@unused txLogStoreId: TxLogStoreId)(implicit
+      @unused tc: TraceContext
+  ): Future[Unit] =
+    Future.unit
 
   /** Prepares a batch of transactions for ingestion.
     *
