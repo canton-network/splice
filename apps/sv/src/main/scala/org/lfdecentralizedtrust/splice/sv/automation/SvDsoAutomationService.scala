@@ -644,6 +644,7 @@ class SvDsoAutomationService(
       new ReconcileVoteDelegationTrigger(
         triggerContext,
         svStore,
+        dsoStore,
         connection(SpliceLedgerConnectionPriority.Low),
         participantAdminConnection,
         packageVersionSupport,

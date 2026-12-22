@@ -19,6 +19,7 @@ import org.lfdecentralizedtrust.splice.automation.{
   TaskSuccess,
   TriggerContext,
 }
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.votedelegation.VoteDelegation
 import org.lfdecentralizedtrust.splice.environment.{
   DarResources,
@@ -27,7 +28,8 @@ import org.lfdecentralizedtrust.splice.environment.{
   SpliceLedgerConnection,
 }
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyTransactionType.AuthorizedState
-import org.lfdecentralizedtrust.splice.sv.store.SvSvStore
+import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
+import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvSvStore}
 import org.lfdecentralizedtrust.splice.util.Contract
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -37,10 +39,18 @@ import scala.concurrent.{ExecutionContext, Future}
   *
   * A delegation to a new voter party replaces the old ones in one transaction. Archiving never waits
   * for the new delegation: if it cannot be created yet, the old ones are archived on their own.
+  *
+  * Once the SV is offboarded, it keeps no delegation, whatever the configured voter party. Only the
+  * SV party can archive its delegations, and only for a short time: the other SVs then remove the
+  * SV's sequencer from the synchronizer, the only one that its participant submits to, and the SV
+  * app of an offboarded SV does not complete its initialization after a restart. A delegation left
+  * behind is of no use to its voter party, as the DsoRules reject the votes of a party that is not
+  * an SV.
   */
 class ReconcileVoteDelegationTrigger(
     override protected val context: TriggerContext,
     svStore: SvSvStore,
+    dsoStore: SvDsoStore,
     connection: SpliceLedgerConnection,
     participantAdminConnection: ParticipantAdminConnection,
     packageVersionSupport: PackageVersionSupport,
@@ -64,19 +74,26 @@ class ReconcileVoteDelegationTrigger(
   private val configError: Option[String] = validatedVoterParty.left.toOption
 
   override protected def retrieveTasks()(implicit tc: TraceContext): Future[Seq[Task]] =
-    svStore.listVoteDelegationsWithOffset().map { delegations =>
-      val task = Task(plan(voterParty, svParty, dsoParty, delegations.value), configError)
+    currentState().map { case (delegations, svOffboarded) =>
+      val task = Task(planFor(delegations.value, svOffboarded), configError, svOffboarded)
       if (task.plan.isEmpty && task.configError.isEmpty) Seq.empty else Seq(task)
     }
 
   override protected def completeTask(task: Task)(implicit tc: TraceContext): Future[TaskOutcome] =
     for {
       // Plan again from the current state: the store may have caught up with an earlier attempt.
-      delegations <- svStore.listVoteDelegationsWithOffset()
-      current = plan(voterParty, svParty, dsoParty, delegations.value)
+      (delegations, svOffboarded) <- currentState()
+      current = planFor(delegations.value, svOffboarded)
       progress <- reconcile(current, delegations.offset)
     } yield {
-      val all = progress ++ Progress(warnings = configError.map(e => s"ignoring $e").toList)
+      val all = progress ++ Progress(
+        infos = Option
+          .when(svOffboarded)(
+            s"SV party ${svParty.toProtoPrimitive} has been offboarded, so it keeps no delegation of its votes"
+          )
+          .toList,
+        warnings = configError.map(e => s"ignoring $e").toList,
+      )
       if (all.warnings.nonEmpty)
         TaskFailed((all.warnings ++ all.done ++ all.infos).mkString("; "))
       else if (all.done.nonEmpty) TaskSuccess((all.done ++ all.infos).mkString("; "))
@@ -89,6 +106,21 @@ class ReconcileVoteDelegationTrigger(
   override protected def isStaleTask(task: Task)(implicit tc: TraceContext): Future[Boolean] =
     // completeTask plans from the current state
     Future.successful(false)
+
+  /** The SV's delegations, and whether the SV is offboarded in the DsoRules in the DSO store. */
+  private def currentState()(implicit
+      tc: TraceContext
+  ): Future[(QueryResult[Seq[Delegation]], Boolean)] =
+    for {
+      delegations <- svStore.listVoteDelegationsWithOffset()
+      dsoRules <- dsoStore.lookupDsoRulesWithState()
+    } yield (delegations, dsoRules.exists(rules => isOffboarded(svParty, rules.payload)))
+
+  // TODO(#8275): also archive the delegations of an SV whose SV app was down when the SV was
+  // offboarded. After a restart that SV app does not complete its initialization, so this
+  // trigger never runs there.
+  private def planFor(delegations: Seq[Delegation], svOffboarded: Boolean): Plan =
+    plan(if (svOffboarded) None else voterParty, svParty, dsoParty, delegations)
 
   private def reconcile(plan: Plan, offset: Long)(implicit tc: TraceContext): Future[Progress] = {
     val now = context.clock.now
@@ -290,6 +322,19 @@ object ReconcileVoteDelegationTrigger {
       case other => Right(other)
     }
 
+  /** Whether the DsoRules list the SV party as offboarded, and not as an SV. Such a party never
+    * becomes an SV again, as the DsoRules reject onboarding a party that has been offboarded, so its
+    * delegations could never be used again: the DsoRules reject the vote requests and votes of a
+    * party that is not an SV. An SV that is onboarded again has a new party.
+    *
+    * An SV can be listed as offboarded as well: DsoRules_ExpireSvOnboardingConfirmed lists the party
+    * of the expired contract, also if the party has become an SV with another one.
+    */
+  def isOffboarded(svParty: PartyId, dsoRules: DsoRules): Boolean = {
+    val party = svParty.toProtoPrimitive
+    dsoRules.offboardedSvs.containsKey(party) && !dsoRules.svs.containsKey(party)
+  }
+
   final case class Plan(toArchive: Seq[Delegation], toCreate: Option[PartyId]) {
     def isEmpty: Boolean = toArchive.isEmpty && toCreate.isEmpty
   }
@@ -319,12 +364,14 @@ object ReconcileVoteDelegationTrigger {
     )
   }
 
-  final case class Task(plan: Plan, configError: Option[String]) extends PrettyPrinting {
+  final case class Task(plan: Plan, configError: Option[String], svOffboarded: Boolean)
+      extends PrettyPrinting {
     override def pretty: Pretty[this.type] =
       prettyOfClass(
         param("toArchive", _.plan.toArchive.map(describe(_).unquoted)),
         paramIfDefined("toCreate", _.plan.toCreate),
         paramIfDefined("configError", _.configError.map(_.unquoted)),
+        paramIfTrue("svOffboarded", _.svOffboarded),
       )
   }
 
