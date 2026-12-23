@@ -2678,6 +2678,75 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
 
     }
 
+    "queries on hash-indexed columns" should {
+
+      "support values that do not fit into an index entry" in {
+        val tooLarge = tooLargeForIndexEntry
+        val tooLargeAction = new ARC_DsoRules(
+          new SRARC_CreateUnallocatedUnclaimedActivityRecord(
+            new DsoRules_CreateUnallocatedUnclaimedActivityRecord(
+              userParty(1).toProtoPrimitive,
+              // Daml Numeric 10, so that the stored action equals this one
+              new java.math.BigDecimal("1.0000000000"),
+              tooLarge,
+              Instant.EPOCH,
+            )
+          )
+        )
+        val actionConfirmation = confirmation(1, tooLargeAction)
+        val voteRequestWithAction =
+          voteRequest(action = tooLargeAction, requester = storeSvParty, votes = Seq.empty)
+        val ansContext = ansEntryContext(2, tooLarge)
+        val paymentConfirmation =
+          confirmation(2, ansEntryContextPaymentAction(ansContext.contractId))
+        val entry = ansEntry(userParty(3), tooLarge)
+        val onboardingRequest = svOnboardingRequest(tooLarge, userParty(4), "pid", tooLarge)
+        val onboardingConfirmed = svOnboardingConfirmed(tooLarge, userParty(5), "pid")
+        for {
+          store <- mkStore()
+          acs = store.multiDomainAcsStore
+          _ <- dummyDomain.create(actionConfirmation)(acs)
+          _ <- dummyDomain.create(voteRequestWithAction)(acs)
+          _ <- dummyDomain.create(ansContext)(acs)
+          _ <- dummyDomain.create(paymentConfirmation)(acs)
+          _ <- dummyDomain.create(entry)(acs)
+          _ <- dummyDomain.create(onboardingRequest)(acs)
+          _ <- dummyDomain.create(onboardingConfirmed)(acs)
+          confirmations <- store.listConfirmations(tooLargeAction)
+          confirmationsByConfirmer <- store.listConfirmationsByActionConfirmer(
+            tooLargeAction,
+            storeSvParty,
+          )
+          confirmationLookup <- store.lookupConfirmationByActionWithOffset(
+            storeSvParty,
+            tooLargeAction,
+          )
+          voteRequestLookup <- store.lookupVoteRequestByThisSvAndActionWithOffset(tooLargeAction)
+          paymentConfirmations <- store.listInitialPaymentConfirmationByAnsName(
+            storeSvParty,
+            tooLarge,
+          )
+          entryLookup <- store.lookupAnsEntryByNameWithOffset(
+            tooLarge,
+            CantonTimestamp.assertFromInstant(Instant.now()),
+          )
+          byToken <- store.lookupSvOnboardingRequestByTokenWithOffset(tooLarge)
+          byCandidateName <- store.lookupSvOnboardingRequestByCandidateName(tooLarge)
+          confirmedByName <- store.lookupSvOnboardingConfirmedByNameWithOffset(tooLarge)
+        } yield {
+          confirmations should be(Seq(actionConfirmation))
+          confirmationsByConfirmer should be(Seq(actionConfirmation))
+          confirmationLookup.value should be(Some(actionConfirmation))
+          voteRequestLookup.value should be(Some(voteRequestWithAction))
+          paymentConfirmations should be(Seq(paymentConfirmation))
+          entryLookup.value.map(_.contract) should be(Some(entry))
+          byToken.value should be(Some(onboardingRequest))
+          byCandidateName should be(Some(onboardingRequest))
+          confirmedByName.value should be(Some(onboardingConfirmed))
+        }
+      }
+    }
+
     "listInitialPaymentConfirmationByAnsName" should {
 
       "find the confirmation by the ans name" in {

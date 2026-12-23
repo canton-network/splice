@@ -321,6 +321,20 @@ abstract class ScanStoreTest
           .futureValue
           .map(_.contract.contractId)
 
+      "find a lock whose subject does not fit into an index entry" in {
+        val lock = governanceLock(
+          owner,
+          BigDecimal(10),
+          kind = new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner(
+            tooLargeForIndexEntry
+          ),
+        )
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(lock)(store.multiDomainAcsStore)
+        } yield listByKey(store, keyOf(lock), 10) shouldBe Seq(lock.contractId)
+      }
+
       "return exactly the locks with the key, largest amount first" in {
         val smallFull = governanceLock(owner, amount = BigDecimal(10), kind = sv1)
         val largeFull = governanceLock(owner, amount = BigDecimal(40), kind = sv1)
