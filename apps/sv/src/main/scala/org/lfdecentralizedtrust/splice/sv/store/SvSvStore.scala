@@ -7,6 +7,7 @@ import com.digitalasset.canton.tracing.TraceContext
 
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import org.lfdecentralizedtrust.splice.automation.MultiDomainExpiredContractTrigger.ListExpiredContracts
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.votedelegation.VoteDelegation
 import org.lfdecentralizedtrust.splice.codegen.java.splice.validatoronboarding.ValidatorOnboarding
 import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   svonboarding as so,
@@ -88,6 +89,13 @@ trait SvSvStore extends AppStore {
       )
       .map(_.headOption map (_.contract))
 
+  /** All VoteDelegation contracts this SV is the signatory of, whatever their voter party, with the
+    * offset of the store at the time of the query.
+    */
+  def listVoteDelegationsWithOffset(limit: Limit = defaultLimit)(implicit
+      tc: TraceContext
+  ): Future[QueryResult[Seq[Contract[VoteDelegation.ContractId, VoteDelegation]]]]
+
   def key: SvStore.Key
 
   override def dsoPartyId = key.dsoParty
@@ -155,6 +163,14 @@ object SvSvStore {
             svCandidateName = Some(contract.payload.svName),
           )
         },
+        // VoteDelegation is new in splice-dso-governance 0.1.33, which no released SV app version without
+        // this filter vets, so no existing store has missed one and none needs to be re-ingested.
+        mkFilter(VoteDelegation.COMPANION)(
+          co => co.payload.sv == sv,
+          versionGuard = { case (pkgVersionSupport, now) =>
+            tc => pkgVersionSupport.supportsVoteDelegation(Seq(key.dsoParty), now)(tc)
+          },
+        )(SvAcsStoreRowData(_)),
       ),
     )
   }

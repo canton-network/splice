@@ -136,6 +136,22 @@ trait PackageVersionSupport extends NamedLogging {
       ignoreRedundantCheck = true,
     )
 
+  /** Whether VoteDelegation can be used by all given parties: with `Seq(dsoParty)` whether the DSO
+    * adopted it, with the SV party and a voter party whether a delegation between them can be
+    * created or archived.
+    */
+  def supportsVoteDelegation(parties: Seq[PartyId], now: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[FeatureSupport] =
+    isDarSupported(
+      parties,
+      PackageIdResolver.Package.SpliceDsoGovernance,
+      now,
+      DarResources.dsoGovernance,
+      DarResources.dsoGovernance_0_1_33,
+      ignoreRedundantCheck = false,
+    )
+
   /** The ids of the packages the ledger prefers for the given package requirements, i.e., for each package
     * the newest version vetted by all of its parties.
     */

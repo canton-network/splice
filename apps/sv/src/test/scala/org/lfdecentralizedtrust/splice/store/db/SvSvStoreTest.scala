@@ -3,6 +3,7 @@ package org.lfdecentralizedtrust.splice.store.db
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import org.lfdecentralizedtrust.splice.codegen.java.splice.validatoronboarding as vo
 import org.lfdecentralizedtrust.splice.codegen.java.splice.validatoronboarding.UsedSecret
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.votedelegation.VoteDelegation
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
 import org.lfdecentralizedtrust.splice.store.{HardLimit, Limit, StoreTestBase}
@@ -12,6 +13,7 @@ import org.lfdecentralizedtrust.splice.util.{ResourceTemplateDecoder, TemplateJs
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
+import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
@@ -122,7 +124,53 @@ abstract class SvSvStoreTest extends StoreTestBase with HasExecutionContext {
       }
 
     }
+
+    "listVoteDelegationsWithOffset" should {
+
+      "list the SV's delegations to any voter party, and no other SV's" in {
+        val otherSvParty = providerParty(43)
+        val toA = voteDelegation(storeSvParty, userParty(1))
+        val toB = voteDelegation(storeSvParty, userParty(2))
+        val otherSvToA = voteDelegation(otherSvParty, userParty(1))
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(toA, createdEventSignatories = Seq(storeSvParty))(
+            store.multiDomainAcsStore
+          )
+          _ <- dummyDomain.create(otherSvToA, createdEventSignatories = Seq(otherSvParty))(
+            store.multiDomainAcsStore
+          )
+          createB <- dummyDomain.create(toB, createdEventSignatories = Seq(storeSvParty))(
+            store.multiDomainAcsStore
+          )
+          beforeArchive <- store.listVoteDelegationsWithOffset()
+          archiveA <- dummyDomain.archive(toA)(store.multiDomainAcsStore)
+          afterArchive <- store.listVoteDelegationsWithOffset()
+        } yield {
+          beforeArchive shouldBe QueryResult(createB.getOffset, Seq(toA, toB))
+          afterArchive shouldBe QueryResult(archiveA.getOffset, Seq(toB))
+        }
+      }
+
+      "return just the offset if there are no delegations" in {
+        for {
+          store <- mkStore()
+          result <- store.listVoteDelegationsWithOffset()
+        } yield result shouldBe QueryResult(acsOffset, Seq.empty)
+      }
+    }
   }
+
+  private def voteDelegation(sv: PartyId, voter: PartyId) =
+    contract(
+      identifier = VoteDelegation.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId = new VoteDelegation.ContractId(nextCid()),
+      payload = new VoteDelegation(
+        dsoParty.toProtoPrimitive,
+        sv.toProtoPrimitive,
+        voter.toProtoPrimitive,
+      ),
+    )
 
   private def validatorOnboarding(secret: String) = {
     val template =
