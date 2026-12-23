@@ -20,7 +20,20 @@ import org.lfdecentralizedtrust.splice.automation.{
   TriggerContext,
   TriggerEnabledSynchronization,
 }
+import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
+import org.lfdecentralizedtrust.splice.codegen.java.splice.cometbft.CometBftConfigLimits
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer.{
+  DsoDecentralizedSynchronizerConfig,
+  SynchronizerNodeConfigLimits,
+}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
+  DsoRules,
+  DsoRulesConfig,
+  OffboardedSvInfo,
+  SvInfo,
+}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.votedelegation.VoteDelegation
+import org.lfdecentralizedtrust.splice.codegen.java.splice.types.Round
 import org.lfdecentralizedtrust.splice.config.AutomationConfig
 import org.lfdecentralizedtrust.splice.environment.{
   PackageVersionSupport,
@@ -31,17 +44,20 @@ import org.lfdecentralizedtrust.splice.environment.{
 import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport.FeatureSupport
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyTransactionType
 import org.lfdecentralizedtrust.splice.store.{Limit, StoreTestBase}
-import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
+import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.{ContractState, QueryResult}
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.ReconcileVoteDelegationTrigger.{
   Delegation,
   Plan,
+  isOffboarded,
   plan,
   validateVoterParty,
 }
-import org.lfdecentralizedtrust.splice.sv.store.{SvStore, SvSvStore}
+import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvStore, SvSvStore}
+import org.lfdecentralizedtrust.splice.util.ContractWithState
 import org.slf4j.event.Level
 
 import java.time.Instant
+import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
 
@@ -79,11 +95,30 @@ class ReconcileVoteDelegationTriggerTest extends StoreTestBase {
       voterParty: Option[PartyId],
       delegations: Seq[Delegation],
       canUsePackage: Set[PartyId],
+      svOffboarded: Boolean = false,
   ) {
     private val svStore = mock[SvSvStore]
     when(svStore.key).thenReturn(SvStore.Key(svParty, dsoParty))
     when(svStore.listVoteDelegationsWithOffset(any[Limit])(anyTraceContext))
       .thenReturn(Future.successful(QueryResult(1L, delegations)))
+
+    private val dsoStore = mock[SvDsoStore]
+    when(dsoStore.lookupDsoRulesWithState()(anyTraceContext)).thenReturn(
+      Future.successful(
+        Some(
+          ContractWithState(
+            contract(
+              DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID,
+              new DsoRules.ContractId(nextCid()),
+              if (svOffboarded)
+                dsoRules(svs = Seq(otherSvParty -> "other"), offboardedSvs = Seq(svParty -> "sv"))
+              else dsoRules(svs = Seq(svParty -> "sv", otherSvParty -> "other")),
+            ),
+            ContractState.Assigned(dummyDomain),
+          )
+        )
+      )
+    )
 
     private val packageVersionSupport = mock[PackageVersionSupport]
     when(
@@ -122,6 +157,7 @@ class ReconcileVoteDelegationTriggerTest extends StoreTestBase {
         NoOpMetricsFactory,
       ),
       svStore,
+      dsoStore,
       ledger.connection,
       participantAdminConnection,
       packageVersionSupport,
@@ -207,6 +243,32 @@ class ReconcileVoteDelegationTriggerTest extends StoreTestBase {
       run.outcome shouldBe Some(TaskNoop)
       run.submitted shouldBe empty
     }
+
+    "archive every delegation of an offboarded SV, also the one to the configured voter party" in {
+      val toA = delegation(voterA, 1)
+      val toB = delegation(voterB, 2)
+      val run = new TriggerRun(
+        voterParty = Some(voterA),
+        delegations = Seq(toA, toB),
+        canUsePackage = Set(dsoParty, svParty, voterA, voterB),
+        svOffboarded = true,
+      )
+      run.outcome should matchPattern { case Some(_: TaskSuccess) => }
+      run.submitted shouldBe Seq(archive(toA) ++ archive(toB))
+    }
+
+    "not create a delegation for an offboarded SV" in {
+      def runFor(svOffboarded: Boolean) = new TriggerRun(
+        voterParty = Some(voterA),
+        delegations = Seq.empty,
+        canUsePackage = Set(dsoParty, svParty, voterA),
+        svOffboarded = svOffboarded,
+      )
+      runFor(svOffboarded = false).submitted shouldBe Seq(create(voterA))
+      val run = runFor(svOffboarded = true)
+      run.outcome shouldBe None
+      run.submitted shouldBe empty
+    }
   }
 
   "validateVoterParty" should {
@@ -276,5 +338,92 @@ class ReconcileVoteDelegationTriggerTest extends StoreTestBase {
       plan(Some(voterA), svParty, dsoParty, Seq(otherSvToA, toA)) shouldBe Plan(Seq.empty, None)
       plan(None, svParty, dsoParty, Seq(otherSvToA, toA)) shouldBe Plan(Seq(toA), None)
     }
+  }
+
+  "isOffboarded" should {
+    "be false for an SV" in {
+      isOffboarded(
+        svParty,
+        dsoRules(svs = Seq(svParty -> "sv", otherSvParty -> "other")),
+      ) shouldBe false
+    }
+
+    "be false for a party that has not been onboarded yet" in {
+      isOffboarded(svParty, dsoRules(svs = Seq(otherSvParty -> "other"))) shouldBe false
+    }
+
+    "be true for an offboarded SV" in {
+      isOffboarded(
+        svParty,
+        dsoRules(svs = Seq(otherSvParty -> "other"), offboardedSvs = Seq(svParty -> "sv")),
+      ) shouldBe true
+    }
+
+    "be false for an SV that is listed as offboarded as well" in {
+      isOffboarded(
+        svParty,
+        dsoRules(
+          svs = Seq(svParty -> "sv", otherSvParty -> "other"),
+          offboardedSvs = Seq(svParty -> "sv"),
+        ),
+      ) shouldBe false
+    }
+
+    "be false for the new party of an SV onboarded again under the same name" in {
+      val newSvParty = providerParty(3)
+      val rules = dsoRules(
+        svs = Seq(newSvParty -> "sv", otherSvParty -> "other"),
+        offboardedSvs = Seq(svParty -> "sv"),
+      )
+      isOffboarded(svParty, rules) shouldBe true
+      isOffboarded(newSvParty, rules) shouldBe false
+    }
+  }
+
+  private def dsoRules(
+      svs: Seq[(PartyId, String)],
+      offboardedSvs: Seq[(PartyId, String)] = Seq.empty,
+  ): DsoRules = {
+    val participantId = "PAR::participant::namespace"
+    val synchronizerId = "synchronizer::namespace"
+    new DsoRules(
+      dsoParty.toProtoPrimitive,
+      1L,
+      svs
+        .map { case (sv, name) =>
+          sv.toProtoPrimitive -> new SvInfo(name, new Round(0L), 1L, participantId)
+        }
+        .toMap
+        .asJava,
+      offboardedSvs
+        .map { case (sv, name) =>
+          sv.toProtoPrimitive -> new OffboardedSvInfo(name, participantId)
+        }
+        .toMap
+        .asJava,
+      otherSvParty.toProtoPrimitive,
+      new DsoRulesConfig(
+        1,
+        1,
+        new RelTime(1),
+        new RelTime(1),
+        new RelTime(1),
+        new RelTime(1),
+        new RelTime(1),
+        new SynchronizerNodeConfigLimits(new CometBftConfigLimits(1, 1, 1, 1, 1)),
+        1,
+        new DsoDecentralizedSynchronizerConfig(
+          Collections.emptyMap(),
+          synchronizerId,
+          synchronizerId,
+        ),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+      ),
+      Collections.emptyMap(),
+      true,
+    )
   }
 }

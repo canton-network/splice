@@ -6,6 +6,9 @@ import com.digitalasset.canton.config.CantonRequireTypes.InstanceName
 import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules_OffboardSv
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_OffboardSv
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.votedelegation.VoteDelegation
 import org.lfdecentralizedtrust.splice.config.{ConfigTransforms, SpliceConfig}
 import org.lfdecentralizedtrust.splice.environment.DarResources
@@ -14,6 +17,8 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   IntegrationTest,
   SpliceTestConsoleEnvironment,
 }
+import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SvNamespaceMembershipTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.singlesv.offboarding.SvOffboardingPartyToParticipantProposalTrigger
 import org.slf4j.event.Level
 
 import scala.concurrent.duration.DurationInt
@@ -164,6 +169,115 @@ class VoteDelegationIntegrationTest extends IntegrationTest {
     }
   }
 
+  // This test case must stay the last one of the suite: it offboards sv4, which any test case after
+  // it would need as an SV.
+  // The other SVs do not remove sv4's sequencer here, as tests pause the triggers that do by default.
+  // Outside of tests, sv4 can only archive the delegation until they have removed it.
+  "the SV app archives the delegation of its votes once its SV is offboarded" in { implicit env =>
+    val sv4Party = runningSv4().getDsoInfo().svParty
+    val sv4WithB = svb(sv4WithVoterB)
+
+    val (voterB, _) = actAndCheck(
+      "Voter party B is hosted on bob's validator node, which has vetted splice-dso-governance", {
+        bobValidatorBackend.participantClient.upload_dar_unless_exists(dsoGovernanceDarPath)
+        allocatePartyOnBob(voterBHint)
+      },
+    )(
+      "sv4's participant sees voter party B hosted",
+      voterB =>
+        sv4Backend.participantClientWithAdminToken.topology.party_to_participant_mappings
+          .list(
+            synchronizerId = decentralizedSynchronizerId,
+            filterParty = voterB.filterString,
+          ) should not be empty,
+    )
+
+    loggerFactory.assertLogsSeq(
+      SuppressionRule.LoggerNameContains("ReconcileVoteDelegationTrigger") &&
+        SuppressionRule.LevelAndAbove(Level.WARN)
+    )(
+      actAndCheck(timeUntilSuccess = 1.minute)(
+        "Restart sv4 with voter party B", {
+          runningSv4().stop()
+          sv4WithB.startSync()
+        },
+      )(
+        "sv4 delegates its votes to voter party B",
+        _ => voterPartiesOfDelegations(sv4Party) shouldBe Seq(voterB),
+      ),
+      // until sv4 sees bob's participant vet splice-dso-governance, if it has only just vetted it
+      entries => forAll(entries)(_.message should include(voterB.toProtoPrimitive)),
+    )
+
+    clue("Pause sv4's own automation for its removal from the topology") {
+      // A proposal of sv4 sequenced after the other SVs have removed it from the decentralized
+      // namespace is reported by Canton as TOPOLOGY_UNAUTHORIZED_TRANSACTION. The other SVs remove
+      // sv4 on their own.
+      Seq(
+        sv4WithB.dsoAutomation.trigger[SvNamespaceMembershipTrigger],
+        sv4WithB.dsoAutomation.trigger[SvOffboardingPartyToParticipantProposalTrigger],
+      ).foreach(_.pause().futureValue)
+    }
+
+    val offboardingDescription = "offboard sv4"
+    val (_, voteRequest) = actAndCheck(
+      "sv1 requests a vote on offboarding sv4",
+      sv1Backend.createVoteRequest(
+        sv1Backend.getDsoInfo().svParty.toProtoPrimitive,
+        new ARC_DsoRules(
+          new SRARC_OffboardSv(new DsoRules_OffboardSv(sv4Party.toProtoPrimitive))
+        ),
+        "url",
+        offboardingDescription,
+        sv1Backend.getDsoInfo().dsoRules.payload.config.voteRequestTimeout,
+        None,
+      ),
+    )(
+      "the vote request has been created",
+      _ =>
+        sv1Backend
+          .listVoteRequests()
+          .filter(_.payload.reason.body == offboardingDescription)
+          .loneElement,
+    )
+
+    actAndCheck(timeUntilSuccess = 1.minute)(
+      // The vote is decided before it expires only once all SVs have voted.
+      "sv2, sv3 and sv4 accept the vote",
+      Seq(sv2Backend, sv3Backend, sv4WithB).foreach { sv =>
+        eventuallySucceeds() {
+          sv.castVote(voteRequest.contractId, true, "url", "accept")
+        }
+      },
+    )(
+      "sv4 is offboarded, and archives its delegation although its voter party is still configured",
+      _ => {
+        sv1Backend.getDsoInfo().dsoRules.payload.offboardedSvs.keySet() should contain(
+          sv4Party.toProtoPrimitive
+        )
+        voterPartiesOfDelegations(sv4Party) shouldBe empty
+      },
+    )
+
+    sv4WithB.stop()
+
+    clue("The other SVs remove sv4 from the decentralized namespace") {
+      // So that this is done before the suite ends and its topology is reset, as
+      // SvStateManagementIntegrationTest waits for it
+      eventually(timeUntilSuccess = 1.minute) {
+        sv1Backend.participantClient.topology.decentralized_namespaces
+          .list(
+            store = TopologyStoreId.Synchronizer(decentralizedSynchronizerId),
+            filterNamespace = dsoParty.uid.namespace.toProtoPrimitive,
+          )
+          .loneElement
+          .item
+          .owners
+          .forgetNE should have size 3
+      }
+    }
+  }
+
   /** The voter parties of the active delegations of the given SV, as its participant sees them. */
   protected def voterPartiesOfDelegations(svParty: PartyId)(implicit
       env: SpliceTestConsoleEnvironment
@@ -211,4 +325,8 @@ class VoteDelegationIntegrationTest extends IntegrationTest {
       participant.topology.synchronisation.await_idle()
     }
   }
+
+  /** The one running SV app instance of sv4, with or without a voter party. */
+  private def runningSv4()(implicit env: SpliceTestConsoleEnvironment) =
+    Seq(sv4Backend, svb(sv4WithVoterA), svb(sv4WithVoterB)).filter(_.is_running).loneElement
 }
