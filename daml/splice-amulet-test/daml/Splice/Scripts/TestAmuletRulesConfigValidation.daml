@@ -56,6 +56,26 @@ testAmuletRulesConfigValidation = do
   validRewardConfig (rewardConfig with batchSize = 1) === False
   validRewardConfig (rewardConfig with batchSize = 0) === False
 
+  -- the credential registry needs a non-negative free period and a positive yearly price, when set
+  let currentConfig = amuletRules.configSchedule.initialValue
+      withRegistry freePeriod extensionUsdPerYear = currentConfig with
+        credentialRegistryConfig = Some CredentialRegistryConfig with freePeriod; extensionUsdPerYear
+  submitMustFail (actAs app.dso <> readAs app.dso) $
+    exerciseCmd amuletRulesCid AmuletRules_SetConfig with
+      newConfig = withRegistry (Some (days (-1))) None
+      baseConfig = currentConfig
+  submitMustFail (actAs app.dso <> readAs app.dso) $
+    exerciseCmd amuletRulesCid AmuletRules_SetConfig with
+      newConfig = withRegistry None (Some 0.0)
+      baseConfig = currentConfig
+  submit (actAs app.dso <> readAs app.dso) $
+    exerciseCmd amuletRulesCid AmuletRules_SetConfig with
+      newConfig = withRegistry (Some (days 0)) None
+      baseConfig = currentConfig
+  [(_, amuletRules)] <- query @AmuletRules app.dso
+  amuletRules.configSchedule.initialValue.credentialRegistryConfig ===
+    Some CredentialRegistryConfig with freePeriod = Some (days 0); extensionUsdPerYear = None
+
   pure ()
 
 
