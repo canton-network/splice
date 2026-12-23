@@ -4,7 +4,7 @@ import { useForm } from '@tanstack/react-form';
 import { retryOnRateLimit } from '@canton-network/splice-common-frontend';
 import { z } from 'zod';
 import { useSvAdminClient } from '../../contexts/SvAdminServiceContext';
-import { useMutation, UseMutationResult } from '@tanstack/react-query';
+import { useMutation, UseMutationResult, useQueryClient } from '@tanstack/react-query';
 import { isValidUrl } from '../../utils/validations';
 import { ContractId } from '@daml/types';
 import { VoteRequest } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
@@ -34,6 +34,7 @@ interface ProposalVoteFormProps {
 export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
   const { voteRequestContractId, currentSvPartyId, votes, onSubmissionStart } = props;
   const { castVote } = useSvAdminClient();
+  const queryClient = useQueryClient();
   const yourVote = votes.find(vote => vote.sv === currentSvPartyId);
 
   const castVoteMutation: UseMutationResult<void, Error, CastVoteArgs> = useMutation({
@@ -42,6 +43,9 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
       return castVote(voteRequestContractId, accepted, url, reason);
     },
     onMutate: () => onSubmissionStart?.(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['listDsoRulesVoteRequests'] });
+    },
     retry: retryOnRateLimit,
   });
 
@@ -73,7 +77,7 @@ export const ProposalVoteForm: React.FC<ProposalVoteFormProps> = props => {
       >
         {castVoteMutation.isSuccess && (
           <Alert severity="success" data-testid="vote-submission-success">
-            Vote successfully updated!
+            Vote submitted successfully.
           </Alert>
         )}
 
