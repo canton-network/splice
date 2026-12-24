@@ -4,26 +4,21 @@ package org.lfdecentralizedtrust.splice.scan.admin.http
 
 import com.daml.ledger.javaapi.data.Identifier
 import com.daml.ledger.javaapi.data.codegen.ContractId
-import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.{ErrorLoggingContext, NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
 import io.opentelemetry.api.trace.Tracer
 import org.lfdecentralizedtrust.splice.codegen.java.splice
-import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
   metadatav1,
   transferinstructionv1,
   transferinstructionv2,
 }
-import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyconfigstate.ExternalPartyConfigState
 import org.lfdecentralizedtrust.splice.scan.store.ScanStore
 import org.lfdecentralizedtrust.splice.scan.util
-import org.lfdecentralizedtrust.splice.store.{ChoiceContextContractFetcher, MiningRoundsStore}
+import org.lfdecentralizedtrust.splice.store.ChoiceContextContractFetcher
 import org.lfdecentralizedtrust.splice.util.{
-  AmuletConfigSchedule,
-  AssignedContract,
   Contract,
   ContractWithState,
   DarResourcesUtil,
@@ -76,41 +71,41 @@ class HttpTokenStandardTransferInstructionHandler(
                 .asRuntimeException()
             )
         }
-        choiceContextBuilder <- getAmuletRulesTransferContextV1(
-          body.excludeDebugFields.getOrElse(false)
-        )
-        dsoRules <- store.getDsoRules()
         optDedicatedSynchronizer <- lookupTrafficPurchaseRegistration(
           transferInstr.transfer.receiver,
           transferInstr.transfer.meta,
         )
-        result <- buildTransferFactory(
+        factory <- buildTransferFactory[
+          v1.definitions.DisclosedContract,
+          v1.definitions.ChoiceContext,
+          V1ChoiceContextBuilder,
+        ](
           PartyId.tryFromProtoPrimitive(transferInstr.transfer.sender),
           PartyId.tryFromProtoPrimitive(transferInstr.transfer.receiver),
-          body.excludeDebugFields.getOrElse(false),
-        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules) => {
-          val isSelfTransfer = transferInstr.transfer.receiver == transferInstr.transfer.sender
-          val kind =
-            if (isSelfTransfer) v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
-            else if (optTransferPreapproval.isDefined)
-              v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Direct
-            else v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Offer
-          v1.Resource.GetTransferFactoryResponseOK(
-            v1.definitions.TransferFactoryWithChoiceContext(
-              externalPartyAmuletRules.contractId.contractId,
-              kind,
-              choiceContext = choiceContextBuilder
-                .addOptionalContracts(
-                  "transfer-preapproval" -> optTransferPreapproval,
-                  TokenStandardMetadata.dedicatedSynchronizerContextKey -> optDedicatedSynchronizer,
-                )
-                .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
-                .disclose(externalPartyAmuletRules.contract)
-                .build(),
-            )
+          transferInstr.transfer.receiver == transferInstr.transfer.sender,
+          optDedicatedSynchronizer,
+          new V1ChoiceContextBuilder(
+            _,
+            body.excludeDebugFields.getOrElse(false),
+          ),
+        )
+      } yield {
+        val kind = factory.kind match {
+          case TransferFactoryKind.Self =>
+            v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
+          case TransferFactoryKind.Direct =>
+            v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Direct
+          case TransferFactoryKind.Offer =>
+            v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Offer
+        }
+        v1.Resource.GetTransferFactoryResponseOK(
+          v1.definitions.TransferFactoryWithChoiceContext(
+            factory.factoryId,
+            kind,
+            choiceContext = factory.choiceContext,
           )
-        })
-      } yield result
+        )
+      }
     }
   }
 
@@ -190,45 +185,45 @@ class HttpTokenStandardTransferInstructionHandler(
                 .asRuntimeException()
             )
         }
-        choiceContextBuilder <- getAmuletRulesTransferContextV2(
-          body.excludeDebugFields.getOrElse(false)
-        )
-        dsoRules <- store.getDsoRules()
         optDedicatedSynchronizer <- lookupTrafficPurchaseRegistration(
           TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver),
           transferInstr.transfer.meta,
         )
-        result <- buildTransferFactory(
+        factory <- buildTransferFactory[
+          v2.definitions.DisclosedContract,
+          v2.definitions.ChoiceContext,
+          V2ChoiceContextBuilder,
+        ](
           PartyId.tryFromProtoPrimitive(
             TokenStandardAccount.tryGetRegularAccountOwner(transferInstr.transfer.sender)
           ),
           PartyId.tryFromProtoPrimitive(
             TokenStandardAccount.accountOwnerForV1(transferInstr.transfer.receiver)
           ),
-          body.excludeDebugFields.getOrElse(false),
-        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules) => {
-          val isSelfTransfer = transferInstr.transfer.receiver == transferInstr.transfer.sender
-          val kind =
-            if (isSelfTransfer) v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
-            else if (optTransferPreapproval.isDefined)
-              v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Direct
-            else v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Offer
-          v2.Resource.GetTransferFactoryResponseOK(
-            v2.definitions.TransferFactoryWithChoiceContext(
-              externalPartyAmuletRules.contractId.contractId,
-              kind,
-              choiceContext = choiceContextBuilder
-                .addOptionalContracts(
-                  "transfer-preapproval" -> optTransferPreapproval,
-                  TokenStandardMetadata.dedicatedSynchronizerContextKey -> optDedicatedSynchronizer,
-                )
-                .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
-                .disclose(externalPartyAmuletRules.contract)
-                .build(),
-            )
+          transferInstr.transfer.receiver == transferInstr.transfer.sender,
+          optDedicatedSynchronizer,
+          new V2ChoiceContextBuilder(
+            _,
+            body.excludeDebugFields.getOrElse(false),
+          ),
+        )
+      } yield {
+        val kind = factory.kind match {
+          case TransferFactoryKind.Self =>
+            v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
+          case TransferFactoryKind.Direct =>
+            v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Direct
+          case TransferFactoryKind.Offer =>
+            v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Offer
+        }
+        v2.Resource.GetTransferFactoryResponseOK(
+          v2.definitions.TransferFactoryWithChoiceContext(
+            factory.factoryId,
+            kind,
+            choiceContext = factory.choiceContext,
           )
-        })
-      } yield result
+        )
+      }
     }
   }
   override def getTransferInstructionAcceptContext(
@@ -311,32 +306,43 @@ class HttpTokenStandardTransferInstructionHandler(
       case Some(synchronizerId) => store.lookupDedicatedSynchronizer(synchronizerId)
     }
 
-  private def buildTransferFactory[FactoryResponse](
+  /** The transfer factory and its choice context for a transfer from `sender`
+    * to `receiver`. `isSelfTransfer` decides the `Self` kind; the API
+    * versions read different payload types to compare sender and receiver.
+    */
+  private def buildTransferFactory[
+      DisclosedContract,
+      ChoiceContext,
+      Builder <: util.ChoiceContextBuilder[
+        DisclosedContract,
+        ChoiceContext,
+        Builder,
+      ],
+  ](
       sender: PartyId,
       receiver: PartyId,
-      excludeDebugFields: Boolean,
-  )(
-      build: (
-          Option[ContractWithState[
-            splice.amuletrules.TransferPreapproval.ContractId,
-            splice.amuletrules.TransferPreapproval,
-          ]],
-          Option[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]],
-          ContractWithState[
-            splice.externalpartyamuletrules.ExternalPartyAmuletRules.ContractId,
-            splice.externalpartyamuletrules.ExternalPartyAmuletRules,
-          ],
-      ) => FactoryResponse
+      isSelfTransfer: Boolean,
+      optDedicatedSynchronizer: Option[ContractWithState[
+        splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer.ContractId,
+        splice.amulet.dedicatedsynchronizer.DedicatedSynchronizer,
+      ]],
+      newBuilder: String => Builder,
   )(implicit
       tc: TraceContext
-  ): Future[FactoryResponse] = {
+  ): Future[TransferFactoryWithContext[ChoiceContext]] = {
     for {
-      _ <- getAmuletRulesTransferContextV1(excludeDebugFields)
+      (choiceContextBuilder, _) <- util.ChoiceContextBuilder
+        .getAmuletRulesTransferContext[
+          DisclosedContract,
+          ChoiceContext,
+          Builder,
+        ](store, clock, newBuilder)
+      dsoRules <- store.getDsoRules()
       externalPartyAmuletRules <- store.getExternalPartyAmuletRules()
       // pre-approval and featured app rights are only provided if they exist and are required
-      isSelfTransfer = receiver == sender
       optTransferPreapproval <-
-        if (isSelfTransfer) Future.successful(None) // no pre-approval required for self-transfers
+        // no pre-approval needed when sender and receiver are the same party
+        if (receiver == sender) Future.successful(None)
         else
           store.lookupTransferPreapprovalByParty(receiver)
       optFeaturedAppRight <- optTransferPreapproval match {
@@ -346,81 +352,21 @@ class HttpTokenStandardTransferInstructionHandler(
             PartyId.tryFromProtoPrimitive(preapproval.payload.provider)
           )
       }
-    } yield build(
-      optTransferPreapproval,
-      optFeaturedAppRight,
-      externalPartyAmuletRules,
+    } yield TransferFactoryWithContext(
+      factoryId = externalPartyAmuletRules.contractId.contractId,
+      kind =
+        if (isSelfTransfer) TransferFactoryKind.Self
+        else if (optTransferPreapproval.isDefined) TransferFactoryKind.Direct
+        else TransferFactoryKind.Offer,
+      choiceContext = choiceContextBuilder
+        .addOptionalContracts(
+          "transfer-preapproval" -> optTransferPreapproval,
+          TokenStandardMetadata.dedicatedSynchronizerContextKey -> optDedicatedSynchronizer,
+        )
+        .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
+        .disclose(externalPartyAmuletRules.contract)
+        .build(),
     )
-
-  }
-
-  private def getAmuletRulesTransferContextV1(excludeDebugFields: Boolean)(implicit
-      tc: TraceContext
-  ): Future[V1ChoiceContextBuilder] = {
-    val now = clock.now
-    getAmuletRulesTransferContext(now) {
-      (amuletRules, newestOpenRound, externalPartyConfigStateO) =>
-        val choiceContextBuilder = new V1ChoiceContextBuilder(
-          AmuletConfigSchedule(amuletRules.payload.configSchedule)
-            .getConfigAsOf(now)
-            .decentralizedSynchronizer
-            .activeSynchronizer,
-          excludeDebugFields,
-        )
-        choiceContextBuilder
-          .addContracts(
-            "amulet-rules" -> amuletRules,
-            "open-round" -> newestOpenRound.contract,
-          )
-          .addOptionalContract("external-party-config-state" -> externalPartyConfigStateO)
-    }
-  }
-
-  private def getAmuletRulesTransferContextV2(excludeDebugFields: Boolean)(implicit
-      tc: TraceContext
-  ): Future[V2ChoiceContextBuilder] = {
-    val now = clock.now
-    getAmuletRulesTransferContext(now) {
-      (amuletRules, newestOpenRound, externalPartyConfigStateO) =>
-        val choiceContextBuilder = new V2ChoiceContextBuilder(
-          AmuletConfigSchedule(amuletRules.payload.configSchedule)
-            .getConfigAsOf(now)
-            .decentralizedSynchronizer
-            .activeSynchronizer,
-          excludeDebugFields,
-        )
-        choiceContextBuilder
-          .addContracts(
-            "amulet-rules" -> amuletRules,
-            "open-round" -> newestOpenRound.contract,
-          )
-          .addOptionalContract("external-party-config-state" -> externalPartyConfigStateO)
-    }
-  }
-
-  private def getAmuletRulesTransferContext[CB](now: CantonTimestamp)(
-      build: (
-          Contract[splice.amuletrules.AmuletRules.ContractId, splice.amuletrules.AmuletRules],
-          MiningRoundsStore.OpenMiningRound[AssignedContract],
-          Option[Contract[ExternalPartyConfigState.ContractId, ExternalPartyConfigState]],
-      ) => CB
-  )(implicit
-      tc: TraceContext
-  ): Future[CB] = {
-    for {
-      amuletRules <- store.getAmuletRules()
-      newestOpenRound <- store
-        .lookupLatestUsableOpenMiningRound(now)
-        .map(
-          _.getOrElse(
-            throw io.grpc.Status.NOT_FOUND
-              .withDescription(s"No open usable OpenMiningRound found.")
-              .asRuntimeException()
-          )
-        )
-      // TODO(#4950) Don't include amulet rules and newest open round when informees all have vetted the newest version.
-      externalPartyConfigStateO <- store.lookupLatestExternalPartyConfigState()
-    } yield build(amuletRules, newestOpenRound, externalPartyConfigStateO)
   }
 
   /** Generic method to fetch choice contexts for all choices on a transfer instruction */
@@ -574,6 +520,35 @@ class HttpTokenStandardTransferInstructionHandler(
 }
 
 object HttpTokenStandardTransferInstructionHandler {
+
+  /** How a transfer through the transfer factory executes, independent of the
+    * token standard API version.
+    */
+  private[http] sealed trait TransferFactoryKind
+
+  private[http] object TransferFactoryKind {
+
+    /** The sender transfers to itself. */
+    case object Self extends TransferFactoryKind
+
+    /** The receiver's transfer pre-approval accepts the transfer directly. */
+    case object Direct extends TransferFactoryKind
+
+    /** The transfer is offered to the receiver, who must accept it. */
+    case object Offer extends TransferFactoryKind
+  }
+
+  /** The transfer factory's id and kind, with the API version's choice
+    * context.
+    *
+    * @param factoryId the contract id of the external party amulet rules,
+    *   which implement the transfer factory
+    */
+  private[http] final case class TransferFactoryWithContext[ChoiceContext](
+      factoryId: String,
+      kind: TransferFactoryKind,
+      choiceContext: ChoiceContext,
+  )
 
   final class V1ChoiceContextBuilder(activeSynchronizerId: String, excludeDebugFields: Boolean)(
       implicit elc: ErrorLoggingContext
