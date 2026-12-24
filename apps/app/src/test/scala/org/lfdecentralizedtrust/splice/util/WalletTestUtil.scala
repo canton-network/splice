@@ -27,6 +27,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
 }
 import org.lfdecentralizedtrust.splice.scan.dso.DsoAnsResolver
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractState
+import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.util.WalletTestUtil.{DynamicUserRefs, StaticUserRefs}
 import org.lfdecentralizedtrust.splice.wallet.admin.api.client.commands.HttpWalletAppClient
 import org.lfdecentralizedtrust.splice.wallet.store.TxLogEntry
@@ -1095,6 +1096,17 @@ trait WalletTestUtil extends TestCommon with AnsTestUtil {
         .setScale(10, BigDecimal.RoundingMode.HALF_EVEN)
 
       appRewardBalance -> validatorRewardBalance
+    }
+
+  def waitForSv1UnclaimedRewards(amount: BigDecimal)(implicit
+      env: SpliceTestConsoleEnvironment
+  ): Unit =
+    eventually() {
+      sv1Backend.appState.dsoStore
+        .listUnclaimedRewards(PageLimit.tryCreate(100))
+        .futureValue
+        .map(reward => BigDecimal(reward.payload.amount))
+        .sum should be >= amount
     }
 
   /** Directly creates a new unclaimed reward. */
