@@ -51,7 +51,7 @@ class DbScanRewardsReferenceStoreTest
 
   "DbScanRewardsReferenceStore" should {
 
-    "lookupFeaturedAppRightsAsOf returns correct contracts" in {
+    "lookupValidFeaturedAppRightsAsOf returns correct contracts" in {
       val store = mkStore()
       val far1 = featuredAppRight(userParty(1))
         .copy(createdAt = CantonTimestamp.ofEpochSecond(100).toInstant)
@@ -77,20 +77,37 @@ class DbScanRewardsReferenceStoreTest
           store.multiDomainAcsStore
         )
 
-        resultAt50 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(50))
+        resultAt50 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(50))
         _ = resultAt50 shouldBe empty
 
-        resultAt100 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(100))
+        resultAt100 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(100))
         _ = resultAt100.map(_.contract) shouldBe Seq(far1)
 
-        resultAt250 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(250))
+        resultAt250 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(250))
         _ = resultAt250.map(_.contract).toSet shouldBe Set(far1, far2)
 
-        resultAt300 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(300))
+        resultAt300 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(300))
         _ = resultAt300.map(_.contract).toSet shouldBe Set(far2, far3)
 
-        resultAt400 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(400))
+        resultAt400 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(400))
         _ = resultAt400.map(_.contract) shouldBe Seq(far2)
+      } yield succeed
+    }
+
+    "lookupValidFeaturedAppRightsAsOf ignores suspended rights" in {
+      val store = mkStore()
+      val far = featuredAppRight(userParty(1))
+      val suspendedFar =
+        featuredAppRight(userParty(2), underlockPermanentAt = Some(ts(1000).toInstant))
+      // No switch-over is set: the suspension on the right is what counts
+      val rules = dsoRules(svs = Map.empty).copy(createdAt = ts(100).toInstant)
+      for {
+        _ <- initWithAcs()(store.multiDomainAcsStore)
+        _ <- sync1.create(rules, recordTime = ts(100).toInstant)(store.multiDomainAcsStore)
+        _ <- createFeaturedAppRight(store, far, ts(100))
+        _ <- createFeaturedAppRight(store, suspendedFar, ts(100))
+        result <- store.lookupValidFeaturedAppRightsAsOf(ts(100))
+        _ = result.map(_.contract.contractId) shouldBe Seq(far.contractId)
       } yield succeed
     }
 
@@ -1339,6 +1356,7 @@ class DbScanRewardsReferenceStoreTest
           newSynchronizerId,
           newSynchronizerId,
         ),
+        Optional.empty(),
         Optional.empty(),
         Optional.empty(),
         Optional.empty(),

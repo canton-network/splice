@@ -70,7 +70,7 @@ abstract class ExpiryWithMinimalVettedPackagesIntegrationTestBase
 
   protected val enablePersistedUnavailableParties: Boolean
 
-  override def environmentDefinition: SpliceEnvironmentDefinition =
+  override def environmentDefinition: EnvironmentDefinition =
     EnvironmentDefinition
       .simpleTopology1Sv(this.getClass.getSimpleName)
       .withNoVettedPackages(implicit env => env.validators.local.map(_.participantClient))

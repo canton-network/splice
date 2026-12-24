@@ -1,0 +1,34 @@
+-- Copyright © Splice contributors
+
+-- | Code for managing governance locks, e.g., automatic underlocking enforcement.
+module Splice.DSO.GovernanceLockManagement where
+
+import DA.Optional (fromOptional)
+import DA.Time
+
+import Splice.Util
+
+data GovernanceLockManagementConfig = GovernanceLockManagementConfig with
+    featuredAppBasicLockThreshold : Optional Decimal
+      -- ^ Amount of amulet a basic featured app must keep locked to retain its right. Default: 5M.
+    featuredAppAssetMovingLockThreshold : Optional Decimal
+      -- ^ Amount of amulet a featured asset mover must keep locked to retain its right. Default: 5M.
+    featuredAppAssetLockThreshold : Optional Decimal
+      -- ^ Amount of amulet a featured asset must keep locked to retain its right. Default: 25M.
+    featuredAppUnderlockGracePeriod : Optional RelTime
+      -- ^ How long an underlocked provider has to cure before its right becomes archivable.
+      --   Default: 7 days.
+  deriving (Eq, Show, Serializable)
+
+instance Patchable GovernanceLockManagementConfig where
+  patch new base current = GovernanceLockManagementConfig with
+    featuredAppBasicLockThreshold = patch new.featuredAppBasicLockThreshold base.featuredAppBasicLockThreshold current.featuredAppBasicLockThreshold
+    featuredAppAssetMovingLockThreshold = patch new.featuredAppAssetMovingLockThreshold base.featuredAppAssetMovingLockThreshold current.featuredAppAssetMovingLockThreshold
+    featuredAppAssetLockThreshold = patch new.featuredAppAssetLockThreshold base.featuredAppAssetLockThreshold current.featuredAppAssetLockThreshold
+    featuredAppUnderlockGracePeriod = patch new.featuredAppUnderlockGracePeriod base.featuredAppUnderlockGracePeriod current.featuredAppUnderlockGracePeriod
+
+getGovernanceLockManagementConfigValue : a -> (GovernanceLockManagementConfig -> Optional a) -> Optional GovernanceLockManagementConfig -> a
+getGovernanceLockManagementConfigValue defaultValue getValue config = fromOptional defaultValue $ config >>= getValue
+
+governanceLockFeaturedAppUnderlockGracePeriod : Optional GovernanceLockManagementConfig -> RelTime
+governanceLockFeaturedAppUnderlockGracePeriod = getGovernanceLockManagementConfigValue (days 7) (.featuredAppUnderlockGracePeriod)
