@@ -465,6 +465,7 @@ abstract class StoreTestBase
       version: DarResource = DarResources.amulet_current,
       dso: PartyId = dsoParty,
       holders: Seq[PartyId] = Seq.empty,
+      lockExpiresAt: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS),
   ) = {
     val templateId = new Identifier(
       version.packageId,
@@ -476,7 +477,7 @@ abstract class StoreTestBase
       amuletTemplate,
       new expiryCodegen.TimeLock(
         holders.map(_.toProtoPrimitive).asJava,
-        Instant.now().truncatedTo(ChronoUnit.MICROS),
+        lockExpiresAt,
         None.toJava,
       ),
     )
