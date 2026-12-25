@@ -27,6 +27,9 @@
     - The deprecated `/v0/dso` endpoint has been removed. Use `/v1/dso` instead, and `/v0/sv-info`
       for the `sv_user` and `sv_party_id` fields.
 
+    - `GET /v0/featured-apps` (`listFeaturedAppRights`) is now paginated, using the optional query parameters
+      `after` and `limit` and the optional response field `next_page_token`.
+
   - Validator App
 
     - The deprecated `/v0/scan-proxy/dso` endpoint has been removed. Use `/v1/scan-proxy/dso` instead.
@@ -52,6 +55,11 @@
 
       - The deprecated Validator App `/v0/scan-proxy/dso` endpoint has been removed. Use
         `/v1/scan-proxy/dso` instead.
+
+      - The Scan console command `listFeaturedAppRights()` now returns a single page
+        (a `ResultsPage`) and takes the optional parameters `after` and `limit`.
+        To get all featured app rights, call it again with the
+        `nextPageToken` of the previous page as `after` until `nextPageToken` is empty.
 
     - Breaking Deployment Changes:
 

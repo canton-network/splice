@@ -924,7 +924,25 @@ paths:
       x-jvm-package: scan
       operationId: "listFeaturedAppRights"
       description: |
-        List every `FeaturedAppRight` registered with the DSO on the ledger.
+        List every `FeaturedAppRight` registered with the DSO on the ledger,
+        paginated and ordered by creation (ascending).
+      parameters:
+        - name: "after"
+          description: |
+            A `next_page_token` from a prior response; if absent, return the first page.
+          in: "query"
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: "limit"
+          description: Maximum number of elements to return, between 1 and 1000.
+            Defaults to 1000, which is also the maximum.
+          in: "query"
+          required: false
+          schema:
+            type: integer
+            format: int32
       responses:
         "200":
           description: ok
@@ -2094,6 +2112,15 @@ components:
           type: array
           items:
             $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/schemas/Contract"
+        next_page_token:
+          type: integer
+          format: int64
+          description: |
+            Only set by `listFeaturedAppRights`; not used by `listFeaturedAppRightsByProvider`.
+            When requesting the next page of results, pass this as URL query parameter `after`.
+            Absent if the page is empty, i.e. there are no further results.
+            Every non-empty page, including the last one, has a token, so keep
+            requesting until a response has no `next_page_token`.
     LookupFeaturedAppRightResponse:
       description: |
         If defined, a contract of Daml template `Splice.Amulet.FeaturedAppRight`.
