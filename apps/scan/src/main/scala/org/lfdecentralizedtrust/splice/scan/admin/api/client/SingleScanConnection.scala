@@ -406,32 +406,6 @@ class SingleScanConnection private[client] (
     )
   }
 
-  override def listFeaturedAppRights()(implicit
-      ec: ExecutionContext,
-      mat: Materializer,
-      tc: TraceContext,
-  ): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
-    def loop(
-        after: Option[Long],
-        acc: Vector[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]],
-    ): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
-      runHttpCmd(config.adminApi.url, HttpScanAppClient.ListFeaturedAppRight(after)).flatMap {
-        page =>
-          page.nextPageToken match {
-            case None => Future.successful(acc ++ page.resultsInPage)
-            case Some(token) if after.exists(token <= _) =>
-              // Fail loudly rather than loop forever against a misbehaving scan.
-              Future.failed(
-                new IllegalStateException(
-                  s"listFeaturedAppRights: next_page_token $token did not advance past after=$after"
-                )
-              )
-            case next => loop(next, acc ++ page.resultsInPage)
-          }
-      }
-    loop(None, Vector.empty)
-  }
-
   override def listDsoSequencers()(implicit
       tc: TraceContext
   ): Future[Seq[HttpScanAppClient.DomainSequencers]] = {
