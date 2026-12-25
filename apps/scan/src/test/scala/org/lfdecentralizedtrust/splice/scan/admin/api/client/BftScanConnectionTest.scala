@@ -50,7 +50,7 @@ import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   RewardAccountingRootHashCannotProvide,
   RewardAccountingRootHashOk,
   RewardAccountingRootHashUndetermined,
-  VotesAvailability,
+  BackfilledStoreAvailability,
 }
 
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftCallExecutor.{
@@ -1149,7 +1149,7 @@ class BftScanConnectionTest
     ): Unit = {
       connections.foreach { connection =>
         when(connection.getVotesAvailability(any[CantonTimestamp])(any[TraceContext]))
-          .thenReturn(Future.successful(VotesAvailability.Available))
+          .thenReturn(Future.successful(BackfilledStoreAvailability.Available))
       }
       when(connections(0).getVotesBefore(any[VotesBackfillCursor], any[Int])(any[TraceContext]))
         .thenReturn(firstPeer)

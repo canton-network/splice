@@ -133,7 +133,12 @@ import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingState
 import org.lfdecentralizedtrust.splice.scan.store.db.DbAppActivityRecordStore.AppAndAssetActivityRecordT
 
 import scala.collection.immutable.SortedMap
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbVotesStore}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbDsoRulesStore,
+  DbScanAppRewardsStore,
+  DbVotesStore,
+}
+import org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStore.DsoRulesBackfillCursor
 import org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStore.VotesBackfillCursor
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.util.{
@@ -173,6 +178,7 @@ class HttpScanHandler(
     eventStore: ScanEventStore,
     historicalVotesStore: HistoricalVotesStore,
     votesStore: DbVotesStore,
+    dsoRulesStore: DbDsoRulesStore,
     bulkStorage: Option[BulkStorageReader],
     scanApiMetrics: ScanHttpApiMetrics,
     dsoAnsResolver: DsoAnsResolver,
@@ -2641,28 +2647,43 @@ class HttpScanHandler(
     }
   }
 
-  /** Whether this Scan holds all vote results before `before`: its own backfilling must be
-    * complete (for the votes before its first ingested one), and its ingestion must have reached
-    * `before` (for the votes after it). The votes are ingested together with the ACS store, so
-    * it is the progress of that store that counts, not the progress of the update history.
-    * Its vote results must also all be converted to [[DbVotesStore.ChoiceResultFormat.Transcode]],
-    * so that all Scans serve them in the same format and agree on them.
+  /** Whether this Scan holds all vote results before `before`, see [[backfilledStoreAvailability]]. Its vote
+    * results must also all be converted to [[DbVotesStore.ChoiceResultFormat.Transcode]], so that all Scans serve
+    * them in the same format and agree on them. Until they are, it answers `ingesting` instead of `available`.
     */
   private def votesAvailability(before: CantonTimestamp)(implicit
       tc: TraceContext
-  ): Future[definitions.VotesAvailability] =
+  ): Future[definitions.BackfilledStoreAvailability] =
     for {
       backfilled <- votesStore.isBackfillingComplete()
       transcoded <- votesStore.isTranscodingComplete()
-    } yield {
-      val acsStore = store.multiDomainAcsStore
-      if (!backfilled) definitions.VotesAvailability.Backfilling
-      else if (
-        transcoded &&
-        acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before)
-      ) definitions.VotesAvailability.Available
-      else definitions.VotesAvailability.Ingesting
+    } yield backfilledStoreAvailability(backfilled, before) match {
+      case definitions.BackfilledStoreAvailability.Available if !transcoded =>
+        definitions.BackfilledStoreAvailability.Ingesting
+      case availability => availability
     }
+
+  /** Whether this Scan holds all DsoRules created before `before`, see [[backfilledStoreAvailability]]. */
+  private def dsoRulesAvailability(before: CantonTimestamp)(implicit
+      tc: TraceContext
+  ): Future[definitions.BackfilledStoreAvailability] =
+    dsoRulesStore.isBackfillingComplete().map(backfilledStoreAvailability(_, before))
+
+  /** Whether this Scan holds all rows of a store that is ingested together with the ACS store and backfilled
+    * separately, before `before`: its own backfilling must be complete (for the rows before its first ingested
+    * one), and its ingestion must have reached `before` (for the rows after it). It is the progress of the
+    * ACS store that counts, not the progress of the update history.
+    */
+  private def backfilledStoreAvailability(
+      backfillingComplete: Boolean,
+      before: CantonTimestamp,
+  ): definitions.BackfilledStoreAvailability = {
+    val acsStore = store.multiDomainAcsStore
+    if (!backfillingComplete) definitions.BackfilledStoreAvailability.Backfilling
+    else if (acsStore.lastIngestedRecordTimes.get(acsStore.synchronizerId).exists(_ >= before))
+      definitions.BackfilledStoreAvailability.Available
+    else definitions.BackfilledStoreAvailability.Ingesting
+  }
 
   override def getVotesBackfillingStatus(
       respond: ScanResource.GetVotesBackfillingStatusResponse.type
@@ -2691,7 +2712,7 @@ class HttpScanHandler(
       )
       val limit = PageLimit.tryCreate(body.count)
       votesAvailability(before.recordTime).flatMap {
-        case definitions.VotesAvailability.Available =>
+        case definitions.BackfilledStoreAvailability.Available =>
           votesStore
             .listBackfillPage(before, limit)
             .map(rows =>
@@ -2740,6 +2761,85 @@ class HttpScanHandler(
           error =>
             throw new IllegalStateException(
               s"The stored vote result at ${row.recordTime} is not valid JSON: $error"
+            ),
+          identity,
+        ),
+    )
+  }
+
+  override def getDsoRulesBackfillingStatus(
+      respond: ScanResource.GetDsoRulesBackfillingStatusResponse.type
+  )(beforeRecordTime: OffsetDateTime)(
+      extracted: TraceContext
+  ): Future[ScanResource.GetDsoRulesBackfillingStatusResponse] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.getDsoRulesBackfillingStatus") { _ => _ =>
+      dsoRulesAvailability(CantonTimestamp.assertFromInstant(beforeRecordTime.toInstant)).map(
+        availability =>
+          ScanResource.GetDsoRulesBackfillingStatusResponse.OK(
+            definitions.GetDsoRulesBackfillingStatusResponse(availability)
+          )
+      )
+    }
+  }
+
+  override def getDsoRulesBefore(respond: ScanResource.GetDsoRulesBeforeResponse.type)(
+      body: definitions.GetDsoRulesBeforeRequest
+  )(extracted: TraceContext): Future[ScanResource.GetDsoRulesBeforeResponse] = {
+    implicit val tc: TraceContext = extracted
+    withSpan(s"$workflowId.getDsoRulesBefore") { _ => _ =>
+      val before = DsoRulesBackfillCursor(
+        CantonTimestamp.assertFromInstant(body.beforeRecordTime.toInstant),
+        body.beforeEventNumber,
+        body.beforeContractId,
+      )
+      val limit = PageLimit.tryCreate(body.count)
+      dsoRulesAvailability(before.recordTime).flatMap {
+        case definitions.BackfilledStoreAvailability.Available =>
+          dsoRulesStore
+            .listBackfillPage(before, limit)
+            .map(rows =>
+              ScanResource.GetDsoRulesBeforeResponse.OK(
+                definitions.GetDsoRulesBeforeResponse(
+                  rows.map(encodeDsoRulesForBackfilling).toVector
+                )
+              )
+            )
+        case availability =>
+          Future.failed(
+            Status.FAILED_PRECONDITION
+              .withDescription(
+                s"This Scan cannot serve DsoRules before ${before.recordTime} yet: $availability"
+              )
+              .asRuntimeException()
+          )
+      }
+    }
+  }
+
+  /** Fails for a DsoRules that is not stored in [[DbDsoRulesStore.PayloadFormat.Transcode]], which is never
+    * expected. Failing makes peers backfill this page from other Scans, instead of spreading the gap.
+    */
+  private def encodeDsoRulesForBackfilling(
+      row: DbDsoRulesStore.HistoricalDsoRules
+  ): definitions.DsoRulesForBackfilling = {
+    if (row.payloadFormat != DbDsoRulesStore.PayloadFormat.Transcode)
+      throw new IllegalStateException(
+        s"The stored DsoRules ${row.contractId} is in ${row.payloadFormat}, not in ${DbDsoRulesStore.PayloadFormat.Transcode}: ${row.error}"
+      )
+    definitions.DsoRulesForBackfilling(
+      recordTime = row.recordTime.toInstant.atOffset(ZoneOffset.UTC),
+      synchronizerId = row.synchronizerId,
+      updateId = row.updateId,
+      eventNumber = row.eventNumber,
+      contractId = row.contractId,
+      packageId = row.packageId,
+      payload = io.circe.parser
+        .parse(row.payload)
+        .fold(
+          error =>
+            throw new IllegalStateException(
+              s"The stored DsoRules ${row.contractId} is not valid JSON: $error"
             ),
           identity,
         ),
