@@ -63,7 +63,9 @@ import org.lfdecentralizedtrust.splice.store.{
   DbVotesAcsStoreQueryBuilder,
   DbVotesTxLogStoreQueryBuilder,
   Limit,
+  PageLimit,
   ResultsPage,
+  SortOrder,
   TxLogStore,
   VoteResultsFilters,
 }
@@ -527,6 +529,16 @@ class DbScanStore private (
           )
       } yield contractWithStateFromRow(FeaturedAppRight.COMPANION)(row)).value
     }
+
+  override def listFeaturedAppRights(after: Option[Long], limit: PageLimit)(implicit
+      tc: TraceContext
+  ): Future[ResultsPage[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
+    multiDomainAcsStore.listContractsPaginated(
+      FeaturedAppRight.COMPANION,
+      after,
+      limit,
+      SortOrder.Ascending,
+    )
 
   override def listFeaturedAppRightsByProvider(
       providerPartyId: PartyId,

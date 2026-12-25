@@ -26,7 +26,7 @@ import org.lfdecentralizedtrust.splice.environment.SpliceConsoleEnvironment
 import org.lfdecentralizedtrust.splice.http.v0.definitions
 import org.lfdecentralizedtrust.splice.http.v0.definitions.{UpdateHistoryItem, UpdateHistoryItemV2}
 import org.lfdecentralizedtrust.splice.scan.{ScanApp, ScanAppBootstrap}
-import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
+import org.lfdecentralizedtrust.splice.store.{ResultsPage, VoteResultsFilters}
 import org.lfdecentralizedtrust.splice.scan.automation.ScanAutomationService
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.commands.HttpScanAppClient.TransferContextWithInstances
@@ -246,10 +246,17 @@ abstract class ScanAppReference(
     )
   }
 
-  @Help.Summary("List all issued featured app rights")
-  def listFeaturedAppRights(): Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]] =
+  @Help.Summary("List one page of issued featured app rights")
+  @Help.Description(
+    "Pass the nextPageToken of the previous page as `after` to get the next page; " +
+      "there are no more pages once nextPageToken is empty."
+  )
+  def listFeaturedAppRights(
+      after: Option[Long] = None,
+      limit: Option[Int] = None,
+  ): ResultsPage[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]] =
     consoleEnvironment.run {
-      httpCommand(HttpScanAppClient.ListFeaturedAppRight)
+      httpCommand(HttpScanAppClient.ListFeaturedAppRight(after, limit))
     }
 
   def lookupFeaturedAppRight(
