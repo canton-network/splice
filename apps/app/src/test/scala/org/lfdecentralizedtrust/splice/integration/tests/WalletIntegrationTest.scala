@@ -826,24 +826,35 @@ class WalletIntegrationTest
         }
       }
 
-      clue("fetch the featured app rights one page at a time, with a limit of 1") {
-        val page1 = sv1ScanBackend.listFeaturedAppRights(limit = Some(1))
-        page1.resultsInPage should have size 1
-        page1.nextPageToken should not be empty
+      // Other tests in this class leave featured app rights behind, so we cannot assume
+      // that these two are the only ones: we page through all of them instead.
+      val allAtOnce = sv1ScanBackend.listFeaturedAppRights().resultsInPage
+      allAtOnce.size should be >= 2
 
-        val page2 =
-          sv1ScanBackend.listFeaturedAppRights(after = page1.nextPageToken, limit = Some(1))
-        page2.resultsInPage should have size 1
-        page2.resultsInPage.map(_.contractId) should not be page1.resultsInPage.map(_.contractId)
-        page2.nextPageToken.value should be > page1.nextPageToken.value
+      clue("walk all featured app rights with a page size of 1") {
+        // every page that has a token is non-empty; the walk ends at the first page without one
+        val walked = Iterator
+          .iterate(sv1ScanBackend.listFeaturedAppRights(limit = Some(1))) { page =>
+            sv1ScanBackend.listFeaturedAppRights(after = page.nextPageToken, limit = Some(1))
+          }
+          .takeWhile(_.nextPageToken.isDefined)
+          .toVector
 
-        (page1.resultsInPage ++ page2.resultsInPage).map(_.payload.provider).toSet shouldBe
-          Set(splitwell.toProtoPrimitive, alice.toProtoPrimitive)
+        walked.foreach(_.resultsInPage should have size 1)
 
-        val page3 =
-          sv1ScanBackend.listFeaturedAppRights(after = page2.nextPageToken, limit = Some(1))
-        page3.resultsInPage shouldBe empty
-        page3.nextPageToken shouldBe None
+        // the pages together are exactly the full listing, in the same order
+        walked.flatMap(_.resultsInPage).map(_.contractId) shouldBe allAtOnce.map(_.contractId)
+
+        // the tokens strictly increase
+        val tokens = walked.flatMap(_.nextPageToken)
+        tokens shouldBe tokens.sorted
+        tokens.distinct should have size tokens.size.toLong
+
+        // both providers we just featured are among them
+        walked.flatMap(_.resultsInPage).map(_.payload.provider) should contain allOf (
+          splitwell.toProtoPrimitive,
+          alice.toProtoPrimitive
+        )
       }
     }
   }
