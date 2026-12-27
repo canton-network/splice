@@ -317,7 +317,7 @@ class WalletIntegrationTest
 
       clue("splitwell provider is featured") {
         eventually() {
-          inside(sv1ScanBackend.listFeaturedAppRights()) { case Seq(r) =>
+          inside(sv1ScanBackend.listFeaturedAppRights().resultsInPage) { case Seq(r) =>
             r.payload.provider shouldBe splitwellProvider.toProtoPrimitive
           }
           splitwellWalletClient.userStatus().hasFeaturedAppRight shouldBe true
@@ -330,7 +330,9 @@ class WalletIntegrationTest
       )(
         "splitwell provider is no longer featured",
         { _ =>
-          sv1ScanBackend.listFeaturedAppRights() shouldBe empty withClue "FeaturedAppRights"
+          sv1ScanBackend
+            .listFeaturedAppRights()
+            .resultsInPage shouldBe empty withClue "FeaturedAppRights"
           splitwellWalletClient.userStatus().hasFeaturedAppRight shouldBe false
         },
       )
@@ -344,7 +346,7 @@ class WalletIntegrationTest
         "splitwell provider is featured",
         { featuredAppRight =>
           {
-            inside(sv1ScanBackend.listFeaturedAppRights()) { case Seq(r) =>
+            inside(sv1ScanBackend.listFeaturedAppRights().resultsInPage) { case Seq(r) =>
               r.contractId shouldBe featuredAppRight
             }
             splitwellWalletClient.userStatus().hasFeaturedAppRight shouldBe true
@@ -378,7 +380,7 @@ class WalletIntegrationTest
         )(
           "splitwell provider is featured with the requested config",
           { featuredAppRight =>
-            inside(sv1ScanBackend.listFeaturedAppRights()) { case Seq(r) =>
+            inside(sv1ScanBackend.listFeaturedAppRights().resultsInPage) { case Seq(r) =>
               r.contractId shouldBe featuredAppRight
               r.payload.appKind.toScala shouldBe Some(
                 amuletCodegen.FeaturedAppKind.FAK_ASSETMOVING
@@ -809,6 +811,51 @@ class WalletIntegrationTest
             f.toString()
           )
         }
+    }
+
+    "list featured app rights page by page" in { implicit env =>
+      val splitwell = onboardWalletUser(splitwellWalletClient, splitwellValidatorBackend)
+      val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+
+      clue("grant a featured app right to two providers") {
+        eventually() {
+          noException should be thrownBy grantFeaturedAppRight(splitwellWalletClient)
+        }
+        eventually() {
+          noException should be thrownBy grantFeaturedAppRight(aliceWalletClient)
+        }
+      }
+
+      // Other tests in this class leave featured app rights behind, so we cannot assume
+      // that these two are the only ones: we page through all of them instead.
+      val allAtOnce = sv1ScanBackend.listFeaturedAppRights().resultsInPage
+      allAtOnce.size should be >= 2
+
+      clue("walk all featured app rights with a page size of 1") {
+        // every page that has a token is non-empty; the walk ends at the first page without one
+        val walked = Iterator
+          .iterate(sv1ScanBackend.listFeaturedAppRights(limit = Some(1))) { page =>
+            sv1ScanBackend.listFeaturedAppRights(after = page.nextPageToken, limit = Some(1))
+          }
+          .takeWhile(_.nextPageToken.isDefined)
+          .toVector
+
+        walked.foreach(_.resultsInPage should have size 1)
+
+        // the pages together are exactly the full listing, in the same order
+        walked.flatMap(_.resultsInPage).map(_.contractId) shouldBe allAtOnce.map(_.contractId)
+
+        // the tokens strictly increase
+        val tokens = walked.flatMap(_.nextPageToken)
+        tokens shouldBe tokens.sorted
+        tokens.distinct should have size tokens.size.toLong
+
+        // both providers we just featured are among them
+        walked.flatMap(_.resultsInPage).map(_.payload.provider) should contain allOf (
+          splitwell.toProtoPrimitive,
+          alice.toProtoPrimitive
+        )
+      }
     }
   }
 

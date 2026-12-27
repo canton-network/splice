@@ -332,14 +332,6 @@ class BftScanConnection(
     bftCall(_.lookupFeaturedAppRightByContractId(contractId), "lookupFeaturedAppRightByContractId")
   }
 
-  override def listFeaturedAppRights()(implicit
-      ec: ExecutionContext,
-      mat: Materializer,
-      tc: TraceContext,
-  ): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
-    bftCall(_.listFeaturedAppRights(), "listFeaturedAppRights")
-  }
-
   override def getMigrationSchedule()(implicit
       ec: ExecutionContext,
       tc: TraceContext,

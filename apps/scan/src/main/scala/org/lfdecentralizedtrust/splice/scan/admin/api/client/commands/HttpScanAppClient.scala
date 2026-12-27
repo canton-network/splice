@@ -52,7 +52,7 @@ import org.lfdecentralizedtrust.splice.scan.admin.http.{
 }
 import org.lfdecentralizedtrust.splice.store.HistoryBackfilling.SourceMigrationInfo
 import org.lfdecentralizedtrust.splice.store.S3BucketConnection.ObjectKeyAndChecksum
-import org.lfdecentralizedtrust.splice.store.{MultiDomainAcsStore, VoteResultsFilters}
+import org.lfdecentralizedtrust.splice.store.{MultiDomainAcsStore, ResultsPage, VoteResultsFilters}
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.UpdateHistoryResponse
 import org.lfdecentralizedtrust.splice.util.{
   ChoiceContextWithDisclosures,
@@ -454,17 +454,17 @@ object HttpScanAppClient {
     }
   }
 
-  case object ListFeaturedAppRight
+  final case class ListFeaturedAppRight(after: Option[Long] = None, limit: Option[Int] = None)
       extends InternalBaseCommand[
         http.ListFeaturedAppRightsResponse,
-        Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]],
+        ResultsPage[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]],
       ] {
 
     override def submitRequest(
         client: ScanClient,
         headers: List[HttpHeader],
     ): EitherT[Future, Either[Throwable, HttpResponse], http.ListFeaturedAppRightsResponse] =
-      client.listFeaturedAppRights(headers)
+      client.listFeaturedAppRights(after, limit, headers)
 
     override def handleOk()(implicit
         decoder: TemplateJsonDecoder
@@ -472,6 +472,7 @@ object HttpScanAppClient {
       response.featuredApps
         .traverse(co => Contract.fromHttp(FeaturedAppRight.COMPANION)(co))
         .leftMap(_.toString)
+        .map(contracts => ResultsPage(contracts, response.nextPageToken))
     }
   }
 

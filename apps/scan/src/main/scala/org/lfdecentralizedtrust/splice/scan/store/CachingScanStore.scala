@@ -37,6 +37,7 @@ import org.lfdecentralizedtrust.splice.store.{
   Limit,
   MiningRoundsStore,
   MultiDomainAcsStore,
+  PageLimit,
   ResultsPage,
   SynchronizerStore,
   TxLogStore,
@@ -141,6 +142,12 @@ class CachingScanStore(
       cacheConfig.cachedByParty,
       store.lookupFeaturedAppRight,
     ).get(providerPartyId)
+
+  // Not cached: results are paginated and page tokens depend on the caller.
+  override def listFeaturedAppRights(after: Option[Long], limit: PageLimit)(implicit
+      tc: TraceContext
+  ): Future[ResultsPage[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
+    store.listFeaturedAppRights(after, limit)
 
   override def listFeaturedAppRightsByProvider(providerPartyId: PartyId, limit: Limit)(implicit
       tc: TraceContext

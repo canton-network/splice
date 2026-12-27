@@ -123,6 +123,7 @@ import org.lfdecentralizedtrust.splice.store.{
   AppStore,
   AppStoreWithIngestion,
   HistoricalVotesStore,
+  Limit,
   PageLimit,
   TimestampWithMigrationId,
   UpdateHistory,
@@ -471,15 +472,20 @@ class HttpScanHandler(
 
   def listFeaturedAppRights(
       response: v0.ScanResource.ListFeaturedAppRightsResponse.type
-  )()(extracted: TraceContext): Future[v0.ScanResource.ListFeaturedAppRightsResponse] = {
+  )(after: Option[Long], limit: Option[Int])(
+      extracted: TraceContext
+  ): Future[v0.ScanResource.ListFeaturedAppRightsResponse] = {
     implicit val tc = extracted
     withSpan(s"$workflowId.listFeaturedAppRights") { _ => _ =>
+      val pageLimit =
+        limit.fold(PageLimit.Max)(l => PageLimit.tryCreate(l, Limit.DefaultMaxPageSize))
       for {
-        apps <- store.multiDomainAcsStore.listContracts(
-          amulet.FeaturedAppRight.COMPANION
-        )
+        page <- store.listFeaturedAppRights(after, pageLimit)
       } yield {
-        definitions.ListFeaturedAppRightsResponse(apps.toVector.map(a => a.contract.toHttp))
+        definitions.ListFeaturedAppRightsResponse(
+          featuredApps = page.resultsInPage.map(_.contract.toHttp).toVector,
+          nextPageToken = page.nextPageToken,
+        )
       }
     }
   }

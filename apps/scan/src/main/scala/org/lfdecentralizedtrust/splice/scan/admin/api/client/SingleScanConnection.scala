@@ -406,14 +406,6 @@ class SingleScanConnection private[client] (
     )
   }
 
-  override def listFeaturedAppRights()(implicit
-      ec: ExecutionContext,
-      mat: Materializer,
-      tc: TraceContext,
-  ): Future[Seq[Contract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
-    runHttpCmd(config.adminApi.url, HttpScanAppClient.ListFeaturedAppRight)
-  }
-
   override def listDsoSequencers()(implicit
       tc: TraceContext
   ): Future[Seq[HttpScanAppClient.DomainSequencers]] = {
