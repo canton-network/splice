@@ -19,6 +19,8 @@ import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, DbKeyValueStore}
 import org.lfdecentralizedtrust.splice.store.{
   AdditionalIngestionSink,
   KeyValueStore,
+  LimitHelpers,
+  PageLimit,
   PreparedIngestionAction,
   SetFirstIngestedRecordTime,
 }
@@ -55,6 +57,7 @@ class DbDsoRulesStore private (
 )(implicit ec: ExecutionContext, closeContext: CloseContext)
     extends AcsJdbcTypes
     with DsoRulesBackfillingStore
+    with LimitHelpers
     with NamedLogging {
 
   import DbDsoRulesStore.*
@@ -123,6 +126,49 @@ class DbDsoRulesStore private (
       )
     ).map(_ => ())
   }
+
+  /** Inserts DsoRules backfilled from peers as they served them, and persists `cursor`
+    * in the same transaction, so that backfilling never inserts the same page twice.
+    * DsoRules that are in the store already are left as they are.
+    */
+  override def insertPeerDsoRules(
+      rows: Seq[HistoricalDsoRules],
+      cursor: DsoRulesBackfillCursor,
+  )(implicit tc: TraceContext): Future[Unit] = {
+    import ScanKeyValueProvider.dsoRulesBackfillCursorCodec
+    import profile.api.jdbcActionExtensionMethods
+    futureUnlessShutdownToFuture(
+      storage.queryAndUpdate(
+        DBIO
+          .seq(rows.map(toInsert(_, storeId).action)*)
+          .andThen(kvStore.setValueAction(backfillCursorKey(storeId), cursor))
+          .transactionally,
+        "DbDsoRulesStore.insertPeerDsoRules",
+      )
+    ).map(_ => ())
+  }
+
+  /** Serves [[DsoRulesStoreBackfilling]] running on a peer: a page of this store's own rows, strictly
+    * before `before`, ordered backwards by `(record_time, event_number, contract_id)`.
+    */
+  def listBackfillPage(
+      before: DsoRulesBackfillCursor,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[HistoricalDsoRules]] =
+    futureUnlessShutdownToFuture(
+      storage.query(
+        sql"""select #$columns
+              from #$table
+              where store_id = $storeId
+                and (record_time, event_number, contract_id) <
+                    (${before.recordTime.toMicros}, ${before.eventNumber}, ${lengthLimited(
+            before.contractId
+          )})
+              order by record_time desc, event_number desc, contract_id desc
+              limit ${sqlLimit(limit)}""".as[HistoricalDsoRules],
+        "DbDsoRulesStore.listBackfillPage",
+      )
+    )
 }
 
 object DbDsoRulesStore {
@@ -314,6 +360,20 @@ object DbDsoRulesStore {
   }
 
   private val MaxErrorLength = 1000
+
+  private def toInsert(row: HistoricalDsoRules, storeId: Int): InsertDsoRules =
+    InsertDsoRules(
+      storeId = storeId,
+      recordTime = row.recordTime.toMicros,
+      synchronizerId = String2066.tryCreate(row.synchronizerId),
+      updateId = String2066.tryCreate(row.updateId),
+      eventNumber = row.eventNumber,
+      contractId = String2066.tryCreate(row.contractId),
+      packageId = String2066.tryCreate(row.packageId),
+      payloadFormat = row.payloadFormat,
+      payload = String256M.tryCreate(row.payload),
+      error = row.error,
+    )
 
   final case class InsertDsoRules(
       storeId: Int,

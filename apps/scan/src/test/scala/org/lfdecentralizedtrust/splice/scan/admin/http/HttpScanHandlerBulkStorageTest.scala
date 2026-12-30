@@ -36,7 +36,11 @@ import org.lfdecentralizedtrust.splice.scan.store.bulk.{
   UpdateHistoryBulkStoragePersistentProgress,
   UpdatesSegment,
 }
-import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbVotesStore}
+import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbDsoRulesStore,
+  DbScanAppRewardsStore,
+  DbVotesStore,
+}
 import org.lfdecentralizedtrust.splice.store.{
   AppStoreWithIngestion,
   HistoricalVotesStore,
@@ -85,6 +89,7 @@ class HttpScanHandlerBulkStorageTest extends AnyWordSpec with BaseTest {
       eventStore = mock[ScanEventStore],
       historicalVotesStore = mock[HistoricalVotesStore],
       votesStore = mock[DbVotesStore],
+      dsoRulesStore = mock[DbDsoRulesStore],
       bulkStorage = bulkStorage,
       scanApiMetrics = mock[ScanHttpApiMetrics],
       dsoAnsResolver = mock[DsoAnsResolver],
