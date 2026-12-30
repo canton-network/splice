@@ -14,12 +14,12 @@
   "devDependencies": {
     "@trivago/prettier-plugin-sort-imports": "6.1.2",
     "@types/node": "26.6.12",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "10.2.0",
-    "msw": "^3.0.10",
-    "prettier": "3.10.2",
+    "msw": "^3.0.13",
+    "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0"
+    "typescript-eslint": "8.77.0"
   },
   "scripts": {
     "build": "npm run build:tsc && node ./write-package-jsons.js",
@@ -33,7 +33,7 @@
     "start": "npm run build && npm run build:tsc -- --watch --preserveWatchOutput"
   },
   "dependencies": {
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "jose": "^6.3.1",
     "jsondiffpatch": "^0.7.7",
     "uuid": "^14.0.3",
