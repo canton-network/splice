@@ -37,7 +37,9 @@ import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbScanVerdictStore,
   DbVotesStore,
 }
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.DsoRulesBackfillingStore
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{HistoryReadiness, ScanHistoryStart}
+import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesBackfillingStore
 import org.lfdecentralizedtrust.splice.util.TemplateJsonDecoder
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.DbStorage
@@ -130,13 +132,19 @@ class ScanAutomationService(
       )
     )
 
-  def registerPruneUpdateHistoryTrigger(bulkStorage: BulkStorageReader): Unit =
+  def registerPruneUpdateHistoryTrigger(
+      bulkStorage: BulkStorageReader,
+      dsoRulesStore: DsoRulesBackfillingStore,
+      votesStore: VotesBackfillingStore,
+  ): Unit =
     registerTrigger(
       new PruneUpdateHistoryTrigger(
         updateHistory,
         bulkStorage,
         historyReadiness,
         snapshotStore,
+        dsoRulesStore,
+        votesStore,
         triggerContext,
       )
     )

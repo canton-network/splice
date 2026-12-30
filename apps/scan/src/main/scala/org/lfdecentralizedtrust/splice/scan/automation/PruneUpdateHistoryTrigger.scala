@@ -22,7 +22,9 @@ import org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTrigger
 import org.lfdecentralizedtrust.splice.scan.metrics.UpdateHistoryPruningMetrics
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{BulkObjectKind, BulkStorageReader}
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.DsoRulesBackfillingStore
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
+import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesBackfillingStore
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
 
 import java.time.{LocalDate, ZoneOffset}
@@ -33,6 +35,8 @@ class PruneUpdateHistoryTrigger(
     bulkStorage: BulkStorageReader,
     historyReadiness: HistoryReadiness,
     acsSnapshotStore: AcsSnapshotStore,
+    dsoRulesStore: DsoRulesBackfillingStore,
+    votesStore: VotesBackfillingStore,
     protected val context: TriggerContext,
 )(implicit
     ec: ExecutionContextExecutor,
@@ -57,41 +61,63 @@ class PruneUpdateHistoryTrigger(
               logger.debug("Not pruning update history while it is being loaded from bulk storage")
               Future.successful(Seq.empty)
             case false =>
-              for {
-                committed <- bulkStorage.getCommittedProgressTimestamp(
-                  Some(BulkObjectKind.Updates)
-                )
-                latestSnapshot <- acsSnapshotStore.lookupSnapshotAtOrBefore(
-                  updateHistory.domainMigrationId,
-                  CantonTimestamp.MaxValue,
-                )
-                days <- updateHistory.listDatesWithAnyPartition()
-              } yield PruneUpdateHistoryTrigger.prunable(
-                days,
-                updateHistory.startAnalyzableTimeWindow,
-                committed,
-                latestSnapshot.map(_.snapshotRecordTime),
-              ) match {
-                case Right(day) => Seq(PrunableDay(day))
-                case Left(CannotPruneReason.NeededByAcsSnapshots(day, None)) =>
+              incompleteBackfillings().flatMap {
+                case incomplete if incomplete.nonEmpty =>
                   logger.info(
-                    s"Not pruning the update history of $day yet: the ACS snapshots need its updates, and there is no ACS snapshot yet"
+                    s"Not pruning the update history yet: backfilling the ${incomplete.mkString(" and ")} store is not complete, and it may need the update history"
                   )
-                  Seq.empty
-                case Left(CannotPruneReason.NeededByAcsSnapshots(day, Some(latestSnapshot))) =>
-                  logger.info(
-                    s"Not pruning the update history of $day yet: the ACS snapshots need its updates, and the latest ACS snapshot is at $latestSnapshot"
-                  )
-                  Seq.empty
-                case Left(
-                      reason @ (CannotPruneReason.UnlimitedAnalyzableTimeWindow |
-                      CannotPruneReason.NoDayBeforeWindowAndCommitted)
-                    ) =>
-                  logger.debug(s"Not pruning the update history: $reason")
-                  Seq.empty
+                  Future.successful(Seq.empty)
+                case _ => prunableDays()
               }
           }
       }
+
+  /** Names of the stores whose backfilling is not complete.
+    * Their backfilling copies from the local update history first, so pruning it before they are
+    * complete would lose that data for good.
+    */
+  private def incompleteBackfillings()(implicit tc: TraceContext): Future[Seq[String]] =
+    for {
+      dsoRulesComplete <- dsoRulesStore.isBackfillingComplete()
+      votesComplete <- votesStore.isBackfillingComplete()
+    } yield Seq("DsoRules" -> dsoRulesComplete, "votes" -> votesComplete).collect {
+      case (name, false) => name
+    }
+
+  private def prunableDays()(implicit tc: TraceContext): Future[Seq[PrunableDay]] =
+    for {
+      committed <- bulkStorage.getCommittedProgressTimestamp(
+        Some(BulkObjectKind.Updates)
+      )
+      latestSnapshot <- acsSnapshotStore.lookupSnapshotAtOrBefore(
+        updateHistory.domainMigrationId,
+        CantonTimestamp.MaxValue,
+      )
+      days <- updateHistory.listDatesWithAnyPartition()
+    } yield PruneUpdateHistoryTrigger.prunable(
+      days,
+      updateHistory.startAnalyzableTimeWindow,
+      committed,
+      latestSnapshot.map(_.snapshotRecordTime),
+    ) match {
+      case Right(day) => Seq(PrunableDay(day))
+      case Left(CannotPruneReason.NeededByAcsSnapshots(day, None)) =>
+        logger.info(
+          s"Not pruning the update history of $day yet: the ACS snapshots need its updates, and there is no ACS snapshot yet"
+        )
+        Seq.empty
+      case Left(CannotPruneReason.NeededByAcsSnapshots(day, Some(latestSnapshot))) =>
+        logger.info(
+          s"Not pruning the update history of $day yet: the ACS snapshots need its updates, and the latest ACS snapshot is at $latestSnapshot"
+        )
+        Seq.empty
+      case Left(
+            reason @ (CannotPruneReason.UnlimitedAnalyzableTimeWindow |
+            CannotPruneReason.NoDayBeforeWindowAndCommitted)
+          ) =>
+        logger.debug(s"Not pruning the update history: $reason")
+        Seq.empty
+    }
 
   override protected def completeTask(task: PrunableDay)(implicit
       tc: TraceContext

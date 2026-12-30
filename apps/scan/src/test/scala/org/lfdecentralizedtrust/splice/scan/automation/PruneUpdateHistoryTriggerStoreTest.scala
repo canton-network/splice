@@ -16,11 +16,13 @@ import org.lfdecentralizedtrust.splice.environment.RetryProvider
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore
 import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.AcsSnapshot
 import org.lfdecentralizedtrust.splice.scan.store.bulk.{BulkObjectKind, BulkStorageReader}
+import org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.DsoRulesBackfillingStore
 import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   FakeHistoryReadiness,
   HistoryReadiness,
   HistoryStart,
 }
+import org.lfdecentralizedtrust.splice.scan.store.votesbackfilling.VotesBackfillingStore
 import org.lfdecentralizedtrust.splice.store.{UpdateHistory, UpdateHistoryTestBase}
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 
@@ -61,8 +63,19 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
     )
   }
 
-  private def mkTrigger(store: UpdateHistory, readiness: HistoryReadiness) = {
+  private def mkTrigger(
+      store: UpdateHistory,
+      readiness: HistoryReadiness,
+      dsoRulesBackfilled: => Boolean = true,
+      votesBackfilled: => Boolean = true,
+  ) = {
     val clock = new SimClock(loggerFactory = loggerFactory)
+    val dsoRulesStore = mock[DsoRulesBackfillingStore]
+    when(dsoRulesStore.isBackfillingComplete()(any[TraceContext]))
+      .thenAnswer((_: TraceContext) => Future.successful(dsoRulesBackfilled))
+    val votesStore = mock[VotesBackfillingStore]
+    when(votesStore.isBackfillingComplete()(any[TraceContext]))
+      .thenAnswer((_: TraceContext) => Future.successful(votesBackfilled))
     val bulkStorage = mock[BulkStorageReader]
     when(bulkStorage.getCommittedProgressTimestamp(Some(BulkObjectKind.Updates)))
       .thenReturn(Future.successful(daysAfter(30)))
@@ -94,6 +107,8 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
       bulkStorage,
       readiness,
       acsSnapshotStore,
+      dsoRulesStore,
+      votesStore,
       TriggerContext(
         AutomationConfig(),
         clock,
@@ -134,6 +149,43 @@ class PruneUpdateHistoryTriggerStoreTest extends UpdateHistoryTestBase {
           workDoneOnceLoaded shouldBe true
           daysOnceLoaded.size shouldBe daysBefore.size - 1
           daysOnceLoaded should contain(day0.plusDays(2))
+        }
+      }
+    }
+
+    "drop no partitions until the DsoRules and votes stores are backfilled" in {
+      val store = mkStore(analyzableTimeWindowDuration = NonNegativeDuration.tryFromDuration(1.day))
+      val dsoRulesBackfilled = new AtomicBoolean(false)
+      val votesBackfilled = new AtomicBoolean(false)
+      val trigger = mkTrigger(
+        store,
+        new FakeHistoryReadiness(start = Some(HistoryStart.From(daysAfter(0)))),
+        dsoRulesBackfilled = dsoRulesBackfilled.get(),
+        votesBackfilled = votesBackfilled.get(),
+      )
+      withoutLegacyTables {
+        for {
+          _ <- initStore(store, timeStart = CantonTimestamp.Epoch, partitionRunwayDays = 3)
+          _ <- create(domain1, cid1, offset1, party1, store, daysAfter(0).plusSeconds(10))
+          _ <- create(domain1, cid2, offset2, party1, store, daysAfter(2).plusSeconds(10))
+          daysBefore <- store.listDatesWithAnyPartition()
+          workDoneWithNeither <- trigger.performWorkIfAvailable()
+          _ = votesBackfilled.set(true)
+          workDoneWithVotesOnly <- trigger.performWorkIfAvailable()
+          _ = votesBackfilled.set(false)
+          _ = dsoRulesBackfilled.set(true)
+          workDoneWithDsoRulesOnly <- trigger.performWorkIfAvailable()
+          daysWhileBackfilling <- store.listDatesWithAnyPartition()
+          _ = votesBackfilled.set(true)
+          workDoneWithBoth <- trigger.performWorkIfAvailable()
+          daysOnceBackfilled <- store.listDatesWithAnyPartition()
+        } yield {
+          workDoneWithNeither shouldBe false
+          workDoneWithVotesOnly shouldBe false
+          workDoneWithDsoRulesOnly shouldBe false
+          daysWhileBackfilling shouldBe daysBefore
+          workDoneWithBoth shouldBe true
+          daysOnceBackfilled.size shouldBe daysBefore.size - 1
         }
       }
     }
