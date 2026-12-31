@@ -118,7 +118,7 @@ abstract class ChoiceContextBuilder[DisclosedContract, ChoiceContext, Self](
 }
 
 object ChoiceContextBuilder {
-  private def getAmuletRulesTransferContext[
+  private[scan] def getAmuletRulesTransferContext[
       DisclosedContract,
       ChoiceContext,
       Builder <: ChoiceContextBuilder[DisclosedContract, ChoiceContext, Builder],
