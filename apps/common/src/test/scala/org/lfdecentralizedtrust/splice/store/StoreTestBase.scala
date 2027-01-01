@@ -487,6 +487,51 @@ abstract class StoreTestBase
     )
   }
 
+  protected def controllersSpecification(
+      controllers: Option[Seq[Seq[PartyId]]]
+  ): Optional[governancelockCodegen.controllers.ControllersSpecification] =
+    controllers.map { sets =>
+      new governancelockCodegen.controllers.ControllersSpecification(
+        sets.map(_.map(_.toProtoPrimitive).asJava).asJava
+      )
+    }.toJava
+
+  protected def fullLockSpecification(
+      kind: governancelockCodegen.GovernanceLockKind,
+      unlockControllers: Option[Seq[Seq[PartyId]]] = None,
+      substitutionControllers: Option[Seq[Seq[PartyId]]] = None,
+      vestingControllers: Option[Seq[Seq[PartyId]]] = None,
+  ) =
+    new governancelockCodegen.governancelockspecification.GLS_FullLock(
+      new governancelockCodegen.FullLockSpecification(
+        kind,
+        if (Seq(unlockControllers, substitutionControllers, vestingControllers).exists(_.nonEmpty))
+          Optional.of(
+            new governancelockCodegen.controllers.GovernanceLockControllers(
+              controllersSpecification(unlockControllers),
+              controllersSpecification(substitutionControllers),
+              controllersSpecification(vestingControllers),
+            )
+          )
+        else Optional.empty(),
+      )
+    )
+
+  protected def vestingLockSpecification(
+      kind: governancelockCodegen.GovernanceLockKind,
+      endTime: Instant,
+      vestingPeriod: RelTime = new RelTime(1_000_000),
+      vestingControllers: Option[Seq[Seq[PartyId]]] = None,
+  ) =
+    new governancelockCodegen.governancelockspecification.GLS_VestingLock(
+      new governancelockCodegen.VestingLockSpecification(
+        kind,
+        vestingPeriod,
+        endTime,
+        controllersSpecification(vestingControllers),
+      )
+    )
+
   protected def governanceLock(
       owner: PartyId,
       amount: BigDecimal,
@@ -496,6 +541,11 @@ abstract class StoreTestBase
       vestingEndTime: Option[Instant] = None,
       vestingPeriod: RelTime = new RelTime(1_000_000),
       contractId: String = nextCid(),
+      unlockControllers: Option[Seq[Seq[PartyId]]] = None,
+      substitutionControllers: Option[Seq[Seq[PartyId]]] = None,
+      vestingControllers: Option[Seq[Seq[PartyId]]] = None,
+      lockedAmuletCid: LockedAmulet.ContractId = new LockedAmulet.ContractId(nextCid()),
+      featuredAppProviderIsObserver: Option[Boolean] = Some(false),
   ): Contract[
     governancelockCodegen.GovernanceLock.ContractId,
     governancelockCodegen.GovernanceLock,
@@ -507,23 +557,21 @@ abstract class StoreTestBase
         dso.toProtoPrimitive,
         owner.toProtoPrimitive,
         amount.bigDecimal,
-        new LockedAmulet.ContractId(nextCid()),
+        lockedAmuletCid,
         vestingEndTime match {
           case Some(endTime) =>
-            new governancelockCodegen.governancelockspecification.GLS_VestingLock(
-              new governancelockCodegen.VestingLockSpecification(
-                kind,
-                vestingPeriod,
-                endTime,
-              )
-            )
+            vestingLockSpecification(kind, endTime, vestingPeriod, vestingControllers)
           case None =>
-            new governancelockCodegen.governancelockspecification.GLS_FullLock(
-              new governancelockCodegen.FullLockSpecification(kind)
+            fullLockSpecification(
+              kind,
+              unlockControllers,
+              substitutionControllers,
+              vestingControllers,
             )
         },
         Optional.empty(),
         Instant.now().truncatedTo(ChronoUnit.MICROS),
+        featuredAppProviderIsObserver.map(Boolean.box).toJava,
       ),
     )
 
@@ -573,6 +621,12 @@ abstract class StoreTestBase
       expiresAt: Instant,
       dso: PartyId = dsoParty,
       contractId: String = nextCid(),
+      // The kind is always an SV lock here: an FA party is not a stakeholder of the
+      // transfer itself, so there is nothing extra to test for it.
+      sourceSpecification: governancelockCodegen.GovernanceLockSpecification =
+        fullLockSpecification(
+          new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+        ),
   ): Contract[
     governancelockCodegen.transfer.GovernanceLockTransfer.ContractId,
     governancelockCodegen.transfer.GovernanceLockTransfer,
@@ -585,18 +639,85 @@ abstract class StoreTestBase
         new governancelockCodegen.GovernanceLockKey(
           dso.toProtoPrimitive,
           sender.toProtoPrimitive,
-          // The kind is always an SV lock here: an FA party is not a stakeholder of the
-          // transfer itself, so there is nothing extra to test for it.
-          new governancelockCodegen.governancelockspecification.GLS_FullLock(
-            new governancelockCodegen.FullLockSpecification(
-              new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
-            )
-          ),
+          sourceSpecification,
         ),
         receiver.toProtoPrimitive,
         BigDecimal(10).bigDecimal,
         Instant.EPOCH,
         expiresAt,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+      ),
+    )
+
+  protected def unlockProposal(
+      lockOwner: PartyId,
+      amount: BigDecimal,
+      vestingStartTime: Instant,
+      proposers: NonEmptyList[PartyId],
+      expiresAt: Instant,
+      dso: PartyId = dsoParty,
+      contractId: String = nextCid(),
+      fullSpec: governancelockCodegen.FullLockSpecification = fullLockSpecification(
+        new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+      ).fullLockSpecificationValue,
+  ): Contract[
+    governancelockCodegen.unlock.UnlockProposal.ContractId,
+    governancelockCodegen.unlock.UnlockProposal,
+  ] =
+    contract(
+      identifier = governancelockCodegen.unlock.UnlockProposal.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId = new governancelockCodegen.unlock.UnlockProposal.ContractId(contractId),
+      payload = new governancelockCodegen.unlock.UnlockProposal(
+        new governancelockCodegen.unlock.UnlockProposalSpecification(
+          dso.toProtoPrimitive,
+          lockOwner.toProtoPrimitive,
+          fullSpec,
+          amount.bigDecimal,
+          vestingStartTime,
+        ),
+        proposers.toList.map(_.toProtoPrimitive).asJava,
+        Map.empty.asJava,
+        Instant.EPOCH,
+        expiresAt,
+        Optional.empty(),
+      ),
+    )
+
+  protected def withdrawVestedFundsProposal(
+      lockOwner: PartyId,
+      vestedUntilTime: Instant,
+      proposers: NonEmptyList[PartyId],
+      expiresAt: Instant,
+      dso: PartyId = dsoParty,
+      contractId: String = nextCid(),
+      vestingSpec: governancelockCodegen.VestingLockSpecification = vestingLockSpecification(
+        new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+        time(2).toInstant,
+      ).vestingLockSpecificationValue,
+  ): Contract[
+    governancelockCodegen.withdraw.WithdrawVestedFundsProposal.ContractId,
+    governancelockCodegen.withdraw.WithdrawVestedFundsProposal,
+  ] =
+    contract(
+      identifier =
+        governancelockCodegen.withdraw.WithdrawVestedFundsProposal.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId =
+        new governancelockCodegen.withdraw.WithdrawVestedFundsProposal.ContractId(contractId),
+      payload = new governancelockCodegen.withdraw.WithdrawVestedFundsProposal(
+        new governancelockCodegen.withdraw.WithdrawVestedFundsSpecification(
+          dso.toProtoPrimitive,
+          lockOwner.toProtoPrimitive,
+          vestingSpec,
+          vestedUntilTime,
+        ),
+        proposers.toList.map(_.toProtoPrimitive).asJava,
+        Map.empty.asJava,
+        Instant.EPOCH,
+        expiresAt,
+        Optional.empty(),
       ),
     )
 
@@ -782,6 +903,8 @@ abstract class StoreTestBase
       activityWeight: Option[BigDecimal] = None,
       appKind: Option[FeaturedAppKind] = None,
       opsParties: Option[Seq[PartyId]] = None,
+      underlockPermanentAt: Option[Instant] = None,
+      providerIsObserver: Option[Boolean] = Some(false),
   ) = {
     val template = new FeaturedAppRight(
       dsoParty.toProtoPrimitive,
@@ -789,6 +912,8 @@ abstract class StoreTestBase
       activityWeight.map(_.bigDecimal).toJava,
       appKind.toJava,
       opsParties.map(_.map(_.toProtoPrimitive).asJava).toJava,
+      underlockPermanentAt.toJava,
+      providerIsObserver.map(b => b: java.lang.Boolean).toJava,
     )
     contract(
       FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID,

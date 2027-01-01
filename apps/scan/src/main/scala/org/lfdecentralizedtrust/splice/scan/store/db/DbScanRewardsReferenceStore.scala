@@ -202,7 +202,7 @@ class DbScanRewardsReferenceStore private (
   )(implicit
       tc: TraceContext
   ): Future[ScanRewardsReferenceStore.FeaturedAppParties] =
-    lookupFeaturedAppRightsAsOf(asOf).map { rights =>
+    lookupValidFeaturedAppRightsAsOf(asOf).map { rights =>
       // Combine all the FeaturedAppRights of a provider
       val perProvider = rights.foldLeft(
         Map.empty[String, (BigDecimal, FeaturedAppKind, Set[String])]
@@ -268,12 +268,16 @@ class DbScanRewardsReferenceStore private (
       upperBoundIncl,
     )
 
-  def lookupFeaturedAppRightsAsOf(
+  def lookupValidFeaturedAppRightsAsOf(
       asOf: CantonTimestamp
   )(implicit
       tc: TraceContext
   ): Future[Seq[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
-    tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+    // The ledger is the authority on suspensions: suspended rights create no markers, whatever the
+    // underlock enforcement switch-over says, so they do not count for traffic-based app rewards either.
+    tcsStore
+      .listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+      .map(_.filterNot(_.contract.payload.underlockPermanentAt.isPresent))
 
   def lookupOpenMiningRoundsAsOf(
       asOf: CantonTimestamp

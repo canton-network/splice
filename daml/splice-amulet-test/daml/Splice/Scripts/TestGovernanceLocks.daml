@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 module Splice.Scripts.TestGovernanceLocks where
 
@@ -7,32 +6,37 @@ import Prelude hiding (forA)
 import DA.Action (unless)
 import DA.Assert ((===))
 import DA.Either
+import DA.List qualified as List
 import DA.Optional
 import DA.Text qualified as Text
-import DA.TextMap qualified as TM
 import DA.Time
 import DA.Traversable (forA)
 import DA.Tuple (fst3)
 
 import Daml.Script
 import Splice.Amulet
+import Splice.AmuletConfig (GovernanceLockConfig(..))
 import Splice.Amulet.TokenApiUtils (amuletInstrumentId)
 import Splice.Api.Token.HoldingV1 qualified as V1
 import Splice.Api.Token.HoldingV2 qualified as V2
 import Splice.Api.Token.MetadataV1
 import Splice.Api.Token.TransferInstructionV1 qualified as V1
 import Splice.Api.Token.TransferInstructionV2 qualified as V2
+import Splice.ExternalPartyConfigState
 import Splice.GovernanceLock
+import Splice.GovernanceLock.Controllers
 import Splice.GovernanceLock.Request
 import Splice.GovernanceLock.Transfer
 import Splice.Scripts.TokenStandard.TestAmuletTokenStandardTestEnv
 import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
 import Splice.Testing.TokenStandard.MultiRegistry qualified as MultiRegistry
+import Splice.Testing.TokenStandard.RegistryApiV2 qualified as RegistryApiV2
 import Splice.Testing.TokenStandard.WalletClientV2 qualified as WalletClientV2
 import Splice.Testing.Utils
 import Splice.TextLimits (textTooLongFailure)
 import Splice.TokenStandard.Utils
 import Splice.TokenStandard.Utils.Internal.Conversions (encodeRelTime, encodeTime)
+import Splice.Util.Memo (errorInMemoKeyMessage, invalidMemoValueMessage)
 
 testGovernanceLockHappyPathTSv1 : Script ()
 testGovernanceLockHappyPathTSv1 = testGovernanceLockHappyPathScenario tsv1Operations
@@ -47,14 +51,14 @@ testGovernanceLockHappyPathScenario ops = do
       someSvKind = GLK_SuperValidatorRightsOwner "TestSV"
 
   AmuletRegistryV2.tapFaucet registry alice 180000.0
-  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 180000.0 someSvKind
+  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 180000.0 (fullLockSpecification someSvKind)
   checkLockedHolding alice aliceLock 180000.0
 
   now <- getTime
   let unlockTime = now `addRelTime` days 1
 
   -- Unlock 80k Amulet such that 1/8th should result in 10k Amulet withdrawable after 1/8th year.
-  aliceVesting <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) aliceLock alice (unlockMeta 80000.0 unlockTime)
+  aliceVesting <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) aliceLock alice (unlockMemo 80000.0 unlockTime)
 
   -- The 80k vest from the unlock time on, and a lock with the remaining 100k replaces the original lock.
   Some vestingLock <- queryContractId alice aliceVesting
@@ -72,36 +76,36 @@ testGovernanceLockHappyPathScenario ops = do
 
   -- Check that we can't withdraw before the withdraw time has arrived on-ledger
   actionMustFail (expectMessageContains "Ledger time is strictly before deadline 'vestedUntilTime' at") $
-    ops.vestingWithdraw env aliceVesting alice (withdrawMeta unlockTime)
-  actionMustFail (expectMessageContains $ "Error in metadata field '" <> vestedUntilTimeMetaKey <> "': Invalid Time: 'not-a-time'") $
-    ops.vestingWithdraw env aliceVesting alice (Metadata $ TM.fromList [(vestedUntilTimeMetaKey, "not-a-time")])
+    ops.vestingWithdraw env aliceVesting alice (withdrawMemo unlockTime)
+  actionMustFail (expectMessageContains (errorInMemoKeyMessage vestedUntilTimeMemoKey "Invalid Time: 'not-a-time'")) $
+    ops.vestingWithdraw env aliceVesting alice [(vestedUntilTimeMemoKey, "not-a-time")]
 
   passTime (hours 12)
   now <- getTime
 
   -- Check that we can't withdraw between now and the unlockTime
   actionMustFail (expectMessageContains "'withdraw amount' is not greater than 'zero'") $
-    ops.vestingWithdraw env aliceVesting alice (withdrawMeta now)
+    ops.vestingWithdraw env aliceVesting alice (withdrawMemo now)
 
   passTime (days 1)
 
   -- Check that we can't withdraw exactly at the unlock time (nothing is vested yet).
   actionMustFail (expectMessageContains "'withdraw amount' is not greater than 'zero'") $
-    ops.vestingWithdraw env aliceVesting alice (withdrawMeta unlockTime)
+    ops.vestingWithdraw env aliceVesting alice (withdrawMemo unlockTime)
 
   passTime (days 47)
 
   -- Chosen to be exactly 1/8th of the specified 365.25 year.
   let withdrawTime = unlockTime `addRelTime` (days 45 + hours 15 + minutes 45)
 
-  Some newVestingLock <- expectSuccess $ ops.vestingWithdraw env aliceVesting alice (withdrawMeta withdrawTime)
+  Some newVestingLock <- expectSuccess $ ops.vestingWithdraw env aliceVesting alice (withdrawMemo withdrawTime)
   -- The remaining vesting lock continues the lineage of the withdrawn vesting lock.
   Some newVesting <- queryContractId alice newVestingLock
   newVesting.originalLockCid === Some (toAnyContractId aliceVesting)
 
   -- A second withdrawal up to the same time has nothing left to withdraw.
   actionMustFail (expectMessageContains "'withdraw amount' is not greater than 'zero'") $
-    ops.vestingWithdraw env newVestingLock alice (withdrawMeta withdrawTime)
+    ops.vestingWithdraw env newVestingLock alice (withdrawMemo withdrawTime)
 
   -- Check that we did indeed unlock 10k amulet as expected - 1/8th of the total vesting amount of 80k.
   WalletClientV2.checkHoldingWithAmountExists alice instrId 10000.0
@@ -113,7 +117,7 @@ testGovernanceLockHappyPathScenario ops = do
 
   let fullWithdrawTime = unlockTime `addRelTime` days 366
 
-  None <- expectSuccess $ ops.vestingWithdraw env newVestingLock alice (withdrawMeta fullWithdrawTime)
+  None <- expectSuccess $ ops.vestingWithdraw env newVestingLock alice (withdrawMemo fullWithdrawTime)
 
   -- Check that we withdrew all and exactly the 70k _remaining_ after the above withdrawal.
   WalletClientV2.checkHoldingWithAmountExists alice instrId 70000.0
@@ -132,31 +136,30 @@ testGovernanceLockUnlockFailuresScenario ops = do
       someFaKind = GLK_FeaturedApp bob
 
   AmuletRegistryV2.tapFaucet registry alice 30000.0
-  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 30000.0 someFaKind
+  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 30000.0 (fullLockSpecification someFaKind)
 
   now <- getTime
   let vestingStartTime = now `addRelTime` hours 1
       unlock = ops.governanceUnlock (testEnvRegistries env) aliceLock alice
-      unlockWithEntries = unlock . Metadata . TM.fromList
 
   -- The vesting start time must be in the future, but no more than 1 day ahead
   actionMustFail (expectMessageContains "Ledger time is at or past deadline 'vestingStartTime' at") $
-    unlock (unlockMeta 10000.0 now)
+    unlock (unlockMemo 10000.0 now)
   actionMustFail (expectMessageContains "Ledger time is strictly before deadline 'vestingStartTime - 1 day' at") $
-    unlock (unlockMeta 10000.0 (now `addRelTime` (days 1 + seconds 1)))
-  actionMustFail (expectMessageContains $ "Error in metadata field '" <> vestingStartTimeMetaKey <> "': Invalid Time: 'not-a-time'") $
-    unlockWithEntries [(unlockAmountMetaKey, "10000.0"), (vestingStartTimeMetaKey, "not-a-time")]
+    unlock (unlockMemo 10000.0 (now `addRelTime` (days 1 + seconds 1)))
+  actionMustFail (expectMessageContains (errorInMemoKeyMessage vestingStartTimeMemoKey "Invalid Time: 'not-a-time'")) $
+    unlock [(unlockAmountMemoKey, "10000.0"), (vestingStartTimeMemoKey, "not-a-time")]
 
   -- The unlock amount must be a valid decimal, positive and at most the locked amount
-  actionMustFail (expectMessageContains $ "Invalid decimal in " <> unlockAmountMetaKey <> " metadata field: 'not-a-decimal'") $
-    unlockWithEntries [(unlockAmountMetaKey, "not-a-decimal"), (vestingStartTimeMetaKey, show vestingStartTime)]
+  actionMustFail (expectMessageContains (invalidMemoValueMessage "decimal" unlockAmountMemoKey "not-a-decimal")) $
+    unlock [(unlockAmountMemoKey, "not-a-decimal"), (vestingStartTimeMemoKey, show vestingStartTime)]
   actionMustFail (expectMessageContains "'unlockAmount' is not greater than 'zero'") $
-    unlock (unlockMeta (-10000.0) vestingStartTime)
+    unlock (unlockMemo (-10000.0) vestingStartTime)
   actionMustFail (expectMessageContains "'unlockAmount' is greater than 'amount'") $
-    unlock (unlockMeta 40000.0 vestingStartTime)
+    unlock (unlockMemo 40000.0 vestingStartTime)
 
   -- Check that bob can't unlock for alice
-  bobUnlock <- ops.governanceUnlock (testEnvRegistries env) aliceLock bob (unlockMeta 10000.0 vestingStartTime)
+  bobUnlock <- ops.governanceUnlock (testEnvRegistries env) aliceLock bob (unlockMemo 10000.0 vestingStartTime)
   unless (isLeft bobUnlock) $ fail "Expected the unlock by bob to fail"
 
   checkLockedHolding alice aliceLock 30000.0
@@ -178,23 +181,23 @@ testGovernanceLockMinimumAmountsScenario ops = do
   AmuletRegistryV2.tapFaucet registry alice 180000.0
 
   actionMustFail (expectMessageContains "'locked amount' is less than 'minimum governance lock amount'") $
-    ops.governanceLock (testEnvRegistries env) alice 8000.0 someSvKind
+    ops.governanceLock (testEnvRegistries env) alice 8000.0 (fullLockSpecification someSvKind)
 
-  lockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 someSvKind
+  lockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification someSvKind)
 
   unlockAt <- (`addRelTime` minutes 5) <$> getTime
 
   actionMustFail (expectMessageContains "'locked amount' is less than 'minimum governance lock amount'") $
-    ops.governanceUnlock (testEnvRegistries env) lockCid alice (unlockMeta 5000.0 unlockAt)
+    ops.governanceUnlock (testEnvRegistries env) lockCid alice (unlockMemo 5000.0 unlockAt)
   actionMustFail (expectMessageContains "'locked amount' is less than 'minimum governance lock amount'") $
-    ops.governanceUnlock (testEnvRegistries env) lockCid alice (unlockMeta 15000.0 unlockAt)
+    ops.governanceUnlock (testEnvRegistries env) lockCid alice (unlockMemo 15000.0 unlockAt)
 
   -- Exact amount should succeed.
-  firstVestingCid <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) lockCid alice (unlockMeta 10000.0 unlockAt)
+  firstVestingCid <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) lockCid alice (unlockMemo 10000.0 unlockAt)
   [(remainingLockCid, _)] <- queryFilter @GovernanceLock alice isFullLock
 
   -- Unlock of full amount should succeed.
-  expectSuccess $ ops.governanceUnlock (testEnvRegistries env) remainingLockCid alice (unlockMeta 10000.0 (unlockAt `addRelTime` minutes 1))
+  expectSuccess $ ops.governanceUnlock (testEnvRegistries env) remainingLockCid alice (unlockMemo 10000.0 (unlockAt `addRelTime` minutes 1))
   remainingLocks <- queryFilter @GovernanceLock alice isFullLock
   remainingLocks === []
 
@@ -202,12 +205,12 @@ testGovernanceLockMinimumAmountsScenario ops = do
   now <- getTime
 
   -- Partial withdraw should work even if the remainder is less than the minimum
-  Some stillVestingCid <- expectSuccess $ ops.vestingWithdraw env firstVestingCid alice (withdrawMeta now)
+  Some stillVestingCid <- expectSuccess $ ops.vestingWithdraw env firstVestingCid alice (withdrawMemo now)
 
   passTime (days 200)
   now <- getTime
 
-  None <- expectSuccess $ ops.vestingWithdraw env stillVestingCid alice (withdrawMeta now)
+  None <- expectSuccess $ ops.vestingWithdraw env stillVestingCid alice (withdrawMemo now)
   pure ()
 
 testGovernanceLockSvNameLimitScenario : GovernanceLockOperations i r t -> Script ()
@@ -218,8 +221,8 @@ testGovernanceLockSvNameLimitScenario ops = do
   let svKind nameLength = GLK_SuperValidatorRightsOwner (Text.implode (replicate nameLength "s"))
 
   actionMustFail (expectFailureStatus (== textTooLongFailure "svName" 255 256)) $
-    ops.governanceLock (testEnvRegistries env) alice 20000.0 (svKind 256)
-  _ <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 (svKind 255)
+    ops.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification (svKind 256))
+  _ <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification (svKind 255))
   pure ()
 
 testGovernanceLockSvNameLimitTSv1 : Script ()
@@ -241,18 +244,18 @@ testGovernanceLockProvisionalUnlockScenario ops = do
   let registry = registriesEnv.amuletV2
 
   AmuletRegistryV2.tapFaucet registry alice 30000.0
-  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 30000.0 (GLK_ProvisionalFeaturedApp with provider = bob)
+  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 30000.0 (fullLockSpecification (GLK_ProvisionalFeaturedApp with provider = bob))
 
   unlockAt <- (`addRelTime` minutes 5) <$> getTime
 
   -- Partial unlock: no vesting lock, liquid amulet for the unlocked part, remaining governance lock for the rest
-  None <- expectSuccess $ ops.optGovernanceUnlock (testEnvRegistries env) aliceLock alice (unlockMeta 10000.0 unlockAt)
+  None <- expectSuccess $ ops.optGovernanceUnlock (testEnvRegistries env) aliceLock alice (unlockMemo 10000.0 unlockAt)
   WalletClientV2.checkHoldingWithAmountExists alice instrId 10000.0
   [(remainingLockCid, _)] <- query @GovernanceLock alice
   checkLockedHolding alice remainingLockCid 20000.0
 
   -- Full unlock: no vesting lock, no remaining governance lock
-  None <- expectSuccess $ ops.optGovernanceUnlock (testEnvRegistries env) remainingLockCid alice (unlockMeta 20000.0 unlockAt)
+  None <- expectSuccess $ ops.optGovernanceUnlock (testEnvRegistries env) remainingLockCid alice (unlockMemo 20000.0 unlockAt)
   WalletClientV2.checkHoldingWithAmountExists alice instrId 20000.0
   remainingLocks <- query @GovernanceLock alice
   remainingLocks === []
@@ -265,8 +268,8 @@ testGovernanceLockMergeOnLockScenario' amountToMerge ops = do
 
   let totalAmount = 20000.0 + amountToMerge
   AmuletRegistryV2.tapFaucet registry alice totalAmount
-  firstLockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 someSvKind
-  mergedLockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice amountToMerge someSvKind
+  firstLockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification someSvKind)
+  mergedLockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice amountToMerge (fullLockSpecification someSvKind)
 
   [(lockCid, lock)] <- query @GovernanceLock alice
   lockCid === mergedLockCid
@@ -296,6 +299,40 @@ testGovernanceLockMergeOnLockWithZeroAmountTSv2 = testGovernanceLockMergeOnLockW
 testGovernanceLockMergeOnLockWithZeroAmountScenario : GovernanceLockOperations i r t -> Script ()
 testGovernanceLockMergeOnLockWithZeroAmountScenario = testGovernanceLockMergeOnLockScenario' 0.0
 
+testGovernanceLockTopUpBelowMinimumTSv1 : Script ()
+testGovernanceLockTopUpBelowMinimumTSv1 = testGovernanceLockTopUpBelowMinimumScenario tsv1Operations
+
+testGovernanceLockTopUpBelowMinimumTSv2 : Script ()
+testGovernanceLockTopUpBelowMinimumTSv2 = testGovernanceLockTopUpBelowMinimumScenario tsv2Operations
+
+-- | Topping up an existing lock may result in a lock below the minimum lock amount, e.g. after the minimum was raised.
+-- Creating a new lock below the minimum still fails.
+testGovernanceLockTopUpBelowMinimumScenario : GovernanceLockOperations i r t -> Script ()
+testGovernanceLockTopUpBelowMinimumScenario ops = do
+  env@TestEnv{..} <- setupTest
+  let registry = registriesEnv.amuletV2
+      someSvKind = GLK_SuperValidatorRightsOwner "TestSV"
+
+  AmuletRegistryV2.tapFaucet registry alice 30000.0
+  firstLockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 10000.0 (fullLockSpecification someSvKind)
+
+  -- Raise the minimum lock amount above the amount of the existing lock
+  configStates <- query @ExternalPartyConfigState registry.dso
+  _ <- forA configStates $ \(configStateCid, configState) ->
+    submit registry.dso $ archiveCmd configStateCid *> createCmd configState with
+      governanceLockConfig = Some GovernanceLockConfig with
+        minimumLockAmount = Some 20000.0
+        superValidatorLockVestingDuration = None
+        featuredAppLockVestingDuration = None
+
+  mergedLockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 5000.0 (fullLockSpecification someSvKind)
+
+  [(lockCid, lock)] <- query @GovernanceLock alice
+  lockCid === mergedLockCid
+  lock.amount === 15000.0
+  lock.originalLockCid === Some (toAnyContractId firstLockCid)
+  checkLockedHolding alice lockCid 15000.0
+
 testGovernanceLockMergeOnUnlockTSv1 : Script ()
 testGovernanceLockMergeOnUnlockTSv1 = testGovernanceLockMergeOnUnlockScenario tsv1Operations
 
@@ -309,13 +346,13 @@ testGovernanceLockMergeOnUnlockScenario ops = do
       someSvKind = GLK_SuperValidatorRightsOwner "TestSV"
 
   AmuletRegistryV2.tapFaucet registry alice 20000.0
-  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 someSvKind
-  transferredGovernanceLock ops env bob alice 10000.0 someSvKind
+  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification someSvKind)
+  transferredGovernanceLock ops env bob alice 10000.0 (fullLockSpecification someSvKind)
   locks <- query @GovernanceLock alice
   length locks === 2
 
   unlockAt <- (`addRelTime` minutes 5) <$> getTime
-  vestingCid <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) aliceLock alice (unlockMeta 30000.0 unlockAt)
+  vestingCid <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) aliceLock alice (unlockMemo 30000.0 unlockAt)
   checkLockedHolding alice vestingCid 30000.0
   remainingLocks <- queryFilter @GovernanceLock alice isFullLock
   remainingLocks === []
@@ -333,17 +370,17 @@ testGovernanceLockMergeOnWithdrawScenario ops = do
   let registry = registriesEnv.amuletV2
       someSvKind = GLK_SuperValidatorRightsOwner "TestSV"
       withdraw lockCid vestedUntilTime =
-        expectSuccess (ops.vestingWithdraw env lockCid alice (withdrawMeta vestedUntilTime))
+        expectSuccess (ops.vestingWithdraw env lockCid alice (withdrawMemo vestedUntilTime))
 
   AmuletRegistryV2.tapFaucet registry alice 40000.0
-  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 40000.0 someSvKind
+  aliceLock <- expectSuccess $ ops.governanceLock (testEnvRegistries env) alice 40000.0 (fullLockSpecification someSvKind)
   now <- getTime
   let firstVestingStart = now `addRelTime` minutes 5
       secondVestingStart = now `addRelTime` minutes 10
-  (Some firstVestingCid, Some lock2, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) aliceLock alice (unlockMeta 10000.0 firstVestingStart)
-  (Some secondVestingCid, Some lock3, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) lock2 alice (unlockMeta 10000.0 firstVestingStart)
-  (Some thirdVestingCid, Some lock4, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) lock3 alice (unlockMeta 10000.0 secondVestingStart)
-  (Some _, None, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) lock4 alice (unlockMeta 10000.0 secondVestingStart)
+  (Some firstVestingCid, Some lock2, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) aliceLock alice (unlockMemo 10000.0 firstVestingStart)
+  (Some secondVestingCid, Some lock3, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) lock2 alice (unlockMemo 10000.0 firstVestingStart)
+  (Some thirdVestingCid, Some lock4, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) lock3 alice (unlockMemo 10000.0 secondVestingStart)
+  (Some _, None, None) <- expectSuccess $ ops.optGovernanceUnlock' (testEnvRegistries env) lock4 alice (unlockMemo 10000.0 secondVestingStart)
   Some firstVesting <- queryContractId alice firstVestingCid
   firstSpec <- requireVestingLock firstVesting.specification
   Some thirdVesting <- queryContractId alice thirdVestingCid
@@ -414,7 +451,7 @@ submitWithTransferContext registry options commands = do
 expectSuccess : (CanAssert m, Show err) => m (Either err a) -> m a
 expectSuccess a = a >>= errorIfLeft
 
-expectFailureContaining : Text -> Either SubmitError a -> Script ()
+expectFailureContaining : Show e => Text -> Either e a -> Script ()
 expectFailureContaining needle (Right _) =
   fail $ "Expected a failure containing '" <> needle <> "', but the submission succeeded"
 expectFailureContaining needle (Left err) =
@@ -426,18 +463,22 @@ errorIfLeft (Left e) = assertFail $ "Expected success, but failed with " <> show
 errorIfLeft (Right e) = pure e
 
 -- | The TSv1 memo of a lock request. A wallet sets it as the transfer reason.
-tsv1RequestMemo : GovernanceLockRequestTag -> GovernanceLockKind -> Text
-tsv1RequestMemo request kind = tsv1RequestMemo' request kind []
+tsv1RequestMemo : GovernanceLockRequestTag -> GovernanceLockSpecification -> Text
+tsv1RequestMemo request spec = tsv1RequestMemo' request spec []
 
 -- | The TSv1 memo of a lock request, with extra metadata entries.
-tsv1RequestMemo' : GovernanceLockRequestTag -> GovernanceLockKind -> [(Text, Text)] -> Text
-tsv1RequestMemo' request kind extraEntries =
-  let (tag, subject) = governanceLockKindToTagAndSubject kind
+tsv1RequestMemo' : GovernanceLockRequestTag -> GovernanceLockSpecification -> [(Text, Text)] -> Text
+tsv1RequestMemo' request spec extraEntries =
+  let (tag, subject) = governanceLockKindToTagAndSubject (governanceLockKind spec)
+      controllers = case spec of
+        GLS_FullLock (FullLockSpecification _kind controllers) -> controllers
+        GLS_VestingLock (VestingLockSpecification _kind _vestingPeriod _endTime vestingControllers) ->
+          Some $ GovernanceLockControllers None None vestingControllers
   in encodeLockCompatMemo $
-       [ (requestMetaKey, governanceLockRequestTagToText request)
-       , (lockKindMetaKey, governanceLockTagToText tag)
-       , (lockSubjectMetaKey, subject)
-       ] <> extraEntries
+       [ (requestMemoKey, governanceLockRequestTagToText request)
+       , (lockKindMemoKey, governanceLockTagToText tag)
+       , (lockSubjectMemoKey, subject)
+       ] <> encodeGovernanceLockControllersMemoEntries controllers <> extraEntries
 
 data TestEnvRegistries = TestEnvRegistries with
   registries : MultiRegistry.MultiRegistry
@@ -445,6 +486,19 @@ data TestEnvRegistries = TestEnvRegistries with
 
 testEnvRegistries : TestEnv -> TestEnvRegistries
 testEnvRegistries env = TestEnvRegistries env.registries env.registriesEnv.amuletV2
+
+data LockSubstitutionArgs = LockSubstitutionArgs with
+  target : GovernanceLockKey
+  amount : Decimal
+  requestedAt : Optional Time
+  extraMemoEntries: [(Text, Text)]
+
+data LockTransferArgs = LockTransferArgs with
+  source : GovernanceLockKey
+  receiver : Party
+  amount : Decimal
+  requestedAt : Time
+  extraMemoEntries: [(Text, Text)]
 
 -- | The operations on governance locks, so that the scenarios can run against each token standard version.
 --
@@ -456,54 +510,47 @@ data GovernanceLockOperations iface result transfer = GovernanceLockOperations w
     :  TestEnvRegistries
     -> Party
     -> Decimal
-    -> GovernanceLockKind
+    -> GovernanceLockSpecification
     -> Script (Either SubmitError (ContractId GovernanceLock))
   optGovernanceUnlock'
     :  TestEnvRegistries
     -> ContractId GovernanceLock
     -> Party
-    -> Metadata
+    -> [(Text, Text)]
     -> Script (Either SubmitError (Optional (ContractId GovernanceLock), Optional (ContractId GovernanceLock), Optional (ContractId Amulet)))
   optGovernanceUnlock
     :  TestEnvRegistries
     -> ContractId GovernanceLock
     -> Party
-    -> Metadata
+    -> [(Text, Text)]
     -> Script (Either SubmitError (Optional (ContractId GovernanceLock)))
   governanceUnlock
     :  TestEnvRegistries
     -> ContractId GovernanceLock
     -> Party
-    -> Metadata
+    -> [(Text, Text)]
     -> Script (Either SubmitError (ContractId GovernanceLock))
   vestingWithdraw
     :  TestEnv
     -> ContractId GovernanceLock
     -> Party
-    -> Metadata
+    -> [(Text, Text)]
     -> Script (Either SubmitError (Optional (ContractId GovernanceLock)))
-  proposeSubstitutionAt
-    :  TestEnvRegistries
-    -> Party
-    -> GovernanceLockKey
-    -> Decimal
-    -> Time
-    -> Script (Either SubmitError result)
   proposeSubstitution
     :  TestEnvRegistries
     -> Party
-    -> GovernanceLockKey
-    -> Decimal
+    -> [Party]
+    -> LockSubstitutionArgs
     -> Script (Either SubmitError result)
   proposeTransfer'
     : TestEnvRegistries
-    -> Party
+    -> [Party]
     -> LockTransferArgs
     -> (transfer -> transfer)
     -> Script (Either SubmitError result)
   proposeTransfer
     : TestEnvRegistries
-    -> Party
+    -> [Party]
     -> LockTransferArgs
     -> Script (Either SubmitError (ContractId GovernanceLockTransfer))
   acceptInstruction : TestEnv -> ContractId iface -> Party -> Script (Either SubmitError result)
@@ -521,7 +568,6 @@ tsv1Operations = GovernanceLockOperations with
     optGovernanceUnlock
     governanceUnlock
     vestingWithdraw
-    proposeSubstitutionAt
     proposeSubstitution
     proposeTransfer'
     proposeTransfer
@@ -537,41 +583,44 @@ tsv1Operations = GovernanceLockOperations with
       V1.TransferInstructionResult_Failed -> pure result.senderChangeCids
       output -> fail $ "Expected TransferInstructionResult_Failed, got " <> show output
   where
-    governanceLock env owner amount kind = do
+    governanceLock env owner amount spec = do
       now <- getTime
-      result <- submitTSv1Request env.registries env.registry owner amount (tsv1RequestMemo GLRT_CreateLock kind) now
+      result <- submitTSv1Request env.registries env.registry owner amount (tsv1RequestMemo GLRT_CreateLock spec) now
       pure $ fromSomeNote "Expected a pending governance lock" . extractPendingGovernanceLock <$> result
 
-    optGovernanceUnlock' env cid actor meta =
+    optGovernanceUnlock' env cid actor memoEntries =
       unlockAndExtractResult env.registry.instrumentId.admin cid extractPendingGovernanceLock do
         Some lock <- queryContractId env.registry.instrumentId.admin cid
-        request <- lockRequestV1 env.registry lock.owner 0.0
-          (tsv1RequestMemo' GLRT_UnlockAndStartVesting (governanceLockKind lock.specification) (TM.toList meta.values))
+        request <- lockRequestV1 env.registry actor 0.0
+          (tsv1RequestMemo' GLRT_UnlockAndStartVesting lock.specification memoEntries)
         submitLockRequestV1' env.registries actor request
-    optGovernanceUnlock env cid actor meta = fmap fst3 <$> optGovernanceUnlock' env cid actor meta
-    governanceUnlock env cid actor meta = ((<$>) fromSome) <$> optGovernanceUnlock env cid actor meta
+    optGovernanceUnlock env cid actor memoEntries = fmap fst3 <$> optGovernanceUnlock' env cid actor memoEntries
+    governanceUnlock env cid actor memoEntries = ((<$>) fromSome) <$> optGovernanceUnlock env cid actor memoEntries
 
-    vestingWithdraw env cid actor meta = do
+    vestingWithdraw env cid actor memoEntries = do
       Some lock <- queryContractId env.registriesEnv.amuletV2.instrumentId.admin cid
       times <- requireVestingLock lock.specification
-      request <- lockRequestV1 env.registriesEnv.amuletV2 lock.owner 0.0
-        (tsv1RequestMemo' GLRT_WithdrawVestedFunds (governanceLockKind lock.specification)
-          (vestingLockMetaEntries times.vestingPeriod times.endTime <> TM.toList meta.values))
+      request <- lockRequestV1 env.registriesEnv.amuletV2 actor 0.0
+        (tsv1RequestMemo' GLRT_WithdrawVestedFunds lock.specification
+          (vestingLockMemoEntries times.vestingPeriod times.endTime <> memoEntries))
       fmap extractPendingGovernanceLock <$> submitLockRequestV1' env.registries actor request
 
-    proposeSubstitutionAt env proposer target amount requestedAt =
-      submitTSv1Request env.registries env.registry proposer amount (substitutionMemo target) requestedAt
-    proposeSubstitution env proposer target amount = getTime >>= proposeSubstitutionAt env proposer target amount
+    proposeSubstitution env owner proposers args@LockSubstitutionArgs{..} = do
+      unless (proposers == [owner]) $ assertFail $ "TSv1 only supports a substitution owner, got proposers: " <> show proposers
+      requestedAt <- optional getTime pure args.requestedAt
+      submitTSv1Request env.registries env.registry owner amount (substitutionMemo target extraMemoEntries) requestedAt
 
-    proposeTransfer' env proposer transfer map = do
-      let memo = tsv1RequestMemo' GLRT_TransferLock (governanceLockKind transfer.source.specification) $
-            [ (newLockOwnerMetaKey, partyToText transfer.receiver)
-            , (transferAmountMetaKey, show transfer.amount)
-            ] <> lockTargetMetaEntries transfer.source.specification
-      request <- lockRequestV1 env.registry transfer.source.owner 0.0 memo
+    proposeTransfer' env proposers transfer map = do
+      unless (length proposers == 1) $ assertFail $ "TSv1 only supports one transfer proposer, got: " <> show proposers
+      let proposer = List.head proposers
+          memo = tsv1RequestMemo' GLRT_TransferLock transfer.source.specification $
+            [ (newLockOwnerMemoKey, partyToText transfer.receiver)
+            , (transferAmountMemoKey, show transfer.amount)
+            ] <> lockTargetMemoEntries transfer.source.specification <> transfer.extraMemoEntries
+      request <- lockRequestV1 env.registry proposer 0.0 memo
       submitLockRequestV1' env.registries proposer $ map (request with requestedAt = transfer.requestedAt)
-    proposeTransfer env proposer transfer = do
-      result <- proposeTransfer' env proposer transfer identity
+    proposeTransfer env proposers transfer = do
+      result <- proposeTransfer' env proposers transfer identity
       pure $ fromSomeNote "Expected a pending lock transfer" . fmap (fromInterfaceContractId @GovernanceLockTransfer) . extractPendingTransfer <$> result
 
     acceptInstruction env cid actor = WalletClientV2.tryAcceptTransferInstructionV1Result env.registries actor cid
@@ -594,7 +643,6 @@ tsv2Operations = GovernanceLockOperations with
     optGovernanceUnlock
     governanceUnlock
     vestingWithdraw
-    proposeSubstitutionAt
     proposeSubstitution
     proposeTransfer'
     proposeTransfer
@@ -610,43 +658,43 @@ tsv2Operations = GovernanceLockOperations with
       V2.TransferInstructionResult_Failed -> pure $ fmap downcast result.senderChangeCids
       output -> fail $ "Expected TransferInstructionResult_Failed, got " <> show output
   where
-    governanceLock env owner amount kind = do
+    governanceLock env owner amount spec = do
       now <- getTime
-      result <- submitTSv2Request env.registries env.registry owner amount (tsv1RequestMemo GLRT_CreateLock kind) now
+      result <- submitTSv2Request env.registries env.registry owner [owner] amount (tsv1RequestMemo GLRT_CreateLock spec) now
       pure $ fromSomeNote "Expected a pending governance lock" . extractPendingGovernanceLock <$> result
 
-    optGovernanceUnlock' env cid actor meta =
+    optGovernanceUnlock' env cid actor memoEntries =
       unlockAndExtractResult env.registry.instrumentId.admin cid extractPendingGovernanceLock do
         Some lock <- queryContractId env.registry.instrumentId.admin cid
-        request <- lockRequestV2 env.registry lock.owner 0.0
-          (tsv1RequestMemo' GLRT_UnlockAndStartVesting (governanceLockKind lock.specification) (TM.toList meta.values))
-        submitLockRequestV2' env.registries actor request
+        request <- lockRequestV2 env.registry actor 0.0
+          (tsv1RequestMemo' GLRT_UnlockAndStartVesting lock.specification memoEntries)
+        submitLockRequestV2 env.registries [actor] request
 
-    optGovernanceUnlock env cid actor meta = fmap fst3 <$> optGovernanceUnlock' env cid actor meta
-    governanceUnlock env cid actor meta = ((<$>) fromSome) <$> optGovernanceUnlock env cid actor meta
+    optGovernanceUnlock env cid actor memoEntries = fmap fst3 <$> optGovernanceUnlock' env cid actor memoEntries
+    governanceUnlock env cid actor memoEntries = ((<$>) fromSome) <$> optGovernanceUnlock env cid actor memoEntries
 
-    vestingWithdraw env cid actor meta = do
+    vestingWithdraw env cid actor memoEntries = do
       Some lock <- queryContractId env.registriesEnv.amuletV2.instrumentId.admin cid
       times <- requireVestingLock lock.specification
-      request <- lockRequestV2 env.registriesEnv.amuletV2 lock.owner 0.0
-        (tsv1RequestMemo' GLRT_WithdrawVestedFunds (governanceLockKind lock.specification)
-          (vestingLockMetaEntries times.vestingPeriod times.endTime <> TM.toList meta.values))
-      fmap extractPendingGovernanceLock <$> submitLockRequestV2' env.registries actor request
+      request <- lockRequestV2 env.registriesEnv.amuletV2 actor 0.0
+        (tsv1RequestMemo' GLRT_WithdrawVestedFunds lock.specification
+          (vestingLockMemoEntries times.vestingPeriod times.endTime <> memoEntries))
+      fmap extractPendingGovernanceLock <$> submitLockRequestV2 env.registries [actor] request
 
-    proposeSubstitutionAt env proposer target amount requestedAt =
-      submitTSv2Request env.registries env.registry proposer amount (substitutionMemo target) requestedAt
-    proposeSubstitution env proposer target amount = getTime >>= proposeSubstitutionAt env proposer target amount
+    proposeSubstitution env owner proposers args@LockSubstitutionArgs{..} = do
+      requestedAt <- optional getTime pure args.requestedAt
+      submitTSv2Request env.registries env.registry owner proposers amount (substitutionMemo target extraMemoEntries) requestedAt
 
-    proposeTransfer' env proposer transfer map = do
-      let memo = tsv1RequestMemo' GLRT_TransferLock (governanceLockKind transfer.source.specification) $
-            [ (newLockOwnerMetaKey, partyToText transfer.receiver)
-            , (transferAmountMetaKey, show transfer.amount)
-            ] <> lockTargetMetaEntries transfer.source.specification
-      request <- lockRequestV2 env.registry transfer.source.owner 0.0 memo
-      submitLockRequestV2' env.registries proposer $ map (request with requestedAt = transfer.requestedAt)
+    proposeTransfer' env proposers transfer map = do
+      let memo = tsv1RequestMemo' GLRT_TransferLock transfer.source.specification $
+            [ (newLockOwnerMemoKey, partyToText transfer.receiver)
+            , (transferAmountMemoKey, show transfer.amount)
+            ] <> lockTargetMemoEntries transfer.source.specification <> transfer.extraMemoEntries
+      request <- lockRequestV2 env.registry (List.head proposers) 0.0 memo
+      submitLockRequestV2 env.registries proposers $ map (request with requestedAt = transfer.requestedAt)
 
-    proposeTransfer env proposer transfer = do
-      result <- proposeTransfer' env proposer transfer identity
+    proposeTransfer env proposers transfer = do
+      result <- proposeTransfer' env proposers transfer identity
       pure $ fromSomeNote "Expected a pending lock transfer" . fmap (fromInterfaceContractId @GovernanceLockTransfer) . extractPendingTransfer <$> result
 
     acceptInstruction env cid actor = WalletClientV2.tryAcceptTransferInstructionV2Result env.registries actor cid
@@ -700,18 +748,23 @@ submitLockRequestV1 : MultiRegistry.MultiRegistry -> V1.Transfer -> Script (Eith
 submitLockRequestV1 registries transfer = submitLockRequestV1' registries transfer.sender transfer
 
 -- | Submits a TSv2 lock request through `TransferFactory_Transfer`.
-submitLockRequestV2'
-  :  MultiRegistry.MultiRegistry -> Party -> V2.Transfer
+-- A single actor submits through their batching utility. Multiple actors exercise the factory directly,
+-- since the batching utility only has the authority of its user.
+submitLockRequestV2
+  :  MultiRegistry.MultiRegistry -> [Party] -> V2.Transfer
   -> Script (Either SubmitError V2.TransferInstructionResult)
-submitLockRequestV2' registries actor transfer =
-  WalletClientV2.tryTransferV2Result registries actor V2.TransferFactory_Transfer with
-    transfer
-    actors = [actor]
-    extraArgs = emptyExtraArgs
-
--- | Submits a TSv2 lock request as its sender.
-submitLockRequestV2 : MultiRegistry.MultiRegistry -> V2.Transfer -> Script (Either SubmitError V2.TransferInstructionResult)
-submitLockRequestV2 registries transfer = submitLockRequestV2' registries (regularAccountOwner transfer.sender) transfer
+submitLockRequestV2 registries actors transfer = case actors of
+  [actor] -> WalletClientV2.tryTransferV2Result registries actor arg
+  _ -> do
+    registry <- MultiRegistry.getRegistryApiV2 registries transfer.instrumentId.admin
+    enrichedChoice <- RegistryApiV2.getTransferFactory registry arg
+    trySubmit (actAs actors <> discloseMany' enrichedChoice.disclosures) $
+      exerciseCmd enrichedChoice.factoryCid enrichedChoice.arg
+  where
+    arg = V2.TransferFactory_Transfer with
+      transfer
+      actors
+      extraArgs = emptyExtraArgs
 
 -- | Submits a TSv1 request
 submitTSv1Request
@@ -726,36 +779,56 @@ submitTSv1Request registries registry owner amount memo requestedAt = do
 
 -- | Submits a TSv2 request
 submitTSv2Request
-  :  MultiRegistry.MultiRegistry -> AmuletRegistryV2.AmuletRegistry -> Party -> Decimal -> Text -> Time
+  :  MultiRegistry.MultiRegistry -> AmuletRegistryV2.AmuletRegistry -> Party -> [Party] -> Decimal -> Text -> Time
   -> Script (Either SubmitError V2.TransferInstructionResult)
-submitTSv2Request registries registry owner amount memo requestedAt = do
+submitTSv2Request registries registry owner actors amount memo requestedAt = do
   inputs <- WalletClientV2.listUnlockedHoldingCidsFor (basicAccount owner) owner registry.instrumentId
   request <- lockRequestV2 registry owner amount memo
-  submitLockRequestV2 registries request with
+  submitLockRequestV2 registries actors request with
     requestedAt
     inputHoldingCids = inputs
 
--- | The metadata of a request to unlock `unlockAmount`, with vesting starting at `vestingStartTime`.
-unlockMeta : Decimal -> Time -> Metadata
-unlockMeta unlockAmount vestingStartTime =
-  Metadata $ TM.fromList [(unlockAmountMetaKey, show unlockAmount), (vestingStartTimeMetaKey, show vestingStartTime)]
+lockWithSpec
+  : GovernanceLockOperations i r t -> TestEnv -> Party -> Decimal -> GovernanceLockSpecification
+  -> Script (ContractId GovernanceLock, GovernanceLock)
+lockWithSpec ops env owner amount specification = do
+  let registry = env.registriesEnv.amuletV2
+  AmuletRegistryV2.tapFaucet registry owner amount
+  lockCid <- expectSuccess $ ops.governanceLock (testEnvRegistries env) owner amount specification
+  Some lock <- queryContractId owner lockCid
+  pure (lockCid, lock)
 
-transferredGovernanceLock : GovernanceLockOperations i r t -> TestEnv -> Party -> Party -> Decimal -> GovernanceLockKind -> Script (ContractId GovernanceLock)
-transferredGovernanceLock ops env sender receiver amount kind = do
+-- | Fully unlocks a governance lock of `amount`, with vesting starting in an hour.
+vestingLockFor
+  :  GovernanceLockOperations i r t -> TestEnv -> Party -> ContractId GovernanceLock -> Decimal
+  -> Script (ContractId GovernanceLock, GovernanceLock)
+vestingLockFor ops env owner lockCid amount = do
+  now <- getTime
+  let unlockAt = now `addRelTime` hours 1
+  vestingLockCid <- expectSuccess $ ops.governanceUnlock (testEnvRegistries env) lockCid owner (unlockMemo amount unlockAt)
+  Some vestingLock <- queryContractId owner vestingLockCid
+  pure (vestingLockCid, vestingLock)
+
+-- | The memo entries of a request to unlock `unlockAmount`, with vesting starting at `vestingStartTime`.
+unlockMemo : Decimal -> Time -> [(Text, Text)]
+unlockMemo unlockAmount vestingStartTime = [(unlockAmountMemoKey, show unlockAmount), (vestingStartTimeMemoKey, show vestingStartTime)]
+
+transferredGovernanceLock : GovernanceLockOperations i r t -> TestEnv -> Party -> Party -> Decimal -> GovernanceLockSpecification -> Script (ContractId GovernanceLock)
+transferredGovernanceLock ops env sender receiver amount specification = do
   let registry = env.registriesEnv.amuletV2
       receiverLocks = map fst <$> queryFilter @GovernanceLock receiver (\l -> l.owner == receiver)
   AmuletRegistryV2.tapFaucet registry sender amount
-  expectSuccess $ ops.governanceLock (testEnvRegistries env) sender amount kind
+  expectSuccess $ ops.governanceLock (testEnvRegistries env) sender amount specification
   requestedAt <- getTime
-  transferCid <- expectSuccess $ ops.proposeTransfer (testEnvRegistries env) sender LockTransferArgs with
+  transferCid <- expectSuccess $ ops.proposeTransfer (testEnvRegistries env) [sender] LockTransferArgs with
     source = GovernanceLockKey with
       dso = env.instrId.admin
       owner = sender
-      specification = fullLockSpecification kind
+      specification
     receiver
     amount
     requestedAt
-    extraArgs = emptyExtraArgs
+    extraMemoEntries = []
   locksBefore <- receiverLocks
   expectSuccess $ ops.acceptInstruction env (coerceContractId transferCid) receiver
   locksAfter <- receiverLocks
@@ -783,21 +856,21 @@ unlockAndExtractResult dso lockCid extract unlock = do
       , coerceContractId <$> listToOptional r.senderChangeCids
       )
 
--- | The metadata of a request to withdraw the funds that vested until `vestedUntilTime`.
-withdrawMeta : Time -> Metadata
-withdrawMeta vestedUntilTime = Metadata $ TM.fromList [(vestedUntilTimeMetaKey, show vestedUntilTime)]
+-- | The memo entries of a request to withdraw the funds that vested until `vestedUntilTime`.
+withdrawMemo : Time -> [(Text, Text)]
+withdrawMemo vestedUntilTime = [(vestedUntilTimeMemoKey, show vestedUntilTime)]
 
--- | The metadata entries that identify a vesting lock in a TSv1 request.
-vestingLockMetaEntries : RelTime -> Time -> [(Text, Text)]
-vestingLockMetaEntries vestingPeriod endTime =
-  [ (lockVestingDurationMetaKey, encodeRelTime vestingPeriod)
-  , (lockVestingEndTimeMetaKey, encodeTime endTime)
+-- | The memo entries that identify a vesting lock in a TSv1 request.
+vestingLockMemoEntries : RelTime -> Time -> [(Text, Text)]
+vestingLockMemoEntries vestingPeriod endTime =
+  [ (lockVestingDurationMemoKey, encodeRelTime vestingPeriod)
+  , (lockVestingEndTimeMemoKey, encodeTime endTime)
   ]
 
--- | The metadata entries that identify a vesting lock as the target of a TSv1 request.
-vestingTargetMetaEntries : RelTime -> Time -> [(Text, Text)]
-vestingTargetMetaEntries vestingPeriod endTime =
-  (lockStatusMetaKey, lockStateToText LS_Vesting) :: vestingLockMetaEntries vestingPeriod endTime
+-- | The memo entries that identify a vesting lock as the target of a TSv1 request.
+vestingTargetMemoEntries : RelTime -> Time -> [(Text, Text)]
+vestingTargetMemoEntries vestingPeriod endTime =
+  (lockStatusMemoKey, lockStateToText LS_Vesting) :: vestingLockMemoEntries vestingPeriod endTime
 
 isFullLock : GovernanceLock -> Bool
 isFullLock lock = case lock.specification of
@@ -810,14 +883,19 @@ isVestingLock lock = case lock.specification of
   GLS_VestingLock _ -> True
 
 fullLockSpecification : GovernanceLockKind -> GovernanceLockSpecification
-fullLockSpecification kind = GLS_FullLock FullLockSpecification with kind
+fullLockSpecification kind = GLS_FullLock FullLockSpecification with
+  kind
+  controllers = None
 
-lockTargetMetaEntries : GovernanceLockSpecification -> [(Text, Text)]
-lockTargetMetaEntries (GLS_FullLock _) = []
-lockTargetMetaEntries (GLS_VestingLock v) = vestingTargetMetaEntries v.vestingPeriod v.endTime
+lockTargetMemoEntries : GovernanceLockSpecification -> [(Text, Text)]
+lockTargetMemoEntries (GLS_FullLock _) = []
+lockTargetMemoEntries (GLS_VestingLock v) = vestingTargetMemoEntries v.vestingPeriod v.endTime
+
+targetLockOwnerMemoEntries : GovernanceLockKey -> [(Text, Text)]
+targetLockOwnerMemoEntries target = [(targetLockOwnerMemoKey, partyToText target.owner)]
 
 -- | The memo of a request to substitute a lock.
-substitutionMemo : GovernanceLockKey -> Text
-substitutionMemo target =
-  tsv1RequestMemo' GLRT_SubstituteLock (governanceLockKind target.specification) $
-    (targetLockOwnerMetaKey, partyToText target.owner) :: lockTargetMetaEntries target.specification
+substitutionMemo : GovernanceLockKey -> [(Text, Text)] -> Text
+substitutionMemo target extraEntries =
+  tsv1RequestMemo' GLRT_SubstituteLock target.specification $
+    targetLockOwnerMemoEntries target <> lockTargetMemoEntries target.specification <> extraEntries

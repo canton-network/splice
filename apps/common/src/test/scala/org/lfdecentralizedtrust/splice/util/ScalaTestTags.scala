@@ -24,4 +24,7 @@ object Tags {
   // Don't run this test when testing against splice-amulet < 0.1.25
   object SpliceAmulet_0_1_25
       extends Tag("org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25")
+  // Don't run this test when testing against splice-amulet < 0.1.27
+  object SpliceAmulet_0_1_27
+      extends Tag("org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_27")
 }

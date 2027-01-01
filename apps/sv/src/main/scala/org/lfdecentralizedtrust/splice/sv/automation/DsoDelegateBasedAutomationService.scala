@@ -111,6 +111,26 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpireFeaturedAppConfigUpdateInstructionTrigger(triggerContext, svTaskContext)
     )
+    registerTrigger(
+      new ExecuteRevokeFeaturedAppRightInstructionTrigger(triggerContext, svTaskContext)
+    )
+    registerTrigger(
+      new ExpireRevokeFeaturedAppRightInstructionTrigger(triggerContext, svTaskContext)
+    )
+    registerTrigger(
+      new ExecuteFeaturedAppUnderlockInstructionTrigger(
+        triggerContext,
+        svTaskContext,
+      )
+    )
+    registerTrigger(
+      new ExpireFeaturedAppUnderlockInstructionTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
 
     registerTrigger(new MergeUnclaimedRewardsTrigger(triggerContext, svTaskContext))
     registerTrigger(
@@ -216,6 +236,9 @@ class DsoDelegateBasedAutomationService(
     )
 
     registerTrigger(new UnhideRewardCouponV2Trigger(config, triggerContext, svTaskContext))
+    registerTrigger(
+      new SyncFeaturedAppRightsProviderIsObserverTrigger(config, triggerContext, svTaskContext)
+    )
 
     registerTrigger(
       new BootstrapExternalPartyConfigStateInstructionTrigger(
@@ -265,11 +288,42 @@ class DsoDelegateBasedAutomationService(
       )
     )
     registerTrigger(
+      new ExpireUnlockProposalTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new ExpireWithdrawVestedFundsProposalTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
       new ProvisionalFeaturedAppLockConversionTrigger(
         config,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new FeaturedAppPermanentUnderlockTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new MergeFeaturedAppRightsTrigger(
+        triggerContext,
+        config.mergeFeaturedAppRightsInterval,
+        svTaskContext,
       )
     )
   }
@@ -314,14 +368,23 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[ExpiredDevelopmentFundCouponTrigger],
     aTrigger[ExpireRewardCouponV2Trigger],
     aTrigger[UnhideRewardCouponV2Trigger],
+    aTrigger[SyncFeaturedAppRightsProviderIsObserverTrigger],
     aTrigger[BootstrapExternalPartyConfigStateInstructionTrigger],
     aTrigger[ProcessRewardsTrigger],
     aTrigger[ProcessRewardsDryRunTrigger],
     aTrigger[ExpireVestingLockTrigger],
     aTrigger[ExpireGovernanceLockTransferTrigger],
     aTrigger[ExpireGovernanceLockSubstitutionTrigger],
+    aTrigger[ExpireUnlockProposalTrigger],
+    aTrigger[ExpireWithdrawVestedFundsProposalTrigger],
     aTrigger[ProvisionalFeaturedAppLockConversionTrigger],
+    aTrigger[FeaturedAppPermanentUnderlockTrigger],
+    aTrigger[MergeFeaturedAppRightsTrigger],
     aTrigger[ExecuteFeaturedAppConfigUpdateInstructionTrigger],
     aTrigger[ExpireFeaturedAppConfigUpdateInstructionTrigger],
+    aTrigger[ExecuteRevokeFeaturedAppRightInstructionTrigger],
+    aTrigger[ExpireRevokeFeaturedAppRightInstructionTrigger],
+    aTrigger[ExecuteFeaturedAppUnderlockInstructionTrigger],
+    aTrigger[ExpireFeaturedAppUnderlockInstructionTrigger],
   )
 }

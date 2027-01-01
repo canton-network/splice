@@ -1,5 +1,4 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 -- | The contracts representing the long-term state of Splice.
 module Splice.Amulet where
@@ -10,7 +9,7 @@ import DA.Assert
 import DA.List (unique)
 import DA.Map as Map
 import DA.TextMap as TextMap
-import DA.Optional (fromOptional, isNone, optionalToList)
+import DA.Optional (fromOptional, isNone, isSome, optionalToList)
 
 import Splice.Api.Token.MetadataV1 as Api.Token.MetadataV1
 import Splice.Api.Token.HoldingV1 qualified as Api.Token.HoldingV1
@@ -115,6 +114,9 @@ data ActivityRecorder_DsoRecordActivityResult = ActivityRecorder_DsoRecordActivi
 
 data FeaturedAppRight_UpdateConfigResult = FeaturedAppRight_UpdateConfigResult with
   featuredAppRightCid : ContractId FeaturedAppRight
+    deriving (Serializable)
+
+data FeaturedAppRight_EnforcePermanentUnderlockResult = FeaturedAppRight_EnforcePermanentUnderlockResult {}
     deriving (Serializable)
 
 data AppRewardCoupon_DsoExpireResult = AppRewardCoupon_DsoExpireResult with
@@ -312,11 +314,26 @@ defaultAppKind = FAK_Basic
 defaultOpsParties : [Party]
 defaultOpsParties = []
 
+defaultProviderIsObserver : Bool
+defaultProviderIsObserver = True
+
+getProviderIsObserver : Optional Bool -> Bool
+getProviderIsObserver = fromOptional defaultProviderIsObserver
+
 data FeaturedAppKind
   = FAK_Basic  -- ^ A basic featured app.
   | FAK_AssetMoving  -- ^ A featured asset mover, e.g., a trading venue.
   | FAK_Asset -- ^ A featured asset.
   deriving (Eq, Show, Serializable)
+
+instance Ord FeaturedAppKind where
+  compare x y =
+    compare (featuredAppKindPrecedence x) (featuredAppKindPrecedence y)
+    where
+      featuredAppKindPrecedence : FeaturedAppKind -> Int
+      featuredAppKindPrecedence FAK_Basic = 0
+      featuredAppKindPrecedence FAK_AssetMoving = 1
+      featuredAppKindPrecedence FAK_Asset = 2
 
 data FeaturedAppConfig = FeaturedAppConfig with
     appKind : Optional FeaturedAppKind
@@ -360,9 +377,16 @@ template FeaturedAppRight with
       -- as submissions by this featured app.
       --
       -- If not set, use the default value of []
+    underlockPermanentAt : Optional Time
+      -- ^ If set, indicates that the featured app right is suspended and
+      -- indicates the deadline of when the underlock will be made permanent
+      -- by archiving the FeaturedAppRight.
+    providerIsObserver : Optional Bool
+      -- ^ Whether the provider should be an observer of the contract.
+      -- When set to `Some False`, the provider is not an observer. Otherwise they are an observer.
   where
     signatory dso
-    observer provider
+    observer (if getProviderIsObserver providerIsObserver then [provider] else [])
     ensure validFeaturedAppRight this
 
     -- TODO(tech-debt): Remove this choice once the UI is fully switched over to FeaturedAppRight_UpdateConfig
@@ -389,6 +413,11 @@ template FeaturedAppRight with
       controller provider
       do return FeaturedAppRight_CancelResult
 
+    -- Lets the provider read the featured app right in case they are not an observer of it.
+    nonconsuming choice FeaturedAppRight_Fetch : FeaturedAppRight
+      controller provider
+      do pure this
+
     -- NB: This choice is more general than, and a replacement for FeaturedAppRight_Update
     -- since activityWeight is a field of FeaturedAppConfig
     choice FeaturedAppRight_UpdateConfig : FeaturedAppRight_UpdateConfigResult
@@ -402,20 +431,33 @@ template FeaturedAppRight with
         return FeaturedAppRight_UpdateConfigResult with
           featuredAppRightCid
 
+    choice FeaturedAppRight_EnforcePermanentUnderlock : FeaturedAppRight_EnforcePermanentUnderlockResult
+      controller dso
+      do
+        case underlockPermanentAt of
+          None -> fail "FeaturedAppRight_EnforcePermanentUnderlock: not underlocked"
+          Some permanentAt -> do
+            assertDeadlineExceeded "underlockPermanentAt" permanentAt
+            -- If we get here, the right is archived.
+            return FeaturedAppRight_EnforcePermanentUnderlockResult
+
     interface instance Splice.Api.FeaturedAppRightV1.FeaturedAppRight for FeaturedAppRight where
       view = Splice.Api.FeaturedAppRightV1.FeaturedAppRightView with dso, provider
 
       featuredAppRight_CreateActivityMarkerImpl _self arg = do
         validateAppRewardBeneficiaries arg.beneficiaries
-        let groupedBeneficiaries = Map.fromListWithR (+) (map (\b -> (b.beneficiary, b.weight)) arg.beneficiaries)
-        cids <- forA (Map.toList groupedBeneficiaries) $ \(beneficiary, weight) ->
-          create FeaturedAppActivityMarker
-            with
-              dso
-              provider
-              beneficiary = beneficiary
-              weight = weight
-        pure (Splice.Api.FeaturedAppRightV1.FeaturedAppRight_CreateActivityMarkerResult $ map toInterfaceContractId cids)
+        if isFeaturedAppRightSuspended this
+          then pure (Splice.Api.FeaturedAppRightV1.FeaturedAppRight_CreateActivityMarkerResult [])
+          else do
+            let groupedBeneficiaries = Map.fromListWithR (+) (map (\b -> (b.beneficiary, b.weight)) arg.beneficiaries)
+            cids <- forA (Map.toList groupedBeneficiaries) $ \(beneficiary, weight) ->
+              create FeaturedAppActivityMarker
+                with
+                  dso
+                  provider
+                  beneficiary = beneficiary
+                  weight = weight
+            pure (Splice.Api.FeaturedAppRightV1.FeaturedAppRight_CreateActivityMarkerResult $ map toInterfaceContractId cids)
 
     interface instance Splice.Api.FeaturedAppRightV2.FeaturedAppRight for FeaturedAppRight where
       view = Splice.Api.FeaturedAppRightV2.FeaturedAppRightView with dso, provider
@@ -424,15 +466,19 @@ template FeaturedAppRight with
         validateAppRewardBeneficiariesV2 arg.beneficiaries
         require "Weight >= 1.0" (fromOptional 1.0 arg.weight >= 1.0)
         require "Weight <= 10000.0" (fromOptional 1.0 arg.weight <= 10000.0)
-        let groupedBeneficiaries = Map.fromListWithR (+) (map (\b -> (b.beneficiary, b.weight)) arg.beneficiaries)
-        cids <- forA (Map.toList groupedBeneficiaries) $ \(beneficiary, weight) ->
-          create FeaturedAppActivityMarker
-            with
-              dso
-              provider
-              beneficiary = beneficiary
-              weight = weight * fromOptional 1.0 arg.weight
-        pure (Splice.Api.FeaturedAppRightV2.FeaturedAppRight_CreateActivityMarkerResult $ map toInterfaceContractId cids)
+
+        if isFeaturedAppRightSuspended this
+          then pure (Splice.Api.FeaturedAppRightV2.FeaturedAppRight_CreateActivityMarkerResult [])
+          else do
+            let groupedBeneficiaries = Map.fromListWithR (+) (map (\b -> (b.beneficiary, b.weight)) arg.beneficiaries)
+            cids <- forA (Map.toList groupedBeneficiaries) $ \(beneficiary, weight) ->
+              create FeaturedAppActivityMarker
+                with
+                  dso
+                  provider
+                  beneficiary = beneficiary
+                  weight = weight * fromOptional 1.0 arg.weight
+            pure (Splice.Api.FeaturedAppRightV2.FeaturedAppRight_CreateActivityMarkerResult $ map toInterfaceContractId cids)
 
 validateAppRewardBeneficiaries : [Splice.Api.FeaturedAppRightV1.AppRewardBeneficiary] -> Update ()
 validateAppRewardBeneficiaries beneficiaries = do
@@ -457,6 +503,9 @@ setFeaturedAppConfig newConfig right = right with
   activityWeight = newConfig.activityWeight
   appKind = newConfig.appKind
   opsParties = newConfig.opsParties
+
+isFeaturedAppRightSuspended : FeaturedAppRight -> Bool
+isFeaturedAppRightSuspended right = isSome right.underlockPermanentAt
 
 -- | A marker created by a featured application for activity generated from that app. This is used
 -- to record activity other than amulet transfers where regular AppRewardCoupons are not created directly.

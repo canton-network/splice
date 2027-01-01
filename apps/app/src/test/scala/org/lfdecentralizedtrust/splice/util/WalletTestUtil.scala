@@ -121,17 +121,20 @@ trait WalletTestUtil extends TestCommon with AnsTestUtil {
     }
   }
 
-  def onboardWalletUserHostedAlsoOn(
+  def preAllocateWalletUserHostedAlsoOn(
       walletAppClient: WalletAppClientReference,
       validator: ValidatorAppBackendReference,
       additionalHost: ParticipantClientReference,
       synchronizerId: SynchronizerId,
+      existingPartyId: Option[PartyId] = None,
   ): PartyId = {
     val ledgerApiUser = walletAppClient.config.ledgerApiUser
     val validatorParticipant = validator.participantClientWithAdminToken
-    val party = PartyId.tryCreate(
-      BaseLedgerConnection.sanitizeUserIdToPartyString(ledgerApiUser),
-      validatorParticipant.id.namespace,
+    val party = existingPartyId.getOrElse(
+      PartyId.tryCreate(
+        BaseLedgerConnection.sanitizeUserIdToPartyString(ledgerApiUser),
+        validatorParticipant.id.namespace,
+      )
     )
     val hosts = Seq(
       (validatorParticipant.id, ParticipantPermission.Submission),
@@ -163,6 +166,22 @@ trait WalletTestUtil extends TestCommon with AnsTestUtil {
         validatorParticipant.ledger_api.parties.list().exists(_.party == party) shouldBe true
       },
     )
+    party
+  }
+
+  def onboardWalletUserHostedAlsoOn(
+      walletAppClient: WalletAppClientReference,
+      validator: ValidatorAppBackendReference,
+      additionalHost: ParticipantClientReference,
+      synchronizerId: SynchronizerId,
+  ): PartyId = {
+    val ledgerApiUser = walletAppClient.config.ledgerApiUser
+    val party = preAllocateWalletUserHostedAlsoOn(
+      walletAppClient,
+      validator,
+      additionalHost,
+      synchronizerId,
+    )
     clue(s"Onboard $ledgerApiUser on ${validator.name} with the pre-allocated party $party") {
       validator.onboardUser(
         ledgerApiUser,
@@ -172,6 +191,34 @@ trait WalletTestUtil extends TestCommon with AnsTestUtil {
       waitForWalletUser(walletAppClient)
     }
     party
+  }
+
+  def removeAdditionalHost(
+      party: PartyId,
+      validator: ValidatorAppBackendReference,
+      additionalHost: ParticipantClientReference,
+      synchronizerId: SynchronizerId,
+  ): Unit = {
+    val validatorParticipant = validator.participantClientWithAdminToken
+    actAndCheck(
+      s"Remove ${additionalHost.id} as a host of $party",
+      eventuallySucceeds() {
+        validatorParticipant.topology.party_to_participant_mappings.propose_delta(
+          party,
+          removes = Seq(additionalHost.id),
+          store = synchronizerId,
+        )
+      },
+    )(
+      s"$party is no longer hosted on ${additionalHost.id}",
+      _ =>
+        Seq(validatorParticipant, additionalHost).foreach(
+          _.topology.party_to_participant_mappings
+            .list(synchronizerId, filterParty = party.toProtoPrimitive)
+            .flatMap(_.item.participants)
+            .map(_.participantId) should not contain additionalHost.id
+        ),
+    )
   }
 
   def assertUserFullyOnboarded(

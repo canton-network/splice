@@ -4,13 +4,15 @@ package org.lfdecentralizedtrust.splice.store.db
 
 import com.daml.ledger.javaapi.data.{Identifier, Template}
 import com.daml.ledger.javaapi.data.codegen.ContractId
+import com.digitalasset.canton.config.CantonRequireTypes.String2066
 import com.digitalasset.canton.resource.DbStorage.Implicits.BuilderChain.toSQLActionBuilderChain
 import com.digitalasset.canton.topology.SynchronizerId
+import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.daml.lf.data.Time.Timestamp
 import com.google.protobuf.ByteString
 import io.circe.Json
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.{ContractCompanion, ContractState}
-import org.lfdecentralizedtrust.splice.store.StoreErrors
+import org.lfdecentralizedtrust.splice.store.{StoreErrors, UnavailablePartiesStore}
 import org.lfdecentralizedtrust.splice.store.db.AcsQueries.{AcsStoreId, SelectFromAcsTableResult}
 import org.lfdecentralizedtrust.splice.util.*
 import org.lfdecentralizedtrust.splice.util.PrettyInstances.*
@@ -20,6 +22,8 @@ import slick.jdbc.canton.SQLActionBuilder
 import slick.jdbc.{GetResult, PositionedResult}
 import slick.dbio.Effect
 import slick.sql.SqlStreamingAction
+
+import scala.concurrent.{ExecutionContext, Future}
 
 trait AcsQueries extends Queries with AcsJdbcTypes {
 
@@ -178,6 +182,40 @@ trait AcsQueries extends Queries with AcsJdbcTypes {
           companion.asInstanceOf[Contract.Companion.Template[ContractId[Template], Template]]
         )
       }
+
+  /** Condition to be appended to a where clause: excludes rows where one of the party fields, or
+    * an element of one of the JSON party array fields, is currently unavailable. A DB-backed store
+    * is queried through an anti-join, any other store through its listed parties.
+    * The field expressions are interpolated into the SQL as-is, so only pass string literals,
+    * never user input.
+    */
+  protected def unavailablePartiesClause(
+      store: Option[UnavailablePartiesStore],
+      partyFields: Seq[String],
+      partyArrayFields: Seq[String] = Seq.empty,
+  )(implicit tc: TraceContext, ec: ExecutionContext): Future[SQLActionBuilder] =
+    store match {
+      case Some(db: DbUnavailablePartiesStore) =>
+        Future.successful(db.excludeUnavailableClause(partyFields, partyArrayFields))
+      case _ =>
+        UnavailablePartiesStore.listParties(store).map { ignoredParties =>
+          if (ignoredParties.isEmpty) sql""
+          else {
+            val holders =
+              ignoredParties.map(p => lengthLimited(p.toProtoPrimitive)).toArray: Array[String2066]
+            val scalar =
+              partyFields.map(f => (sql" and " ++ notInClause(f, ignoredParties)).toActionBuilder)
+            val arrays = partyArrayFields.map(f => sql" and not (#$f ??| $holders)")
+            (scalar ++ arrays).foldLeft(sql"")((acc, p) => (acc ++ p).toActionBuilder)
+          }
+        }
+    }
+
+  /** SQL expression for the JSON array of the values that `jsonPath` selects in the create
+    * arguments of the `acs` row, for use as a party array field of [[unavailablePartiesClause]].
+    */
+  protected def createArgumentsJsonPathArray(jsonPath: String): String =
+    s"jsonb_path_query_array(acs.create_arguments, '$jsonPath')"
 }
 
 object AcsQueries {

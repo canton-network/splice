@@ -4,7 +4,7 @@ package org.lfdecentralizedtrust.splice.sv.store.db
 
 import com.digitalasset.canton.tracing.TraceContext
 
-import org.lfdecentralizedtrust.splice.store.db.{DbMultiDomainAcsStore, DbUnavailablePartiesStore}
+import org.lfdecentralizedtrust.splice.store.db.DbMultiDomainAcsStore
 
 import cats.data.OptionT
 import cats.implicits.*
@@ -57,7 +57,13 @@ import org.lfdecentralizedtrust.splice.store.{
   MultiDomainAcsStore,
   UnavailablePartiesStore,
 }
-import org.lfdecentralizedtrust.splice.sv.store.{AppRewardCouponsSum, SvDsoStore, SvStore}
+import org.lfdecentralizedtrust.splice.sv.store.{
+  AppRewardCouponsSum,
+  FeaturedAppUnderlockConfig,
+  FeaturedAppUnderlockStatus,
+  SvDsoStore,
+  SvStore,
+}
 import SvDsoStore.RoundBatch
 import com.digitalasset.canton.config.CantonRequireTypes.String2066
 import org.lfdecentralizedtrust.splice.util.*
@@ -69,7 +75,11 @@ import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.resource.DbStorage.Implicits.BuilderChain.toSQLActionBuilderChain
 import com.digitalasset.canton.topology.{ParticipantId, PartyId, SynchronizerId}
 import io.grpc.Status
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppConfigUpdateInstruction
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.{
+  FeaturedAppConfigUpdateInstruction,
+  FeaturedAppUnderlockInstruction,
+  RevokeFeaturedAppRightInstruction,
+}
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import slick.jdbc.GetResult
@@ -952,6 +962,55 @@ class DbSvDsoStore private (
       )
     }
 
+  override def listRevokeFeaturedAppRightInstructionSample(limit: Limit)(implicit
+      tc: TraceContext
+  ): Future[Seq[SvDsoStore.RevokeFeaturedAppRightInstructionWithRight]] =
+    for {
+      result <- storage
+        .query(
+          (sql"""
+             select #${AcsQueries.SelectFromAcsTableResult.sqlColumnsCommaSeparated(
+              "sample."
+            )}, sample.fa_right_cid
+             from (
+               select #${AcsQueries.SelectFromAcsTableResult.sqlColumnsCommaSeparated(
+              "acs."
+            )},
+                      fa_right.contract_id as fa_right_cid
+               from #${DsoTables.acsTableName} acs
+               cross join lateral (
+                 select r.contract_id
+                 from #${DsoTables.acsTableName} r
+                 where r.store_id = acs.store_id
+                   and r.migration_id = acs.migration_id
+                   and r.package_name = ${FeaturedAppRight.PACKAGE_NAME}
+                   and r.template_id_qualified_name = ${QualifiedName(
+              FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+            )}
+                   and r.featured_app_right_provider = acs.featured_app_right_provider
+                 limit 1
+               ) fa_right
+               where acs.store_id = $acsStoreId
+                 and acs.migration_id = $domainMigrationId
+                 and acs.package_name = ${RevokeFeaturedAppRightInstruction.PACKAGE_NAME}
+                 and acs.template_id_qualified_name = ${QualifiedName(
+              RevokeFeaturedAppRightInstruction.TEMPLATE_ID_WITH_PACKAGE_ID
+            )}
+               limit greatest(1000, ${10 * sqlLimit(limit)})
+             ) sample
+             order by random()
+             limit ${sqlLimit(limit)}
+           """).as[(AcsQueries.SelectFromAcsTableResult, String)],
+          "listRevokeFeaturedAppRightInstructionSample",
+        )
+      limited = applyLimit("listRevokeFeaturedAppRightInstructionSample", limit, result)
+    } yield limited.map { case (row, rightCid) =>
+      SvDsoStore.RevokeFeaturedAppRightInstructionWithRight(
+        assignedContractFromRow(RevokeFeaturedAppRightInstruction.COMPANION)(row),
+        new FeaturedAppRight.ContractId(rightCid),
+      )
+    }
+
   override def getRewardCouponsV2AgeHistogram(
       t1: FiniteDuration,
       t2: FiniteDuration,
@@ -1291,28 +1350,6 @@ class DbSvDsoStore private (
     listExpiredRoundBased(splice.amulet.Amulet.COMPANION, filterClause)
   }
 
-  private def unavailablePartiesClause(
-      store: Option[UnavailablePartiesStore],
-      partyFields: Seq[String],
-      partyArrayFields: Seq[String] = Seq.empty,
-  )(implicit tc: TraceContext): Future[SQLActionBuilder] =
-    store match {
-      case Some(db: DbUnavailablePartiesStore) =>
-        Future.successful(db.excludeUnavailableClause(partyFields, partyArrayFields))
-      case _ =>
-        UnavailablePartiesStore.listParties(store).map { ignoredParties =>
-          if (ignoredParties.isEmpty) sql""
-          else {
-            val holders =
-              ignoredParties.map(p => lengthLimited(p.toProtoPrimitive)).toArray: Array[String2066]
-            val scalar =
-              partyFields.map(f => (sql" and " ++ notInClause(f, ignoredParties)).toActionBuilder)
-            val arrays = partyArrayFields.map(f => sql" and not (#$f ??| $holders)")
-            (scalar ++ arrays).foldLeft(sql"")((acc, p) => (acc ++ p).toActionBuilder)
-          }
-        }
-    }
-
   override def listLockedExpiredAmulets(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet] = {
@@ -1363,6 +1400,22 @@ class DbSvDsoStore private (
       }
     }
 
+  /** Party array fields of the custom controllers of a lock transfer or substitution proposal.
+    *
+    * `lockKeyField` is the field that holds the key of the lock that the proposal acts on.
+    * The custom controllers of such a proposal are the substitution controllers of a full lock,
+    * or the vesting controllers of a vesting lock.
+    */
+  private def lockProposalControllersFields(lockKeyField: String): Seq[String] = Seq(
+    // The `?` inside the jsonpath literals is a filter, not a bind parameter
+    createArgumentsJsonPathArray(
+      s"""$$.$lockKeyField.specification ? (@.tag == "GLS_FullLock").value.controllers.substitutionControllers.controllers[*][*]"""
+    ),
+    createArgumentsJsonPathArray(
+      s"""$$.$lockKeyField.specification ? (@.tag == "GLS_VestingLock").value.vestingControllers.controllers[*][*]"""
+    ),
+  )
+
   override def listExpiredGovernanceLockTransfers(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
@@ -1372,19 +1425,11 @@ class DbSvDsoStore private (
     implicit tc => {
       waitUntilAcsIngested {
         for {
-          ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
-          filterClause =
-            if (ignoredParties.nonEmpty) {
-              (sql" and " ++ notInClause(
-                "create_arguments->'source'->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                "create_arguments->>'receiver'",
-                ignoredParties,
-              )).toActionBuilder
-            } else {
-              sql""
-            }
+          filterClause <- unavailablePartiesClause(
+            unavailablePartiesStore,
+            Seq("create_arguments->'source'->>'owner'", "create_arguments->>'receiver'"),
+            lockProposalControllersFields("source"),
+          )
           synchronizerId <- getDsoRules().map(_.domain)
           rows <- storage.query(
             selectFromAcsTableWithState(
@@ -1416,24 +1461,19 @@ class DbSvDsoStore private (
     implicit tc => {
       waitUntilAcsIngested {
         for {
-          ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
-          filterClause =
-            if (ignoredParties.nonEmpty) {
-              (sql" and " ++ notInClause(
-                "create_arguments->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                "create_arguments->'target'->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                // Holds the target lock's subject, so this also skips proposals whose
-                // featured app provider is unavailable. Never null, so it cannot drop rows.
-                "governance_lock_subject",
-                ignoredParties,
-              )).toActionBuilder
-            } else {
-              sql""
-            }
+          filterClause <- unavailablePartiesClause(
+            unavailablePartiesStore,
+            Seq(
+              "create_arguments->>'owner'",
+              "create_arguments->'target'->>'owner'",
+            ),
+            lockProposalControllersFields("target") :+
+              // Holds the target lock's subject, so this also skips proposals whose featured app
+              // provider is unavailable. The presence of `proposers` is an indicator that the
+              // featured app right provider is not an observer of the contract, so the subject is
+              // not checked then.
+              makeGovernanceLockSubjectObserverArray("acs.create_arguments->>'proposers' is null"),
+          )
           synchronizerId <- getDsoRules().map(_.domain)
           rows <- storage.query(
             selectFromAcsTableWithState(
@@ -2146,6 +2186,99 @@ class DbSvDsoStore private (
     )
   }
 
+  // `featured_app_right_provider is not null` lets the planner use the partial index
+  // dso_acs_store_sid_mid_pn_tid_farp.
+  override def listFeaturedAppRightProvidersWithDuplicatesSample(limit: Limit)(implicit
+      tc: TraceContext
+  ): Future[Seq[PartyId]] = waitUntilAcsIngested {
+    for {
+      providers <- storage.query(
+        sql"""
+          select provider
+          from (
+            select featured_app_right_provider as provider
+            from #${DsoTables.acsTableName}
+            where store_id = $acsStoreId
+              and migration_id = $domainMigrationId
+              and package_name = ${FeaturedAppRight.PACKAGE_NAME}
+              and template_id_qualified_name = ${QualifiedName(
+            FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+          )}
+              and featured_app_right_provider is not null
+            group by featured_app_right_provider
+            having count(*) > 1
+            limit greatest(1000, ${10 * sqlLimit(limit)})
+          ) duplicates
+          order by random()
+          limit ${sqlLimit(limit)}
+        """.as[PartyId],
+        "listFeaturedAppRightProvidersWithDuplicatesSample",
+      )
+    } yield applyLimit("listFeaturedAppRightProvidersWithDuplicatesSample", limit, providers)
+  }
+
+  override def listOutOfSyncProviderObservedFeaturedAppRightsSample(
+      providerShouldObserve: Boolean,
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[AssignedContract[FeaturedAppRight.ContractId, FeaturedAppRight]]] = {
+    // `providerIsObserver` is null in `create_arguments` when it is `None`
+    // `is distinct from 'false'` includes these rows, while `<> 'false'` would exclude them
+    val providerIsObserverCondition =
+      sql"acs.create_arguments->>'providerIsObserver' " ++
+        (if (providerShouldObserve) sql"=" else sql"is distinct from") ++ sql" 'false'"
+
+    waitUntilAcsIngested {
+      for {
+        rows <- storage.query(
+          (sql"""
+            select #${AcsQueries.SelectFromAcsTableResult.sqlColumnsCommaSeparated("sample.")}
+            from (
+              select #${AcsQueries.SelectFromAcsTableResult.sqlColumnsCommaSeparated()}
+              from #${DsoTables.acsTableName} acs
+              where acs.store_id = $acsStoreId
+                and acs.migration_id = $domainMigrationId
+                and acs.package_name = ${FeaturedAppRight.PACKAGE_NAME}
+                and acs.template_id_qualified_name = ${QualifiedName(
+              FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+            )}
+                and """ ++ providerIsObserverCondition ++ sql"""
+              limit greatest(1000, ${10 * sqlLimit(limit)})
+            ) sample
+            order by random()
+            limit ${sqlLimit(limit)}
+          """).toActionBuilder.as[AcsQueries.SelectFromAcsTableResult],
+          "listOutOfSyncProviderObservedFeaturedAppRightsSample",
+        )
+      } yield applyLimit("listOutOfSyncProviderObservedFeaturedAppRightsSample", limit, rows).map(
+        assignedContractFromRow(FeaturedAppRight.COMPANION)(_)
+      )
+    }
+  }
+
+  override def listFeaturedAppRightsForProvider(provider: PartyId, limit: Limit)(implicit
+      tc: TraceContext
+  ): Future[Seq[AssignedContract[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
+    waitUntilAcsIngested {
+      for {
+        rows <- storage.query(
+          selectFromAcsTableWithState(
+            DsoTables.acsTableName,
+            acsStoreId,
+            domainMigrationId,
+            FeaturedAppRight.COMPANION,
+            additionalWhere = sql"""and acs.featured_app_right_provider = $provider""",
+            orderLimit =
+              sql"""order by acs.created_at desc, acs.contract_id limit ${sqlLimit(limit)}""",
+          ),
+          "listFeaturedAppRightsForProvider",
+        )
+      } yield applyLimit("listFeaturedAppRightsForProvider", limit, rows).map(
+        assignedContractFromRow(FeaturedAppRight.COMPANION)(_)
+      )
+    }
+
   override def listProvisionalGovernanceLocksWithFeaturedAppRightSample(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
@@ -2155,17 +2288,12 @@ class DbSvDsoStore private (
     implicit tc =>
       waitUntilAcsIngested {
         for {
-          ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
-          filterClause =
-            if (ignoredParties.nonEmpty)
-              (sql" and " ++ notInClause(
-                "acs.create_arguments->>'owner'",
-                ignoredParties,
-              ) ++ sql" and " ++ notInClause(
-                "acs.governance_lock_subject",
-                ignoredParties,
-              )).toActionBuilder
-            else sql""
+          filterClause <- unavailablePartiesClause(
+            unavailablePartiesStore,
+            Seq("acs.create_arguments->>'owner'"),
+            allGovernanceLockControllersJsonPaths.map(createArgumentsJsonPathArray) :+
+              governanceLockSubjectObserverArray,
+          )
           synchronizerId <- getDsoRules().map(_.domain)
           result <- storage.query(
             (sql"""
@@ -2205,6 +2333,147 @@ class DbSvDsoStore private (
           assignedContractFromRow(splice.governancelock.GovernanceLock.COMPANION)(_)
         )
       }
+
+  override def listFeaturedAppUnderlockInstructionSample(
+      limit: Limit,
+      includeSuspensions: Boolean,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]] =
+    waitUntilAcsIngested {
+      for {
+        result <- storage
+          .query(
+            (sql"""
+             select #${AcsQueries.SelectFromAcsTableResult
+                .sqlColumnsCommaSeparated("sample.")}, sample.fa_right_cid
+             from (
+               select #${AcsQueries.SelectFromAcsTableResult
+                .sqlColumnsCommaSeparated("acs.")},
+                      fa_right.contract_id as fa_right_cid
+               from #${DsoTables.acsTableName} acs
+               cross join lateral (
+                 select r.contract_id
+                 from #${DsoTables.acsTableName} r
+                 where r.store_id = acs.store_id
+                   and r.migration_id = acs.migration_id
+                   and r.package_name = ${FeaturedAppRight.PACKAGE_NAME}
+                   and r.template_id_qualified_name = ${QualifiedName(
+                FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+              )}
+                   and r.featured_app_right_provider =
+                     acs.featured_app_right_provider
+                 limit 1
+               ) fa_right
+               where acs.store_id = $acsStoreId
+                 and acs.migration_id = $domainMigrationId
+                 and acs.package_name =
+                   ${FeaturedAppUnderlockInstruction.PACKAGE_NAME}
+                 and acs.template_id_qualified_name = ${QualifiedName(
+                FeaturedAppUnderlockInstruction.TEMPLATE_ID_WITH_PACKAGE_ID
+              )}
+                 and (${includeSuspensions}
+                   or not (acs.create_arguments->>'underlocked')::boolean)
+               limit greatest(1000, ${10 * sqlLimit(limit)})
+             ) sample
+             order by random()
+             limit ${sqlLimit(limit)}
+           """).as[(AcsQueries.SelectFromAcsTableResult, String)],
+            "listFeaturedAppUnderlockInstructionSample",
+          )
+        limited = applyLimit(
+          "listFeaturedAppUnderlockInstructionSample",
+          limit,
+          result,
+        )
+      } yield limited.map { case (row, rightCid) =>
+        SvDsoStore.FeaturedAppUnderlockInstructionWithRight(
+          assignedContractFromRow(
+            FeaturedAppUnderlockInstruction.COMPANION
+          )(row),
+          new FeaturedAppRight.ContractId(rightCid),
+        )
+      }
+    }
+
+  override def listFeaturedAppUnderlockStatusChanges(
+      config: FeaturedAppUnderlockConfig,
+      provider: Option[PartyId],
+      limit: Limit,
+  )(implicit tc: TraceContext): Future[Seq[FeaturedAppUnderlockStatus]] =
+    waitUntilAcsIngested {
+      val providerFilter =
+        provider.fold(sql"")(p => sql" and featured_app_right_provider = $p")
+      // The lateral join looks up each provider's locks through the index on
+      // (store_id, migration_id, governance_lock_type, governance_lock_subject).
+      // Providers with an instruction awaiting execution are skipped, as executing it
+      // updates the right. Expired instructions count too, as they can still be executed.
+      // Duplicate rights get the threshold of their highest app kind, as in
+      // DsoRules_MergeFeaturedAppRights; 0, 1, 2 follow FeaturedAppKind's Ord instance.
+      // The enforcement switch-over only gates new suspensions: a suspended provider is lifted once it
+      // locks enough, and stays suspended otherwise, whatever config.enforcementEnabled says.
+      for {
+        rows <- storage.query(
+          (sql"""
+            with rights as (
+              select featured_app_right_provider as provider,
+                     bool_or(create_arguments->>'underlockPermanentAt' is not null) as recorded_underlocked,
+                     case max(case create_arguments->>'appKind'
+                                when 'FAK_Asset' then 2
+                                when 'FAK_AssetMoving' then 1
+                                else 0
+                              end)
+                       when 2 then ${config.assetLockThreshold}
+                       when 1 then ${config.assetMovingLockThreshold}
+                       else ${config.basicLockThreshold}
+                     end as lock_threshold
+              from #${DsoTables.acsTableName}
+              where store_id = $acsStoreId
+                and migration_id = $domainMigrationId
+                and package_name = ${FeaturedAppRight.PACKAGE_NAME}
+                and template_id_qualified_name = ${QualifiedName(
+              FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+            )}""" ++ providerFilter ++ sql"""
+              group by featured_app_right_provider
+            ),
+            statuses as (
+              select rights.provider,
+                     rights.recorded_underlocked,
+                     (coalesce(locks.locked_amount, 0) < rights.lock_threshold
+                       and (rights.recorded_underlocked or ${config.enforcementEnabled})) as underlocked
+              from rights
+              left join lateral (
+                select sum((gl.create_arguments->>'amount')::numeric) as locked_amount
+                from #${DsoTables.acsTableName} gl
+                where gl.store_id = $acsStoreId
+                  and gl.migration_id = $domainMigrationId
+                  and gl.governance_lock_type = ${GovernanceLockUtil.StoreTypeAndKind.fullFeaturedApp.storeValue}
+                  and gl.governance_lock_subject = rights.provider
+              ) locks on true
+            )
+            select provider, underlocked
+            from statuses
+            where underlocked <> recorded_underlocked
+              and not exists (
+                select 1
+                from #${DsoTables.acsTableName} instr
+                where instr.store_id = $acsStoreId
+                  and instr.migration_id = $domainMigrationId
+                  and instr.package_name = ${splice.dso.instruction.FeaturedAppUnderlockInstruction.PACKAGE_NAME}
+                  and instr.template_id_qualified_name = ${QualifiedName(
+              splice.dso.instruction.FeaturedAppUnderlockInstruction.TEMPLATE_ID_WITH_PACKAGE_ID
+            )}
+                  and instr.featured_app_right_provider = statuses.provider
+              )
+            order by provider
+            limit ${sqlLimit(limit)}
+          """).toActionBuilder.as[(PartyId, Boolean)],
+          "listFeaturedAppUnderlockStatusChanges",
+        )
+      } yield applyLimit("listFeaturedAppUnderlockStatusChanges", limit, rows).map {
+        case (provider, underlocked) => FeaturedAppUnderlockStatus(provider, underlocked)
+      }
+    }
 
   override def lookupAnsEntryContext(reference: SubscriptionRequest.ContractId)(implicit
       tc: TraceContext

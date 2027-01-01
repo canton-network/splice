@@ -107,6 +107,7 @@ org.lfdecentralizedtrust.splice.unit.store.db.AcsJdbcTypesTest
 org.lfdecentralizedtrust.splice.util.AmuletConfigScheduleTest
 org.lfdecentralizedtrust.splice.util.DarResourcesUtilTest
 org.lfdecentralizedtrust.splice.util.ExerciseNodeTest
+org.lfdecentralizedtrust.splice.util.FeaturedAppRightUtilTest
 org.lfdecentralizedtrust.splice.util.GovernanceLockUtilTest
 org.lfdecentralizedtrust.splice.util.IpCidrRateLimitsTest
 org.lfdecentralizedtrust.splice.util.PolicyTest

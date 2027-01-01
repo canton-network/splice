@@ -37,6 +37,8 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.amuletrules_
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.*
 import org.lfdecentralizedtrust.splice.config.Thresholds
 import org.lfdecentralizedtrust.splice.sv.SvApp.{isDevNet, isSvName, isSvParty}
+import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
+import org.lfdecentralizedtrust.splice.sv.store.FeaturedAppUnderlockStatus
 import org.lfdecentralizedtrust.splice.util.AssignedContract
 import org.lfdecentralizedtrust.splice.util.PrettyInstances.*
 import com.digitalasset.canton.topology.PartyId
@@ -80,7 +82,7 @@ class ExecuteConfirmedActionTrigger(
       if (isStale)
         Future.successful(
           TaskSuccess(
-            show"Skipping as the confirmed $action has already been executed"
+            show"Skipping as the confirmed $action is stale: it was already executed or no longer applies"
           )
         )
       else {
@@ -95,7 +97,7 @@ class ExecuteConfirmedActionTrigger(
             if (isStale)
               Future.successful(
                 TaskSuccess(
-                  show"Skipping as the confirmed $action has already been executed"
+                  show"Skipping as the confirmed $action is stale: it was already executed or no longer applies"
                 )
               )
             else
@@ -257,6 +259,20 @@ class ExecuteConfirmedActionTrigger(
               instructionO <- store.lookupBootstrapExternalPartyConfigStateInstruction()
               configStateExists <- store.existsExternalPartyConfigStateWithOffset()
             } yield instructionO.isDefined || configStateExists.value
+          case action: SRARC_CreateFeaturedAppUnderlockInstruction =>
+            val status = FeaturedAppUnderlockStatus(
+              PartyId.tryFromProtoPrimitive(
+                action.dsoRules_CreateFeaturedAppUnderlockInstructionValue.provider
+              ),
+              action.dsoRules_CreateFeaturedAppUnderlockInstructionValue.underlocked,
+            )
+            FeaturedAppUnderlockStatusUpdateTrigger
+              .isCurrent(
+                store,
+                status,
+                FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context),
+              )
+              .map(!_)
           case action =>
             throw new UnsupportedOperationException(
               show"DsoRules $action is not yet supported"

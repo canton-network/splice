@@ -149,7 +149,8 @@ trait SplitwellTestUtil extends TestCommon with WalletTestUtil with TimeTestUtil
     )
 
     clue("grant featured app right to splitwell provider") {
-      grantFeaturedAppRight(splitwellWalletClient)
+      if (!splitwellWalletClient.userStatus().hasFeaturedAppRight)
+        grantFeaturedAppRight(splitwellWalletClient)
     }
 
     (aliceUserParty, bobUserParty, charlieUserParty, splitwellProviderParty, key, invite)

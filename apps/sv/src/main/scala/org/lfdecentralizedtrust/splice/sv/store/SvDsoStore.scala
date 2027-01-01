@@ -610,6 +610,13 @@ trait SvDsoStore
       limit: Limit = defaultLimit
   )(implicit tc: TraceContext): Future[Seq[SvDsoStore.FeaturedAppConfigUpdateInstructionWithRight]]
 
+  /** A random sample of up to `limit` instructions whose provider has a `FeaturedAppRight`,
+    * each paired with that right.
+    */
+  def listRevokeFeaturedAppRightInstructionSample(
+      limit: Limit = defaultLimit
+  )(implicit tc: TraceContext): Future[Seq[SvDsoStore.RevokeFeaturedAppRightInstructionWithRight]]
+
   /** Returns the histogram for the remaining age (i.e., difference between now and the
     * contract creation time) of all active RewardCouponV2 contracts.
     *
@@ -763,6 +770,20 @@ trait SvDsoStore
       : ListExpiredContracts[so.SvOnboardingConfirmed.ContractId, so.SvOnboardingConfirmed] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(so.SvOnboardingConfirmed.COMPANION)
 
+  protected val allGovernanceLockControllersJsonPaths = Seq(
+    "$.specification.value.controllers.*.controllers[*][*]",
+    "$.specification.value.vestingControllers.controllers[*][*]",
+  )
+
+  // The subject is only checked when the featured app provider is an observer.
+  protected def makeGovernanceLockSubjectObserverArray(isObserverCondition: String): String =
+    s"case when $isObserverCondition then jsonb_build_array(acs.governance_lock_subject) else '[]'::jsonb end"
+
+  protected val governanceLockSubjectObserverArray =
+    makeGovernanceLockSubjectObserverArray(
+      "acs.create_arguments->>'featuredAppProviderIsObserver' is distinct from 'false'"
+    )
+
   def listExpiredVestingLocks(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
   ): ListExpiredContracts[
@@ -772,10 +793,21 @@ trait SvDsoStore
     multiDomainAcsStore.listExpiredFromPayloadExpiry(
       splice.governancelock.GovernanceLock.COMPANION,
       unavailablePartiesStore,
-      // TODO(canton-network/splice-sv-fa-locking#76): Make sure custom
-      // controllers parties are listed here as well when they are implemented
-      // in Daml.
       ignoredPartyFields = Seq("owner"),
+      ignoredPartyArrayFields = Seq(governanceLockSubjectObserverArray),
+      ignoredPartyArrayJsonPaths = allGovernanceLockControllersJsonPaths,
+    )
+
+  def listFeaturedAppRightsPastUnderlockDeadline(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.amulet.FeaturedAppRight.ContractId,
+    splice.amulet.FeaturedAppRight,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.amulet.FeaturedAppRight.COMPANION,
+      unavailablePartiesStore,
+      ignoredPartyFields = Seq("provider"),
     )
 
   /** List lock transfer proposals that are past their `expiresAt`.
@@ -803,6 +835,36 @@ trait SvDsoStore
     splice.governancelock.substitution.GovernanceLockSubstitution.ContractId,
     splice.governancelock.substitution.GovernanceLockSubstitution,
   ]
+
+  def listExpiredUnlockProposals(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.governancelock.unlock.UnlockProposal.ContractId,
+    splice.governancelock.unlock.UnlockProposal,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.governancelock.unlock.UnlockProposal.COMPANION,
+      unavailablePartiesStore,
+      ignoredPartyArrayJsonPaths = Seq(
+        "$.specification.owner",
+        "$.specification.fullSpec.controllers.unlockControllers.controllers[*][*]",
+      ),
+    )
+
+  def listExpiredWithdrawVestedFundsProposals(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.governancelock.withdraw.WithdrawVestedFundsProposal.ContractId,
+    splice.governancelock.withdraw.WithdrawVestedFundsProposal,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.governancelock.withdraw.WithdrawVestedFundsProposal.COMPANION,
+      unavailablePartiesStore,
+      ignoredPartyArrayJsonPaths = Seq(
+        "$.specification.owner",
+        "$.specification.vestingSpec.vestingControllers.controllers[*][*]",
+      ),
+    )
 
   def listExpiredAnsEntries(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
@@ -877,6 +939,14 @@ trait SvDsoStore
     FeaturedAppConfigUpdateInstruction,
   ] =
     multiDomainAcsStore.listExpiredFromPayloadExpiry(FeaturedAppConfigUpdateInstruction.COMPANION)
+
+  def listExpiredRevokeFeaturedAppRightInstruction: ListExpiredContracts[
+    splice.dso.instruction.RevokeFeaturedAppRightInstruction.ContractId,
+    splice.dso.instruction.RevokeFeaturedAppRightInstruction,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.dso.instruction.RevokeFeaturedAppRightInstruction.COMPANION
+    )
 
   /** Does a random sample of coupon providers from the set of coupons where 'providerIsObserver' is false.
     * Returns only the parties, not the coupons, to keep the query index-only.
@@ -1136,12 +1206,86 @@ trait SvDsoStore
     ]
   ]
 
+  def listFeaturedAppRightProvidersWithDuplicatesSample(limit: Limit)(implicit
+      tc: TraceContext
+  ): Future[Seq[PartyId]]
+
+  /** Sample featured app rights where `providerIsObserver` is out of sync with the target state,
+    * computed based on `SwitchOverTimes.HideFeaturedAppRightFromProvider`.
+    */
+  def listOutOfSyncProviderObservedFeaturedAppRightsSample(
+      providerShouldObserve: Boolean,
+      limit: Limit,
+  )(implicit tc: TraceContext): Future[Seq[
+    AssignedContract[splice.amulet.FeaturedAppRight.ContractId, splice.amulet.FeaturedAppRight]
+  ]]
+
+  def listFeaturedAppRightsForProvider(provider: PartyId, limit: Limit)(implicit
+      tc: TraceContext
+  ): Future[Seq[
+    AssignedContract[splice.amulet.FeaturedAppRight.ContractId, splice.amulet.FeaturedAppRight]
+  ]]
+
   def listProvisionalGovernanceLocksWithFeaturedAppRightSample(
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None
   ): ListExpiredContracts[
     splice.governancelock.GovernanceLock.ContractId,
     splice.governancelock.GovernanceLock,
   ]
+
+  /** Returns a random sample of up to `limit`
+    * `FeaturedAppUnderlockInstruction`s, drawn from an arbitrary
+    * (unordered) subset of up to `max(1000, 10 * limit)` of them. Only
+    * instructions whose provider has a `FeaturedAppRight` are returned, each
+    * paired with the contract id of one such right.
+    *
+    * Instructions whose provider has no right cannot be executed, so they
+    * are left for the expiry automation.
+    *
+    * If `includeSuspensions` is false, only instructions that record a
+    * recovery (`underlocked = false`) are returned: executing one that records
+    * an underlock fails while underlock enforcement is disabled, so it is left
+    * for the expiry automation. Filtering in SQL keeps blocked suspensions
+    * from filling the sample and delaying lifts.
+    */
+  def listFeaturedAppUnderlockInstructionSample(
+      limit: Limit,
+      includeSuspensions: Boolean,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]]
+
+  /** Lists the `FeaturedAppUnderlockInstruction`s past their `expiresAt`,
+    * whether or not their provider has a `FeaturedAppRight`.
+    *
+    * Unavailable parties are not filtered out: the DSO party is the only
+    * stakeholder of an instruction, and it is always available.
+    */
+  def listExpiredFeaturedAppUnderlockInstructions: ListExpiredContracts[
+    splice.dso.instruction.FeaturedAppUnderlockInstruction.ContractId,
+    splice.dso.instruction.FeaturedAppUnderlockInstruction,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.dso.instruction.FeaturedAppUnderlockInstruction.COMPANION
+    )
+
+  /** List the featured app providers whose underlock status differs from the one on their `FeaturedAppRight`.
+    *
+    * A provider is underlocked if its full featured app locks sum to less than the threshold of its app kind.
+    * The underlock enforcement switch-over (`config.enforcementEnabled`) only gates new suspensions: a provider
+    * that is not suspended is reported as underlocked only if it is enabled. A suspended provider is reported
+    * as recovered once it locks enough, whatever `config.enforcementEnabled` says, and stays suspended otherwise.
+    * A provider with several rights, which `DsoRules_MergeFeaturedAppRights` eventually merges, is recorded as
+    * underlocked if any right is, and must meet the threshold of the highest of their app kinds. Providers with a
+    * `FeaturedAppUnderlockInstruction` awaiting execution are skipped, as executing it updates their right.
+    *
+    * @param provider only consider this provider, used to recheck a single provider's status
+    */
+  def listFeaturedAppUnderlockStatusChanges(
+      config: FeaturedAppUnderlockConfig,
+      provider: Option[PartyId] = None,
+      limit: Limit = defaultLimit,
+  )(implicit tc: TraceContext): Future[Seq[FeaturedAppUnderlockStatus]]
 
   def lookupFeaturedAppRight(
       providerPartyId: PartyId
@@ -1494,6 +1638,9 @@ object SvDsoStore {
       mkFilter(splice.amulet.FeaturedAppRight.COMPANION)(co => co.payload.dso == dso) { contract =>
         DsoAcsStoreRowData(
           contract,
+          // A suspended right is archived once its underlock deadline passes
+          contractExpiresAt =
+            contract.payload.underlockPermanentAt.toScala.map(Timestamp.assertFromInstant(_)),
           featuredAppRightProvider = Some(PartyId.tryFromProtoPrimitive(contract.payload.provider)),
         )
       },
@@ -1854,6 +2001,52 @@ object SvDsoStore {
           contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
         )
       },
+      mkFilter(splice.governancelock.unlock.UnlockProposal.COMPANION)(
+        co => co.payload.specification.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLockCustomControllers(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.governancelock.withdraw.WithdrawVestedFundsProposal.COMPANION)(
+        co => co.payload.specification.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLockCustomControllers(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.dso.instruction.FeaturedAppUnderlockInstruction.COMPANION)(
+        co => co.payload.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsFeaturedAppUnderlock(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+          featuredAppRightProvider = Some(PartyId.tryFromProtoPrimitive(contract.payload.provider)),
+        )
+      },
+      mkFilter(splice.dso.instruction.RevokeFeaturedAppRightInstruction.COMPANION)(
+        co => co.payload.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsFeaturedAppUnderlock(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+          featuredAppRightProvider = Some(PartyId.tryFromProtoPrimitive(contract.payload.provider)),
+        )
+      },
     )
 
     MultiDomainAcsStore.SimpleContractFilter(
@@ -1889,6 +2082,39 @@ object SvDsoStore {
       prettyOfClass(
         param("instruction", _.instruction),
         param("featuredAppRightCid", _.featuredAppRightCid.contractId.singleQuoted),
+      )
+  }
+
+  case class RevokeFeaturedAppRightInstructionWithRight(
+      instruction: AssignedContract[
+        splice.dso.instruction.RevokeFeaturedAppRightInstruction.ContractId,
+        splice.dso.instruction.RevokeFeaturedAppRightInstruction,
+      ],
+      featuredAppRightCid: splice.amulet.FeaturedAppRight.ContractId,
+  ) extends PrettyPrinting {
+
+    override def pretty: Pretty[this.type] =
+      prettyOfClass(
+        param("instruction", _.instruction),
+        param("featuredAppRightCid", _.featuredAppRightCid.contractId.singleQuoted),
+      )
+  }
+
+  case class FeaturedAppUnderlockInstructionWithRight(
+      instruction: AssignedContract[
+        splice.dso.instruction.FeaturedAppUnderlockInstruction.ContractId,
+        splice.dso.instruction.FeaturedAppUnderlockInstruction,
+      ],
+      featuredAppRightCid: splice.amulet.FeaturedAppRight.ContractId,
+  ) extends PrettyPrinting {
+
+    override def pretty: Pretty[this.type] =
+      prettyOfClass(
+        param("instruction", _.instruction),
+        param(
+          "featuredAppRightCid",
+          _.featuredAppRightCid.contractId.singleQuoted,
+        ),
       )
   }
 
@@ -1935,3 +2161,59 @@ case class ExpiredRewardCouponsBatch(
 }
 
 case class AppRewardCouponsSum(featured: BigDecimal, unfeatured: BigDecimal)
+
+/** The featured app underlock settings of a `GovernanceLockManagementConfig`, with the defaults of
+  * `Splice.DSO.GovernanceLockManagement` applied.
+  *
+  * @param enforcementEnabled whether the `cip-127/enable-featured-app-underlock-enforcement` switch-over
+  *   has passed. It allows new suspensions and archives. Lifts do not depend on it.
+  */
+final case class FeaturedAppUnderlockConfig(
+    enforcementEnabled: Boolean,
+    basicLockThreshold: BigDecimal,
+    assetMovingLockThreshold: BigDecimal,
+    assetLockThreshold: BigDecimal,
+)
+
+object FeaturedAppUnderlockConfig {
+  // Defaults are encoded here and based on Featured App Guidance 2.0b: https://docs.google.com/document/d/1pLDUen2wpEcfS2pdPtF8u8DNWVHtgb6GIDpgAeiuWGE/edit?tab=t.0#heading=h.22k6ymijl3pg
+  // DO NOT CHANGE THEM.
+  val defaultBasicLockThreshold: BigDecimal = BigDecimal(5_000_000)
+  val defaultAssetMovingLockThreshold: BigDecimal = BigDecimal(5_000_000)
+  val defaultAssetLockThreshold: BigDecimal = BigDecimal(25_000_000)
+
+  /** @param asOf the time as of which to check the enforcement switch-over. SV automation passes
+    *   `now - clockSkewAutomationDelay`, so that the check in Daml on ledger time also passes.
+    */
+  def fromDsoRulesConfig(
+      config: splice.dsorules.DsoRulesConfig,
+      asOf: CantonTimestamp,
+  ): FeaturedAppUnderlockConfig = {
+    val lockConfig = config.governanceLockManagementConfig.toScala
+    def threshold(
+        get: splice.dso.governancelockmanagement.GovernanceLockManagementConfig => java.util.Optional[
+          java.math.BigDecimal
+        ],
+        default: BigDecimal,
+    ): BigDecimal =
+      lockConfig.flatMap(get(_).toScala).fold(default)(BigDecimal(_))
+    FeaturedAppUnderlockConfig(
+      enforcementEnabled = SwitchOverTimes.hasSwitchedOverAsOf(
+        asOf,
+        config,
+        SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
+      ),
+      basicLockThreshold = threshold(_.featuredAppBasicLockThreshold, defaultBasicLockThreshold),
+      assetMovingLockThreshold =
+        threshold(_.featuredAppAssetMovingLockThreshold, defaultAssetMovingLockThreshold),
+      assetLockThreshold = threshold(_.featuredAppAssetLockThreshold, defaultAssetLockThreshold),
+    )
+  }
+}
+
+/** A featured app provider whose computed underlock status differs from the one on its `FeaturedAppRight`. */
+final case class FeaturedAppUnderlockStatus(provider: PartyId, underlocked: Boolean)
+    extends PrettyPrinting {
+  override def pretty: Pretty[this.type] =
+    prettyOfClass(param("provider", _.provider), param("underlocked", _.underlocked))
+}

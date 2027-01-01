@@ -125,6 +125,7 @@ object SvOnboardingConfig {
       developmentFundPercentage: Option[BigDecimal] = None,
       developmentFundManager: Option[PartyId] = None,
       initialExternalPartyConfigStateTickDuration: Option[NonNegativeFiniteDuration] = None,
+      initialTokenStandardMaxTTL: Option[NonNegativeFiniteDuration] = None,
       optValidatorFaucetCap: Option[BigDecimal] = None,
       // Networks default to FeaturedAppMarkers minting with TrafficBasedAppRewards
       // dry-run alongside. Tests default to TrafficBasedAppRewards minting (no
@@ -135,6 +136,7 @@ object SvOnboardingConfig {
       ),
       initialProtocolVersion: ProtocolVersion = ProtocolVersion.v38,
       initialGovernanceLockConfig: Option[InitialGovernanceLockConfig] = None,
+      initialGovernanceLockManagementConfig: Option[InitialGovernanceLockManagementConfig] = None,
   ) extends SvOnboardingConfig
 
   case class JoinWithKey(
@@ -308,22 +310,39 @@ final case class InitialGovernanceLockConfig(
     superValidatorLockVestingDuration: Option[NonNegativeFiniteDuration] = None,
     featuredAppLockVestingDuration: Option[NonNegativeFiniteDuration] = None,
 ) {
-  final def toGovernanceLockConfig: splice.amuletconfig.GovernanceLockConfig = {
-    def toRelTime(optDuration: Option[NonNegativeFiniteDuration]) =
-      optDuration
-        .map(duration =>
-          new org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime(
-            TimeUnit.NANOSECONDS.toMicros(duration.duration.toNanos)
-          )
-        )
-        .toJava
-
+  final def toGovernanceLockConfig: splice.amuletconfig.GovernanceLockConfig =
     new splice.amuletconfig.GovernanceLockConfig(
       minimumLockAmount.map(_.value.bigDecimal).toJava,
-      toRelTime(superValidatorLockVestingDuration),
-      toRelTime(featuredAppLockVestingDuration),
+      InitialGovernanceLockConfig.toRelTime(superValidatorLockVestingDuration),
+      InitialGovernanceLockConfig.toRelTime(featuredAppLockVestingDuration),
     )
-  }
+}
+
+object InitialGovernanceLockConfig {
+  private[config] def toRelTime(optDuration: Option[NonNegativeFiniteDuration]) =
+    optDuration
+      .map(duration =>
+        new org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime(
+          TimeUnit.NANOSECONDS.toMicros(duration.duration.toNanos)
+        )
+      )
+      .toJava
+}
+
+final case class InitialGovernanceLockManagementConfig(
+    featuredAppBasicLockThreshold: Option[NonNegativeNumeric[BigDecimal]] = None,
+    featuredAppAssetMovingLockThreshold: Option[NonNegativeNumeric[BigDecimal]] = None,
+    featuredAppAssetLockThreshold: Option[NonNegativeNumeric[BigDecimal]] = None,
+    featuredAppUnderlockGracePeriod: Option[NonNegativeFiniteDuration] = None,
+) {
+  final def toGovernanceLockManagementConfig
+      : splice.dso.governancelockmanagement.GovernanceLockManagementConfig =
+    new splice.dso.governancelockmanagement.GovernanceLockManagementConfig(
+      featuredAppBasicLockThreshold.map(_.value.bigDecimal).toJava,
+      featuredAppAssetMovingLockThreshold.map(_.value.bigDecimal).toJava,
+      featuredAppAssetLockThreshold.map(_.value.bigDecimal).toJava,
+      InitialGovernanceLockConfig.toRelTime(featuredAppUnderlockGracePeriod),
+    )
 }
 
 final case class SynchronizerFeesConfig(
@@ -458,6 +477,10 @@ case class SvAppBackendConfig(
     onLedgerStatusReportInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(2),
     lsuSequencingTestInterval: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(30),
+    featuredAppUnderlockStatusUpdateInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofMinutes(1),
+    mergeFeaturedAppRightsInterval: NonNegativeFiniteDuration =
+      NonNegativeFiniteDuration.ofMinutes(1),
     parameters: SpliceParametersConfig =
       SpliceParametersConfig(batching = SpliceNodeBatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
@@ -503,12 +526,20 @@ case class SvAppBackendConfig(
     delegatelessAutomationExpiredVestingLockBatchSize: Int = 100,
     delegatelessAutomationExpiredGovernanceLockTransferBatchSize: Int = 100,
     delegatelessAutomationExpiredGovernanceLockSubstitutionBatchSize: Int = 100,
+    delegatelessAutomationExpiredUnlockProposalBatchSize: Int = 100,
+    delegatelessAutomationExpiredWithdrawVestedFundsProposalBatchSize: Int = 100,
     delegatelessAutomationUnhideRewardCouponV2SampleSize: Int = 100,
     // As RewardCouponV2 have default TTL of 36h, at max 216 (36*6) should be active
     // So try to unhide all in single batch and avoid race among SVs
     delegatelessAutomationUnhideRewardCouponV2BatchSize: Int = 220,
     // How many provisional featured app locks to convert per batch
     delegatelessAutomationProvisionalFeaturedAppLockConversionBatchSize: Int = 50,
+    // How many featured app rights past their underlock deadline to archive per batch
+    delegatelessAutomationFeaturedAppPermanentUnderlockBatchSize: Int = 100,
+    // How many expired underlock instructions to archive per batch
+    delegatelessAutomationExpiredFeaturedAppUnderlockInstructionBatchSize: Int = 100,
+    // How many featured app rights to sync `providerIsObserver` on per batch
+    delegatelessAutomationSyncFeaturedAppRightsProviderIsObserverBatchSize: Int = 100,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
     // Skip synchronizer initialization and synchronizer config reconciliation.

@@ -717,6 +717,7 @@ class AppActivityComputationTest extends AnyWordSpec with BaseTest {
             .toMap
             .asJava
         ), // svOperationsSwitchOverTimes
+        Optional.empty(), // governanceLockManagementConfig
       ),
       Collections.emptyMap(),
       true,

@@ -5,6 +5,7 @@
     { "kind": "asset_moving", "weight": 2, "parties": [3] },
     { "kind": "asset", "weight": 0.5 }
   ],
+  "featuredAppRightsWithoutLockPercentage": 50,
   "isDevNet": "$IS_DEVNET",
   "validators": [
     {

@@ -10,6 +10,7 @@ import {
   FeaturedAppRightSpec,
   GetAmuletRulesProxyResponse,
   GetBalanceResponse,
+  GetDsoInfoProxyResponse,
   ListTransferOffersResponse,
   LookupFeaturedAppRightResponse,
   UserStatusResponse,
@@ -17,14 +18,19 @@ import {
   createTransferOfferResponse,
   getAmuletRulesProxyResponse,
   getBalanceResponse,
+  getDsoInfoProxyResponse,
   listTransferOffersResponse,
   lookupFeaturedAppRightResponse,
   userStatusResponse,
 } from './models';
 
+// Receiver of all governance lock requests, see lockManagerParty in Splice.GovernanceLock
+const lockManagerParty =
+  'cip-127_lock-manager::1220000000000000000000000000000000000000000000000000000000000000abcd';
+
 export class ValidatorClient {
   private http: HttpClient;
-  private validatorBaseUrl: string;
+  public readonly validatorBaseUrl: string;
 
   private token: string;
   /** Expected featured app status
@@ -83,6 +89,13 @@ export class ValidatorClient {
             headers: this.headers(),
           })
           .then(resp => jsonStringDecoder(getAmuletRulesProxyResponse, resp.body));
+      },
+      getDsoInfo: (): GetDsoInfoProxyResponse | undefined => {
+        return this.http.get
+          .success(`${this.validatorBaseUrl}/api/validator/v1/scan-proxy/dso`, null, {
+            headers: this.headers(),
+          })
+          .then(resp => jsonStringDecoder(getDsoInfoProxyResponse, resp.body));
       },
       lookupFeaturedAppRight: (
         providerPartyId: string,
@@ -163,6 +176,28 @@ export class ValidatorClient {
           )
           .then(resp => jsonStringDecoder(createTransferOfferResponse, resp.body));
       },
+      // Creates (or merges into) a full featured app lock of the user's party for the provider
+      createFeaturedAppLock: (
+        amount: string,
+        providerPartyId: string,
+      ): CreateTransferOfferResponse | undefined => {
+        const tracking_id = uuidv4();
+
+        return this.http.post
+          .success(
+            `${this.validatorBaseUrl}/api/validator/v0/wallet/token-standard/transfers`,
+            JSON.stringify({
+              amount,
+              tracking_id,
+              receiver_party_id: lockManagerParty,
+              description: `cip-127/memo:request=create-lock&lock-kind=fa-lock&lock-subject=${providerPartyId}`,
+              expires_at: getTomorrowMs(),
+            }),
+            // A later iteration checks the locked amount again and retries
+            { retry: false, headers: this.headers() },
+          )
+          .then(resp => jsonStringDecoder(createTransferOfferResponse, resp.body));
+      },
       listTransferOffers: (): ListTransferOffersResponse | undefined => {
         return this.http.get
           .success(
@@ -174,12 +209,18 @@ export class ValidatorClient {
           )
           .then(resp => jsonStringDecoder(listTransferOffersResponse, resp.body));
       },
-      tap: (amount: string): void => {
-        this.http.post.success(
-          `${this.validatorBaseUrl}/api/validator/v0/wallet/tap`,
-          JSON.stringify({ amount }),
-          { retry: false, headers: this.headers() },
-        );
+      // Returns whether the tap succeeded
+      tap: (amount: string): boolean => {
+        return this.http.post
+          .success(
+            `${this.validatorBaseUrl}/api/validator/v0/wallet/tap`,
+            JSON.stringify({ amount }),
+            {
+              retry: false,
+              headers: this.headers(),
+            },
+          )
+          .then(resp => resp.status === 200);
       },
       userStatus: (): UserStatusResponse | undefined => {
         return this.http.get
