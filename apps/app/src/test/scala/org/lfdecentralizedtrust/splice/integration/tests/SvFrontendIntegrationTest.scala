@@ -4,6 +4,7 @@ import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppKind
+import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.{
   ARC_AmuletRules,
   ARC_DsoRules,
@@ -20,17 +21,22 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{
   VoteRequest,
 }
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
+import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
+  ConfigurableApp,
+  updateAutomationConfig,
+}
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
-import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
+import org.lfdecentralizedtrust.splice.store.{PageLimit, VoteResultsFilters}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.UnclaimedRewardsBurnInstruction
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
+  AdvanceOpenMiningRoundTrigger,
   CloseVoteRequestTrigger,
   ExecuteUnclaimedRewardsBurnInstructionTrigger,
 }
 import org.lfdecentralizedtrust.splice.util.SpliceUtil.defaultDsoRulesConfig
 import org.lfdecentralizedtrust.splice.util.*
-import org.openqa.selenium.By
+import org.openqa.selenium.{By, Keys}
 import org.slf4j.event.Level
 
 import scala.jdk.CollectionConverters.*
@@ -55,8 +61,62 @@ class SvFrontendIntegrationTest
         // We deliberately change votes quickly in this test
         (_, config) => ConfigTransforms.withNoVoteCooldown(config)
       )
+      .addConfigTransform((_, config) =>
+        ConfigTransforms.updateInitialTickDuration(NonNegativeFiniteDuration.ofMillis(500))(config)
+      )
+      .addConfigTransforms((_, config) =>
+        updateAutomationConfig(ConfigurableApp.Sv)(
+          _.withPausedTrigger[AdvanceOpenMiningRoundTrigger]
+        )(config)
+      )
 
   def testId(id: String) = cssSelector(s"[data-testid='$id']")
+
+  private def fundUnclaimedRewardsPool(amount: BigDecimal)(implicit
+      env: SpliceTestConsoleEnvironment
+  ): Unit = clue(s"Advance rounds until the unclaimed rewards pool holds at least $amount") {
+    val MaxRoundsToFundUnclaimedRewardsPool = 10
+
+    def poolAmount(): BigDecimal =
+      sv1Backend.appState.dsoStore
+        .listUnclaimedRewards(PageLimit.tryCreate(100))
+        .futureValue
+        .map(reward => BigDecimal(reward.payload.amount))
+        .sum
+    Iterator
+      .range(0, MaxRoundsToFundUnclaimedRewardsPool)
+      .takeWhile(_ => poolAmount() < amount)
+      .foreach(_ => advanceRoundsByOneTickViaAutomation())
+    waitForSv1UnclaimedRewards(amount)
+  }
+
+  private def assertUnclaimedRewardsPoolWarning(amountFieldId: String, fundedAmount: BigDecimal)(
+      implicit webDriver: WebDriverType
+  ): Unit = {
+    clue("The form shows a pool that covers the funded amount") {
+      eventually() {
+        val poolText = find(testId("unclaimed-rewards-pool")).value.text
+        BigDecimal(poolText.stripPrefix("Unclaimed rewards pool: ")) should be >= fundedAmount
+      }
+    }
+    clue("An amount above the pool shows the warning") {
+      fillOutTextField(amountFieldId, "1000000000000")
+      eventually() {
+        find(testId("unclaimed-rewards-pool-warning")) should not be empty
+      }
+    }
+    clue("The funded amount clears the warning") {
+      eventually() {
+        inside(find(id(amountFieldId))) { case Some(element) =>
+          element.underlying.sendKeys(Keys.chord(Keys.CONTROL, "a"), Keys.BACK_SPACE)
+        }
+      }
+      fillOutTextField(amountFieldId, fundedAmount.toString)
+      eventually() {
+        find(testId("unclaimed-rewards-pool-warning")) shouldBe empty
+      }
+    }
+  }
 
   "SV UIs" should {
     "have basic login functionality" in { implicit env =>
@@ -711,18 +771,23 @@ class SvFrontendIntegrationTest
     "Create Unclaimed Activity Record" in { implicit env =>
       val beneficiary = sv3Backend.getDsoInfo().svParty.toProtoPrimitive
       val amount = "100.5"
+      fundUnclaimedRewardsPool(BigDecimal(amount))
 
       assertCreateProposal(
         "SRARC_CreateUnallocatedUnclaimedActivityRecord",
         "create-unallocated-unclaimed-activity-record",
       ) { implicit webDriver =>
         fillOutTextField("create-unallocated-unclaimed-activity-record-beneficiary", beneficiary)
-        fillOutTextField("create-unallocated-unclaimed-activity-record-amount", amount)
+        assertUnclaimedRewardsPoolWarning(
+          "create-unallocated-unclaimed-activity-record-amount",
+          BigDecimal(amount),
+        )
       }
     }
 
     "Burn Unclaimed Rewards" taggedAs Tags.SpliceDsoGovernance_0_1_32 in { implicit env =>
       val amount = BigDecimal("100.5")
+      fundUnclaimedRewardsPool(amount)
       val executeBurnTriggers = Seq(sv1Backend, sv2Backend, sv3Backend, sv4Backend).map(
         _.dsoDelegateBasedAutomation.trigger[ExecuteUnclaimedRewardsBurnInstructionTrigger]
       )
@@ -735,7 +800,7 @@ class SvFrontendIntegrationTest
           "SRARC_CreateUnclaimedRewardsBurnInstruction",
           "create-unclaimed-rewards-burn",
         ) { implicit webDriver =>
-          fillOutTextField("create-unclaimed-rewards-burn-amount", amount.toString)
+          assertUnclaimedRewardsPoolWarning("create-unclaimed-rewards-burn-amount", amount)
         }
 
         withFrontEnd("sv1") { implicit webDriver =>

@@ -39,6 +39,7 @@ import org.lfdecentralizedtrust.splice.store.{
   AppStoreWithIngestion,
   VoteResultsFilters,
 }
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.UnclaimedRewardsUtil
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
 import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvSvStore}
 import org.lfdecentralizedtrust.splice.sv.util.SvUtil.generateRandomOnboardingSecret
@@ -343,6 +344,19 @@ class HttpSvOperatorHandler(
         definitions.ListAmuletPriceVotesResponse(
           amuletPriceVotes.map(_.toHttp).toVector
         )
+      }
+    }
+  }
+
+  override def getAvailableUnclaimedRewardsAmount(
+      respond: r0.GetAvailableUnclaimedRewardsAmountResponse.type
+  )()(
+      extracted: ActAsKnownUserRequest
+  ): Future[r0.GetAvailableUnclaimedRewardsAmountResponse] = {
+    implicit val ActAsKnownUserRequest(traceContext) = extracted
+    withSpan(s"$workflowId.getAvailableUnclaimedRewardsAmount") { _ => _ =>
+      UnclaimedRewardsUtil.getAvailableUnclaimedRewardsAmount(dsoStore).map { amount =>
+        definitions.GetAvailableUnclaimedRewardsAmountResponse(Codec.encode(amount))
       }
     }
   }

@@ -6,6 +6,7 @@ import {
 import { http, HttpHandler, HttpResponse } from 'msw';
 import { FeatureSupportResponse, SuccessStatusResponse } from '@canton-network/scan-openapi';
 import {
+  GetAvailableUnclaimedRewardsAmountResponse,
   ListDsoRulesVoteRequestsResponse,
   ListFeaturedAppRightsByProviderResponse,
   ListOngoingValidatorOnboardingsResponse,
@@ -35,6 +36,12 @@ export const buildSvMock = (svUrl: string): HttpHandler[] => [
   }),
 
   dsoInfoHandler(svUrl),
+
+  http.get(`${svUrl}/v0/admin/sv/unclaimed-rewards`, () => {
+    return HttpResponse.json<GetAvailableUnclaimedRewardsAmountResponse>({
+      amount: '100.1234567890',
+    });
+  }),
 
   // Only the fixture's synchronizer id is registered.
   http.get(`${svUrl}/v0/admin/sv/synchronizers/:synchronizerId/registrations`, ({ params }) => {
