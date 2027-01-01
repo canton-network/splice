@@ -1,11 +1,10 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 -- | The contracts representing the long-term state of Splice.
 module Splice.Amulet where
 
 import Prelude
-import DA.Action (void)
+import DA.Action (void, when)
 import DA.Assert
 import DA.List (unique)
 import DA.Map as Map
@@ -270,6 +269,9 @@ template LockedAmulet
       controller amulet.dso
       do
          requireAmuletExpiredForAllRounds externalPartyConfigState0Cid externalPartyConfigState1Cid amulet
+         -- Preserve locked amulets backing coordinating contracts until their locks expire.
+         when (amulet.dso `elem` lock.holders) $
+           assertDeadlineExceeded "Lock.expiresAt" lock.expiresAt
          let expireSum = AmuletExpireV2Summary with
                owner = amulet.owner
          logAmuletBurn amulet.dso (toInterfaceContractId externalPartyConfigState0Cid) amulet.owner

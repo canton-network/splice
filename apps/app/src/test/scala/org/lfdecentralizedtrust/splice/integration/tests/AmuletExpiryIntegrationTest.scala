@@ -78,7 +78,7 @@ class AmuletExpiryIntegrationTest
     val numAmulets = 10
     val amuletAmount = BigDecimal(123.0)
 
-    loggerFactory.suppress(
+    val (dsoHeldLockedAmulet, _) = loggerFactory.suppress(
       SuppressionRule.forLogger[DbMultiDomainAcsStore[?]] && SuppressionRule.Level(Level.ERROR)
     )(
       actAndCheck(
@@ -101,12 +101,21 @@ class AmuletExpiryIntegrationTest
               expiredDuration = Duration.ofSeconds(1),
             )
           }
+          createLockedAmulet(
+            sv1ValidatorBackend.participantClientWithAdminToken,
+            sv1UserId,
+            sv1UserParty,
+            lockHolders = Seq(dsoParty),
+            amount = amuletAmount,
+            holdingFee = amuletAmount,
+            expiredDuration = Duration.ofDays(1),
+          )
         },
       )(
         "Locked and unlocked dust amulet is created",
         _ => {
           sv1WalletClient.list().amulets should have length numAmulets.toLong
-          sv1WalletClient.list().lockedAmulets should have length numAmulets.toLong
+          sv1WalletClient.list().lockedAmulets should have length numAmulets.toLong + 1
         },
       )
     )
@@ -129,7 +138,12 @@ class AmuletExpiryIntegrationTest
       "Check that dust amulet gets expired",
       _ => {
         sv1WalletClient.list().amulets shouldBe empty withClue "dust amulets"
-        sv1WalletClient.list().lockedAmulets shouldBe empty withClue "dust lockedAmulets"
+        sv1WalletClient
+          .list()
+          .lockedAmulets
+          .map(_.contract.contractId) shouldBe Seq(
+          dsoHeldLockedAmulet
+        ) withClue "dust lockedAmulets except the one whose lock the DSO party holds"
       },
     )
   }

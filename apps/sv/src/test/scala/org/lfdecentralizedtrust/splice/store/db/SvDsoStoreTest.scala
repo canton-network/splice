@@ -1187,6 +1187,72 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
+      "only return locked amulets held by the DSO once their lock expired" in {
+        val now = CantonTimestamp.now()
+        val dsoHeldUnexpired = lockedAmulet(
+          storeSvParty,
+          1.0,
+          1,
+          1.0,
+          holders = Seq(dsoParty),
+          lockExpiresAt = now.toInstant.plusSeconds(3600),
+        )
+        val dsoHeldMaxBound = lockedAmulet(
+          storeSvParty,
+          1.0,
+          1,
+          1.0,
+          holders = Seq(userParty(1), dsoParty),
+          lockExpiresAt = Instant.parse("9999-12-31T23:59:59.999999Z"),
+        )
+        val dsoHeldExpiringNow = lockedAmulet(
+          storeSvParty,
+          1.0,
+          1,
+          1.0,
+          holders = Seq(dsoParty),
+          lockExpiresAt = now.toInstant,
+        )
+        val dsoHeldExpired = lockedAmulet(
+          storeSvParty,
+          1.0,
+          1,
+          1.0,
+          holders = Seq(dsoParty),
+          lockExpiresAt = now.toInstant.minusSeconds(3600),
+        )
+        val otherHeldUnexpired = lockedAmulet(
+          storeSvParty,
+          1.0,
+          1,
+          1.0,
+          holders = Seq(userParty(1)),
+          lockExpiresAt = now.toInstant.plusSeconds(3600),
+        )
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+          _ <- createMiningRoundsTriple(store, startRound = 3L)
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(
+              dsoHeldUnexpired,
+              dsoHeldMaxBound,
+              dsoHeldExpiringNow,
+              dsoHeldExpired,
+              otherHeldUnexpired,
+            )
+          )(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.listLockedExpiredAmulets()(now, PageLimit.tryCreate(100))(traceContext)
+        } yield {
+          result.map(_.contract) should contain theSameElementsAs Seq(
+            dsoHeldExpired,
+            otherHeldUnexpired,
+          )
+        }
+      }
+
       "do not return expired locked amulets from other domains" in {
         val expiresAtRound2 = lockedAmulet(storeSvParty, 1.0, 1, 1.0)
         val expiresAtRound3 = lockedAmulet(storeSvParty, 1.0, 2, 1.0)

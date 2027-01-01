@@ -1,8 +1,8 @@
--- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- Copyright © Splice contributors
 
 module Splice.Scripts.TestLockAndAmuletExpiry where
 
+import DA.Action (void)
 import DA.Assert
 import DA.Foldable (foldMap, forA_)
 import DA.Time
@@ -22,6 +22,7 @@ import Splice.Types
 import Splice.Testing.Registries.AmuletRegistry.Parameters
 import Splice.Testing.Registries.AmuletRegistry (advanceToNextRoundChange)
 import Splice.Scripts.Util
+import Splice.Testing.Utils (actionMustFail, expectMessageContains)
 
 scaleAmuletConfig : Decimal -> AmuletConfig Unit.USD -> AmuletConfig Amulet
 scaleAmuletConfig amuletPrice config = AmuletConfig with
@@ -105,6 +106,46 @@ testExpireLockedAmulet = do
   map fst lockedAmulets === [cid0]
 
   pure ()
+
+testExpireDsoHeldLockedAmulet : Script ()
+testExpireDsoHeldLockedAmulet = do
+  DefaultAppWithUsers{..} <- setupDefaultAppWithUsers
+  advanceToNextRoundChange app.dso
+  passTime (minutes 10)
+
+  -- Both amulets are expired from round 3 on, while their locks outlive round 5
+  dsoHeldCid <- getLockedAmulet app alice app.dso defaultTransferConfig.holdingFee.rate (days 10)
+  bobHeldCid <- getLockedAmulet app alice bob.primaryParty defaultTransferConfig.holdingFee.rate (days 10)
+
+  _ <- advanceRound app (Round 3)
+  _ <- advanceRound app (Round 4)
+  _ <- advanceRound app (Round 5)
+
+  -- The lock held by bob does not delay the dust expiry
+  (externalPartyConfigState0Cid, externalPartyConfigState1Cid) <- getExternalPartyConfigStates app
+  _ <- testChoice [app.dso] [app.dso] $
+    exerciseCmd bobHeldCid LockedAmulet_ExpireAmuletV2 with
+      externalPartyConfigState0Cid
+      externalPartyConfigState1Cid
+
+  -- The lock held by the DSO party delays the dust expiry until the lock expires
+  actionMustFail (expectMessageContains "Ledger time is strictly before deadline 'Lock.expiresAt'") $
+    fmap void $ trySubmit (actAs app.dso) $
+      exerciseCmd dsoHeldCid LockedAmulet_ExpireAmuletV2 with
+        externalPartyConfigState0Cid
+        externalPartyConfigState1Cid
+
+  passTime (days 10)
+  _ <-
+    checkTxHistoryV2Reasons [(alice.primaryParty, ["expire dust"])] $
+    checkTxMetadata' app TxKind_ExpireDust alice.primaryParty $
+    testChoice [app.dso] [app.dso] $
+      exerciseCmd dsoHeldCid LockedAmulet_ExpireAmuletV2 with
+        externalPartyConfigState0Cid
+        externalPartyConfigState1Cid
+
+  lockedAmulets <- query @LockedAmulet alice.primaryParty
+  lockedAmulets === []
 
 testExpireAmulet : Script ()
 testExpireAmulet = do
