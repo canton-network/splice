@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
+import org.lfdecentralizedtrust.splice.automation.{ScheduledTaskTrigger, TaskNoop}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.wallet.transferpreapproval.TransferPreapprovalProposal
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
@@ -265,11 +266,33 @@ class WalletTimeBasedIntegrationTest
           alicePreapprovals.loneElement
         }
 
+        val renewalTrigger =
+          aliceValidatorBackend.validatorAutomation.trigger[RenewTransferPreapprovalTrigger]
+        val renewalTask = ScheduledTaskTrigger.ReadyTask(
+          getLedgerTime,
+          initial.toAssignedContract.value,
+        )
+
+        clue("An already selected renewal is skipped at the clock-skew boundary") {
+          val safetyWindow = aliceValidatorBackend.config.automation.clockSkewAutomationDelay.asJava
+          val boundary = initial.payload.expiresAt.minus(safetyWindow)
+          advanceTime(Duration.between(getLedgerTime.toInstant, boundary))
+          // Call completeTask directly so the store's expiry filter cannot mask a missing guard.
+          renewalTrigger.completeTask(renewalTask).futureValue shouldBe TaskNoop
+          alicePreapprovals.loneElement.contract.contractId shouldBe initial.contract.contractId
+          alicePreapprovals.loneElement.payload.expiresAt shouldBe initial.payload.expiresAt
+        }
+
         clue("The TransferPreapproval expires without being renewed or archived") {
           advanceTime(preapprovalLifetime.asJava.plusSeconds(1))
           val expired = alicePreapprovals.loneElement
           expired.contract.contractId shouldBe initial.contract.contractId
           expired.payload.expiresAt should be < getLedgerTime.toInstant
+        }
+
+        clue("An already selected renewal is skipped after its preapproval expires") {
+          renewalTrigger.completeTask(renewalTask).futureValue shouldBe TaskNoop
+          alicePreapprovals.loneElement.contract.contractId shouldBe initial.contract.contractId
         }
 
         clue("Renewal automation skips the expired TransferPreapproval") {

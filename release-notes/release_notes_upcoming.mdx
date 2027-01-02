@@ -34,6 +34,10 @@
     - The bulk storage progress metrics (`splice_history_bulk_storage_latest_*`) now show the stored progress soon
       after a Scan restart, instead of staying at the minimum timestamp until the next segment or snapshot is written.
 
+  - Validator App
+
+    - Skip transfer preapproval renewals when the preapproval expires within the configured automation clock skew.
+
 ## Upcoming for next minor release (template):
 
 {/* If you introduce any breaking changes in the next minor release,
