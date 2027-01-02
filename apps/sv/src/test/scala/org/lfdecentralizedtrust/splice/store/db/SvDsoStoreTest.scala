@@ -1406,6 +1406,47 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           filteredTwoPartiesContracts should not contain activeCid
         }
       }
+
+      "return allocations expired according to expiresAt when set" in {
+        val now = Instant.parse("2025-01-01T12:00:00.000000Z")
+        val amount = new java.math.BigDecimal("10.0").setScale(10)
+
+        val earlyExpiredCid = amuletAllocation(
+          sender = userParty(1),
+          receiver = userParty(2),
+          executor = userParty(3),
+          amount = amount,
+          requestedAt = now.minusSeconds(7200),
+          allocateBefore = now.minusSeconds(3600),
+          settleBefore = now.plusSeconds(7200),
+          expiresAt = Some(now.minusSeconds(60)),
+        )
+
+        val notYetExpiredCid = amuletAllocation(
+          sender = userParty(1),
+          receiver = userParty(2),
+          executor = userParty(3),
+          amount = amount,
+          requestedAt = now.minusSeconds(7200),
+          allocateBefore = now.minusSeconds(3600),
+          settleBefore = now.plusSeconds(7200),
+          expiresAt = Some(now.plusSeconds(60)),
+        )
+
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+          _ <- MonadUtil.sequentialTraverse(Seq(earlyExpiredCid, notYetExpiredCid))(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          result <- store.listExpiredAmuletAllocations()(
+            CantonTimestamp.assertFromInstant(now),
+            PageLimit.tryCreate(100),
+          )(traceContext)
+        } yield {
+          result.map(_.contract) shouldBe Seq(earlyExpiredCid)
+        }
+      }
     }
 
     "listExpiredAmuletAllocationsV2" should {

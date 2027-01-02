@@ -23,6 +23,11 @@
       and all overrides on their SV app that set `'canton.sv-apps.sv.bft-sequencer-connection = false'` - these config options have been removed.
       Additionally, remove the `synchronizer` section from the SV validator app's Helm values as it's no longer used.
 
+- The SV app now expires token standard V1 CC allocations at their
+  `expiresAt`, which can be earlier than their `settleBefore`. Thereby
+  handling them the same way as token standard V2 CC allocations.
+  This change only applies to newly ingested allocations. 
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
